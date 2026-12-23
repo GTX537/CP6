@@ -22,13 +22,20 @@ public partial class WarehouseController
 
     [HttpPost(AdoptionRoute + "/{canonical:guid}/commands"), SpaceAdoptionNoStore, RequestSizeLimit(16384)]
     public async Task<IActionResult> SpaceAdoptionCommand(Guid warehouse, Guid canonical, SpaceAdoptionCommandV1 command,
-        [FromServices] SpaceTargetAdoptionService service, CancellationToken ct)
+        [FromServices] SpaceTargetAdoptionService service, CancellationToken ct) =>
+        Ok(new { code = 0, data = await service.CommandAsync(warehouse, command, ct, AdoptionHeaders(canonical)) });
+
+    [HttpPost(AdoptionRoute + "/{canonical:guid}/resolve"), SpaceAdoptionNoStore, RequestSizeLimit(16384)]
+    public async Task<IActionResult> ResolveSpaceAdoption(Guid warehouse, Guid canonical, SpaceAdoptionCommandV1 command,
+        [FromServices] SpaceTargetAdoptionService service, CancellationToken ct) =>
+        Ok(new { code = 0, data = await service.ResolveAsync(warehouse, command, AdoptionHeaders(canonical), ct) });
+
+    private SpaceAdoptionHeadersV1 AdoptionHeaders(Guid canonical)
     {
         var keys = Request.Headers["Idempotency-Key"];
         var operation = keys.Count == 1 && Guid.TryParseExact(keys[0], "D", out var id) ? id : Guid.Empty;
         var tags = Request.Headers.IfMatch;
-        var headers = new SpaceAdoptionHeadersV1(canonical, operation, tags.Count switch { 0 => null, 1 => tags[0], _ => "" });
-        return Ok(new { code = 0, data = await service.CommandAsync(warehouse, command, ct, headers) });
+        return new(canonical, operation, tags.Count switch { 0 => null, 1 => tags[0], _ => "" });
     }
 
     [HttpGet(AdoptionRoute + "/operations/{operation:guid}"), SpaceAdoptionNoStore]

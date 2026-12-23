@@ -44,6 +44,8 @@ public sealed record SpaceAdoptionStepV1(string Kind, Guid AttemptId, string Att
 public sealed record SpaceAdoptionCommandV1(Guid OperationId, Guid CanonicalId, string SemanticDigest,
     SpaceAdoptionStepV1 Step, string Etag);
 public sealed record SpaceAdoptionHeadersV1(Guid Target, Guid OperationId, string? Tag);
+public sealed record SpaceAdoptionRegistrationV1(Guid WarehouseId, SpaceAdoptionCommandV1 Command,
+    string Registration, SpaceAdoptionViewV1? Result = null, string? Reason = null);
 
 public sealed record SpaceAdoptionLineV1(Guid SourceId, Guid LocationId, string Mode, string Code, string Revision,
     string Change, string? PlannedCode, int? Level, Guid? ParentId, EngineeringSourceRefV1 Mapping);

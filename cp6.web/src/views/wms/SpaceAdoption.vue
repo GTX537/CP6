@@ -2,7 +2,7 @@
   <section aria-label="SPACE 整组采用" class="adoption">
     <header>
       <strong>布局发布收件箱</strong>
-      <button v-if="!pending" data-test="inbox" :disabled="busy || damaged" @click="load(1)">读取整组发布</button>
+      <button data-test="inbox" :disabled="busy || damaged" @click="load(1)">读取整组发布</button>
     </header>
     <p v-if="notice" role="alert">{{ notice }}</p>
     <details v-if="!pending && !damaged">
@@ -13,21 +13,26 @@
       </form>
     </details>
     <template v-if="pending">
-      <p>{{ pending.state === 'UNKNOWN' ? '结果未确认，请按原键查回。' : '操作已回滚，可以用原键重试。' }}</p>
+      <p v-if="recovery === 'RETRY'">服务端已核实原操作未登记，可以按原内容重试。</p>
+      <p v-else-if="recovery === 'RESOLVE'">当前无法读取原操作。可用原编号和原内容核对登记情况，核对不会提交采用。</p>
+      <p v-else>{{ pending.state === 'UNKNOWN' ? '结果未确认，请按原键查回。' : '操作已回滚，可以用原键重试。' }}</p>
+      <span>{{ actions[pending.command.step.kind] }} · 原操作号 </span>
       <code>{{ pending.command.operationId }}</code>
       <button data-test="recover" :disabled="busy" @click="recover">查回原操作</button>
-      <button v-if="pending.state === 'ROLLED_BACK'" :disabled="busy" @click="send(pending)">原键重试</button>
+      <button v-if="recovery === 'RESOLVE'" data-test="resolve" :disabled="busy" @click="resolveRegistration">核对登记情况</button>
+      <button v-else-if="recovery === 'RETRY' || pending.state === 'ROLLED_BACK'" data-test="retry" :disabled="busy" @click="send(pending)">原键重试</button>
+      <p>核实前可以查看其他发布，暂不能提交新操作。</p>
     </template>
-    <template v-else-if="ids">
+    <template v-if="ids">
       <p v-if="!ids.length">本页没有已接收的发布。</p>
       <div v-for="id in ids" :key="id" class="entry">
         <code>{{ id }}</code>
-        <button data-test="precheck" :disabled="busy" @click="read(id)">整组前检</button>
+        <button data-test="precheck" :disabled="busy || pending?.command.canonicalId.toLowerCase() === id.toLowerCase()" @click="read(id)">整组前检</button>
       </div>
       <button v-if="page > 1" :disabled="busy" @click="load(page - 1)">上一页</button>
       <button v-if="ids.length === 50" :disabled="busy" @click="load(page + 1)">下一页</button>
     </template>
-    <article v-if="view && !pending">
+    <article v-if="view">
       <h4>{{ view.plan.publicationRef }} · {{ view.plan.publicationVersion }}</h4>
       <p>运输已接收 · {{ states[view.state] }} · {{ post[view.postCommit] }}</p>
       <p>运行状态未证，当前结果不授予作业资格。</p>
@@ -57,8 +62,8 @@
       <p v-if="view.receipt">采用回执 {{ view.receipt.reference.id }} · 写集摘要 {{ view.receipt.writeSetDigest }}</p>
       <p v-if="view.closure">封闭回执 {{ view.closure.id }}</p>
       <p v-if="view.command">原操作 {{ view.command.operationId }}</p>
-      <button v-if="view.next" data-test="next" :disabled="busy" @click="submit(view.next)">{{ actions[view.next.kind] }}</button>
-      <button v-if="view.abandon" :disabled="busy" @click="abandon(view.abandon)">放弃并永久封闭</button>
+      <button v-if="!pending && view.next" data-test="next" :disabled="busy" @click="submit(view.next)">{{ actions[view.next.kind] }}</button>
+      <button v-if="!pending && view.abandon" :disabled="busy" @click="abandon(view.abandon)">放弃并永久封闭</button>
       <button :disabled="busy" @click="read(view.plan.canonicalId)">重新核对</button>
     </article>
   </section>
@@ -71,7 +76,7 @@ import { identityStamp, AUTH_EVENT } from '@/auth/identity'
 import { masterUuid } from '@/types/wms/warehouseOwner'
 import i18n from '@/i18n'
 import { tOr } from '@/i18n/tOr'
-import { matches, noStore, validPending, validView, type AdoptionView, type Pending, type Step } from './spaceAdoption'
+import { matches, matchesRegistration, noStore, validPending, validView, type AdoptionView, type Pending, type Registration, type Step } from './spaceAdoption'
 
 const props = defineProps<{ warehouseId: string }>()
 const states = { OPEN: '尚未采用', PREPARING: '保护准备中', READY: '等待原步骤继续', APPLIED: '已采用', SEALED_NO_EFFECT: '已永久封闭，未采用' }
@@ -81,6 +86,8 @@ const changes = { INSERT: '新建隔离目录', UPDATE: '更新目录', CHECK: '
 const actions = { ADOPT: '确认整组采用', CONTINUE_BUSINESS: '继续原采用', LOOKUP_PROTECTION: '查回原保护', CONFIRM_COMMITTED: '补发原确认', RELEASE_SEALED: '释放原保护', ABANDON: '放弃并永久封闭' }
 const errors: Record<string, string> = {
   RECOVERY_VERSION_STALE: '原步骤已变化，请重新核对后选择允许的步骤。',
+  ALREADY_APPLIED: '发布已采用，无法放弃，请重新核对。',
+  SPACE_ADOPTION_LOOKUP_REQUIRED: '原操作已登记，后续步骤需要按原号查回。',
   STALE_PREDECESSOR: '原前驱已变化，请重新核对目录。',
   SPACE_TARGET_STALE: '目标定义或成员依据已变化，请重新核对。',
   SPACE_ADOPTION_CONFLICT: '提交内容与原件冲突，请核实原发布。',
@@ -95,6 +102,8 @@ type Inbox = { warehouseId: string; page: number; ids: string[] }
 const ids = ref<string[] | null>(null), page = ref(1), busy = ref(false), notice = ref(''), damaged = ref(false)
 const operation = ref('')
 const pending = shallowRef<Pending | null>(null), view = shallowRef<AdoptionView | null>(null)
+// 未登记的核对结果仅供当前页面使用。刷新后仍先走原键查询。
+const recovery = ref<'LOOKUP' | 'RESOLVE' | 'RETRY'>('LOOKUP')
 const config = { handleErrorLocally: true, transformResponse: [noStore] }
 const root = () => '/wms/warehouse/' + props.warehouseId + '/space-adoptions-v1'
 const storage = () => 'cp6.wms.adoption.v1.' + props.warehouseId.toLowerCase()
@@ -102,6 +111,7 @@ let sequence = 0, identity = identityStamp()
 
 function reset() {
   sequence++; busy.value = false; notice.value = ''; view.value = null; pending.value = null
+  recovery.value = 'LOOKUP'
   ids.value = null; page.value = 1; damaged.value = false; operation.value = ''
   identity = identityStamp()
   try {
@@ -130,15 +140,20 @@ function persist(value: Pending | null) {
   if (value) sessionStorage.setItem(storage(), JSON.stringify(value))
   else sessionStorage.removeItem(storage())
   pending.value = value
+  recovery.value = 'LOOKUP'
 }
 
-async function run<T>(request: () => Promise<T>, accept: (result: T) => void, write?: Pending) {
+async function run<T>(request: () => Promise<T>, accept: (result: T) => void, intent?: Pending | 'lookup') {
   if (busy.value || damaged.value || !masterUuid(props.warehouseId) || identityStamp() !== identity) return
   const stamp = identity, warehouse = props.warehouseId, seq = ++sequence
   const current = () => sequence === seq && stamp === identityStamp() && warehouse === props.warehouseId
   busy.value = true; notice.value = ''
   try {
-    if (write) persist({ ...write, state: 'UNKNOWN' })
+    if (intent) {
+      view.value = null
+      if (intent === 'lookup') recovery.value = 'LOOKUP'
+      else persist({ ...intent, state: 'UNKNOWN' })
+    }
     const result = await request()
     if (current()) accept(result)
   } catch (error: any) {
@@ -147,11 +162,8 @@ async function run<T>(request: () => Promise<T>, accept: (result: T) => void, wr
     const code = error?.response?.data?.message
     const known = typeof code === 'string' && Object.hasOwn(errors, code)
     const rollback = status === 503 && ['TECHNICAL_RETRY', 'SPACE_ADOPTION_SOURCE_UNAVAILABLE'].includes(code)
-    if (write && pending.value && rollback) persist({ ...write, state: 'ROLLED_BACK' })
-    if (write && (status === 412 || status === 428 || status === 400 || status === 422
-      || status === 409 && ['SPACE_ADOPTION_OVERLAP', 'ALREADY_APPLIED'].includes(code))) {
-      persist(null)
-    }
+    if (intent === 'lookup' && status === 404) recovery.value = 'RESOLVE'
+    if (intent && intent !== 'lookup' && pending.value && rollback) persist({ ...intent, state: 'ROLLED_BACK' })
     if (status === 401 || status === 403 || status === 404) ids.value = null
     view.value = null
     notice.value = known ? tOr(i18n.global, code, errors[code])
@@ -160,7 +172,6 @@ async function run<T>(request: () => Promise<T>, accept: (result: T) => void, wr
 }
 
 function load(n: number) {
-  if (pending.value) return
   view.value = null; ids.value = null
   return run(() => http.get<unknown, Response<Inbox>>(root(), { ...config, params: { page: n } }), response => {
     const v = response.data
@@ -171,7 +182,7 @@ function load(n: number) {
   })
 }
 function read(id: string) {
-  if (pending.value) return
+  if (pending.value?.command.canonicalId.toLowerCase() === id.toLowerCase()) return
   view.value = null
   return run(() => http.get<unknown, Response<AdoptionView>>(root() + '/' + id + '/precheck', config), response => {
     if (response.code !== 0 || !validView(response.data, props.warehouseId, id) || response.data.command != null) throw new Error()
@@ -192,17 +203,37 @@ function submit(step: Step) {
 function abandon(step: Step) {
   if (window.confirm('永久封闭后，当前发布及全部别名都不能再次采用。确认放弃？')) return submit(step)
 }
+function postOriginal<T>(p: Pending, action: 'commands' | 'resolve') {
+  const c = p.command
+  return http.post<unknown, Response<T>>(root() + '/' + c.canonicalId + '/' + action, c,
+    { ...config, headers: { 'Idempotency-Key': c.operationId, 'If-Match': c.etag } })
+}
 function send(p: Pending) {
   if (!validPending(p, props.warehouseId) || p.stamp !== identityStamp()) return
-  const c = p.command
-  return run(() => http.post<unknown, Response<AdoptionView>>(root() + '/' + c.canonicalId + '/commands', c,
-    { ...config, headers: { 'Idempotency-Key': c.operationId, 'If-Match': c.etag } }), response => accept(p, response), p)
+  if (pending.value && (pending.value !== p || recovery.value !== 'RETRY' && p.state !== 'ROLLED_BACK')) return
+  return run(() => postOriginal<AdoptionView>(p, 'commands'), response => accept(p, response), p)
 }
 function recover() {
   const p = pending.value
   if (!p || p.stamp !== identityStamp()) return
   return run(() => http.get<unknown, Response<AdoptionView>>(root() + '/operations/' + p.command.operationId, config),
-    response => accept(p, response))
+    response => accept(p, response), 'lookup')
+}
+function resolveRegistration() {
+  const p = pending.value
+  if (!p || recovery.value !== 'RESOLVE' || p.stamp !== identityStamp() || !validPending(p, props.warehouseId)) return
+  view.value = null
+  return run(() => postOriginal<Registration>(p, 'resolve'), response => {
+    const reply = response.data
+    if (response.code !== 0 || !matchesRegistration(p, reply)) throw new Error()
+    if (reply.registration === 'NOT_REGISTERED') {
+      recovery.value = 'RETRY'
+      return
+    }
+    persist(null)
+    if (reply.registration === 'REGISTERED') view.value = reply.result!
+    else notice.value = '原操作在登记前被拒绝。' + tOr(i18n.global, reply.reason!, errors[reply.reason!])
+  })
 }
 function lookup() {
   const id = operation.value.toLowerCase()

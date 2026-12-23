@@ -30,6 +30,10 @@ export type AdoptionView = {
   command: Command | null; admissionGrant: false; runtime: 'UNPROVEN'
 }
 export type Pending = { stamp: string; original: AdoptionView; command: Command; state: 'UNKNOWN' | 'ROLLED_BACK' }
+export type Registration = {
+  warehouseId: string; command: Command; registration: 'REGISTERED' | 'NOT_REGISTERED' | 'REJECTED_BEFORE_REGISTRATION'
+  result?: AdoptionView | null; reason?: string | null
+}
 
 export function noStore(raw: unknown, headers: Record<string, unknown>, _status?: number) {
   if (!/(^|,)\s*no-store\s*(,|$)/i.test(String(headers['cache-control']))) throw new Error('CACHE_POLICY_UNKNOWN')
@@ -149,4 +153,16 @@ export function matches(p: Pending, v: AdoptionView): boolean {
   if (p.command.step.kind === 'ABANDON') return v.state === 'SEALED_NO_EFFECT'
   if (p.command.step.kind === 'ADOPT' && v.state === 'OPEN') return false
   return true
+}
+
+export function matchesRegistration(p: Pending, reply: Registration): boolean {
+  if (!shape(reply, 'warehouseId command registration', 'result reason')
+    || !validPending(p, reply.warehouseId) || !validCommand(reply.command, p.original.plan)
+    || !same(p.command, reply.command)) return false
+  if (reply.registration === 'REGISTERED') return reply.reason == null && !!reply.result && matches(p, reply.result)
+  if (reply.result != null) return false
+  if (reply.registration === 'NOT_REGISTERED') return reply.reason == null
+  return reply.registration === 'REJECTED_BEFORE_REGISTRATION' && (reply.reason === 'RECOVERY_VERSION_STALE'
+    || reply.reason === 'STALE_PREDECESSOR' && ['ADOPT', 'LOOKUP_PROTECTION'].includes(p.command.step.kind)
+    || reply.reason === 'ALREADY_APPLIED' && p.command.step.kind === 'ABANDON')
 }

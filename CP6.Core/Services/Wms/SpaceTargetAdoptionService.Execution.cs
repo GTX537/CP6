@@ -22,14 +22,33 @@ public sealed partial class SpaceTargetAdoptionService
             capability = SpaceBinAdoptionParticipantV1.Capability, epoch = "1"
         })));
 
-    public async Task<SpaceAdoptionViewV1> CommandAsync(Guid warehouse, SpaceAdoptionCommandV1 input,
-        CancellationToken ct = default, SpaceAdoptionHeadersV1? headers = null)
+    private static void ValidateCommand(SpaceAdoptionCommandV1 input)
     {
         if (input == null || input.OperationId == Guid.Empty || input.CanonicalId == Guid.Empty || !Hash(input.SemanticDigest)
             || input.Step == null || input.Step.AttemptId == Guid.Empty || Number(input.Step.ExecutionRevision) == 0
             || Number(input.Step.AttemptRevision) == 0 || input.Step.Kind is not ("ADOPT" or "LOOKUP_PROTECTION"
                 or "CONTINUE_BUSINESS" or "ABANDON" or "CONFIRM_COMMITTED" or "RELEASE_SEALED")) throw Invalid();
+    }
+
+    public async Task<SpaceAdoptionViewV1> CommandAsync(Guid warehouse, SpaceAdoptionCommandV1 input,
+        CancellationToken ct = default, SpaceAdoptionHeadersV1? headers = null)
+    {
+        ValidateCommand(input);
         var dispatch = await Run(warehouse, true, (access, reader, t) => Start(access, reader, warehouse, input, headers, t), ct);
+        try
+        {
+            return await FinishRegistered(warehouse, input, dispatch, ct);
+        }
+        catch (OrderPriceCorrectionException e) when (e.Status == 412 || e is { Status: 503, Message: "TECHNICAL_RETRY" })
+        {
+            // 这里只能证明后续步骤未完成，不能把已提交的 Start 当作回滚。
+            throw new OrderPriceCorrectionException("SPACE_ADOPTION_LOOKUP_REQUIRED", 409, e);
+        }
+    }
+
+    private async Task<SpaceAdoptionViewV1> FinishRegistered(Guid warehouse, SpaceAdoptionCommandV1 input,
+        Dispatch dispatch, CancellationToken ct)
+    {
         if (dispatch.Request is { } request)
         {
             // 只有持久化的请求可以离开事务。丢包保留 WORKING 和原动作键，由原操作的恢复步骤继续。
@@ -52,22 +71,23 @@ public sealed partial class SpaceTargetAdoptionService
         return await OperationAsync(warehouse, input.OperationId, ct);
     }
 
-    private async Task<Dispatch> Start(OperationsAccessV1 access, Reader reader, Guid warehouse,
-        SpaceAdoptionCommandV1 c, SpaceAdoptionHeadersV1? headers, CancellationToken ct)
+    private async Task<(SpaceAdoptionOriginalV1 Item, bool Registered)> InspectCommand(
+        OperationsAccessV1 access, Reader reader, Guid warehouse, SpaceAdoptionCommandV1 c,
+        SpaceAdoptionHeadersV1? headers, CancellationToken ct, bool resolving = false)
     {
         var old = await CommandOriginal(access, warehouse, c.OperationId, ct);
         var item = await Disclose(reader, warehouse, old?.CanonicalId ?? headers?.Target ?? c.CanonicalId, ct);
+        if (resolving && old == null) await Permission(access, warehouse, c.Step.Kind, ct);
         if (headers != null && (headers.Target != c.CanonicalId || headers.OperationId != c.OperationId)) throw Invalid();
         if (string.IsNullOrEmpty(c.Etag) || headers is { Tag: null })
             throw new OrderPriceCorrectionException("IF_MATCH_REQUIRED", 428);
         if (headers != null && headers.Tag != c.Etag) throw StaleAction();
-        if (old != null)
-        {
-            if (old != c) throw Conflict();
-            return new(null);
-        }
-        if (item.Plan.SemanticDigest != c.SemanticDigest) throw Conflict();
-        var frame = await Open(item, ct);
+        if (old != null && old != c || item.Plan.SemanticDigest != c.SemanticDigest) throw Conflict();
+        return (item, old != null);
+    }
+
+    private static async Task<bool> CheckStep(Frame frame, SpaceAdoptionCommandV1 c, CancellationToken ct)
+    {
         var kind = c.Step.Kind;
         var replay = kind == "ADOPT" && frame.Intent.State != "OPEN";
         if (kind == "ABANDON" && frame.Intent.State == "APPLIED")
@@ -79,6 +99,45 @@ public sealed partial class SpaceTargetAdoptionService
                 || c.Etag != $"\"WMSA1:{c.CanonicalId:D}:1:{a.Id:D}:1\"") throw StaleAction();
         }
         else if (frame.Tag != c.Etag || c.Step != frame.Next && c.Step != frame.Abandon) throw StaleAction();
+        return replay;
+    }
+
+    // 与 Start 共用写保护和已提交原件查询。核对不登记、不认领动作，也不调用外部运输。
+    public Task<SpaceAdoptionRegistrationV1> ResolveAsync(Guid warehouse, SpaceAdoptionCommandV1 input,
+        SpaceAdoptionHeadersV1 headers, CancellationToken ct = default)
+    {
+        ValidateCommand(input);
+        return Run<SpaceAdoptionRegistrationV1>(warehouse, true, async (access, reader, t) =>
+        {
+            var (item, registered) = await InspectCommand(access, reader, warehouse, input, headers, t, resolving: true);
+            if (registered)
+                return new(warehouse, input, "REGISTERED", await View(reader, item, input, t));
+
+            var frame = await Open(item, t);
+            if (frame.Decision?.Receipt != null)
+                await reader.Locations(item.Plan.Members.Select(m => m.LocationId).ToArray(), t);
+            try
+            {
+                var replay = await CheckStep(frame, input, t);
+                if (!replay && input.Step.Kind is ("ADOPT" or "LOOKUP_PROTECTION")
+                    && (item.Check != "READY" || !await reader.Current(item.Cut, t))) throw Stale();
+            }
+            catch (OrderPriceCorrectionException e) when (e.Message is "RECOVERY_VERSION_STALE" or "STALE_PREDECESSOR" or "ALREADY_APPLIED")
+            {
+                return new(warehouse, input, "REJECTED_BEFORE_REGISTRATION", Reason: e.Message);
+            }
+            return new(warehouse, input, "NOT_REGISTERED");
+        }, ct);
+    }
+
+    private async Task<Dispatch> Start(OperationsAccessV1 access, Reader reader, Guid warehouse,
+        SpaceAdoptionCommandV1 c, SpaceAdoptionHeadersV1? headers, CancellationToken ct)
+    {
+        var (item, registered) = await InspectCommand(access, reader, warehouse, c, headers, ct);
+        if (registered) return new(null);
+        var frame = await Open(item, ct);
+        var kind = c.Step.Kind;
+        var replay = await CheckStep(frame, c, ct);
 
         if (!replay) await Permission(access, warehouse, kind, ct);
         if (!replay && kind != "ABANDON" && source == null)
@@ -151,7 +210,9 @@ public sealed partial class SpaceTargetAdoptionService
         var item = f.Item;
         if (f.Action.Id != request.Action.Id || f.Action.State != "WORKING"
             || f.Action.AttemptEpoch != request.Action.AttemptEpoch || f.Action.AttemptRevision != request.Action.AttemptRevision
-            || request.Binding.PrepareDigest != f.Binding.PrepareDigest) throw StaleAction();
+            || request.Binding.PrepareDigest != f.Binding.PrepareDigest)
+            // 封闭或另一轮查回已经推进原步骤。丢弃迟到回包，由 FinishRegistered 按原号读最新结果。
+            return false;
         var o = reply.Outcome;
         var expected = f.Decision?.Receipt?.Reference ?? f.Decision?.Closure;
         if (o == null || request.Decision != expected || reply.Decision != expected || o.Owner != SourceOwner

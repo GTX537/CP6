@@ -66,9 +66,159 @@ describe('整组采用回执', () => {
     wrong.receipt!.reference.owner = 'SPACE-PUB-01'
     expect(matches(pending, wrong)).toBe(false)
   })
-  it.each([200, 400, 404, 409, 422, 503])('检查 %i 返回的缓存策略', status => {
+  it.each([200, 400, 404, 409, 412, 422, 428, 503])('检查 %i 返回的缓存策略', status => {
     expect(() => noStore('{}', {}, status)).toThrow()
     expect(noStore('{}', { 'cache-control': 'no-store' }, status)).toEqual({})
+  })
+})
+
+const denied = failure(404, 'SPACE_TARGET_NOT_FOUND')
+function failure(status: number, message: string) {
+  return { response: { status, headers: { 'cache-control': 'no-store' }, data: { message } } }
+}
+async function click(page: ReturnType<typeof render>, name: string) {
+  await page.get(`[data-test="${name}"]`).trigger('click')
+  await flushPromises()
+}
+async function interrupted(error: unknown = denied) {
+  vi.spyOn(crypto, 'randomUUID').mockReturnValue(result.command!.operationId as ReturnType<typeof crypto.randomUUID>)
+  const page = render()
+  await load(page)
+  vi.mocked(http.post).mockRejectedValueOnce(error)
+  await click(page, 'next')
+  expect(sessionStorage.length).toBe(1)
+  page.unmount()
+  return render()
+}
+const absent = { warehouseId, registration: 'NOT_REGISTERED', command: result.command! }
+
+describe('断线续办', () => {
+  it('前检后撤权，刷新查无不能重发，仍可查看同仓其他发布，恢复权限核实未登记后只重送原件', async () => {
+    const page = await interrupted()
+    const original = sessionStorage.getItem(sessionStorage.key(0)!)
+    const [path, body, options] = vi.mocked(http.post).mock.calls[0]!
+    for (let i = 0; i < 2; i++) {
+      vi.mocked(http.get).mockRejectedValueOnce(denied)
+      await click(page, 'recover')
+      expect(vi.mocked(http.get).mock.calls.at(-1)![0]).toContain('/operations/' + result.command!.operationId)
+      expect(page.find('[data-test="retry"]').exists()).toBe(false)
+    }
+    expect(http.post).toHaveBeenCalledTimes(1)
+    const other = structuredClone(preview)
+    const id = '11111111-2222-4333-8444-555555555555'
+    other.data.etag = other.data.etag.replace(first.plan.canonicalId, id)
+    other.data.plan.canonicalId = id
+    other.data.plan.publicationRef = 'SIMULATED-OTHER'
+    vi.mocked(http.get).mockResolvedValueOnce({ code: 0, data: { warehouseId, page: 1, ids: [id] } })
+    await click(page, 'inbox')
+    vi.mocked(http.get).mockResolvedValueOnce(other)
+    await click(page, 'precheck')
+    expect(page.text()).toContain('SIMULATED-OTHER')
+    expect(page.find('[data-test="next"]').exists()).toBe(false)
+    expect(page.text()).not.toContain('放弃并永久封闭')
+    expect(sessionStorage.getItem(sessionStorage.key(0)!)).toBe(original)
+    vi.mocked(http.post).mockRejectedValueOnce(denied)
+    await click(page, 'resolve')
+    expect(page.find('[data-test="retry"]').exists()).toBe(false)
+    expect(sessionStorage.getItem(sessionStorage.key(0)!)).toBe(original)
+    vi.mocked(http.post).mockResolvedValueOnce({ code: 0, data: absent })
+    await click(page, 'resolve')
+    expect(vi.mocked(http.post).mock.calls.at(-1)).toEqual([path.replace(/commands$/, 'resolve'), body, options])
+    expect(sessionStorage.getItem(sessionStorage.key(0)!)).toBe(original)
+    vi.mocked(http.post).mockResolvedValueOnce(applied)
+    await click(page, 'retry')
+    expect(vi.mocked(http.post).mock.calls.filter(c => c[0] === path)).toEqual([[path, body, options], [path, body, options]])
+    expect(page.text()).toContain('已采用')
+    expect(sessionStorage.length).toBe(0)
+    page.unmount()
+  })
+
+  it('保护回包迟到收到 412，保留首次原号直至核实登记结果', async () => {
+    const page = render()
+    await load(page)
+    let late!: (value: unknown) => void
+    vi.mocked(http.post).mockReturnValueOnce(new Promise((_, reject) => { late = reject }))
+    await page.get('[data-test="next"]').trigger('click')
+    const original = sessionStorage.getItem(sessionStorage.key(0)!)
+    expect(original).toBeTruthy()
+    late(failure(412, 'RECOVERY_VERSION_STALE'))
+    await flushPromises()
+    expect(sessionStorage.length).toBe(1)
+    expect(sessionStorage.getItem(sessionStorage.key(0)!)).toBe(original)
+    const command = JSON.parse(original!).command
+    vi.mocked(http.get).mockResolvedValueOnce({ code: 0, data: { ...result, command } })
+    await click(page, 'recover')
+    expect(vi.mocked(http.get).mock.calls.at(-1)![0]).toContain('/operations/' + command.operationId)
+    expect(sessionStorage.length).toBe(0)
+    expect(http.post).toHaveBeenCalledTimes(1)
+    page.unmount()
+  })
+
+  it.each([[400, 'SPACE_ADOPTION_INVALID'], [428, 'IF_MATCH_REQUIRED'], [422, 'INVALID'],
+    [409, 'ALREADY_APPLIED'], [409, 'SPACE_ADOPTION_OVERLAP'], [412, 'STALE_PREDECESSOR']] as const)(
+    '只有 %s 和 %s 不能判定登记阶段', async (status, message) => {
+      const page = await interrupted(failure(status, message))
+      expect(page.get('[data-test="recover"]').exists()).toBe(true)
+      expect(page.find('[data-test="retry"]').exists()).toBe(false)
+      page.unmount()
+    })
+
+  it('核实期间已经登记，只接纳与冻结原件一致的完整结果', async () => {
+    const page = await interrupted()
+    vi.mocked(http.get).mockRejectedValueOnce(denied)
+    await click(page, 'recover')
+    const found = { ...absent, registration: 'REGISTERED', result }
+    vi.mocked(http.post).mockResolvedValueOnce({ code: 0, data: { ...found, result: first } })
+    await click(page, 'resolve')
+    expect(sessionStorage.length).toBe(1)
+    vi.mocked(http.post).mockResolvedValueOnce({ code: 0, data: found })
+    await click(page, 'resolve')
+    expect(sessionStorage.length).toBe(0)
+    expect(page.text()).toContain('已采用')
+    page.unmount()
+  })
+
+  it('核对登记时切走仓库，迟到的未登记答复不能授权重送，返回原仓仍先查回', async () => {
+    const page = await interrupted()
+    vi.mocked(http.get).mockRejectedValueOnce(denied)
+    await click(page, 'recover')
+    let release!: (response: unknown) => void
+    vi.mocked(http.post).mockReturnValueOnce(new Promise(resolve => { release = resolve }))
+    await page.get('[data-test="resolve"]').trigger('click')
+    await page.setProps({ warehouseId: first.plan.canonicalId })
+    await page.setProps({ warehouseId })
+    release({ code: 0, data: absent })
+    await flushPromises()
+    expect(page.find('[data-test="retry"]').exists()).toBe(false)
+    expect(page.find('[data-test="resolve"]').exists()).toBe(false)
+    expect(page.get('[data-test="recover"]').exists()).toBe(true)
+    expect(sessionStorage.length).toBe(1)
+    page.unmount()
+  })
+
+  it('同号同体且登记前拒绝才清号，证明缺项、异体或矛盾时保留原号', async () => {
+    const page = await interrupted()
+    vi.mocked(http.get).mockRejectedValueOnce(denied)
+    await click(page, 'recover')
+    const rejection = { ...absent, registration: 'REJECTED_BEFORE_REGISTRATION', reason: 'RECOVERY_VERSION_STALE' }
+    const invalid: object[] = [{ ...absent, result }, { ...absent, warehouseId: first.plan.canonicalId },
+      { ...rejection, reason: 'TEMPORARY_HOLD' }, { ...rejection, command: { ...absent.command, operationId: warehouseId } }]
+    for (const path of leaves(absent)) {
+      const changed = structuredClone(absent)
+      mutate(changed, path, true)
+      invalid.push(changed)
+    }
+    for (const data of invalid) {
+      vi.mocked(http.post).mockResolvedValueOnce({ code: 0, data })
+      await click(page, 'resolve')
+      expect(sessionStorage.length).toBe(1)
+      expect(page.find('[data-test="retry"]').exists()).toBe(false)
+    }
+    vi.mocked(http.post).mockResolvedValueOnce({ code: 0, data: rejection })
+    await click(page, 'resolve')
+    expect(sessionStorage.length).toBe(0)
+    expect(page.text()).toContain('重新核对')
+    page.unmount()
   })
 })
 

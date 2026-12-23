@@ -109,6 +109,87 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     [CurrentPermissionPostgresFact]
+    public async Task WP1050_R1_late_protection_after_seal_before_release_returns_original_without_writes()
+    {
+        await using var h = await Seed();
+        var p = await DirectoryPair(h);
+        await AdoptionPermissions(h);
+        await using var second = await SecondDefinitionAuthor(h);
+        var source = new SimulatedSpacePublisher();
+        var w = p.Cut.WarehouseId;
+        var one = Adoptions(h, source);
+        var two = Adoptions(second, source);
+        var received = await one.ReceiveAsync(w, Delivery(source, Publication(p), p.Cut.OperationId));
+        var first = AdoptionCommand(received);
+        SpaceAdoptionViewV1? sealedView = null;
+        async Task<int> CountOriginals() => await second.Db.Database.SqlQuery<int>($"""
+            SELECT ((SELECT count(*) FROM cp6_main_owner_v1.operations WHERE tenant_id={h.Tenant}) +
+                    (SELECT count(*) FROM cp6_wms_adoption_v1.decisions WHERE tenant_id={h.Tenant}) +
+                    (SELECT count(*) FROM cp6_wms_adoption_v1.mappings WHERE tenant_id={h.Tenant}))::int AS "Value"
+            """).SingleAsync();
+        var before = 0;
+        source.BeforeReply = async () =>
+        {
+            source.BeforeReply = null;
+            var waiting = await two.PrecheckAsync(w, first.CanonicalId);
+            sealedView = await two.CommandAsync(w, AdoptionCommand(waiting, abandon: true));
+            Assert.Equal("RELEASE_PENDING", sealedView.PostCommit);
+            before = await CountOriginals();
+        };
+        var late = await one.CommandAsync(w, first);
+        Assert.Single(source.Guards);
+        Assert.Empty(source.Closed);
+        Assert.Equal("SEALED_NO_EFFECT", late.State);
+        Assert.Equal("RELEASE_PENDING", late.PostCommit);
+        Assert.Equal(first, late.Command);
+        Assert.Equal(sealedView!.Closure, late.Closure);
+        Assert.Null(late.Receipt);
+        Assert.Equal(Encode(late), Encode(await one.OperationAsync(w, first.OperationId)));
+        Assert.Equal(Encode(late), Encode(await one.CommandAsync(w, first)));
+        if (Environment.GetEnvironmentVariable("CP6_WP1050_SAMPLE") is { } folder && Path.IsPathFullyQualified(folder))
+        {
+            await File.WriteAllBytesAsync(Path.Combine(folder, "late-preview.json"),
+                JsonSerializer.SerializeToUtf8Bytes(new { code = 0, data = received }, JsonSerializerOptions.Web));
+            await File.WriteAllBytesAsync(Path.Combine(folder, "late-result.json"),
+                JsonSerializer.SerializeToUtf8Bytes(new { code = 0, data = late }, JsonSerializerOptions.Web));
+        }
+        Assert.Single(source.Calls);
+        Assert.Equal(before, await CountOriginals());
+        Assert.False(await h.Db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS(SELECT FROM cp6_wms_adoption_v1.mappings WHERE tenant_id={h.Tenant}) AS "Value"
+            """).SingleAsync());
+        await NoDirectoryEffects(h);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1050_R1_registered_step_rejection_requires_lookup_and_pre_registration_stale_is_distinct()
+    {
+        await using var h = await Seed();
+        var p = await DirectoryPair(h);
+        await AdoptionPermissions(h);
+        var source = new SimulatedSpacePublisher();
+        var w = p.Cut.WarehouseId;
+        var service = Adoptions(h, source);
+        var received = await service.ReceiveAsync(w, Delivery(source, Publication(p), p.Cut.OperationId));
+        var first = AdoptionCommand(received);
+        source.BeforeReply = () => throw SpaceAdoptionWireV1.StaleAction();
+        var after = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => service.CommandAsync(w, first));
+        Assert.Equal((409, "SPACE_ADOPTION_LOOKUP_REQUIRED"), (after.Status, after.Message));
+        Assert.Equal(first, (await service.OperationAsync(w, first.OperationId)).Command);
+        var stale = AdoptionCommand(received, abandon: true);
+        var before = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => service.CommandAsync(w, stale));
+        Assert.Equal((412, "RECOVERY_VERSION_STALE"), (before.Status, before.Message));
+        var rejection = await service.ResolveAsync(w, stale, new(stale.CanonicalId, stale.OperationId, stale.Etag));
+        Assert.Equal("REJECTED_BEFORE_REGISTRATION", rejection.Registration);
+        Assert.Equal(before.Message, rejection.Reason);
+        Assert.Equal(stale, rejection.Command);
+        Assert.Equal(404, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(
+            () => service.OperationAsync(w, stale.OperationId))).Status);
+        Assert.Single(source.Calls);
+        await NoDirectoryEffects(h);
+    }
+
+    [CurrentPermissionPostgresFact]
     public async Task WP1050_seal_wins_while_first_prepare_is_in_flight_release_marks_tombstone_before_delivery()
     {
         await using var h = await Seed();
