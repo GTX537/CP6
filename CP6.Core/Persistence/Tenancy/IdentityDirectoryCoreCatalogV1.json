@@ -966,6 +966,11 @@
     {"name":"keep_original","type":58,"table":"portions","schema":"cp6_mes_material_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"a6fc7b9fc20815f112af0b8c27d697c173c642f22f6988e5e8852ee8dc049e02","functionArguments":""},
     {"name":"keep_original","type":58,"table":"transitions","schema":"cp6_mes_material_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"c02be1c56421d647e75d127c41d24529eaddcbc15b550ee4e426a1bcd3b3a0b1","functionArguments":""},
     {"name":"keep_original","type":58,"table":"wo_lines","schema":"cp6_mes_material_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"3dd02eb0c32e9919a2e61dcc9fa5e0d88feaeb7c320bfed403f994a2cbe4f532","functionArguments":""},
+    {"name":"keep_original","type":58,"table":"closures","schema":"cp6_mes_output_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"52176e2505731e8ae47ce3b1b30a9fa6e974f2fd36fe2604ba41b4a98b59f9ff","functionArguments":""},
+    {"name":"keep_original","type":58,"table":"commands","schema":"cp6_mes_output_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"f5bd55e319a3520181ebdb5c2a37cd5cedad3d713108ece6040e91e60e1359c0","functionArguments":""},
+    {"name":"keep_original","type":58,"table":"deliveries","schema":"cp6_mes_output_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"69611c44263b1034cc37fa305f410b44b754fd6bf537eaba9f52a98ced61a77c","functionArguments":""},
+    {"name":"keep_original","type":58,"table":"grants","schema":"cp6_mes_output_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"69d0f5fa362eeb8f4ff9a12fb6f8a38b9e30111abfef7bf70ea7152b1a7ac736","functionArguments":""},
+    {"name":"keep_original","type":58,"table":"outputs","schema":"cp6_mes_output_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"91b7342e761cf9021dcfd27f650a5e0264f466c0d0dcb68d4a5486df3662a74b","functionArguments":""},
     {"name":"keep_original","type":58,"table":"conflicts","schema":"cp6_mes_wo_exec_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"7042b17cf13845b04a6328f815f9101ba8540310dd8a71aa9d0eb031128f84f5","functionArguments":""},
     {"name":"keep_original","type":58,"table":"decisions","schema":"cp6_mes_wo_exec_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"0b973d77d3affc19d332787f420bafefbe457942fa608692d54147eb3833c06d","functionArguments":""},
     {"name":"keep_original","type":58,"table":"inbox","schema":"cp6_mes_wo_exec_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"48614c6da5730cb4646ec1c0b582370708129aa44a17282e9f94885968f41189","functionArguments":""},
@@ -3711,6 +3716,7 @@
     "20261220190000_PurchaseOrderDispositionV1",
     "20261220210500_TelemetryV1",
     "20261220221500_TechnicalReleaseDeliveryV1",
-    "20261222150000_MesWorkOrderExecutionAdoptionV1"
+    "20261222150000_MesWorkOrderExecutionAdoptionV1",
+    "20261222223000_MesFinalOutputV1"
   ]
 }
