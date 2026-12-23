@@ -56,6 +56,87 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(original.Allowance, later.Allowance);
     }
 
+    [CurrentPermissionPostgresFact]
+    public async Task Wp0808_close_lookup_and_replay_check_the_original_area_before_conflict()
+    {
+        await using var h = await SeedForDatabase(await server.CreateIsolatedDatabaseAsync());
+        var f = await PrepareExecution(h);
+        var service = new FinalOutputOwnerV1(h.Db, f.Owner, [new OutputPolicyFixture()]);
+        var output = (await service.DeclareAsync(await PrepareOutput(h, f, service))).Output;
+        var inbound = await OutputInbound(h);
+        var other = new Location { WarehouseCd = "FG08", LocationCd = "HOLD-B", AreaCd = "B" };
+        h.Db.Locations.Add(other);
+        await h.Db.SaveChangesAsync();
+        h.Db.ChangeTracker.Clear();
+        async Task Area(string area) =>
+            Assert.Equal(1, await h.Db.WmsRoleScopes.Where(s => s.RoleId == 72 && s.WarehouseCd == "FG08")
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.AreaCd, area)));
+
+        await Area("*");
+        var first = await RequestOutput(inbound, output, "0", "40");
+        var second = await RequestOutput((inbound.Protocol, new("LOCATION", inbound.Place.WarehouseId, other.Id)),
+            output, "40", "100");
+        await service.GrantAsync(first);
+        await service.GrantAsync(second);
+        var close = new OutputCloseCommandV1(Guid.NewGuid(), first);
+        var mixed = close with { Original = second };
+        var receipt = await service.CloseAsync(close);
+        var alias = close with { Original = first with { Request = first.Request with { Id = first.Request.Id.ToUpperInvariant() } } };
+        Assert.Equal(receipt, await service.CloseOriginalAsync(alias));
+        Assert.Equal(receipt, await service.CloseAsync(alias));
+
+        var api = new ProductionResultController(null!);
+        async Task<byte[]> ErrorBody(OutputCloseCommandV1 command, bool write, int status)
+        {
+            var mvc = new ActionContext(new DefaultHttpContext(), new RouteData(), new ActionDescriptor());
+            var executed = new ActionExecutedContext(mvc, [], api);
+            var data = JsonSerializer.SerializeToElement(command, MaterialValuesV1.Json);
+            await new OrderOwnerResultAttribute().OnActionExecutionAsync(new ActionExecutingContext(mvc, [],
+                new Dictionary<string, object?>(), api), async () =>
+            {
+                try
+                {
+                    executed.Result = write ? await api.CloseOutputGrant(data, service, default)
+                        : await api.OutputClosureOriginal(data, service, default);
+                }
+                catch (OrderPriceCorrectionException e) { executed.Exception = e; }
+                return executed;
+            });
+            Assert.Equal("no-store", mvc.HttpContext.Response.Headers.CacheControl.ToString());
+            var response = Assert.IsType<ObjectResult>(executed.Result);
+            Assert.Equal(status, response.StatusCode);
+            return JsonSerializer.SerializeToUtf8Bytes(response.Value, JsonSerializerOptions.Web);
+        }
+
+        async Task<int> Rows() => await h.Db.Database.SqlQuery<int>($"""
+            SELECT ((SELECT count(*) FROM cp6_mes_output_v1.closures WHERE tenant_id={h.Tenant}) +
+                    (SELECT count(*) FROM cp6_mes_output_v1.commands WHERE tenant_id={h.Tenant}) +
+                    (SELECT count(*) FROM cp6_main_owner_v1.operations WHERE tenant_id={h.Tenant}
+                       AND owner='Main.Mes.FinalOutput.v1'))::int AS "Value"
+            """).SingleAsync();
+
+        var before = await Rows();
+        var conflict = await ErrorBody(mixed, false, 409);
+        Assert.Contains("ORIGINAL_OPERATION_INPUT_CONFLICT", System.Text.Encoding.UTF8.GetString(conflict));
+        Assert.Equal(conflict, await ErrorBody(mixed, true, 409));
+        await Area("B");
+        await Denied(() => service.GrantOriginalAsync(first), 404);
+        Assert.Equal("60.00000000", (await service.GrantOriginalAsync(second)).Subject.Range.To);
+        var missing = await ErrorBody(new(Guid.NewGuid(), second), false, 404);
+        Assert.Equal(missing, await ErrorBody(close, false, 404));
+        Assert.Equal(missing, await ErrorBody(mixed, false, 404));
+        Assert.Equal(missing, await ErrorBody(close, true, 404));
+        Assert.Equal(missing, await ErrorBody(mixed, true, 404));
+        Assert.Equal(missing, await ErrorBody(new(Guid.NewGuid(), first), true, 404));
+        await Area("NONE");
+        Assert.Equal(missing, await ErrorBody(new(Guid.NewGuid(), second), false, 404));
+        Assert.Equal(missing, await ErrorBody(mixed, false, 404));
+        Assert.Equal(missing, await ErrorBody(close, true, 404));
+        Assert.Equal(before, await Rows());
+        await Area("*");
+        Assert.Equal(receipt, await service.CloseOriginalAsync(close));
+    }
+
     private sealed class OutputFault : DbCommandInterceptor
     {
         internal string? Fail;

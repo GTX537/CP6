@@ -43,6 +43,25 @@ internal sealed class FinalOutputLedgerV1(CP6Context db)
         return JsonSerializer.Deserialize<T>(row.Result) ?? throw Unavailable();
     }
 
+    // 关闭编号与入库申请键不同。只从已提交的关闭原件取申请，不能用本次正文代替。
+    internal async Task<OutputGrantCommandV1?> ClosedRequest(OperationsAccessV1 access, Guid root, Guid operation,
+        CancellationToken ct)
+    {
+        var bytes = await db.Database.SqlQuery<byte[]>($"""
+            SELECT j.input_bytes AS "Value" FROM cp6_mes_output_v1.closures x
+              JOIN cp6_mes_output_v1.commands c USING(tenant_id,environment_id,root_id,execution_id,operation_id)
+              JOIN cp6_main_owner_v1.operations j ON j.tenant_id=c.tenant_id AND j.owner=c.owner
+                AND j.operation_id=c.operation_id AND j.actor_id=c.actor_id
+            WHERE x.tenant_id={Tenant} AND x.root_id={root} AND x.operation_id={operation}
+              AND c.actor_id={access.ActorId} AND c.kind='CLOSE' AND c.writer_xid=x.writer_xid
+              AND x.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+            """).SingleOrDefaultAsync(ct);
+        if (bytes == null) return null;
+        var command = Decode<OutputCloseCommandV1>(bytes);
+        if (command.OperationId != operation || command.Original.RootId != root) throw Unavailable();
+        return command.Original;
+    }
+
     internal async Task Append<T>(OperationsAccessV1 access, WorkOrderExecutionReceiptV1 fact, Guid operation,
         string kind, byte[] input, T result, CancellationToken ct, bool atFinalDecision = false) where T : class
     {

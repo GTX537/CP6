@@ -15,10 +15,16 @@ public sealed partial class FinalOutputOwnerV1
     private sealed record ReceiptSource(FinalOutputV1 Output, InboundRequestRowV1 Row,
         InboundProductionRequestV1 Input, OutputGrantCommandV1 Original);
 
-    private async Task<ReceiptSource> Request(OperationsAccessV1 a, OutputGrantCommandV1 command, bool write, CancellationToken ct)
+    private static void ValidateRequest(OutputGrantCommandV1 command)
     {
         if (command == null || command.RootId == Guid.Empty || command.OutputId == Guid.Empty ||
             command.RequestKey == Guid.Empty || !In.Reference(command.Request)) throw Error("OUTPUT_REQUEST_INVALID", 400);
+    }
+
+    private async Task<ReceiptSource> Request(OperationsAccessV1 a, OutputGrantCommandV1 command, bool write,
+        CancellationToken ct, bool missingClosure = false)
+    {
+        ValidateRequest(command);
         var output = await Disclose(a, command.RootId, command.OutputId, ct);
         await Access(a, command.RootId, "output.receipt", ct, write);
         var reader = await a.SourceAsync(OperationsOwnerV1.Receipt, ct);
@@ -29,6 +35,7 @@ public sealed partial class FinalOutputOwnerV1
         var (request, digest) = In.Production(row.Input);
         var place = request.Destination;
         await CheckPlace(ct);
+        if (missingClosure) throw Hidden();
         reader.AtCommit(CheckPlace);
         if (write) _ = await a.ActionAsync(OperationsOwnerV1.Receipt, "post", ct);
         var requestRef = In.RequestRef(row);
@@ -202,18 +209,38 @@ public sealed partial class FinalOutputOwnerV1
         return grant;
     }
 
+    private async Task<(ReceiptSource Source, OutputClosureV1? Previous)> ResolveClose(OperationsAccessV1 a,
+        OutputCloseCommandV1 command, bool write, CancellationToken ct)
+    {
+        ValidateRequest(command.Original);
+        var root = command.Original.RootId;
+        await Access(a, root, "output.receipt", ct, write);
+        var reader = await a.SourceAsync(OperationsOwnerV1.Receipt, ct);
+        if (!await reader.TransferLocations().AnyAsync(ct)) throw Hidden();
+        if (write) await ledger.Hold("command", command.OperationId, ct);
+        var saved = await ledger.ClosedRequest(a, root, command.OperationId, ct);
+        // 查无编号也走同一读门。仅新关闭可以用本次申请创建记录。
+        var source = await Request(a, saved ?? command.Original, write, ct, missingClosure: !write && saved == null);
+        var original = command.Original;
+        if (In.SameReference(original.Request, source.Original.Request))
+            original = original with { Request = source.Original.Request };
+        var previous = await ledger.Original<OutputClosureV1>(a, root, command.OperationId, "CLOSE",
+            Bytes(command with { Original = original }), ct);
+        if ((previous == null) != (saved == null)) throw Unavailable();
+        return (source, previous);
+    }
+
     public Task<OutputClosureV1> CloseAsync(OutputCloseCommandV1 command, CancellationToken ct = default) =>
         execution.RunWorkOrder(true, async (a, t) =>
         {
             if (command?.Original == null || command.OperationId == Guid.Empty) throw Error("OUTPUT_INVALID", 400);
-            var source = await Request(a, command.Original, true, t);
+            var (source, previous) = await ResolveClose(a, command, true, t);
+            if (previous != null) return previous;
             var o = source.Output;
             var op = command.OperationId;
             var root = source.Original.RootId;
             var id = source.Row.Id;
             var bytes = Bytes(command with { Original = source.Original });
-            await ledger.Hold("command", op, t);
-            if (await ledger.Original<OutputClosureV1>(a, root, op, "CLOSE", bytes, t) is { } previous) return previous;
             await ledger.Hold("source", o.Fact.IdentityDomain, t);
             var facts = await Calls(source, t);
             if (await Closed(id, t)) throw Error("OUTPUT_REQUEST_CLOSED", 410);
@@ -243,8 +270,6 @@ public sealed partial class FinalOutputOwnerV1
         execution.RunWorkOrder(false, async (a, t) =>
         {
             if (command?.Original == null) throw Hidden();
-            var source = await Request(a, command.Original, false, t);
-            return await ledger.Original<OutputClosureV1>(a, source.Original.RootId, command.OperationId, "CLOSE",
-                Bytes(command with { Original = source.Original }), t) ?? throw Hidden();
+            return (await ResolveClose(a, command, false, t)).Previous ?? throw Hidden();
         }, ct);
 }
