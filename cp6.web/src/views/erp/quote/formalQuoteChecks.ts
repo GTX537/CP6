@@ -30,7 +30,7 @@ function same(left: unknown, right: unknown, field = ''): boolean {
   if (left == null || right == null) return left == null && right == null
   if (typeof left === 'number') return Number.isFinite(left) && left === right
   if (typeof left === 'string' && typeof right === 'string') {
-    if (/^(id|root|copyFrom|copiedFrom|correctionKey)$|Id$/.test(field)) return sameId(left, right)
+    if (field !== 'conditionId' && /^(id|root|copyFrom|copiedFrom|correctionKey)$|Id$/.test(field)) return sameId(left, right)
     if (field === 'validUntilUtc') return utc(left) === utc(right)
     return left.normalize() === right.normalize()
   }
@@ -264,7 +264,8 @@ function validLegacyTypes(legacy: NonNullable<QuoteBasis['legacy']>) {
 
 function validLineage(v: QuoteBasis) {
   if (v.copiedFrom != null || v.copiedVersion != null) {
-    if (!id(v.copiedFrom) || sameId(v.copiedFrom, v.quoteId) || !integer(v.copiedVersion) || v.legacy != null) return false
+    if (!id(v.copiedFrom) || sameId(v.copiedFrom, v.quoteId) || !integer(v.copiedVersion) || v.legacy != null
+      || !sameId(v.body.offerKey, v.quoteId)) return false
   }
   const legacy = v.legacy, extra = v.legacyFields
   if (legacy == null || extra == null) return legacy == null && extra == null
@@ -306,6 +307,19 @@ function revisionOf(tag: unknown, root: unknown) {
   if (!match || !sameId(match[1], root) || !integer(Number(match[2]))) return null
   return Number(match[2])
 }
+
+// 工程政策只允许一项后续条件。LOAD_TEST 属于当前载荷试验，不能替代后续条件。
+function validConditions({ body, conditions }: QuoteReceipt) {
+  if (body.mode === 'STANDARD_FORMAL') return conditions == null || Array.isArray(conditions) && conditions.length === 0
+  if (body.mode !== 'CONDITIONAL_FORMAL' || !Array.isArray(conditions) || conditions.length !== 1) return false
+  const c = conditions[0]
+  return !!c && required(c, 'conditionId', 'kind', 'text', 'owner', 'requiredBefore') && c.owner === 'ENG.REV'
+    && c.conditionId.length <= 128 && c.conditionId.toUpperCase() !== 'LOAD_TEST' && !/[\p{Cc}\p{Cs}]/u.test(c.conditionId)
+    && c.text.length <= 2048 && !/[\p{Cc}\p{Cs}]/u.test(c.text.replace(/[\r\n\t]/g, ''))
+    && ['ORDER_CONFIRM', 'MANUFACTURING'].includes(c.requiredBefore)
+    && ['APPLICABILITY', 'BEFORE_EXECUTION', 'CONTINUING_OBSERVATION'].includes(c.kind)
+}
+
 export function validReceipt(v: QuoteReceipt, root: string) {
   if (!required(v, 'operationId', 'action', 'intentDigest', 'outcome') || !id(v.operationId) || !sameId(v.quoteId, root)
     || !Object.hasOwn(phases, v.action) || !phases[v.action].includes(v.phase) || !digest(v.intentDigest)
@@ -317,10 +331,27 @@ export function validReceipt(v: QuoteReceipt, root: string) {
     || v.action === 'REVISE' && v.sources != null) return false
   if (v.phase !== 'SEALED') return v.totals == null && v.versionDigest == null && v.disclosures == null && v.conditions == null
   return has(v, 'versionDigest', 'totals') && digest(v.versionDigest) && validTotals(v.totals!, v.body, v.sources!)
-    && validDisclosures(v) && (v.conditions == null || Array.isArray(v.conditions) && v.conditions.every(c =>
-      required(c, 'conditionId', 'kind', 'text', 'owner', 'requiredBefore') && c.owner === 'ENG.REV'
-      && ['ORDER_CONFIRM', 'MANUFACTURING'].includes(c.requiredBefore)
-      && ['APPLICABILITY', 'BEFORE_EXECUTION', 'CONTINUING_OBSERVATION'].includes(c.kind)))
+    && validDisclosures(v) && validConditions(v)
+}
+
+// 同一封存版可由不同操作键查回，NO_CHANGE 只改变回执外层。普通读取也不回显命令。
+function sealedState({ operationId, intentDigest, outcome, request, ...state }: QuoteReceipt) {
+  if (state.copiedFrom != null) state.body = { ...state.body, offerKey: id(state.body.offerKey)! }
+  return state
+}
+
+function quoteRoot(v: QuoteReceipt) {
+  const { quoteId, evidenceMode, copiedFrom, copiedVersion, legacy, legacyFields, body } = v
+  return { quoteId, evidenceMode, copiedFrom, copiedVersion, legacy, legacyFields,
+    legalEntityKey: body.legalEntityKey, baseCd: body.baseCd, offerKey: copiedFrom ? id(body.offerKey) : body.offerKey }
+}
+
+// 两侧均已通过 validReceipt。后继草稿沿用上一封存版号，只有同版封存原件才可整体比对。
+export function historyFor(head: QuoteReceipt, past: QuoteReceipt, version: number) {
+  if (past.phase !== 'SEALED' || past.versionNo !== version || !same(quoteRoot(head), quoteRoot(past))) return
+  if (head.phase !== 'SEALED' || head.versionNo !== version) return past
+  // 等价 UUID 拼写、可空字段省略等不产生展示差异。
+  if (same(sealedState(head), sealedState(past))) return head
 }
 
 export function validCommand(c: Command) {
@@ -359,14 +390,14 @@ export function freezeBasis(head: QuoteReceipt, selectedSources?: Sources): Quot
 }
 
 // 复制重发报价号和行号，清掉客户、有效期和行选择。工程引用随原行重映射。
-function copiedBody(old: QuoteBody, next: QuoteBody) {
-  if (!id(next.offerKey) || next.offerKey === old.offerKey || next.lines.length !== old.lines.length) return false
+function copiedBody(old: QuoteBody, next: QuoteBody, quoteId: string) {
+  if (!sameId(next.offerKey, quoteId) || next.lines.length !== old.lines.length) return false
   const oldIds = new Set(old.lines.map(x => id(x.lineId)))
   if (next.lines.some(x => oldIds.has(id(x.lineId)))) return false
   const index = old.lines.findIndex(x => sameId(x.lineId, old.engineeringLineId))
   const lines = old.lines.map((line, i) => ({ ...line, lineId: next.lines[i]!.lineId,
     product: null, priceSource: null, priceRef: null, estimate: null, unitPrice: null, priceReason: null, zeroPriceReason: null }))
-  return same(next, { ...old, lines, offerKey: next.offerKey, customer: null, validUntilUtc: null,
+  return same({ ...next, offerKey: id(next.offerKey) }, { ...old, lines, offerKey: id(quoteId), customer: null, validUntilUtc: null,
     engineeringLineId: next.lines[index]?.lineId })
 }
 
@@ -391,7 +422,7 @@ export function matchesBasis(c: Command, before: QuoteBasis, v: QuoteReceipt) {
   if (!validStage(before) || before.eTag !== c.ifMatch || before.evidenceMode !== v.evidenceMode
     || !revisionOf(before.eTag, before.quoteId)) return false
   if (c.action === 'COPY') return before.phase === 'SEALED' && sameId(before.quoteId, c.copyFrom)
-    && before.versionNo === c.copyVersion && copiedBody(before.body, v.body)
+    && before.versionNo === c.copyVersion && copiedBody(before.body, v.body, c.quoteId)
   if (!sameId(before.quoteId, c.quoteId)) return false
   const { selectedSources, ...fixed } = before
   const expected: QuoteBasis = { ...fixed, eTag: v.eTag, phase: v.phase }

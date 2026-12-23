@@ -5,7 +5,7 @@ import type {
   Action, Candidate, Candidates, Command, LegacyQuote, QuoteBody, QuoteIntent, QuoteReceipt, QuoteReply, Selection, Summary,
 } from './formalQuoteContract'
 import {
-  freezeBasis, id, matchesBasis, matchesCommand, validCandidates, validCommand, validReceipt, validSelection, validSummary,
+  freezeBasis, historyFor, id, matchesBasis, matchesCommand, validCandidates, validCommand, validReceipt, validSelection, validSummary,
 } from './formalQuoteChecks'
 
 export type { LegacyQuote, QuoteIntent, QuoteReceipt } from './formalQuoteContract'
@@ -194,11 +194,11 @@ export function useFormalQuote(legacy: () => LegacyQuote) {
       if (!current(request)) return
       if (!validReceipt(result.data, root.value) || result.data.request != null) throw Error()
       if (version === undefined) show(result.data)
-      else if (result.data.versionNo === version && result.data.phase === 'SEALED' && head.value
-        && result.data.evidenceMode === head.value.evidenceMode && result.data.body.offerKey === head.value.body.offerKey
-        && result.data.body.legalEntityKey === head.value.body.legalEntityKey && result.data.body.baseCd === head.value.body.baseCd)
-        previous.value = result.data
-      else throw Error()
+      else {
+        const historical = head.value && historyFor(head.value, result.data, version)
+        if (!historical) throw Error()
+        previous.value = historical
+      }
     } catch (error) {
       if (current(request)) readFailure(error, '报价内容不一致，请重新读取', true)
     } finally { if (current(request)) busy.value = false }

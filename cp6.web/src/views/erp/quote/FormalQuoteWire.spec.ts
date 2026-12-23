@@ -7,6 +7,7 @@ vi.mock('@/api/http', () => ({ default: {get: mock.get,post: mock.post} }))
 vi.mock('@/auth/identity', () => ({ identityStamp: () => mock.stamp, AUTH_EVENT:'cp6-auth-changed' }))
 
 import { matchesQuote } from './formalQuote'
+import { freezeBasis } from './formalQuoteChecks'
 import { original } from './formalQuoteSamples'
 import samples from './formalQuoteWire.json'
 
@@ -24,9 +25,9 @@ let w:any
 function open(legacy:any={}) {
   w=mount(Panel,{props:{legacy},global:{plugins:[createI18n({legacy:false,locale:'zh-CN',missingWarn:false,fallbackWarn:false})]}})
 }
-async function load(r:any) {
+async function load(r:any, requested = root) {
   mock.get.mockResolvedValueOnce({data:r})
-  await w.get('[data-root]').setValue(root)
+  await w.get('[data-root]').setValue(requested)
   await w.get('[data-load]').trigger('click')
   await flushPromises()
   expect(w.find('[data-phase]').exists()).toBe(true)
@@ -301,4 +302,212 @@ it('旧未决记录没有原稿时不能用查回内容补证', async () => {
   expect(w.find('[data-phase]').exists()).toBe(false)
   expect(w.find('[data-recover]').exists()).toBe(true)
   expect(mock.post).not.toHaveBeenCalled()
+})
+
+const saved = () => JSON.parse(sessionStorage.getItem(key) ?? 'null')
+const success = '已读取本次操作的原结果'
+const drawing = '生产前须确认图纸'
+async function clickButton(label: string) {
+  await button(label).trigger('click')
+  await flushPromises()
+}
+async function compare(data: unknown) {
+  mock.get.mockResolvedValueOnce({ data })
+  await clickButton('对比版本')
+}
+
+it('合法汇率，按当前选择显示金额并随保存命令冻结完整依据', async () => {
+  const s = wire('fx')
+  expect(s.sources.fx.rate).toBe('151.625')
+  open()
+  await load(wire('save-read'))
+  mock.post.mockResolvedValueOnce({ data: s })
+  await clickButton('核对当前选择')
+  expect(w.text()).toContain(s.subject.bodyDigest)
+  expect(w.text()).toContain(s.totals.gross)
+  mock.post.mockRejectedValueOnce(new Error('模拟回包未达'))
+  await clickButton('保存草稿')
+  expect(saved().basis.selectedSources.fx).toEqual(s.sources.fx)
+  expect(saved().command.context === s.context).toBe(true)
+})
+
+it('合法工程条件，附条件正式版本显示原文，可进入只读比较', async () => {
+  open()
+  await load(wire('condition-read'))
+  expect(w.text()).toContain(drawing)
+  expect(w.get('fieldset').element.disabled).toBe(true)
+  await compare(wire('condition-read'))
+  expect(w.text()).toContain('内容相同')
+})
+
+it('合法更正，第二版按冻结的更正请求查回，清键且不重发', async () => {
+  const r = wire('correction'), a = wire('apply-read')
+  expect(r.request.corrections).toHaveLength(1)
+  a.versionNo = 1
+  a.revision = 11
+  a.eTag = '"QTN1:' + a.quoteId + ':11:' + 'd'.repeat(64) + '"'
+  sessionStorage.setItem(key, JSON.stringify({ ...intent(r.request), basis: freezeBasis(a) }))
+  mock.get.mockResolvedValueOnce({ data: r })
+  open()
+  await flushPromises()
+  expect(w.text()).toContain(success)
+  expect(saved()).toBeNull()
+  expect(mock.post).not.toHaveBeenCalled()
+  expect(mock.get).toHaveBeenCalledTimes(1)
+  expect(w.text()).toContain('版本 2')
+  expect(w.text()).toContain(r.totals.gross)
+})
+
+it('合法估算未决项，显示对应行的披露摘要且保留后继入口', async () => {
+  const r = wire('unresolved-read')
+  expect(r.disclosures[0].disclosure.unresolvedFields).toHaveLength(1)
+  open()
+  await load(r, r.quoteId.toUpperCase())
+  expect(w.text()).toContain(r.body.lines[0].estimate.disclosureDigest)
+  expect(button('新建后继草稿').element.disabled).toBe(false)
+})
+
+function copyReply(command: any, wrong = false) {
+  const r = wire('copy')
+  r.eTag = r.eTag.replace(r.quoteId, command.quoteId)
+  r.quoteId = command.quoteId
+  r.operationId = command.operationId
+  r.request = structuredClone(command)
+  r.body.offerKey = wrong ? samples.estimate.quoteId : command.quoteId
+  return r
+}
+
+it('复制对照，服务端按新单号生成要约后正常确认', async () => {
+  open()
+  await load(wire('seal-read'))
+  mock.post.mockImplementationOnce(async (_, c) => ({ data: copyReply(c) }))
+  await clickButton('复制为新报价')
+  expect(w.text()).toContain(success)
+  expect(saved()).toBeNull()
+  expect(w.get('[data-root]').element.value).toBe(mock.post.mock.calls[0]![1].quoteId)
+})
+
+it.each(['直接', '查回'])('R2-A 复制%s，只将要约换成另一张单的标识，须保留原键且不采用异单正文', async route => {
+  open()
+  await load(wire('seal-read'))
+  if (route === '直接') mock.post.mockImplementationOnce(async (_, c) => ({ data: copyReply(c, true) }))
+  else mock.post.mockRejectedValueOnce(new Error('模拟回包未达'))
+  await clickButton('复制为新报价')
+  const sent = mock.post.mock.calls[0]![1]
+  if (route === '查回') {
+    expect(saved().command).toEqual(sent)
+    mock.get.mockResolvedValueOnce({ data: copyReply(sent, true) })
+    await w.get('[data-recover]').trigger('click')
+    await flushPromises()
+  }
+  expect(w.text()).not.toContain(success)
+  expect(saved().command).toEqual(sent)
+  expect(w.get('[data-root]').element.value).toBe(root)
+  expect(button('保存草稿')).toBeUndefined()
+  expect(w.find('[data-recover]').exists()).toBe(true)
+  expect(mock.post).toHaveBeenCalledTimes(1)
+})
+
+it('R2-B 同一不可变版本只换入另一张报价的审批链，不能显示成历史差异', async () => {
+  const head = wire('seal-read'), other = wire('estimate-read'), past = structuredClone(head)
+  expect(other.quoteId).not.toBe(head.quoteId)
+  for (const field of ['submissionId', 'decisionId', 'applicationId']) {
+    expect(other[field]).not.toBe(head[field])
+    past[field] = other[field]
+  }
+  open()
+  await load(head)
+  await compare(past)
+  expect(w.text()).not.toContain('原版摘要')
+  expect(w.text()).toContain('报价内容不一致，请重新读取')
+  expect(w.findAll('tbody tr')).toHaveLength(0)
+})
+
+it.each(['缺少条件', '多出条件'])('R2-C 封存%s，工程条件和原稿方式矛盾，须保留原键', async kind => {
+  const a = wire('apply-read'), r = wire('seal')
+  if (kind === '缺少条件') {
+    for (const x of [a, r]) {
+      x.body.mode = 'CONDITIONAL_FORMAL'
+      x.body.lines[0].productType = 'STANDARD'
+      x.sources.lines[0].productType = 'STANDARD'
+    }
+    r.conditions = []
+  } else r.conditions = wire('condition').conditions
+  open()
+  await load(a)
+  mock.post.mockImplementationOnce(async (_, c) => ({ data: { ...r, operationId: c.operationId, request: structuredClone(c) } }))
+  await clickButton('封存不可变版本，不签发')
+  const sent = mock.post.mock.calls[0]![1]
+  expect(w.text()).not.toContain(success)
+  expect(saved().command).toEqual(sent)
+  expect(w.get('[data-phase]').text()).not.toContain('已封存')
+  expect(w.text()).not.toContain(drawing)
+  mock.get.mockResolvedValueOnce({ data: { ...r, operationId: sent.operationId, request: sent } })
+  await w.get('[data-recover]').trigger('click')
+  await flushPromises()
+  expect(saved().command).toEqual(sent)
+  expect(w.text()).not.toContain(success)
+  expect(mock.post).toHaveBeenCalledTimes(1)
+})
+
+it('复制要约按 UUID 值核对，读取后续草稿也须与本单一致', async () => {
+  const r = wire('copy-read')
+  r.body.offerKey = r.quoteId.toUpperCase()
+  expect(matchesQuote(original('copy'), { ...r, request: wire('copy').request })).toBe(true)
+  open()
+  await load(r, r.quoteId)
+  const later = wire('copy-read')
+  later.action = 'SAVE'
+  later.revision = 2
+  later.eTag = later.eTag.replace(':1:', ':2:')
+  later.body.offerKey = samples.estimate.quoteId
+  mock.get.mockResolvedValueOnce({ data: later })
+  await w.get('[data-load]').trigger('click')
+  await flushPromises()
+  expect(w.find('[data-phase]').exists()).toBe(false)
+  expect(w.text()).toContain('报价内容不一致，请重新读取')
+})
+
+it.each(['正文', '摘要', '修订', '强标签', '条件'])('同一封存版的%s不一致时拒绝对比', async field => {
+  const past = wire('condition-read')
+  if (field === '正文') past.body.title += '变更'
+  if (field === '摘要') past.versionDigest = 'a'.repeat(64)
+  if (field === '修订') {
+    past.revision++
+    past.eTag = past.eTag.replace(':6:', ':7:')
+  }
+  if (field === '强标签') past.eTag = past.eTag.replace(/[a-f0-9]{64}/, 'b'.repeat(64))
+  if (field === '条件') past.conditions[0].text += '变更'
+  open()
+  await load(wire('condition-read'))
+  await compare(past)
+  expect(w.text()).toContain('报价内容不一致，请重新读取')
+  expect(w.text()).not.toContain('原版摘要')
+})
+
+it('同版原键返回的操作外层不同，审批号大小写不同，不能显示虚假差异', async () => {
+  const alias = wire('alias')
+  sessionStorage.setItem(key, JSON.stringify(original('alias')))
+  mock.get.mockResolvedValueOnce({ data: alias })
+  open()
+  await flushPromises()
+  expect(w.text()).toContain(success)
+  const past = wire('seal-read')
+  past.decisionId = past.decisionId.toUpperCase()
+  await compare(past)
+  expect(w.text()).toContain('内容相同')
+})
+
+it.each(['correction', 'revise'])('%s 与历史版按同根比较，允许正文和审批变化', async name => {
+  const head = wire(name + '-read')
+  head.body.title = '本次修改的报价'
+  if (name === 'correction') {
+    for (const field of ['submissionId', 'decisionId', 'applicationId']) head[field] = wire('estimate')[field]
+  }
+  open()
+  await load(head)
+  await compare(wire('seal-read'))
+  expect(w.text()).toContain('原版摘要')
+  expect(w.get('tbody').text()).toContain('本次修改的报价')
+  expect(w.get('tbody').text()).toContain('decisionId')
 })

@@ -45,11 +45,13 @@ function formatOnly(name: string, path: string) {
   if (/^(intentDigest|eTag|versionDigest|outcome)$/.test(path)) return true
   if (/^disclosures\.0\.(evidence|relation|detail)\.digest$|^disclosures\.0\.disclosure\.(?!digest)/.test(path)) return true
   if (name === 'submit' && path === 'submissionId' || name === 'receive' && path === 'decision') return true
-  if (name === 'copy' && /^body\.(offerKey|engineeringLineId|lines\.0\.lineId)$/.test(path)) return true
+  if (name === 'copy' && /^body\.(engineeringLineId|lines\.0\.lineId)$/.test(path)) return true
+  // 首次取得的工程条件没有第二份原文，另测政策限定的数量、种类及保留标识。
+  if (name === 'condition' && /^conditions\.0\.(conditionId|text)$/.test(path)) return true
   if (['create', 'legacy'].includes(name) && /^(evidenceMode|legacy\.|legacyFields\.)/.test(path)) return true
   if (name === 'summary') return !/^(quoteId|net|gross|tax)$/.test(path)
   if (name === 'candidates') return /^items\.0\.(label|body\.(currency|customer|lines\.0\.(product|unit|price|estimate|zeroPriceReason)))/.test(path)
-  if (name === 'selection') return /^(context|expiresAt|subject\.(tenantId|environmentId|bodyDigest))$/.test(path)
+  if (name === 'selection' || name === 'fx') return /^(context|expiresAt|subject\.(tenantId|environmentId|bodyDigest))$/.test(path)
     || path.startsWith('sources.') && !/^sources\.(customer\.|customerKey$|currencyCode$|taxKind$|taxRate$|lines\.0\.(lineId|product|unit\.unitKey|price\.(reference|bpId|product|currency|unit)))/.test(path)
   return false
 }
@@ -62,7 +64,7 @@ function invalid(value: unknown) {
 const names = Object.keys(samples).filter(name => name !== 'clock')
 const root = samples.create.quoteId
 function accepted(name: string, value: any) {
-  if (name === 'selection') return validSelection(value, read('save'), read('save').body)
+  if (name === 'selection' || name === 'fx') return validSelection(value, read('save'), read('save').body)
   if (name === 'candidates') return validCandidates(value, read('save'), read('save').body)
   if (name === 'summary') return validSummary(value, root)
   return matchesQuote(original(name), value)
@@ -179,4 +181,21 @@ it('送审工程政策必须属于原稿指定产品，双侧错指也不能通�
   const value = structuredClone(samples.submit)
   intent.command.engineering.policy.id = value.request.engineering.policy.id = root
   expect(matchesQuote(intent, value as any)).toBe(false)
+})
+
+it('附条件封存必须只有一条有效的后续条件，普通正式稿允许无条件', () => {
+  const r = read('condition')
+  const [condition] = r.conditions
+  for (const conditions of [undefined, null, [], [condition, condition], [null],
+    ...[{ conditionId: 'load_test' }, { conditionId: 'A'.repeat(129) }, { conditionId: '甲\n乙' },
+      { text: ' ' }, { text: '文'.repeat(2049) }, { text: '无效\u0000字符' }, { text: '\ud800' },
+      { owner: 'OTHER' }, { kind: 'QUOTE' }, { requiredBefore: 'QUOTE' }]
+      .map(change => [{ ...condition, ...change }])]) {
+    expect(validReceipt({ ...r, conditions }, r.quoteId)).toBe(false)
+  }
+  r.conditions[0].text = '核对图纸\r\n\t补充尺寸'
+  expect(validReceipt(r, r.quoteId)).toBe(true)
+  const standard = read('seal')
+  for (const conditions of [undefined, null, []]) expect(validReceipt({ ...standard, conditions }, root)).toBe(true)
+  expect(validReceipt({ ...standard, conditions: r.conditions }, root)).toBe(false)
 })
