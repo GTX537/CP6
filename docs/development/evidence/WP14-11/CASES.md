@@ -54,7 +54,7 @@
 |31|U08|`CP6.Tests.Erp.OrderPriceCorrectionPostgreSqlTests.Gl_owner_scans_child_and_role_intervals_and_rejects_invalid_new_uses`|败 p037:85|过 p065:14|过 p058:9|—|
 |88|U09|`CP6.Tests.Erp.OrderPriceCorrectionPostgreSqlTests.Tool_actual_usage_new_tenant_capabilities_do_not_grant_record_policy_recognize_or_apply`|败 p074:34|—|—|—|
 
-## 本轮执行与取证方式
+## 首次执行与取证方式
 
 - 证据根同 [交付说明](DELIVERY.md)。`run/cases.json` 为 11 行全名，`run/logs/discovery.log` 为一次总发现，`run/partitions.json` 和 `run/logs/pNNN.list.log` 为分区与执行前核名。`run/results/pNNN.trx` 保留结果，以下位置为 TRX 物理行。用脱敏回读的 testName、参数、开始时刻、耗时与 outcome 逐项对齐，`run/pNNN-index.json` 按开始时刻排序。表内秒数为用例耗时，分区耗时另含夹具与启动。
 - 先在基线加本次测试侧观测，再用 `build.proj` 对 CP6.Tests 和 CP6.TenantStorage 两个根项目的十项目闭包一次 Release 构建。复用现有还原资产。程序集、依赖、运行时配置、夹具与运行器摘要在 `run/inputs.json`，每组执行前比对。启用 `CP6_WP1411_OBSERVE=1`，仅记录受控字段。下文 Wn 表示该组 `run/work/permission-consumption-pNNN/weekly.jsonl` 第 n 行。
@@ -109,3 +109,27 @@
 ### 79 · U02 原生死锁恢复
 
 `p005:25`，6.914 秒，通过。旧批只见等待任务取消，完成方原错未确认。本次发出补货任务，对端先持根，完成方进入根锁回调，反向等待形成真实 40P01。W6–7 显示对端已提交，完成路径进入两个不同事务，完成返回 MOVED。进入 finally 时回调已到达、未取消，等待方正常结束，双方没有向用例逸出的异常。原键查询 COMMITTED，库存移动决定恰为一条。见 `StockDirectMovePostgreSqlTests.cs:220–250,285–339`。保留原 25 秒取消和 finally 等待，不将旧批取消直接归入 P01。
+
+## R1 定向复验
+
+本机原件根 `D:/CP6-test-artifacts/WP14-11/r1-20261223T194616Z/`。接合主线与夹具、观测隔离及故障探针的红绿过程见 [交付说明](DELIVERY.md)。总发现见 `run/logs/discovery.log`，最终测试程序集对应 `green/run/inputs.json`。下表按开始时刻列出带参清单行，参数和原历史见上方同号索引。`pNNN:行` 指 `green/run/results/pNNN.trx`，W 指 `green/run/work/permission-consumption-pNNN/weekly.jsonl`。各组前序、耗时和结果见 `green/run/pNNN-index.json` 与 `green/run/logs/pNNN.json`。用例耗时按秒保留三位小数。
+
+|清单行|结果块|秒|结论与原断言证据|
+|---:|---|---:|---|
+|16|p001:8|36.338|通过。询价发行完成，三路读取、原始引用和绑定结果一致。W2–3 均为 Serializable，只见 T_ProductMaster 的 AccessShareLock。两次调用栈标志均为 false，不能按栈区分发行内外，保留首次对应记录。|
+|101|p002:8|159.483|通过。W1–6 的三次拒绝依次为 C02_BASELINE_HTTP_409、C02_BASELINE_INVALID、C02_BASELINE_BOUNDARY_CHANGED。每次重采均有结果且来源一致，最末恢复约 159.333 秒，在五分钟内。|
+|25|p003:9|79.638|通过。W2–5 的目标作业由 QUEUED 到 RUNNING，再到 COMPLETE，领取一次且保存前租约有效，完成后释放并产生观察，原件读回 MATCHES_CURRENT。|
+|26|p003:10|8.312|通过。W7–9 记录宿主就绪、无启动首错、夹具主动停止，退出码 -1。两次受阻追加均成功，库存不变。|
+|31|p003:8|68.026|通过。W10–12 记录宿主就绪、无启动首错、夹具主动停止，退出码 -1。科目、角色区间冲突和毗邻发布等原断言均通过。|
+|54|p004:9|7.517|通过。W1 为 403 ACTION_FORBIDDEN，撤权后原单保持 TASK_ISSUED，库存决定为 0。|
+|47|p004:8|32.798|通过。仅 excel-preview、pause-first。W3–5 为两次 transactionid 等待，暂停方后端与工作器阻塞方一致。放行后处理 1 项、无错误，暂停退回和恢复后第二次成功的断言通过。|
+|53|p004:10|13.808|通过。W8 为 200、无拒绝码、库存决定 1 条。MOVED、唯一回执引用和原键查询均符合预期。|
+|97|p005:8|77.637|通过。W1 为同一引用、版本 1、当前有效、UNCHANGED、发现 0、技术 PASS、清单存在。提出人代签被拒，独立会签成功。|
+|88|p005:10|35.417|通过。W2–5 可见租户 2，待写快照为 665、252，最后一次保存事件至播种返回 34 毫秒。采样有 CPU_OR_RUNNING 和 Client，不能排除采样间隙的等待。菜单动作 4 项、角色授权 0 项。|
+|79|p005:9|6.784|通过。W6 在等待结束后记录 40P01、两个不同事务、对端已提交、未取消。原完成为 MOVED，原键查回 COMMITTED，库存决定 1 条。|
+
+**第 97 行根因和修正。** 首次 10 过 1 败保持原样。首次第 97 行的测试夹具在送审后才为委派补菜单和动作权限，推进了角色 72 的权限版本。技术检查使用的权限见证随之失效，候选出现来源漂移，独立签署被就绪门拒绝。根因证据见 `D:/CP6-test-artifacts/COORD/REPORTS/WP14-11/WP14-11-VERIFY/RECEIPT.md:58–63` 和其中引用的夹具红绿原件。
+
+本轮合入的 `Erp/Wp0520IterationDecisionPostgreSqlTests.cs:21–25,38` 在技术检查前备齐权限，送审后仍创建真实委派。第 54–62、75 行确认提出人被拒（403 SOD_VIOLATION）、待办未变、零票零决定、仍在评审且无应用回执。第 77–82 行确认独立人任务完成、无终局决定，另一待办仍待审。两条判据合计一例，保留事务内就绪复核。
+
+R1 通过 11、复用 0、失败 0、未运行 0、无法复现 0、原因未确认 0，合计 11。其余 10 例原历史异常未重现，未证实其历史根因。首次环境证据继续按当时时点引用，真实扫描器和标签客户端探针两例仍未验证。

@@ -136,7 +136,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var command=Exec(order);
         using(var response=await host.Send(OperationsRequest(creatorCookies,HttpMethod.Post,path+"/complete",command)))
         {
-            if (WeeklyObservation.Enabled)
+            await WeeklyObservation.RunAsync("53.complete", async () =>
             {
                 var code = "NONE";
                 if (!response.IsSuccessStatusCode)
@@ -152,7 +152,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 }
                 var moves = await h.Db.Database.SqlQuery<int>($"SELECT count(*)::int AS \"Value\" FROM cp6_stock_move_v1.decisions WHERE tenant_id={h.Tenant}").SingleAsync();
                 WeeklyObservation.Record("53.complete", new { status = (int)response.StatusCode, code, moves });
-            }
+            });
             Assert.Equal(HttpStatusCode.OK,response.StatusCode);order=JsonSerializer.Deserialize<RepOrderV1>(await response.Content.ReadAsStringAsync(),RepJson)!;Assert.Equal("MOVED",order.Lifecycle);Assert.Single(order.StockReceiptRefs);
         }
         using(var response=await host.Send(OperationsRequest(creatorCookies,HttpMethod.Get,"/api/wms/replenish/v1/operations/"+command.Command.CommandKey,null)))
@@ -175,7 +175,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var menu=await h.Db.Sys_Menus.Where(x=>x.MenuKey=="wms-transfer-request").Select(x=>x.MenuId).SingleAsync();
         await h.Db.Sys_RoleActions.Where(x=>x.MenuId==menu&&x.RoleId==72&&x.ActionCode=="approve").ExecuteDeleteAsync();
         var denied = await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>f.Owner.ExecutionAsync(id,"complete",Exec(order)));
-        WeeklyObservation.Record("54.complete", new { denied.Status, code = WeeklyObservation.Code(denied.Message) });
+        WeeklyObservation.Run("54.complete", () =>
+            WeeklyObservation.Record("54.complete", new { denied.Status, code = WeeklyObservation.Code(denied.Message) }));
         Assert.Equal(403,denied.Status);
         Assert.Equal("TASK_ISSUED",(await f.Owner.OrderAsync(id)).Lifecycle);
         Assert.Equal(0,await h.Db.Database.SqlQuery<int>($"SELECT count(*)::int AS \"Value\" FROM cp6_stock_move_v1.decisions WHERE tenant_id={h.Tenant}").SingleAsync());

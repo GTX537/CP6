@@ -60,7 +60,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.False(await h.Db.Database.SqlQuery<Guid>($"SELECT id AS \"Value\" FROM cp6_approval_decision_v2.decisions WHERE tenant_id={h.Tenant} AND submission_id={f.Submission}").AnyAsync());
         var beforeSign = await owner.ContextAsync(iterationId);
         Assert.Equal("IN_REVIEW", beforeSign.Iteration.Body.Iteration!.Stage);
-        if (WeeklyObservation.Enabled)
+        WeeklyObservation.Run("97.beforeSign", () =>
         {
             foreach (var frozen in detail.Package.Candidates)
             {
@@ -71,7 +71,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                     technical = live?.Original.Definition.TechnicalSource.State,
                     manifest = live?.Original.Definition.TechnicalSource.Manifest != null });
             }
-        }
+        });
         Assert.Null((await owner.ApplicationAsync(iterationId, f.Submission)).Receipt);
 
         var signed = await cOwner.DecideAsync(c.Id, new(Guid.NewGuid(), "approve", "C 独立签署",

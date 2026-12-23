@@ -311,7 +311,7 @@ internal sealed class AuthenticationApiProcess(Process process, Func<HttpClient>
         void Read(string? line)
         {
             if (line == null) return;
-            if (WeeklyObservation.Enabled && !ready.Task.IsCompleted)
+            if (WeeklyObservation.Enabled && !ready.Task.IsCompleted) WeeklyObservation.Run("host.output", () =>
             {
                 var category = line switch
                 {
@@ -323,7 +323,7 @@ internal sealed class AuthenticationApiProcess(Process process, Func<HttpClient>
                     _ => null
                 };
                 if (category != null) Interlocked.CompareExchange(ref firstError, category, null);
-            }
+            });
             lock(log) log.AppendLine(line.Replace(connection, "[owned connection]").Replace(secret, "[key]"));
             var at = line.IndexOf("Now listening on: ", StringComparison.Ordinal);
             if (at >= 0) ready.TrySetResult(line[(at + "Now listening on: ".Length)..].Trim());
@@ -335,7 +335,7 @@ internal sealed class AuthenticationApiProcess(Process process, Func<HttpClient>
             if (!child.Start()) throw new InvalidOperationException("Owned API failed to start.");
             child.BeginOutputReadLine(); child.BeginErrorReadLine();
             var url = await ready.Task.WaitAsync(TimeSpan.FromSeconds(40));
-            WeeklyObservation.Record("host.ready", new { child.Id, firstError });
+            WeeklyObservation.Run("host.ready", () => WeeklyObservation.Record("host.ready", new { child.Id, firstError }));
             var origin = new Uri(url);
             var timeout = requestTimeout ?? OwnedTestTimeout.Get(OwnedTestTimeout.HttpSeconds, 30);
             HttpClient CreateClient()
@@ -354,9 +354,10 @@ internal sealed class AuthenticationApiProcess(Process process, Func<HttpClient>
             var exited = child.HasExited;
             if (!exited) child.Kill(entireProcessTree: true);
             await child.WaitForExitAsync();
-            WeeklyObservation.Record("host.startup.exit", new { child.Id, child.ExitCode, exited, firstError });
+            var record = CaptureExit(child, "host.startup.exit", exited, firstError);
             child.Dispose();
             lock(log) File.WriteAllText(Path.Combine(directory, "startup.log"), log.ToString());
+            record?.Invoke();
             throw;
         }
     }
@@ -387,16 +388,30 @@ internal sealed class AuthenticationApiProcess(Process process, Func<HttpClient>
             await insert.ExecuteNonQueryAsync();
         }
     }
+    // 释放前只取快照，原清理和日志都结束后再追加观测。
+    private static Action? CaptureExit(Process child, string stage, bool exited, string? firstError)
+    {
+        if (!WeeklyObservation.Enabled) return null;
+        try
+        {
+            var snapshot = new { child.Id, child.ExitCode, exited, firstError };
+            return () => WeeklyObservation.Record(stage, snapshot);
+        }
+        catch (Exception) { return () => WeeklyObservation.Record("观测失败", stage); }
+    }
+
+    private Action? recordStop;
     internal async Task StopAsync()
     {
         var exited = process.HasExited;
         if (!exited) process.Kill(entireProcessTree: true);
         await process.WaitForExitAsync();
-        if (WeeklyObservation.Enabled) WeeklyObservation.Record("host.stop", new { process.Id, process.ExitCode, exited });
+        recordStop = CaptureExit(process, "host.stop", exited, null);
     }
     public override async ValueTask DisposeAsync()
     {
         await base.DisposeAsync(); await StopAsync(); process.Dispose();
         saveLog();
+        recordStop?.Invoke();
     }
 }

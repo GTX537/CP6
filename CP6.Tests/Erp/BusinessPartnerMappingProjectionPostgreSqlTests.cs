@@ -305,9 +305,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await Worker(true);
         Assert.Equal("COMPLETE", (await ReadReconcileJob(host, cookies, older)).Body.GetProperty("state").GetString());
         var finalQuery = await ReconcileJob(host, cookies, account, "14");
-        void ObserveJob(string stage)
+        void ObserveJob(string stage) => WeeklyObservation.Run(stage, () =>
         {
-            if (!WeeklyObservation.Enabled) return;
             using var peer = new Npgsql.NpgsqlConnection(h.Db.Database.GetConnectionString());
             peer.Open();
             using var read = new Npgsql.NpgsqlCommand("""
@@ -321,7 +320,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             while (rows.Read()) WeeklyObservation.Record(stage, new { job = rows.GetGuid(0), target = rows.GetGuid(0) == finalQuery,
                 state = rows.GetString(1), attempt = rows.GetInt32(2), claimed = rows.GetBoolean(3),
                 live = !rows.IsDBNull(4) && rows.GetBoolean(4), observed = rows.GetBoolean(5) });
-        }
+        });
         ObserveJob("25.queued");
         using (new WeeklyObservation.Commands(data =>
         {

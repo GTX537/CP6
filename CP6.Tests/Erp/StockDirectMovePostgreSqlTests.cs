@@ -222,6 +222,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         internal List<string> Failures { get; } = [];
         internal List<Guid> MembershipTransactions { get; } = [];
         internal Func<Task>? BeforeMembership { get; set; }
+        internal bool ObserveMembership { get; set; }
         internal Action? BeforeRootLock { get; set; }
         public override Task CommandFailedAsync(DbCommand command, CommandErrorEventData data,
             CancellationToken ct = default)
@@ -242,6 +243,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command,
             CommandEventData data, InterceptionResult<int> result,CancellationToken ct=default)
         {
+            if (ObserveMembership) WeeklyObservation.Run("79.membership", () =>
+            {
+                if (command.CommandText.StartsWith("LOCK TABLE cp6_platform_admin_guard_v1.root ", StringComparison.Ordinal))
+                    MembershipTransactions.Add(data.Context!.Database.CurrentTransaction!.TransactionId);
+            });
             if (BeforeMembership != null && command.CommandText.StartsWith("LOCK TABLE cp6_platform_admin_guard_v1.root ",StringComparison.Ordinal))
             {
                 MembershipTransactions.Add(data.Context!.Database.CurrentTransaction!.TransactionId);
@@ -293,14 +299,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         using var time = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         var updateReached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         probe.BeforeRootLock=()=>updateReached.TrySetResult();
-        if (WeeklyObservation.Enabled) probe.BeforeMembership = () => Task.CompletedTask;
+        probe.ObserveMembership = WeeklyObservation.Enabled;
         await using var peer = server.Context(new CP6.Core.Services.Common.TenantContext { CurrentTenantId = h.Tenant });
         async Task HoldRootThenWait()
         {
             await updateReached.Task.WaitAsync(time.Token);
             await peer.Database.ExecuteSqlRawAsync("LOCK TABLE cp6_stock_move_v1.decisions IN SHARE MODE", time.Token);
             await peer.Database.CurrentTransaction!.CommitAsync(time.Token);
-            WeeklyObservation.Record("79.peer.commit", true);
         }
         await using var transaction = await peer.Database.BeginTransactionAsync(time.Token);
         await peer.Database.ExecuteSqlRawAsync("SET LOCAL deadlock_timeout='10s'", time.Token);
@@ -314,22 +319,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var committed = await fixture.Owner.ExecutionAsync(id, "complete", command, time.Token);
             Assert.Equal("MOVED", committed.Lifecycle);
         }
-        catch (Exception error) when (WeeklyObservation.Enabled)
-        {
-            WeeklyObservation.Record("79.complete.error", new { type = error.GetType().Name, code = WeeklyObservation.Code(error.Message) });
-            throw;
-        }
         finally
         {
-            WeeklyObservation.Record("79.beforeCancel", new { reached = updateReached.Task.IsCompleted,
-                cancelled = time.IsCancellationRequested, failures = probe.Failures.ToArray(),
-                transactions = probe.MembershipTransactions.Distinct().Count() });
             if (!updateReached.Task.IsCompleted) time.Cancel();
             try { await waiting; }
-            catch (Exception error) when (WeeklyObservation.Enabled)
+            finally
             {
-                WeeklyObservation.Record("79.peer.error", new { type = error.GetType().Name, cancelled = time.IsCancellationRequested });
-                throw;
+                WeeklyObservation.Run("79.afterWait", () =>
+                    WeeklyObservation.Record("79.afterWait", new { reached = updateReached.Task.IsCompleted,
+                        cancelled = time.IsCancellationRequested, peerCommitted = waiting.IsCompletedSuccessfully,
+                        failures = probe.Failures.ToArray(), transactions = probe.MembershipTransactions.Distinct().Count() }));
             }
         }
         Assert.Contains("40P01", probe.Failures);
