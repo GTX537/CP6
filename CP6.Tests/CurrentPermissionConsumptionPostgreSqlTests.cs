@@ -30,6 +30,92 @@ using Microsoft.EntityFrameworkCore.Storage;
 
 namespace CP6.Tests;
 
+// 仅在定向复验时写入本分区的隔离目录。调用方只传阶段、计数和受控分类。
+internal static class WeeklyObservation
+{
+    internal static bool Enabled => Environment.GetEnvironmentVariable("CP6_WP1411_OBSERVE") == "1";
+    private static readonly object Sync = new();
+
+    // 只接收旁路操作。原业务、断言及其清理必须留在调用方。
+    internal static void Run(string stage, Action observe)
+    {
+        if (!Enabled) return;
+        try { observe(); }
+        catch (Exception) { Failed(stage); }
+    }
+
+    internal static async Task RunAsync(string stage, Func<Task> observe)
+    {
+        if (!Enabled) return;
+        try { await observe(); }
+        catch (Exception) { Failed(stage); }
+    }
+
+    internal static void Record(string stage, object data) => Run(stage, () => Append(stage, data));
+
+    private static void Failed(string stage)
+    {
+        try { Append("观测失败", stage); }
+        catch (Exception) { /* 记录不可写时放弃，避免递归报错或覆盖原异常。 */ }
+    }
+
+    private static void Append(string stage, object data)
+    {
+        var root = Environment.GetEnvironmentVariable(CurrentPermissionPostgresFactAttribute.RootVariable)!;
+        var row = System.Text.Json.JsonSerializer.Serialize(new { utc = DateTimeOffset.UtcNow, stage, data });
+        lock (Sync) File.AppendAllText(Path.Combine(root, "weekly.jsonl"), row + Environment.NewLine);
+    }
+
+    internal static string Code(string? value) =>
+        value is not null && System.Text.RegularExpressions.Regex.IsMatch(value, @"\A[A-Z][A-Z0-9_]{1,79}\z")
+            ? value : "UNCLASSIFIED";
+
+    // 仅订阅当前复验步骤，旁路连接观察，不在被测事务内取锁或改写命令。
+    internal sealed class Commands(Action<CommandEventData> observe) :
+        IObserver<DiagnosticListener>, IObserver<KeyValuePair<string, object?>>, IDisposable
+    {
+        private readonly List<IDisposable> subscriptions = [];
+        private bool disposed;
+        private void Track(IDisposable subscription)
+        {
+            lock (subscriptions)
+            {
+                if (!disposed) { subscriptions.Add(subscription); return; }
+            }
+            subscription.Dispose();
+        }
+        internal Commands Start()
+        {
+            Run("observer.start", () => Track(DiagnosticListener.AllListeners.Subscribe(this)));
+            return this;
+        }
+        public void OnNext(DiagnosticListener listener)
+        {
+            if (listener.Name == "Microsoft.EntityFrameworkCore")
+                Run("observer.subscribe", () => Track(listener.Subscribe(this, name => name == RelationalEventId.CommandExecuting.Name)));
+        }
+        public void OnNext(KeyValuePair<string, object?> item)
+        {
+            if (item.Value is CommandEventData data) Run("observer.command", () => observe(data));
+        }
+        public void OnCompleted() { }
+        public void OnError(Exception error) => Record("观测失败", "observer.error");
+        public void Dispose()
+        {
+            lock (subscriptions)
+            {
+                if (disposed) return;
+                disposed = true;
+            }
+            foreach (var subscription in subscriptions)
+            {
+                try { subscription.Dispose(); }
+                catch (Exception) { Record("观测失败", "observer.dispose"); }
+            }
+        }
+    }
+}
+
 // Opt-in follows the existing native fixture pattern. An incomplete requested run fails setup.
 internal sealed class CurrentPermissionPostgresFactAttribute : FactAttribute
 {
@@ -266,6 +352,82 @@ public sealed class CurrentPermissionPostgresFixture : IAsyncLifetime
 [Collection("CurrentPermissionPostgres")]
 public sealed class CurrentPermissionConsumptionPostgreSqlTests(CurrentPermissionPostgresFixture fixture)
 {
+    [CurrentPermissionPostgresFact]
+    public async Task Weekly_observation_faults_preserve_query_result_and_original_exception()
+    {
+        var tenant = Guid.NewGuid();
+        var database = await fixture.CreateTables(tenant);
+        const string flag = "CP6_WP1411_OBSERVE";
+        const string root = CurrentPermissionPostgresFactAttribute.RootVariable;
+        var original = Environment.GetEnvironmentVariable(flag);
+        var directory = Environment.GetEnvironmentVariable(root)!;
+        var isolated = Directory.CreateDirectory(Path.Combine(directory, "observation-" + Guid.NewGuid().ToString("N")));
+        var path = Path.Combine(isolated.FullName, "weekly.jsonl");
+        var callbacks = 0;
+        async Task<(int Result, string State, string Message)> Check(bool peerFailure = true)
+        {
+            using var commands = new WeeklyObservation.Commands(data =>
+            {
+                if (!peerFailure || !data.Command.CommandText.Contains("/* WP14-11 */", StringComparison.Ordinal)) return;
+                callbacks++;
+                // 故意不配置旁路连接，Open 必须在访问任何数据库前失败。
+                using var peer = new NpgsqlConnection();
+                peer.Open();
+            }).Start();
+            // 在订阅后首次使用独立上下文，避免沿用关闭观测时的命令日志缓存。
+            await using var db = fixture.Context(tenant, database);
+            WeeklyObservation.Record("probe.start", true);
+            var result = await db.Database.SqlQueryRaw<int>("SELECT 1 AS \"Value\" /* WP14-11 */").SingleAsync();
+            PostgresException? originalError = null;
+            var caught = await Assert.ThrowsAsync<PostgresException>(async () =>
+            {
+                try { await db.Database.ExecuteSqlRawAsync("SELECT 1/0 /* WP14-11 */"); }
+                catch (PostgresException error) { originalError = error; throw; }
+                finally
+                {
+                    await WeeklyObservation.RunAsync("probe.sample", () => Task.FromException(new IOException()));
+                    WeeklyObservation.Record("probe.end", true);
+                }
+            });
+            Assert.Same(originalError, caught);
+            return (result, caught.SqlState, caught.Message);
+        }
+
+        // 本集合禁止并行，结束时还原两个进程变量，观测原件与其他用例分开。
+        try
+        {
+            Environment.SetEnvironmentVariable(root, isolated.FullName);
+            Environment.SetEnvironmentVariable(flag, "0");
+            var baseline = await Check();
+            Assert.Equal(1, baseline.Result);
+            Assert.Equal("22012", baseline.State);
+            Assert.Equal(0, callbacks);
+            Assert.False(File.Exists(path));
+            Environment.SetEnvironmentVariable(flag, "1");
+            using (File.Open(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                Assert.Throws<IOException>(() => File.AppendAllText(path, "独占验证"));
+                Assert.Equal(baseline, await Check(peerFailure: false));
+                Assert.Equal(0, callbacks);
+            }
+            Assert.Equal(0L, new FileInfo(path).Length);
+            Assert.Equal(baseline, await Check());
+            Assert.Equal(2, callbacks);
+            var rows = await File.ReadAllLinesAsync(path);
+            var stages = rows.Select(row =>
+            {
+                using var json = System.Text.Json.JsonDocument.Parse(row);
+                return json.RootElement.GetProperty("stage").GetString();
+            });
+            Assert.Equal(new[] { "probe.start", "观测失败", "观测失败", "观测失败", "probe.end" }, stages);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(flag, original);
+            Environment.SetEnvironmentVariable(root, directory);
+        }
+    }
+
     [CurrentPermissionPostgresFact]
     public async Task Concurrent_role_revocation_cannot_create_a_permission_that_never_existed()
     {
