@@ -5,6 +5,7 @@ using CP6.Core.Services.Common;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Fin;
 using CP6.Core.Services.Integration;
+using CP6.Core.Services.Oa;
 using CP6.Core.Services.Plm;
 using CP6.Core.Services.Pur;
 using CP6.Tests.Platform;
@@ -146,7 +147,25 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         internal string? Omit;
         internal Guid? DisableVoter;
         internal Action? Late;
+        internal DateTimeOffset? FinalClock;
+        internal int ClockReads;
         internal List<string> Order { get; } = [];
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand cmd,
+            CommandEventData data, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            // 只替换两侧暂写后的最后一次取时，保留真实授权、原件查回和提交边界。
+            if (Inserts > 0 && FinalClock is { } at && cmd.CommandText.Contains("SELECT pg_catalog.clock_timestamp() AS \"Value\""))
+            {
+                ClockReads++;
+                var parameter = cmd.CreateParameter();
+                parameter.ParameterName = "quoteBoundary";
+                parameter.Value = at;
+                cmd.Parameters.Add(parameter);
+                cmd.CommandText = cmd.CommandText.Replace("pg_catalog.clock_timestamp()", "@quoteBoundary::timestamptz");
+            }
+            return ValueTask.FromResult(result);
+        }
 
         public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand cmd,
             CommandEventData data, InterceptionResult<int> result, CancellationToken cancellationToken = default)
@@ -331,7 +350,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 await q.Authority.AuthorityAsync(FormalQuoteOwnerV1.Resource, "issue", default)) { HoldsWriteFence = true };
             var original = (await store.Version(q.Root, 1, default))!;
             Task<BpUseParticipant.QuotePreparation> Prepare(NpgsqlTransaction connection) =>
-                bp.PrepareQuote(connection, access, ws, original, cmd, null, default);
+                bp.PrepareQuote(connection, access, ws, original, cmd, null, new(h.Db), default);
             await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Prepare((NpgsqlTransaction)foreign.GetDbTransaction()));
             if (level == IsolationLevel.Serializable)
             {
@@ -387,6 +406,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         {
             var error = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => EngineeringQuoteStoreV1.RequireCommitted(h.Db, default));
             Assert.Equal("ENGINEERING_QUOTE_UNCOMMITTED", error.Message);
+            Assert.Equal("EST_CALCULATION_SOURCE_UNCOMMITTED", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(
+                () => EstimateSheetPriceOwnerV2.CaptureCalculationCut(h.Db, default))).Message);
             // 原件插入触发 IAM 根更新。此处只做第二连接的原件可见性观察，不能抢先等待同一根。
             await using var read = await observer.Database.BeginTransactionAsync();
             Assert.Null(await new MainOwnerOperationJournalV1(observer).Read("Main.QTN.IsolationProbe", cmd.CommandKey, default));
@@ -588,5 +609,362 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.False(target.Comparable);
             Assert.True(Assert.Single(read.Candidates, c => c.RfqLineId == other).Comparable);
         }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0440_Gates_ordinary_role_seals_issues_accepts_and_recovers_without_table_update()
+    {
+        await using var h = await Seed();
+        var role = "qtn40_" + Guid.NewGuid().ToString("N");
+        var admin = h.Db;
+        await admin.Database.OpenConnectionAsync();
+        // 配置、建单和审批均用另一条连接，业务连接切换身份后才进入封存、消费和查回。
+        var sql = $"""
+            CREATE ROLE {role} NOLOGIN NOSUPERUSER NOBYPASSRLS;
+            DO $block$ DECLARE ns text; BEGIN
+            FOR ns IN SELECT nspname FROM pg_namespace WHERE nspname='public' OR left(nspname,4)='cp6_' OR nspname='main_bp' LOOP
+              EXECUTE format('GRANT USAGE ON SCHEMA %I TO {role}',ns);
+              EXECUTE format('GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA %I TO {role}',ns);
+              EXECUTE format('GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA %I TO {role}',ns);
+              EXECUTE format('GRANT SELECT ON ALL TABLES IN SCHEMA %I TO {role}',ns);
+              IF ns NOT IN ('main_bp','cp6_main_owner_v1') THEN
+                EXECUTE format('GRANT INSERT,UPDATE ON ALL TABLES IN SCHEMA %I TO {role}',ns);
+              END IF;
+            END LOOP;
+            END $block$;
+            REVOKE INSERT,UPDATE ON public."M_Staff" FROM {role};
+            GRANT INSERT ON main_bp.use_receipts,cp6_main_owner_v1.operations TO {role};
+            GRANT UPDATE(revision) ON main_bp.scopes TO {role};
+            GRANT UPDATE(base_cd) ON main_bp.bases,main_bp.base_grants TO {role};
+            GRANT UPDATE(primary_writer) ON main_bp.use_writer_scopes TO {role};
+            GRANT UPDATE(code) ON main_bp.option_values TO {role};
+
+            """;
+        await admin.Database.ExecuteSqlRawAsync(sql);
+        await using var business = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+        await business.Database.OpenConnectionAsync();
+        Assert.NotEqual(((NpgsqlConnection)admin.Database.GetDbConnection()).ProcessID,
+            ((NpgsqlConnection)business.Database.GetDbConnection()).ProcessID);
+        var change = $"SET ROLE {role}";
+        await business.Database.ExecuteSqlRawAsync(change);
+        async Task Ordinary()
+        {
+            Assert.True(await business.Database.SqlQuery<bool>($"""
+                SELECT current_user={role} AND NOT rolsuper AND NOT rolbypassrls
+                  AND current_user<>session_user AS "Value" FROM pg_roles WHERE rolname=current_user
+                """).SingleAsync());
+        }
+        try
+        {
+            await Ordinary();
+            foreach (var name in new[] { "main_bp.use_writer_scopes", "main_bp.scopes", "main_bp.bases",
+                "main_bp.base_grants", "main_bp.option_values", "main_bp.heads", "main_bp.relations",
+                "main_bp.profile_revisions", "public.\"M_Staff\"" })
+            {
+                await using var tx = await business.Database.BeginTransactionAsync();
+                var statement = $"LOCK TABLE {name} IN SHARE MODE";
+                var denied = await Assert.ThrowsAsync<PostgresException>(() => business.Database.ExecuteSqlRawAsync(statement));
+                Assert.Equal("42501", denied.SqlState);
+                await tx.RollbackAsync();
+            }
+            var f = await DirectSeal(h, restricted: business);
+            await Ordinary();
+            Assert.Equal(f.Seal.ETag, (await f.Quote.Owner.ReadAsync(f.Quote.Root, 1)).ETag);
+            foreach (var action in new[] { "ISSUE", "ACCEPT" })
+            {
+                var cmd = DirectCommand(f, action);
+                await Ordinary();
+                var result = await Consume(f.Quote.Owner, cmd);
+                Assert.Equal(cmd, result.Command);
+                await Ordinary();
+                Assert.Equal(Digest(result), Digest(await f.Quote.Owner.RecoverPartnerAsync(cmd.CommandKey)));
+                Assert.Equal(2, (await QuoteEffects(admin, cmd.UseKey)).Length);
+            }
+            Assert.Equal(2, await UseReceiptCount(h));
+        }
+        finally { await business.Database.ExecuteSqlRawAsync("RESET ROLE"); }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0440_Locks_committed_previous_transaction_is_not_a_self_write_on_the_same_backend()
+    {
+        await using var h = await Seed();
+        var f = await DirectSeal(h);
+        var owner = f.Quote.Owner;
+        var issued = await Consume(owner, DirectCommand(f));
+        await using var other = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+        await h.Db.Database.OpenConnectionAsync();
+        var backend = (NpgsqlConnection)h.Db.Database.GetDbConnection();
+        var pid = backend.ProcessID;
+        var journal = new MainOwnerOperationJournalV1(h.Db);
+        const string probe = "Main.QTN.IsolationProbe";
+        // 只在隔离库设置统计刷新起点，使紧随的独立提交仍可在旧统计视图中观察。
+        async Task Previous()
+        {
+            await h.Db.Database.ExecuteSqlRawAsync("SELECT pg_stat_force_next_flush()");
+            var id = Guid.NewGuid();
+            await using (var prior = await h.Db.Database.BeginTransactionAsync())
+            {
+                await journal.Store(probe, "PROBE/1", id, h.User, [1], new { action = "probe" }, [f.Quote.Root], new { }, default);
+                await prior.CommitAsync();
+            }
+            await using (var read = await other.Database.BeginTransactionAsync())
+            {
+                Assert.NotNull(await new MainOwnerOperationJournalV1(other).Read(probe, id, default));
+                await read.CommitAsync();
+            }
+            var pending = await h.Db.Database.SqlQueryRaw<long>("""
+                SELECT n_tup_ins AS "Value" FROM pg_catalog.pg_stat_xact_all_tables
+                WHERE relid='cp6_main_owner_v1.operations'::regclass
+                """).SingleAsync();
+            output.WriteLine($"异连接已读到上笔原件，复用后端的插入计数 {pending}");
+            Assert.True(pending > 0);
+            Assert.False(await h.Db.Database.SqlQueryRaw<bool>("""
+                SELECT EXISTS(SELECT FROM pg_locks WHERE pid=pg_backend_pid() AND granted
+                    AND relation='cp6_main_owner_v1.operations'::regclass AND mode='RowExclusiveLock') AS "Value"
+                """).SingleAsync());
+        }
+        await Previous();
+        Assert.Equal(Digest(issued), Digest(await owner.RecoverPartnerAsync(issued.Command.CommandKey)));
+        await Previous();
+        var next = DirectCommand(f, "ACCEPT");
+        Assert.Equal(next, (await Consume(owner, next)).Command);
+        Assert.Equal(pid, backend.ProcessID);
+        var reader = DirectOwner(h with { Db = other }, f);
+        Assert.Equal(Digest(issued), Digest(await reader.RecoverPartnerAsync(issued.Command.CommandKey)));
+        Assert.Equal(2, (await QuoteEffects(other, issued.Command.UseKey)).Length);
+        Assert.Equal(2, (await QuoteEffects(other, next.UseKey)).Length);
+        await Previous();
+        Assert.NotEmpty(await EstimateSheetPriceOwnerV2.CaptureCalculationCut(h.Db, default));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0440_Locks_parent_transaction_self_write_rejected_by_both_owners()
+    {
+        await using var h = await Seed();
+        await using var tx = await h.Db.Database.BeginTransactionAsync();
+        await new MainOwnerOperationJournalV1(h.Db).Store("Main.QTN.IsolationProbe", "PROBE/1", Guid.NewGuid(),
+            h.User, [1], new { action = "probe" }, [Guid.NewGuid()], new { }, default);
+        Assert.Equal("ENGINEERING_QUOTE_UNCOMMITTED", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(
+            () => EngineeringQuoteStoreV1.RequireCommitted(h.Db, default))).Message);
+        Assert.Equal("EST_CALCULATION_SOURCE_UNCOMMITTED", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(
+            () => EstimateSheetPriceOwnerV2.CaptureCalculationCut(h.Db, default))).Message);
+        await tx.RollbackAsync();
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0440_Approval_rejected_withdrawn_and_abandoned_approval_require_new_round()
+    {
+        foreach (var path in new[] { DirectPath.Rejected, DirectPath.PendingRejected, DirectPath.Withdrawn, DirectPath.Returned,
+            DirectPath.Decided, DirectPath.Revised })
+        {
+            output.WriteLine($"重送路径 {path}");
+            await using var h = await Seed();
+            var f = await DirectSeal(h, path: path);
+            var q = f.Quote;
+            Assert.Equal(path is DirectPath.Rejected or DirectPath.Decided ? 10 : 11, f.Seal.State.Revision);
+            Assert.Equal("APPROVED", f.Seal.State.Review!.Decision);
+            Assert.Null(f.Seal.State.Review.Withdrawal);
+            var replay = await q.Owner.ExecuteAsync(f.Seal.OriginalRequest! with { OperationId = Guid.NewGuid() });
+            Assert.Equal("NO_CHANGE", replay.Outcome);
+            foreach (var action in new[] { "ISSUE", "ACCEPT" })
+            {
+                var cmd = DirectCommand(f, action);
+                var result = await Consume(q.Owner, cmd);
+                Assert.Equal(cmd, result.Command);
+                Assert.Equal(2, (await QuoteEffects(h.Db, cmd.UseKey)).Length);
+                Assert.Equal(Digest(result), Digest(await q.Owner.RecoverPartnerAsync(cmd.CommandKey)));
+            }
+        }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0440_Gates_fast_application_clock_does_not_expire_live_database_evidence()
+    {
+        await using var h = await Seed();
+        var f = await DirectSeal(h);
+        var q = f.Quote;
+        q.Clock.Now = q.Host.Origin!.ValidUntil.AddDays(2);
+        var cmd = DirectCommand(f);
+        var before = await h.Db.Database.SqlQueryRaw<DateTimeOffset>("""SELECT clock_timestamp() AS "Value" """).SingleAsync();
+        var result = await Consume(q.Owner, cmd);
+        var after = await h.Db.Database.SqlQueryRaw<DateTimeOffset>("""SELECT clock_timestamp() AS "Value" """).SingleAsync();
+        Assert.InRange(result.RecordedAt, before, after);
+        Assert.Equal(result.RecordedAt.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture),
+            result.Receipt.ValidatedAt);
+        Assert.Equal(2, (await QuoteEffects(h.Db, cmd.UseKey)).Length);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0440_Race_base_grant_revocation_and_quote_observe_the_legal_gate_in_both_orders()
+    {
+        foreach (var revokeFirst in new[] { true, false })
+        {
+            var hold = new HoldUseCommit();
+            await using var h = await Seed(hold);
+            var f = await DirectSeal(h);
+            var cmd = DirectCommand(f);
+            await using var writer = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+            await using var observer = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+            await h.Db.Database.OpenConnectionAsync();
+            await using var tx = await writer.Database.BeginTransactionAsync();
+            var consumerPid = ((NpgsqlConnection)h.Db.Database.GetDbConnection()).ProcessID;
+            var writerPid = ((NpgsqlConnection)writer.Database.GetDbConnection()).ProcessID;
+            async Task Revoke()
+            {
+                await BpUseScopeGate.LockAsync(writer, DirectLegal, true, default);
+                Assert.Equal(1, await writer.Database.ExecuteSqlInterpolatedAsync($"""
+                    UPDATE main_bp.base_grants SET can_read=false,can_manage=false
+                    WHERE tenant_id={h.Tenant} AND legal_entity_key={DirectLegal} AND role_id=72 AND base_cd='BPA'
+                    """));
+            }
+            if (revokeFirst)
+            {
+                await Revoke();
+                var pending = Consume(f.Quote.Owner, cmd);
+                try { await WaitForQuoteWriter(observer, writerPid, consumerPid, "advisory"); }
+                finally { await tx.CommitAsync(); }
+                await HiddenQuote(() => pending);
+                Assert.Empty(await QuoteEffects(observer, cmd.UseKey));
+            }
+            else
+            {
+                hold.Enabled = true;
+                var consuming = Consume(f.Quote.Owner, cmd);
+                if (await Task.WhenAny(consuming, hold.Staged.Task) == consuming) await consuming;
+                var pending = Revoke();
+                try
+                {
+                    await WaitForQuoteWriter(observer, consumerPid, writerPid, "advisory");
+                    Assert.Empty(await QuoteEffects(observer, cmd.UseKey));
+                }
+                finally { hold.Release.TrySetResult(); }
+                Assert.Equal(cmd, (await consuming).Command);
+                await pending;
+                await tx.CommitAsync();
+                Assert.Equal(2, (await QuoteEffects(observer, cmd.UseKey)).Length);
+                await HiddenQuote(() => Consume(f.Quote.Owner, DirectCommand(f, "ACCEPT")));
+            }
+        }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0440_Race_staff_change_before_and_after_final_version_check()
+    {
+        foreach (var disableFirst in new[] { true, false })
+        {
+            var hold = new HoldUseCommit();
+            await using var h = await Seed(hold);
+            var f = await DirectSeal(h);
+            var q = f.Quote;
+            var cmd = DirectCommand(f);
+            await using var writer = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+            async Task Disable()
+            {
+                Assert.Equal(1, await writer.MasterStaffs.Where(s => s.TenantId == h.Tenant &&
+                    s.StaffCd == q.Body.StaffCd && s.BaseCd == q.Body.BaseCd).ExecuteUpdateAsync(
+                    set => set.SetProperty(s => s.IsDeleted, true)));
+            }
+            if (disableFirst)
+            {
+                // 第三次商业读取位于两侧暂写后的终检。另一连接提交停用，必须整笔撤销。
+                var count = 0;
+                q.Host.AtObservation = async () =>
+                {
+                    if (++count == 3) await Disable();
+                };
+                await HiddenQuote(() => Consume(q.Owner, cmd));
+                Assert.True(count >= 3);
+                Assert.Empty(await QuoteEffects(writer, cmd.UseKey));
+            }
+            else
+            {
+                // 最终版本复核已完成，提交回包还未返回。后来的停用只影响下一笔。
+                hold.Enabled = true;
+                var consuming = Consume(q.Owner, cmd);
+                if (await Task.WhenAny(consuming, hold.Staged.Task) == consuming) await consuming;
+                var disabling = Disable();
+                hold.Release.TrySetResult();
+                await disabling;
+                Assert.Equal(cmd, (await consuming).Command);
+                Assert.Equal(2, (await QuoteEffects(writer, cmd.UseKey)).Length);
+                var next = DirectCommand(f, "ACCEPT");
+                await HiddenQuote(() => Consume(q.Owner, next));
+                Assert.Empty(await QuoteEffects(writer, next.UseKey));
+                Assert.Equal(cmd, (await q.Owner.RecoverPartnerAsync(cmd.CommandKey)).Command);
+            }
+        }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0440_Race_final_clock_exactly_at_origin_deadline_rolls_back_both_staged_writes()
+    {
+        var probe = new QuoteWriteProbe();
+        await using var h = await Seed(probe);
+        var f = await DirectSeal(h);
+        probe.FinalClock = f.Quote.Host.Origin!.ValidUntil;
+        foreach (var action in new[] { "ISSUE", "ACCEPT" })
+        {
+            probe.Inserts = probe.ClockReads = 0;
+            var cmd = DirectCommand(f, action);
+            var error = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Consume(f.Quote.Owner, cmd));
+            Assert.Equal((503, "QUOTE_SOURCE_UNAVAILABLE"), (error.Status, error.Message));
+            Assert.Equal(1, probe.Inserts);
+            Assert.Equal(1, probe.ClockReads);
+            Assert.Empty(await QuoteEffects(h.Db, cmd.UseKey));
+            await HiddenQuote(() => f.Quote.Owner.RecoverPartnerAsync(cmd.CommandKey));
+        }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0440_Race_ledger_expires_only_after_final_authority_check()
+    {
+        var probe = new QuoteWriteProbe();
+        await using var h = await Seed(probe);
+        var (f, _, ledger) = await BankQuote(h);
+        var cmd = DirectCommand(f);
+        probe.FinalClock = await h.Db.Database.SqlQuery<DateTimeOffset>($"""
+            SELECT expires_at AS "Value" FROM cp6_fin_mfg_v1.contexts
+            WHERE tenant_id={h.Tenant} AND ledger_id={ledger} AND subject_id={h.User}
+            """).SingleAsync();
+        probe.Inserts = 0;
+        await HiddenQuote(() => Consume(f.Quote.Owner, cmd));
+        Assert.Equal(1, probe.Inserts);
+        Assert.Equal(1, probe.ClockReads);
+        Assert.Empty(await QuoteEffects(h.Db, cmd.UseKey));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0440_Approval_pending_rejects_wrong_person_version_round_and_unknown_event()
+    {
+        await using var h = await Seed();
+        var f = await DirectSeal(h, path: DirectPath.Pending);
+        var q = f.Quote;
+        await using var tx = await h.Db.Database.BeginTransactionAsync();
+        var store = new FormalQuoteStoreV1(h.Db, ScopeEnvironment, "REAL", q.Protection);
+        var chain = await store.Trace((await store.Version(q.Root, 1, default))!, default);
+        var access = new OperationsAccessV1(h.Db, q.Authority, await q.Authority.AuthorityAsync(
+            FormalQuoteOwnerV1.Resource, "issue", default)) { HoldsWriteFence = true };
+        await q.Approval.RecheckSealed(access, store, chain, f.Seal.State, default);
+        var pending = chain.Withdrawal!;
+        var state = pending.Receipt.State;
+        var review = state.Review!;
+        var request = review.Withdrawal!;
+        var altered = request.Fact with { BusinessBeforeRowVersion = request.Fact.BusinessAfterRowVersion };
+        var wrong = review with { Withdrawal = request with { Fact = altered,
+            FactDigest = ApprovalCanonicalV2.Digest(ApprovalCanonicalV2.Bytes(altered)) } };
+        foreach (var mutation in new[]
+        {
+            chain with { Withdrawal = null },
+            chain with { Withdrawal = pending with { Actor = q.Reviewer } },
+            chain with { Withdrawal = pending with { Command = pending.Command with { Action = "UNKNOWN" } } },
+            chain with { Withdrawal = pending with { Receipt = pending.Receipt with { State = state with { Review = wrong } } } },
+            chain with { Received = chain.Received with { Command = chain.Received.Command with { SubmissionId = Guid.NewGuid() } } },
+            chain with { Submission = chain.Submission with { Command = chain.Submission.Command with { OperationId = Guid.NewGuid() } } }
+        })
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                q.Approval.RecheckSealed(access, store, mutation, f.Seal.State, default));
+        await tx.RollbackAsync();
+        Assert.Equal(0, await UseReceiptCount(h));
     }
 }

@@ -172,7 +172,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     private static async Task<DemoQuote> FormalService(Harness harness, EstimateSheetPriceFixture? estimate = null,
-        QuoteFixture? registered = null, bool real = false, DirectCustomer? direct = null, DirectFx? fx = null)
+        QuoteFixture? registered = null, bool real = false, DirectCustomer? direct = null, DirectFx? fx = null,
+        DirectPath path = DirectPath.Standard)
     {
         var fixture = registered ?? (estimate == null ? await ServiceQuote(harness) : await QuoteWithEstimatePolicy(harness));
         var original = fixture.Query.Subject;
@@ -249,10 +250,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var approval = request.ServiceProvider.GetRequiredService<QuoteApprovalParticipantV1>();
         var incomplete = body with { Customer = null, Currency = null, Lines = [], EngineeringLineId = null };
         var operation = Guid.NewGuid();
-        if (real)
+        if (real && path != DirectPath.Legacy)
             host.Origin = new("Main.QTN", Guid.NewGuid(), 9007199254740993, Digest(incomplete), "MANUAL",
                 harness.Tenant, ScopeEnvironment, mode, body.LegalEntityKey, original.QuoteId, body.OfferKey, operation,
-                harness.User, Digest(body.ManualOriginReason), body.Customer!.Id, fixture.Clock.Now.AddHours(1));
+                harness.User, Digest(body.ManualOriginReason), body.Customer!.Id,
+                path == DirectPath.Deadline ? DateTimeOffset.UtcNow.AddSeconds(16) :
+                    DateTimeOffset.FromUnixTimeMilliseconds(fixture.Clock.Now.AddHours(1).ToUnixTimeMilliseconds()));
+        if (path == DirectPath.Intake)
+            host.Origin = host.Origin! with { Kind = "INTAKE", IntakeId = Guid.NewGuid(), AccountId = Guid.NewGuid() };
         var created = await owner.ExecuteAsync(new(operation, original.QuoteId, "CREATE", null, "直接服务报价", incomplete));
         var selected = await owner.SelectAsync(original.QuoteId, created.ETag, body);
         var finding = fixture.Command.Finding! with { Subject = selected.Subject };
