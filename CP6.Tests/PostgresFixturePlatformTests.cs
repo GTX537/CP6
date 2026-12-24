@@ -11,6 +11,19 @@ public sealed class PostgresFixturePlatformTests
     }
 
     [Fact]
+    public async Task StopWithMissingExecutableReportsNoWaitAndPreservesStartError()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            PostgresFixtureStop.RunAsync(Path.Combine(root, "missing-pg_ctl.exe"), Path.Combine(root, "data"), root));
+
+        Assert.IsType<System.ComponentModel.Win32Exception>(error.InnerException);
+        Assert.Contains("停库命令未启动", error.Message);
+        Assert.Contains("未进入等待（0 秒）", error.Message);
+        Assert.Contains(Path.Combine(root, "postgres.log"), error.Message);
+    }
+
+    [Fact]
     public async Task StopTimeoutFailsWithDurationAndServerLog()
     {
         // 等待当前测试进程，保证计时器先到期，无需启动或终止任何数据库。

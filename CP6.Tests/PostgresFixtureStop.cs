@@ -18,8 +18,17 @@ internal static class PostgresFixtureStop
     internal static async Task RunAsync(string pgCtl, string data, string root)
     {
         var log = Path.Combine(root, "postgres.log");
-        using var process = Process.Start(Command(pgCtl, data))
-            ?? throw new InvalidOperationException($"PostgreSQL 停库命令未启动，请查看 {log}");
+        var startFailure = $"PostgreSQL 停库命令未启动，未进入等待（0 秒），请查看 {log}";
+        Process? started;
+        try
+        {
+            started = Process.Start(Command(pgCtl, data));
+        }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            throw new InvalidOperationException(startFailure, error);
+        }
+        using var process = started ?? throw new InvalidOperationException(startFailure);
         var elapsed = await WaitForExitAsync(process, log, TimeoutSeconds);
         await File.AppendAllTextAsync(Path.Combine(root, "pg_ctl.log"), $"\nexit={process.ExitCode}\n");
         if (process.ExitCode != 0)
