@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "baseline_id": "CP6-DEV-ROADMAP-20261011/R1",
-  "as_of": "2026-12-23",
+  "as_of": "2026-12-24",
   "scope": "125已接受设计目标的全量大任务计划与进度登记。247仅为修订运行场景；原模块验收需继续盘点。不是125目标实现已完成的证明。",
   "main_baseline_sha": "90ea752e9029d171e6a0307fcda06c66c3e04a69",
   "sources": [
@@ -185160,6 +185160,11 @@
       "at": "2026-12-23T18:46:12.387944+00:00",
       "evidence": "https://github.com/GTX537/CP6.AI-Handoff/pull/451",
       "change": "按 Handoff #451 登记 Main 四张 M 补卡。WP10-60 负责移动资格批量预锁和逐段限制，WP10-61 负责实际质量使用与撤回复核，WP10-62 负责预留参加者名册，WP10-63 承接调拨来源适配、原创建槽纯查与永久关闭、本地页面和 T34 导出。WP10-10 按本地核心和统一 T04 原件验收，保留原正反断言、计时和返工记录。原 112 条 AC-TRANSFER 中，033、083–086、088–089、091–094、099 由 WP10-63 主验，其余 100 条由 WP10-10 保留原责或追踪。跨卡复验、WP10-11 在途与差异等原职责不变。26 张消费卡新增 38 条直接依赖和对应绑定，含原 17 张后继同时等待 WP10-10、WP10-63 及各自余卡。依次从 WP06-04、WP08-05、WP11-36、WP07-03 已完成结余各划拨 14400 秒，共 57600 秒。原 375 卡、2052 小时卡池及 2503.55 小时总额不变。已交付 218/415 变为 218/419，获批补正完整交付 16/25 变为 16/29。三个目标原有主体均未交齐，部分完成仍为 29，正式完成 11/125，修订运行通过 15/247。"
+    },
+    {
+      "at": "2026-12-24T10:11:05.232212+00:00",
+      "evidence": "https://github.com/GTX537/CP6.AI-Handoff/pull/452",
+      "change": "按 Handoff #452 登记三张独立 M 补卡。WP04-40 交付报价伙伴用途，WP04-41 依赖 WP04-40 并交付来源、签发和 H06。WP04-11 直接采用两卡，保留全部原验收、客户决定、更正、F08 与最终联验。WP11-64 保留原号、工时和验收，实测产品合同、目录、最终参加、恢复及生产缺源拒绝。仅隔离测试可模拟外部资金来源。WP11-69 阻塞待真实接入，承接四目标的真实证据、目录与最终控制，和 WP11-11 联验自有账户与交易身份。原 13 张直接下游均保留 WP11-64，除 WP11-11 外另 12 张同时等待 WP11-69。WP11-28 仍验实际认领，各消费者保留本域采用责任。生产无真源返回 UNAVAILABLE，不能当作 EMPTY 或凭模拟关闭目标。依次从 WP04-08、WP11-07、WP10-44 已完成结余各划拨 14400 秒，共 43200 秒。原 375 卡、2052 小时卡池与 2503.55 小时总额不变。已交付 223/419 变为 223/422，获批补正完整交付 18/29 变为 18/32。ERP-BP-01 增加未交付主体 WP04-40，部分完成从 30 变为 29。正式完成 11/125、修订运行通过 15/247 不变。"
     }
   ],
   "implementation_assessment": {
@@ -218672,14 +218677,52 @@
       "dependencies": [
         "WP02-10",
         "WP02-13",
-        "WP04-10"
+        "WP04-10",
+        "WP04-40",
+        "WP04-41"
       ],
       "exclusive_resources": [
         "Main:erp-qtn-owner",
         "file:Main:CP6.Core/Services/ErpIntegration/ErpCommerceAuthority.cs",
         "file:Main:CP6.Core/Services/ErpIntegration/ErpQuotationOrderFactory.cs",
         "file:Main:cp6.web/src/views/erp/QuotationView.vue",
-        "file:Main:CP6.WebApi/Controllers/Erp/QuotationController.cs"
+        "file:Main:CP6.WebApi/Controllers/Erp/QuotationController.cs",
+        "Main:owner-unit-of-work",
+        "Main:commercial-contract",
+        "Main:dependency-injection",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteOwnerV1.Commands.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteContractV1.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteStoreV1.cs",
+        "file:Main:CP6.Core/Services/Erp/QuotationService.cs",
+        "file:Main:CP6.Core/Services/Integration/OperationsOwnerV1.cs",
+        "file:Main:CP6.WebApi/Controllers/Erp/FormalQuoteController.cs",
+        "file:Main:CP6.WebApi/Program.cs",
+        "file:Main:CP6.WebApi/Seed/ErpPermissionSeed.cs",
+        "file:Main:CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json",
+        "file:Main:cp6.web/src/views/erp/quote/FormalQuotePanel.vue",
+        "file:Main:cp6.web/src/views/erp/quote/formalQuote.ts",
+        "file:Main:cp6.web/src/views/erp/quote/formalQuoteChecks.ts",
+        "file:Main:cp6.web/src/views/erp/quote/formalQuoteContract.ts",
+        "file:Main:CP6.Tests/Erp/FormalQuotePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/CommercialIntakePostgreSqlTests.Recovery.cs",
+        "file:Main:CP6.Persistence.PostgreSql/Migrations/Core/20261224100000_QuoteAcceptanceFactV1.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteOwnerV1.Acceptance.cs",
+        "file:Main:CP6.Core/Services/Erp/QuoteAcceptanceContractV1.cs",
+        "file:Main:CP6.Core/Services/Erp/QuoteAcceptanceStoreV1.cs",
+        "file:Main:CP6.Core/Services/Erp/QuoteCurrentParticipantV1.cs",
+        "file:Main:CP6.Core/Services/Erp/QuoteFactImpactV1.cs",
+        "file:Main:CP6.WebApi/Controllers/Erp/QuoteAcceptanceController.cs",
+        "file:Main:cp6.web/src/views/erp/quote/QuoteAcceptancePanel.vue",
+        "file:Main:cp6.web/src/views/erp/quote/quoteAcceptance.ts",
+        "file:Main:cp6.web/src/views/erp/quote/QuoteAcceptancePanel.spec.ts",
+        "file:Main:CP6.Tests/Erp/QuoteAcceptancePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/QuoteAcceptanceRacePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/QuoteAcceptanceMigrationPostgreSqlTests.cs",
+        "file:Main:CP6.Core/Services/Erp/QuoteIssueStoreV1.cs",
+        "file:Main:CP6.Core/Services/Erp/QuoteResultPublisherV1.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteOwnerV1.Issue.cs",
+        "file:Main:cp6.web/src/views/erp/quote/QuoteIssuePanel.vue"
       ],
       "coverage_role": "IMPLEMENTATION",
       "state": "PLANNED",
@@ -219817,7 +219860,8 @@
         "WP02-13",
         "WP04-28",
         "WP11-33",
-        "WP11-64"
+        "WP11-64",
+        "WP11-69"
       ],
       "exclusive_resources": [
         "Main:erp-credit-owner",
@@ -219838,7 +219882,7 @@
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：Main当前授权、可信scope、共享Owner事务/最终fence、原结果账和持久消息",
-        "WP02：完整原资金来源目录与永久fence",
+        "WP11-69 提供真实资金来源完整目录和受保护终态依据，WP11-33 负责真实退款链，WP02 提供公共机制。",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
       ]
     },
@@ -220779,6 +220823,156 @@
           "receipt_path": "handoffs/CP6-DEV-20261012/tasks/WP04-39/messages/20261122T124929Z-exec-wp02-14b-delivery/MESSAGE.md"
         }
       }
+    },
+    {
+      "id": "WP04-40",
+      "package_id": "WP04",
+      "title": "正式报价签发与接受的伙伴用途预锁、同事务登记及真实消费",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "ERP-BP-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "WP02-03",
+        "WP02-10",
+        "WP02-13",
+        "WP04-01",
+        "WP04-02",
+        "WP04-03",
+        "WP11-65",
+        "WP11-03",
+        "WP02-22",
+        "WP04-13",
+        "WP04-09",
+        "WP05-62",
+        "WP11-10",
+        "WP12-07",
+        "WP04-10"
+      ],
+      "exclusive_resources": [
+        "Main:erp-bp-owner",
+        "Main:erp-qtn-owner",
+        "Main:owner-unit-of-work",
+        "Main:commercial-contract",
+        "Main:dependency-injection",
+        "file:Main:CP6.Core/Services/Erp/BpUseParticipant.cs",
+        "file:Main:CP6.Core/Services/Erp/BpUseScopeGate.cs",
+        "file:Main:CP6.Core/Services/Erp/BusinessPartnerWorkspaceV1.Use.cs",
+        "file:Main:CP6.Core/Services/Erp/BusinessPartnerWorkspaceV1.Query.cs",
+        "file:Main:CP6.Core/Services/ErpIntegration/ErpOrderAuthoritativePartnerUseSource.cs",
+        "file:Main:CP6.Core/Services/ErpIntegration/CommercialIntakeService.cs",
+        "file:Main:CP6.Core/Services/Integration/OperationsOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Integration/OperationsOwnerV1.Quote.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteStoreV1.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteEstimateV1.cs",
+        "file:Main:CP6.Core/Services/Erp/QuoteApprovalParticipantV1.cs",
+        "file:Main:CP6.WebApi/Seed/ErpPermissionSeed.cs",
+        "file:Main:CP6.WebApi/Program.cs",
+        "file:Main:CP6.Tests/Erp/FormalQuotePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/BusinessPartnerUseOrderPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/BusinessPartnerMappingC03PostgreSqlTests.cs",
+        "file:Main:CP6.Core/Services/Erp/BpUseParticipant.Quote.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteOwnerV1.PartnerUse.cs",
+        "file:Main:CP6.Core/Services/Erp/QuotePartnerUseContractV1.cs",
+        "file:Main:CP6.Core/Services/ErpIntegration/CommercialIntakeService.QuoteSource.cs",
+        "file:Main:CP6.Tests/Erp/QuotePartnerUsePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/QuotePartnerUseRacePostgreSqlTests.cs"
+      ],
+      "coverage_role": "IMPLEMENTATION",
+      "state": "PLANNED",
+      "plan_path": "docs/development/task-plans/WP04.md",
+      "card_anchor": "wp04-40",
+      "entry_gate": "NOT_CHECKED",
+      "assignment": null,
+      "blockers": [],
+      "validation_evidence": [],
+      "delivery_evidence": null,
+      "entry_conditions": [
+        "按最新主线复核编号、该卡独立 Handoff 决定、实际划拨余额、直接前置及全部拆分余项 DONE、采用版本和独占写集。未核实前不启动。",
+        "确认专用 RC 写合同和隔离验收边界已获明确裁定，先贯通已提交 SEAL、真实 BP、映射、I07、受理和权限。先核所有资格写者与现有门，再接两段式调用。"
+      ],
+      "split_parent": null
+    },
+    {
+      "id": "WP04-41",
+      "package_id": "WP04",
+      "title": "正式报价来源认领、文档签发与 H06 原件发布",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "ERP-QTN-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "WP02-03",
+        "WP02-10",
+        "WP02-13",
+        "WP02-14",
+        "WP02-22",
+        "WP04-13",
+        "WP04-10",
+        "WP04-40"
+      ],
+      "exclusive_resources": [
+        "Main:erp-qtn-owner",
+        "Main:commercial-contract",
+        "Main:owner-unit-of-work",
+        "Main:dependency-injection",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteOwnerV1.Commands.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteContractV1.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteRulesV1.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteStoreV1.cs",
+        "file:Main:CP6.Core/Services/Erp/QuotationService.cs",
+        "file:Main:CP6.Core/Services/ErpIntegration/ErpCommerceAuthority.cs",
+        "file:Main:CP6.Core/Services/ErpIntegration/ErpQuotationOrderFactory.cs",
+        "file:Main:CP6.Core/Services/ErpIntegration/CommercialIntakeService.Work.cs",
+        "file:Main:CP6.Core/Services/ErpIntegration/CommercialIntakeService.Directory.cs",
+        "file:Main:CP6.Core/Services/ErpIntegration/CommercialProtectionOwnerV1.Source.cs",
+        "file:Main:CP6.Core/Services/ErpIntegration/CommercialProtectionStoreV1.cs",
+        "file:Main:CP6.Core/Services/Integration/OperationsOwnerV1.cs",
+        "file:Main:CP6.WebApi/Controllers/Erp/FormalQuoteController.cs",
+        "file:Main:CP6.WebApi/Controllers/Erp/QuotationController.cs",
+        "file:Main:CP6.WebApi/Program.cs",
+        "file:Main:CP6.WebApi/Seed/ErpPermissionSeed.cs",
+        "file:Main:CP6.WebApi/Configuration/ErpIntegrationConfiguration.cs",
+        "file:Main:CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json",
+        "file:Main:cp6.web/src/views/erp/quote/FormalQuotePanel.vue",
+        "file:Main:cp6.web/src/views/erp/quote/formalQuote.ts",
+        "file:Main:cp6.web/src/views/erp/quote/formalQuoteChecks.ts",
+        "file:Main:CP6.Tests/Erp/FormalQuotePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/CommercialIntakePostgreSqlTests.Recovery.cs",
+        "file:Main:CP6.Persistence.PostgreSql/Migrations/Core/20261224070000_QuoteIssueAndSourceV1.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteOwnerV1.Issue.cs",
+        "file:Main:CP6.Core/Services/Erp/QuoteIssueContractV1.cs",
+        "file:Main:CP6.Core/Services/Erp/QuoteIssueStoreV1.cs",
+        "file:Main:CP6.Core/Services/Erp/QuoteDocumentRegistryV1.cs",
+        "file:Main:CP6.Core/Services/Erp/QuoteResultPublisherV1.cs",
+        "file:Main:CP6.Core/Services/ErpIntegration/CommercialIntakeService.QuotePublication.cs",
+        "file:Main:CP6.WebApi/Controllers/Erp/QuoteIssueController.cs",
+        "file:Main:cp6.web/src/views/erp/quote/QuoteIssuePanel.vue",
+        "file:Main:cp6.web/src/views/erp/quote/QuoteIssuePanel.spec.ts",
+        "file:Main:CP6.Tests/Erp/QuoteIssuePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/QuoteIssueMigrationPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/QuoteIssuePublicationPostgreSqlTests.cs"
+      ],
+      "coverage_role": "IMPLEMENTATION",
+      "state": "PLANNED",
+      "plan_path": "docs/development/task-plans/WP04.md",
+      "card_anchor": "wp04-41",
+      "entry_gate": "NOT_CHECKED",
+      "assignment": null,
+      "blockers": [],
+      "validation_evidence": [],
+      "delivery_evidence": null,
+      "entry_conditions": [
+        "按最新主线复核编号、该卡独立 Handoff 决定、实际划拨余额、直接前置及全部拆分余项 DONE、采用版本和独占写集。未核实前不启动。",
+        "核定签发边界、直接消费所用 WP04-40 版本、迁移号与共享目录窗口。确认模板和受理权威按同合同隔离接入，缺源生产拒绝。"
+      ],
+      "split_parent": null
     },
     {
       "id": "WP05-01",
@@ -246138,7 +246332,7 @@
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：Main当前授权/完整Scope、PostgreSQL原生UoW共同锁序与最终fence、原键/UNKNOWN恢复、可靠Outbox",
         "WP02：SYS-FILE文件原件/解析策略",
-        "真实Funds Owner：自有账户与银行交易身份",
+        "使用 WP11-64 已交产品端口。在隔离环境用明示模拟来源验证自有账户和银行交易身份合同，真实机构、账户及逐腿身份接入归 WP11-69，生产未启用。",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
       ]
     },
@@ -247216,7 +247410,8 @@
         "WP11-19",
         "WP11-64",
         "WP12-07",
-        "WP12-19"
+        "WP12-19",
+        "WP11-69"
       ],
       "exclusive_resources": [
         "Main:fin-ap-owner",
@@ -247256,7 +247451,8 @@
         "WP02-10",
         "WP02-13",
         "WP11-20",
-        "WP11-64"
+        "WP11-64",
+        "WP11-69"
       ],
       "exclusive_resources": [
         "Main:fin-ap-owner",
@@ -247337,7 +247533,8 @@
         "WP11-17",
         "WP11-22",
         "WP11-64",
-        "WP11-66"
+        "WP11-66",
+        "WP11-69"
       ],
       "exclusive_resources": [
         "Main:fin-ap-owner",
@@ -247544,7 +247741,8 @@
         "WP11-27",
         "WP11-64",
         "WP12-07",
-        "WP12-19"
+        "WP12-19",
+        "WP11-69"
       ],
       "exclusive_resources": [
         "Main:fin-ar-owner",
@@ -247585,7 +247783,8 @@
         "WP02-13",
         "WP11-16",
         "WP11-28",
-        "WP11-64"
+        "WP11-64",
+        "WP11-69"
       ],
       "exclusive_resources": [
         "Main:fin-ar-owner",
@@ -247795,7 +247994,8 @@
         "WP11-29",
         "WP11-32",
         "WP11-64",
-        "WP12-19"
+        "WP12-19",
+        "WP11-69"
       ],
       "exclusive_resources": [
         "Main:fin-ar-owner",
@@ -249180,7 +249380,8 @@
         "WP11-25",
         "WP11-34",
         "WP11-64",
-        "WP12-07"
+        "WP12-07",
+        "WP11-69"
       ],
       "exclusive_resources": [
         "Main:fin-fx-owner",
@@ -249299,7 +249500,8 @@
         "WP11-25",
         "WP11-34",
         "WP11-64",
-        "WP12-07"
+        "WP12-07",
+        "WP11-69"
       ],
       "exclusive_resources": [
         "Main:fin-bank-owner",
@@ -250225,7 +250427,7 @@
     {
       "id": "WP11-64",
       "package_id": "WP11",
-      "title": "真实Funds只读证据、完整目录与最终参加适配",
+      "title": "资金证据只读合同、模拟来源核对与最终参加",
       "repository": "Main",
       "kind": "CODE",
       "target_ids": [
@@ -250243,9 +250445,29 @@
       ],
       "exclusive_resources": [
         "Main:fin-ap-01+fin-ar-01+fin-bank-01+fin-fx-01-provider",
+        "Main:fin-bank-owner",
+        "Main:dependency-injection",
         "file:Main:CP6.Core/Services/Fin/BankReconService.cs",
         "file:Main:cp6.web/src/views/fin/BankReconciliationView.vue",
-        "file:Main:CP6.WebApi/Controllers/Fin/BankReconciliationController.cs"
+        "file:Main:CP6.WebApi/Controllers/Fin/BankReconciliationController.cs",
+        "file:Main:CP6.WebApi/Program.cs",
+        "file:Main:CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsEvidenceContractV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsEvidenceOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsEvidenceReadGateV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsDirectoryV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsUseParticipantV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsEvidenceStoreV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/BankFundsVerificationV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/UnavailableFundsSourceV1.cs",
+        "file:Main:CP6.WebApi/Seed/FundsEvidencePermissionSeed.cs",
+        "file:Main:CP6.Persistence.PostgreSql/Migrations/Core/20261224090000_FundsEvidenceV1.cs",
+        "file:Main:CP6.Tests/Fin/SimulatedFundsSourceV1.cs",
+        "file:Main:CP6.Tests/Fin/FundsEvidencePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Fin/FundsDirectoryPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Fin/FundsParticipationPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Fin/FundsEvidenceMigrationPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Fin/FundsEvidenceRegistrationTests.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
       "state": "PLANNED",
@@ -250258,8 +250480,8 @@
       "delivery_evidence": null,
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
-        "原资金Owner准确部署接口/凭证信任和真实完整目录是本卡验收必需输入；缺一项保持NOT_RUN/UNPROVEN，不能只用fixture关闭本卡",
-        "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
+        "核对 WP02-13b、现行 IAM 与账套入口、已采用的分工决定、隔离测试来源与生产拒绝装配。无外部资金系统不阻本步，不能据此认定真实来源已交。",
+        "核实迁移占号、Core 身份目录、Program.cs 与银行文件互斥窗口，按原授权、工时和返工记录派工。"
       ]
     },
     {
@@ -250607,6 +250829,67 @@
           "scope": "按 D:/CP6-test-artifacts/WP11-68/dispatch-20261211/launch.ps1 的末次写入时间 2026-12-11T01:40:37.6077835Z 至 run.done 的末次写入时间 2026-12-11T02:45:41.5321924Z 计 3903.9244089 秒，台账按毫秒记 3903.924 秒；run.done 记录退出 0，实际完成时间 02:45:41.5280245Z。独立复核及本台账工作不计入。M 卡 14400 秒由 WP12-16 按授权划拨，未用约 10496.076 秒，低于强制拆卡线 21600 秒。"
         }
       }
+    },
+    {
+      "id": "WP11-69",
+      "package_id": "WP11",
+      "title": "真实资金来源对接与完整目录核验",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "FIN-AP-01",
+        "FIN-AR-01",
+        "FIN-BANK-01",
+        "FIN-FX-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "WP11-64",
+        "WP11-11",
+        "WP02-11"
+      ],
+      "exclusive_resources": [
+        "Main:fin-ap-01+fin-ar-01+fin-bank-01+fin-fx-01-provider",
+        "Main:fin-bank-owner",
+        "Main:dependency-injection",
+        "file:Main:CP6.WebApi/Program.cs",
+        "file:Main:CP6.Core/Services/Fin/BankReconService.cs",
+        "file:Main:CP6.WebApi/Controllers/Fin/BankReconciliationController.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsEvidenceContractV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsEvidenceOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsEvidenceReadGateV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsDirectoryV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsUseParticipantV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsEvidenceStoreV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/BankFundsVerificationV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/UnavailableFundsSourceV1.cs",
+        "file:Main:CP6.Tests/Fin/FundsEvidenceRegistrationTests.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/RegisteredFundsSourceV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsIssuerTrustV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsDirectoryReconciliationV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsSourceControlV1.cs",
+        "file:Main:CP6.Tests/Fin/RegisteredFundsSourceIntegrationTests.cs",
+        "file:Main:CP6.Tests/Fin/FundsDirectoryReconciliationTests.cs",
+        "file:Main:CP6.Tests/Fin/FundsControlIntegrationTests.cs"
+      ],
+      "coverage_role": "IMPLEMENTATION",
+      "state": "BLOCKED",
+      "plan_path": "docs/development/task-plans/WP11.md",
+      "card_anchor": "wp11-69",
+      "entry_gate": "NOT_CHECKED",
+      "assignment": null,
+      "blockers": [
+        "2026-12-24 用户确认没有可对接的真实银行或资金系统。四类原件、真实账户与逐腿全历史、准确接口和签发信任、受保护最终使用均未确认。影响 AP、AR、BANK、FX 的真实资金路径，生产禁用。原 Owner 补齐授权核验输入、总控核实版本和前置后才可解阻。"
+      ],
+      "validation_evidence": [],
+      "delivery_evidence": null,
+      "entry_conditions": [
+        "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
+        "原银行或现金 Owner 已提供准确部署接口、机构和签发信任验证回执，四法可授权核验样本、逐账户全历史与原键查询路径、全写者最终控制合同。缺任一实际输入保持 BLOCKED，不把模拟输入当可开工。",
+        "先确认只读授权范围、适用版本、可复现取证路径和实际工作量。实施时核每个原件、版本、资格、目录、当前保护和失败分支，真实验收不全不得 DONE。",
+        "WP11-64、WP11-11、WP02-11 及全部余卡 DONE，核对接入工时、互斥窗口和独立取证授权。总控复验后再变更状态，不得按时间或模拟成功自动转 READY。"
+      ],
+      "split_parent": null
     },
     {
       "id": "WP12-01",
@@ -257612,7 +257895,8 @@
         "WP11-65",
         "WP11-66",
         "WP14-01",
-        "WP10-63"
+        "WP10-63",
+        "WP11-69"
       ],
       "exclusive_resources": [
         "verification:cross-domain"
@@ -258164,7 +258448,8 @@
         "WP13-16",
         "WP13-17",
         "WP14-01",
-        "WP10-63"
+        "WP10-63",
+        "WP11-69"
       ],
       "exclusive_resources": [
         "verification:cross-domain"
@@ -258543,7 +258828,8 @@
         "WP13-16",
         "WP13-17",
         "WP14-01",
-        "WP10-63"
+        "WP10-63",
+        "WP11-69"
       ],
       "exclusive_resources": [
         "verification:cross-domain"
@@ -258869,7 +259155,8 @@
         "WP04-01",
         "WP04-02",
         "WP04-03",
-        "WP04-38"
+        "WP04-38",
+        "WP04-40"
       ]
     },
     {
@@ -258886,7 +259173,8 @@
       "implementation_task_ids": [
         "WP04-10",
         "WP04-11",
-        "WP04-12"
+        "WP04-12",
+        "WP04-41"
       ]
     },
     {
@@ -259385,7 +259673,8 @@
         "WP11-24",
         "WP11-25",
         "WP11-64",
-        "WP11-66"
+        "WP11-66",
+        "WP11-69"
       ]
     },
     {
@@ -259401,7 +259690,8 @@
         "WP11-33",
         "WP11-34",
         "WP11-62",
-        "WP11-64"
+        "WP11-64",
+        "WP11-69"
       ]
     },
     {
@@ -259425,7 +259715,8 @@
         "WP11-46",
         "WP11-47",
         "WP11-64",
-        "WP11-67"
+        "WP11-67",
+        "WP11-69"
       ]
     },
     {
@@ -259744,7 +260035,8 @@
         "WP11-49",
         "WP11-50",
         "WP11-51",
-        "WP11-64"
+        "WP11-64",
+        "WP11-69"
       ]
     },
     {
@@ -332257,7 +332549,10 @@
           "WP10-60",
           "WP10-61",
           "WP10-62",
-          "WP10-63"
+          "WP10-63",
+          "WP04-40",
+          "WP04-41",
+          "WP11-69"
         ],
         "主线健康补充": [
           "WP11-68",
@@ -332860,6 +333155,36 @@
             "commit": "5e748c3ffbe471807cd7a0c4cbcb556edc0464d3",
             "path": "handoffs/CP6-DEV-20261012/tasks/WP10-63/replies/20261223T182127Z-coord-supplement-authorization/MESSAGE.md",
             "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/451"
+          }
+        },
+        {
+          "source_task_id": "WP04-08",
+          "target_task_id": "WP04-40",
+          "seconds": 14400,
+          "decision": {
+            "commit": "2a5d3c6b8beb497dc34b20d2b59a99138fd4fb98",
+            "path": "handoffs/CP6-DEV-20261012/tasks/WP04-40/replies/20261224T062728Z-coord-supplement-authorization/MESSAGE.md",
+            "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/452"
+          }
+        },
+        {
+          "source_task_id": "WP11-07",
+          "target_task_id": "WP04-41",
+          "seconds": 14400,
+          "decision": {
+            "commit": "2a5d3c6b8beb497dc34b20d2b59a99138fd4fb98",
+            "path": "handoffs/CP6-DEV-20261012/tasks/WP04-41/replies/20261224T062728Z-coord-supplement-authorization/MESSAGE.md",
+            "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/452"
+          }
+        },
+        {
+          "source_task_id": "WP10-44",
+          "target_task_id": "WP11-69",
+          "seconds": 14400,
+          "decision": {
+            "commit": "2a5d3c6b8beb497dc34b20d2b59a99138fd4fb98",
+            "path": "handoffs/CP6-DEV-20261012/tasks/WP11-69/replies/20261224T062728Z-coord-supplement-authorization/MESSAGE.md",
+            "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/452"
           }
         }
       ],

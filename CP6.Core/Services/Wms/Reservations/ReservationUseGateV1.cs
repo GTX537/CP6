@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using CP6.Core.EFDbContext;
+using CP6.Core.Persistence.Tenancy;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Wms.StockKernel;
 using Microsoft.EntityFrameworkCore;
@@ -14,13 +15,17 @@ internal static class ReservationUseGateV1
     // 旧聚合入口不能证明具体 Root 和 Claim。仅拦本租户由真实预留动作接管的准确位置行。
     internal static async Task CheckLegacyRow(CP6Context db,Guid row,CancellationToken ct)
     {
-        if(await db.Database.SqlQuery<bool>($"""
-            SELECT EXISTS(SELECT FROM cp6_stock_posting_v1.pool_writes w
-              JOIN cp6_stock_posting_v1.action_results a ON (a.tenant_id,a.terminal_owner,a.terminal_id)=
-                (w.tenant_id,w.owner,w.original_id)
-              WHERE w.tenant_id={db.CurrentTenantId} AND w.pool_id={row}
-                AND convert_from(a.original_intent,'UTF8')::jsonb->'reservationPool' IS NOT NULL) AS "Value"
-            """).SingleAsync(ct))throw Error("RESERVATION_WRITER_FENCED",409);
+        // 普通移库写者无过账原件读权，只在当前写事务内取得本租户的接管判断。
+        var query = db is StockMovementWriteContextV1
+            ? db.Database.SqlQuery<bool>($"""SELECT cp6_stock_move_v1.has_reservation_pool({db.CurrentTenantId},{row}) AS "Value" """)
+            : db.Database.SqlQuery<bool>($"""
+                SELECT EXISTS(SELECT FROM cp6_stock_posting_v1.pool_writes w
+                  JOIN cp6_stock_posting_v1.action_results a ON (a.tenant_id,a.terminal_owner,a.terminal_id)=
+                    (w.tenant_id,w.owner,w.original_id)
+                  WHERE w.tenant_id={db.CurrentTenantId} AND w.pool_id={row}
+                    AND convert_from(a.original_intent,'UTF8')::jsonb->'reservationPool' IS NOT NULL) AS "Value"
+                """);
+        if (await query.SingleAsync(ct)) throw Error("RESERVATION_WRITER_FENCED",409);
     }
 
     internal static bool Complete(RsvParticipants? set)
