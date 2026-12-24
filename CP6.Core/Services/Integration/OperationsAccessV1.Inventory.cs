@@ -99,9 +99,9 @@ internal sealed partial class OperationsAccessV1
         // Native master table fences serialize other writers; recheck same-transaction changes too.
         await Check(ct);AtCommit(Check);
     }
-    internal IQueryable<StockTake> StockTakes()
+    internal IQueryable<StockTake> StockTakes(bool includeDeleted=false)
     {
-        var rows=db.StockTakes.AsNoTracking().Where(s=>!s.IsDeleted);
+        var rows=db.StockTakes.AsNoTracking().Where(s=>includeDeleted || !s.IsDeleted);
         var details=db.StockTakeDetails.AsNoTracking();
         if(authority.Scope==1)rows=rows.Where(s=>s.Creator==Actor && !details.Any(d=>d.StockTakeNo==s.StockTakeNo && (d.Creator==null || d.Creator!=Actor)));
         else if(authority.Scope!=5)

@@ -59,7 +59,8 @@ internal sealed partial class ReservationSessionV1
         if(header==null && (decisions.Length!=0 || slot!=null) || header!=null && slot?.ActionId!=header.Id)
             throw Error("USE_IDENTITY_CONFLICT",409);
         var ranges=closeAbsent && slot!=null?slot.Value<RsvUseSlot>().Demand:UseRanges(r,position,input);
-        var signed=await ReservationUseGateV1.Admit(db,access,authority,r,input,ranges,ct,cmd.Step);
+        var (signed,roster)=await ReservationUseGateV1.Admit(db,access,authority,r,input,ranges,ct,cmd.Step);
+        if(header!=null && header.Value<RsvUseGroup>().Roster!=roster)throw Error("USE_FENCE_CHANGED",409);
         if(header!=null && (signed==null || signed.Digest!=header.Value<RsvUseGroup>().Digest ||
             Digest(ranges)!=Digest(slot!.Value<RsvUseSlot>().Demand)))throw Error("USE_IDENTITY_CONFLICT",409);
         // 写任何条目之前核齐。已冻结组的缺席关闭不产生使用，占用变化不能阻止收尾。
@@ -91,7 +92,9 @@ internal sealed partial class ReservationSessionV1
                 "USE_CLOSED_NEVER_REGISTERED",ct,execution);
             return await store.Record(cmd,r,id,null,Element(new {state="CLOSED_NEVER_REGISTERED",closureId=id}),ct);
         }
-        var item=new RsvUse(id,new(Owner,id.ToString("D"),"1",Hash("RSV-USE-1",new {r.Reference,input,ranges})),input,ranges);
+        var digest=roster==null?Hash("RSV-USE-1",new {r.Reference,input,ranges}):
+            Hash("RSV-USE-ROSTER-1",new {r.Reference,input,ranges,roster});
+        var item=new RsvUse(id,new(Owner,id.ToString("D"),"1",digest),input,ranges,roster);
         await store.Append(r,id,input.ReservationId,input.ClaimId,id,"use",1,item,"USE_REGISTERED",ct,execution);
         return await store.Record(cmd,r,id,null,UseView(item,null),ct);
     }
@@ -134,7 +137,7 @@ internal sealed partial class ReservationSessionV1
             if(input.Action!="MOVE" || await store.Action(use.UseId,"outcome",ct)!=null ||
                (await store.Slot(input.Producer,input.UseRequestKey,ct))?.ActionId!=use.UseId ||
                Digest(UseRanges(request,position,input))!=Digest(use.Demand))throw Error("USE_GROUP_INCOMPLETE",409);
-            group=await ReservationUseGateV1.Admit(db,access,authority,request,input,use.Demand,ct,cmd.Step)
+            group=(await ReservationUseGateV1.Admit(db,access,authority,request,input,use.Demand,ct,cmd.Step,use)).Group
                 ??throw Error("USE_GROUP_INCOMPLETE",409);
             if(group.Stage.Claims.Length!=1)throw Error("USE_GROUP_INCOMPLETE",409);
             await CheckStage(group.Stage);
@@ -159,8 +162,8 @@ internal sealed partial class ReservationSessionV1
             if(await store.Protection(use.UseId,ct)!=null)throw Error("USE_REVISION_STALE",409);
             if(header!=null)
             {
-                var signed=await ReservationUseGateV1.Admit(db,access,authority,r,use.Input,use.Demand,ct,cmd.Step);
-                if(signed?.Digest!=group.Digest)throw Error("USE_IDENTITY_CONFLICT",409);
+                var signed=await ReservationUseGateV1.Admit(db,access,authority,r,use.Input,use.Demand,ct,cmd.Step,use);
+                if(signed.Group?.Digest!=group.Digest || signed.Roster!=group.Roster)throw Error("USE_IDENTITY_CONFLICT",409);
             }
             if(protect)
             {

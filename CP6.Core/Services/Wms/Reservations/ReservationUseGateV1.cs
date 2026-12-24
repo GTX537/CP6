@@ -42,6 +42,9 @@ internal static class ReservationUseGateV1
     {
         if(provider is not IReservationDispositionAuthorityV1 source)
             throw write?Error("SOURCE_CURRENT_UNKNOWN",409):Hidden();
+        // 接管后禁止数量来源或旧实现拿自带清单覆盖已撤销、未齐或已换版的登记。
+        if(source is not ReservationAuthorityV1 && await new ReservationRosterStoreV1(db)
+            .Managed(ReservationRosterStoreV1.Root(db.CurrentTenantId,r),ct))throw Error("SOURCE_CURRENT_UNKNOWN",409);
         var f=await source.InspectAsync(db,actor,r,reservation,claim,operation,decision,uses,write,ct);
         if(f?.Source is not {} e || !actor.OwnsContext(db) || !ReferenceEquals(db,e.Db) || !e.Readable ||
             !f.Authorized || e.Transaction==null || !ReferenceEquals(db.Database.CurrentTransaction,e.Transaction) ||
@@ -76,11 +79,12 @@ internal static class ReservationUseGateV1
             throw Error("USE_FENCED",409);
     }
 
-    internal static async Task<RsvUseGroup?> Admit(CP6Context db,OperationsAccessV1 actor,IReservationAuthorityV1 provider,
-        RsvRequest r,RsvUseInput input,RsvRange[] demand,CancellationToken ct,string operation="use")
+    internal static async Task<(RsvUseGroup? Group,FulfilmentRefV1? Roster)> Admit(CP6Context db,OperationsAccessV1 actor,
+        IReservationAuthorityV1 provider,RsvRequest r,RsvUseInput input,RsvRange[] demand,CancellationToken ct,
+        string operation="use",RsvUse? registered=null,bool posting=false)
     {
         var store=new ReservationStoreV1(db,actor);
-        async Task<(string Snapshot,RsvUseGroup? Group)> Verify(CancellationToken t)
+        async Task<(string Snapshot,RsvUseGroup? Group,FulfilmentRefV1? Roster,Guid? Sandbox)> Verify(CancellationToken t)
         {
             if(operation!="useAbsent")await RequireOpen(store,r.Id,demand,t);
             var f=await Inspect(db,actor,provider,r,input.ReservationId,input.ClaimId,operation,null,[input],operation!="usePrepare",t);
@@ -92,15 +96,31 @@ internal static class ReservationUseGateV1
                 (operation=="useAbsent" ? fact.State is not ("NOT_OBSERVED" or "REGISTERED_NOT_EXECUTED" or "CLOSED_NO_EXECUTION") :
                  fact.State!=expected || fact.AllAliasesClosed || fact.SourceReceipt!=null || fact.StockReceipt!=null))
                 throw Error("USE_ADMISSION_UNKNOWN",409);
-            var group=f.Stage==null?null:Freeze(f.Stage);
+            var roster=provider is ReservationAuthorityV1?f.Participants.Reference:null;
+            if(registered!=null && registered.Roster!=roster)throw Error("USE_FENCE_CHANGED",409);
+            if(roster!=null && !ReservationWriterCoverageV1.Writers(f.Source.Directory)
+                .Any(x=>x.Producer==input.Producer && x.Entry==input.Action))
+                throw Error("USE_ADMISSION_UNKNOWN",409);
+            var group=f.Stage==null?null:Freeze(f.Stage) with {Roster=roster};
             if(group!=null && !group.Stage.Claims.Any(x=>Digest(x)==Digest(input)))throw Error("USE_IDENTITY_CONFLICT",409);
-            return (Snapshot(f),group);
+            return (Snapshot(f),group,roster,f.Source.Directory?.Sandbox);
         }
         var observed=await Verify(ct);
         actor.AtCommit(async t=>{
             if((await Verify(t)).Snapshot!=observed.Snapshot)throw Error("USE_FENCE_CHANGED",409);
+            if(posting && observed.Roster!=null)
+            {
+                var digest=input.Action=="PICK"?Digest(new {r.Environment,r.Mode,Target=r.Scope}):
+                    StockPlanContractV1.Digest("STK-SOURCE-SCOPE/1",new {r.Environment,r.Mode,observed.Sandbox,r.Scope});
+                if(!await db.Database.SqlQuery<bool>($"""
+                    SELECT EXISTS(SELECT FROM cp6_stock_posting_v1.executions
+                      WHERE tenant_id={db.CurrentTenantId} AND producer={input.Producer}
+                      AND execution_key={input.ExecutionIdentity.Id} AND scope_digest={digest}
+                      AND writer_xid=pg_current_xact_id_if_assigned()) AS "Value"
+                    """).SingleAsync(t))throw Error("USE_FENCE_CHANGED",409);
+            }
         });
-        return observed.Group;
+        return (observed.Group,observed.Roster);
     }
 
     internal static void Validate(RsvUseInput input)
@@ -211,7 +231,7 @@ internal static class ReservationUseGateV1
             var row=rows.SingleOrDefault(x=>x.ClaimId==input.ClaimId)??throw Error("USE_GROUP_INCOMPLETE",409);
             var use=row.Value<RsvUse>();
             var slot=await store.Slot(input.Producer,input.UseRequestKey,ct);
-            if(row.Id!=use.UseId || row.Revision!=1 || slot==null || slot.ActionId!=header.ActionId || slot.RequestId!=row.RequestId ||
+            if(row.Id!=use.UseId || use.Roster!=group.Roster || row.Revision!=1 || slot==null || slot.ActionId!=header.ActionId || slot.RequestId!=row.RequestId ||
                Digest(use.Input)!=Digest(input) || Digest(slot.Value<RsvUseSlot>())!=Digest(new RsvUseSlot(input,use.Demand)) ||
                await store.Action(use.UseId,"outcome",ct)!=null)throw Error("USE_GROUP_INCOMPLETE",409);
             result.Add((await store.Request(row.RequestId,ct),use));
@@ -268,8 +288,8 @@ internal static class ReservationUseGateV1
                     new RsvUseProtection(use.Reference,"1",frozen.Digest,"EXECUTION_UNKNOWN"))
                     throw Error("USE_PROTECTION_REQUIRED",409);
                 if(scope!=r.Scope)throw Hidden();
-                var signed=await Admit(db,actor,participant.ReservationAuthority,r,input,use.Demand,ct,"usePosting");
-                if(signed?.Digest!=frozen.Digest)throw Error("USE_IDENTITY_CONFLICT",409);
+                var signed=await Admit(db,actor,participant.ReservationAuthority,r,input,use.Demand,ct,"usePosting",use,true);
+                if(signed.Group?.Digest!=frozen.Digest || signed.Roster!=frozen.Roster)throw Error("USE_IDENTITY_CONFLICT",409);
             }
             return frozen.Digest;
         }
@@ -293,7 +313,7 @@ internal static class ReservationUseGateV1
                 !Matches(input,group))
                 throw Error("USE_IDENTITY_CONFLICT",409);
             if(action=="MOVE")throw Error("USE_PROTECTION_REQUIRED",409);
-            await Admit(db,actor,participant.ReservationAuthority,r,input,use.Demand,ct);
+            await Admit(db,actor,participant.ReservationAuthority,r,input,use.Demand,ct,registered:use,posting:true);
         }
         return null;
     }

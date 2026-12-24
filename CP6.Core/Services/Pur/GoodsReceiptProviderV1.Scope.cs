@@ -153,6 +153,8 @@ public sealed partial class GoodsReceiptProviderV1
             var saved = new StoredVoid(CanonicalReference(input.Correction), successor);
             await IqcSourceBarrierV1.ReopenAsync(db, actor, receipt, view.Scope, successor, saved.Correction, revision, token);
             await store.AddFact(receiptId, "VOID", revision, saved, token);
+            await new GoodsReceiptAcceptanceStoreV1(db).Enqueue(receiptId,
+                StableId(new { receiptId, revision }), "SCOPE_CHANGED", new { receiptId, revision, saved.Correction }, token);
             return Result(key, "VOID", receiptId, View(receipt, [.. facts, new("VOID", revision, Serialize(saved))]));
         }, ct);
     }
