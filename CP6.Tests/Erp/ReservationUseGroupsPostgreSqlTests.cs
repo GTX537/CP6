@@ -151,7 +151,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
     // free 为第二库位末端未被预留的数量。它随最后一段一起搬运，不属于任何预留。
     private async Task<MoveCase> GroupSetup(Harness h,string kind="MOVE",bool convert=false,bool single=false,decimal free=0,
-        bool registeredTransfer=false)
+        bool reverseLines=false,bool registeredTransfer=false)
     {
         var a=await ReleaseSetup(h,allocate:true,first:"4",second:Text(11+free),total:"10");
         var f=a.F;
@@ -165,8 +165,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await f.Run(reservation,Allocate,"1","5");
         var b=new ReleaseCase(f,new(f.Authority,reservation,claim),request,reservation,claim);
         var source=new SimulatedMoveSource(a,b);
-        var quantity=new SimulatedQuantitySource();
-        var producer=registeredTransfer?"TRANSFER":quantity.Producer;
+        var quantity=registeredTransfer?new SimulatedQuantitySource {Producer="TRANSFER"}:new SimulatedQuantitySource();
+        var producer=quantity.Producer;
         var first=await a.Intent("MOVE",producer);
         var second=b.Source.Sign((await b.Intent("MOVE",producer)) with {ExecutionIdentity=first.ExecutionIdentity});
         Assert.Equal(new[]{4m,6m},first.Legs.Select(l=>Qty(l.Quantity)).Order());
@@ -212,6 +212,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             facts.Add(new(lineKey,d,pool.ProductCd,pool.LotNo,pool.OwnerCd,allowance,unit,amount,use,Ref("purpose"),Ref("quality"),
                 "RELEASED",null,null,[new(input.ClaimId,leg.BindingId,input.ExpectedClaimRevision,leg.Spans,"ALLOCATED")],places.ToArray()));
         }
+        if(reverseLines) { lines.Reverse(); parts.Reverse(); facts.Reverse(); }
         var manifest=new ReturnStockManifestV1("STK-SOURCE-EXECUTION-1",wire,kind,use.Action,DateTimeOffset.UnixEpoch,
             parts.ToArray(),first.SourceDecisionRef,f.Authority.Scope);
         var posting=new ReturnStockPlanRequestV1(wire,Ref("manifest") with {Digest=RmaFormalStoreV1.Digest(manifest)},

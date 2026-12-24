@@ -27,6 +27,9 @@ internal sealed class StockPostingCapacityV1(Cap store,Cap.Space space,Dictionar
         Fragments=cut.Fragments.OrderBy(f=>f.Root).ThenBy(f=>StockDirectMoveValuesV1.Number(f.From)).Select(f=>
             f with {From=Fixed(f.From),To=Fixed(f.To),MetricQuantity=Fixed(f.MetricQuantity)})};
 
+    internal static Cap.Operation PartOperation(Guid operation,string lineKey,StockCapacityCutV1 cut,Guid root,Cap.Range bound)=>
+        new("WMS-STOCK-01",StockPlanContractV1.Digest("STOCK-CAPACITY-PART/1",new {operation,LineKey=lineKey,cut.Domain,cut.Side,root,bound}));
+
     internal static async Task<StockPostingCapacityV1?> Open(CP6Context db,StockPostingAuthorityV1 plan,
         StockPostingLineEffectV1[] effects,CancellationToken ct)
     {
@@ -94,8 +97,8 @@ internal sealed class StockPostingCapacityV1(Cap store,Cap.Space space,Dictionar
             {
                 var root=f.Root??rooted.Single().RootId;
                 var bound=new Cap.Range(Fixed(f.From),Fixed(f.To));
-                var key=StockPlanContractV1.Digest("STOCK-CAPACITY-PART/1",new {operation,effect.LineKey,cut.Domain,cut.Side,root,bound});
-                var op=new Cap.Operation("WMS-STOCK-01",key);
+                var op=PartOperation(operation,effect.LineKey,cut,root,bound);
+                var key=op.Key;
                 var condition=cut.Condition with { ExpectedRevision=revision };
                 var proof=new Cap.Evidence("WMS-STOCK-01",root,"1",StockPlanContractV1.Digest("STOCK-ROOT-CAPACITY/1",new {root,effect.Leaf}));
                 var share=new Cap.Share(new("WMS-STOCK-01",root.ToString("D"),key),"PHYSICAL",proof,

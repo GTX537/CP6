@@ -3760,6 +3760,7 @@
     "20261223060000_SpaceTargetAdoptionV1",
     "20261223080000_GoodsReceiptAcceptanceV1",
     "20261223140000_ReportAnalyticsActionsV1",
+    "20261224010000_StockCapacityGroupRangesV1",
     "20261224080000_StockReservationPoolGateV1"
   ]
 }
