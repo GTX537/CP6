@@ -127,12 +127,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(true, await HasReservation(h.Tenant, reserved.Id));
         var foreign = await Assert.ThrowsAsync<PostgresException>(() => HasReservation(Guid.NewGuid(), reserved.Id));
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, foreign.SqlState);
+        var emptyTenant = await Assert.ThrowsAsync<PostgresException>(() => HasReservation(null, legacy.Id));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, emptyTenant.SqlState);
+        var emptyRow = await Assert.ThrowsAsync<PostgresException>(() => HasReservation(h.Tenant, null));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, emptyRow.SqlState);
 
-        async Task<object?> HasReservation(Guid tenant, Guid row)
+        async Task<object?> HasReservation(Guid? tenant, Guid? row)
         {
             await using var query = new NpgsqlCommand("SELECT cp6_stock_move_v1.has_reservation_pool(@tenant,@row)", ordinary);
-            query.Parameters.AddWithValue("tenant", tenant);
-            query.Parameters.AddWithValue("row", row);
+            query.Parameters.AddWithValue("tenant", NpgsqlTypes.NpgsqlDbType.Uuid, (object?)tenant ?? DBNull.Value);
+            query.Parameters.AddWithValue("row", NpgsqlTypes.NpgsqlDbType.Uuid, (object?)row ?? DBNull.Value);
             return await query.ExecuteScalarAsync();
         }
 

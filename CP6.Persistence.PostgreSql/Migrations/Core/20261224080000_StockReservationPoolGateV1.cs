@@ -11,7 +11,7 @@ public sealed class StockReservationPoolGateV1 : Migration
         CREATE FUNCTION cp6_stock_move_v1.has_reservation_pool(expected_tenant uuid, stock_row uuid)
         RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $gate$
         BEGIN
-            IF expected_tenant IS NULL OR cp6_tenancy_v1.current_tenant_id() IS DISTINCT FROM expected_tenant
+            IF expected_tenant IS NULL OR stock_row IS NULL OR cp6_tenancy_v1.current_tenant_id() IS DISTINCT FROM expected_tenant
                 OR NOT has_table_privilege(session_user, 'public."T_Stock"', 'SELECT')
                 OR NOT has_schema_privilege(session_user, 'public', 'USAGE') THEN
                 RAISE EXCEPTION '库存预留读取的租户或权限不匹配' USING ERRCODE='42501';
