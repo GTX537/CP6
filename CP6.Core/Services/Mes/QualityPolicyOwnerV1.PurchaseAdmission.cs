@@ -20,6 +20,44 @@ public sealed partial class QualityPolicyOwnerV1
         ReturnStockWireSourceV1 receiptSource, Guid part, string? expectedContext, bool registerRequired, CancellationToken ct,
         Func<QualityPolicyResolutionV1, CancellationToken, Task>? holdInspectionEvidence = null, bool familyWriter = false)
     {
+        var (original, writer, plan) = await PreparePurchase(transaction, caller, admission, source, expectedControl,
+            receiptSource, part, registerRequired, ct);
+        if (holdInspectionEvidence != null) await holdInspectionEvidence(plan.Resolution, ct);
+        // 处置和观察更正预取目录的最强模式，不在任务头之后升级共享锁。
+        if (familyWriter) await CurrentStore().HoldDirectory(plan.Cut.Key, true, ct);
+        var selected = await DecideMapping(writer, plan, expectedContext, registerRequired, ct);
+        return new(original, selected, plan.Cut, familyWriter);
+    }
+
+    // 商业验收必须先收齐所有叶的来源和专业资格，再成组持目录及唯一政策头。
+    internal async Task<EnlistedPurchaseAdmission[]> HoldCommercialDecisionsAsync(OperationsAccessV1 caller,
+        IqcPurchaseSourceV1.Held[] leaves, Func<int, QualityPolicyResolutionV1, CancellationToken, Task> professional,
+        CancellationToken ct)
+    {
+        var batch = new List<(PurchaseAdmissionEvidence Evidence, OperationsAccessV1 Reader, MappedPlan Plan)>();
+        foreach (var leaf in leaves)
+        {
+            var basis = leaf.Basis.Population;
+            batch.Add(await PreparePurchase(db, caller, leaf.Admission, basis.Source, basis.Control, leaf.Leaf.Part.Source,
+                leaf.Leaf.Part.Id, false, ct));
+        }
+        for (var i = 0; i < batch.Count; ++i) await professional(i, batch[i].Plan.Resolution, ct);
+        foreach (var key in batch.Select(b => b.Plan.Cut.Key).Distinct()
+            .OrderBy(k => k.Domain.Owner, StringComparer.Ordinal).ThenBy(k => k.Domain.Id).ThenBy(k => k.Stage, StringComparer.Ordinal))
+            await CurrentStore().HoldDirectory(key, false, ct);
+        if (batch.Select(b => b.Plan.Resolution.Catalog).Distinct().Count() != 1) throw Error("EXPECTED_MISMATCH", 409);
+        await HoldCatalog(batch[0].Reader, Store(), batch[0].Plan.Resolution.Catalog, ct);
+        var result = new List<EnlistedPurchaseAdmission>();
+        foreach (var (evidence, reader, plan) in batch)
+            result.Add(new(evidence, await ApplyMapping(reader, plan, null, false, ct), plan.Cut, false));
+        return result.ToArray();
+    }
+
+    private async Task<(PurchaseAdmissionEvidence, OperationsAccessV1, MappedPlan)> PreparePurchase(
+        CP6Context transaction, OperationsAccessV1 caller, GoodsReceiptProviderV1.ReceiptAdmission admission,
+        EngineeringSourceRefV1 source, EngineeringSourceRefV1 expectedControl, ReturnStockWireSourceV1 receiptSource,
+        Guid part, bool registerRequired, CancellationToken ct)
+    {
         RequireParticipant(transaction, caller);
         CurrentStore().RequireSourcePrefix();
         await fence.ValidateAsync(admission.Lease, ct);
@@ -38,11 +76,7 @@ public sealed partial class QualityPolicyOwnerV1
         });
 
         var (writer, plan) = await PlanPurchase(caller, reader, original, source, expectedControl, part, registerRequired, ct);
-        if (holdInspectionEvidence != null) await holdInspectionEvidence(plan.Resolution, ct);
-        // 处置和观察更正预取目录的最强模式，不在任务头之后升级共享锁。
-        if (familyWriter) await CurrentStore().HoldDirectory(plan.Cut.Key, true, ct);
-        var selected = await DecideMapping(writer, plan, expectedContext, registerRequired, ct);
-        return new(original, selected, plan.Cut, familyWriter);
+        return (original, writer, plan);
 
         async Task<PurchaseAdmissionEvidence> Read(OperationsAccessV1 access, CancellationToken cancellation)
         {
