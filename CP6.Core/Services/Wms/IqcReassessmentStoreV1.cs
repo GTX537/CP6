@@ -10,10 +10,20 @@ using Microsoft.EntityFrameworkCore.Storage;
 
 namespace CP6.Core.Services.Wms;
 
+public sealed record IqcPriorFailureV1(EngineeringSourceRefV1 Measurement, Guid Review);
+// Evaluation 始终对应最新测量。只有沿用行才有 ReuseEvaluation，旧版缺项仍可按原摘要查回。
 public sealed record IqcOldSlotChoiceV1(Guid OldSlot, Guid Sample, EngineeringSourceRefV1 Measurement,
-    Guid Review, string Evaluation, string Action, Guid? NewSlot, string Reason);
+    Guid Review, string Evaluation, string Action, Guid? NewSlot, string Reason,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReuseEvaluation = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IqcPriorFailureV1[]? PriorFailures = null);
 public sealed record IqcNewSlotChoiceV1(Guid Slot, string Action, Guid? OldSlot);
-public sealed record IqcReassessmentLinesV1(IqcOldSlotChoiceV1[] Old, IqcNewSlotChoiceV1[] New);
+public sealed record IqcReassessmentLinesV1(IqcOldSlotChoiceV1[] Old, IqcNewSlotChoiceV1[] New)
+{
+    // 与冻结内容使用同一规范编码，按值比较有序的逐槽行及其嵌套历史引用。
+    internal bool Matches(IqcReassessmentLinesV1? submitted) =>
+        submitted?.Old != null && submitted.New != null &&
+        IqcEvidenceV1.Encode(this).AsSpan().SequenceEqual(IqcEvidenceV1.Encode(submitted));
+}
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record IqcReassessmentInputV1(long ExpectedRevision, string BasisDigest, IqcReassessmentLinesV1 Lines, string Reason);
 
