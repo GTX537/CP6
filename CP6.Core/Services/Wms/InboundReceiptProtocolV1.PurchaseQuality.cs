@@ -28,6 +28,31 @@ public sealed partial class InboundReceiptProtocolV1
 {
     private const string PurchaseNoticeContract = "WMS_IN/PURCHASE-QUALITY-NOTICE/1";
 
+    internal async Task<GoodsReceiptProviderV1.ReassessmentSource> HoldReassessmentAsync(
+        GoodsReceiptProviderV1.ReceiptAdmission held, IqcFrozenTaskV1 task, CancellationToken ct)
+    {
+        var reader = held.Reader;
+        RequireAccess(reader);
+        var request = await store.ByPurchase(held.Receipt, ct) ?? throw Hidden();
+        if (request.SourceKind != "PURCHASE" || request.EnvironmentId != held.Lease.Snapshot.EnvironmentId ||
+            request.EnvironmentId != task.Environment || task.Receipt != held.Receipt) throw Hidden();
+        var plan = Fact(await Facts(request, ct), StockPlan)?.Read<InboundFrozenPlanV1>() ?? throw Hidden();
+        var address = await held.Provider.LocateStockForAdmissionAsync(held, reader, plan.StockPlanRef, ct) ?? throw Hidden();
+        await StockKernel.StockPostingSourceLedgerV1.Precollect(db, [address], ct);
+        await store.HoldSources(plan.Ranges.Select(r => InboundReceiptContractV1.SourceKey(
+            request.EnvironmentId, request.SourceKind, r)).ToArray(), ct);
+        await store.HoldRequest(request.Id, ct);
+        var corrected = await held.Provider.HoldCorrectedGrant(held, task.Part, ct);
+        var result = await QueryWithinOwnerAsync(reader, request.Id, corrected.Inbound, ct);
+        var posted = IqcPurchaseSourceV1.Posted(result, task.Part) ?? throw Hidden();
+        var range = corrected.Range;
+        if (result.StockPlanRef != plan.StockPlanRef || !posted.Matches(range.Operation, range.Physical) ||
+            posted.Request != task.InboundRequest || posted.Operation != task.StockOperation || posted.Root.RootId != task.StockRoot ||
+            task.ScopeTag != range.OriginalTag || !GoodsReceiptProviderV1.MatchesPurchaseSource(range.Source, task.Source))
+            throw Hidden();
+        return corrected;
+    }
+
     internal Task<InboundPurchaseInspectionSourceV1> HoldPurchaseInspectionSourceWithinOwnerAsync(
         OperationsAccessV1 parent, Guid receipt, Guid part, CancellationToken ct) => WithReader(parent, async reader =>
     {
