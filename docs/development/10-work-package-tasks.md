@@ -7,14 +7,14 @@
 | WP01 现有实现与设计对照 | 2 | 0 | [查看卡片](../../docs/development/task-plans/WP01.md) |
 | WP02 公共平台与系统基础 | 53 | 20 | [查看卡片](../../docs/development/task-plans/WP02.md) |
 | WP03 CRM客户经营 | 33 | 7 | [查看卡片](../../docs/development/task-plans/WP03.md) |
-| WP04 商业交易与订单 | 39 | 8 | [查看卡片](../../docs/development/task-plans/WP04.md) |
+| WP04 商业交易与订单 | 41 | 8 | [查看卡片](../../docs/development/task-plans/WP04.md) |
 | WP05 工程与产品生命周期 | 45 | 14 | [查看卡片](../../docs/development/task-plans/WP05.md) |
 | WP06 计划计算与决策 | 13 | 7 | [查看卡片](../../docs/development/task-plans/WP06.md) |
 | WP07 采购执行 | 16 | 7 | [查看卡片](../../docs/development/task-plans/WP07.md) |
 | WP08 制造执行 | 22 | 7 | [查看卡片](../../docs/development/task-plans/WP08.md) |
 | WP09 质量管理 | 14 | 4 | [查看卡片](../../docs/development/task-plans/WP09.md) |
 | WP10 仓储与物流 | 63 | 25 | [查看卡片](../../docs/development/task-plans/WP10.md) |
-| WP11 财务核算与结算 | 68 | 13 | [查看卡片](../../docs/development/task-plans/WP11.md) |
+| WP11 财务核算与结算 | 69 | 13 | [查看卡片](../../docs/development/task-plans/WP11.md) |
 | WP12 流程与审批 | 23 | 5 | [查看卡片](../../docs/development/task-plans/WP12.md) |
 | WP13 空间设计与运营 | 17 | 8 | [查看卡片](../../docs/development/task-plans/WP13.md) |
 | WP14 全链集成与交付验证 | 11 | 0 | [查看卡片](../../docs/development/task-plans/WP14.md) |
@@ -32,9 +32,9 @@
 | CRM-CON-01 | WP03-08, WP03-09, WP03-10, WP03-11, WP03-11b |
 | CRM-OPP-01 | WP03-21, WP03-22, WP03-23, WP03-24 |
 | CRM-HO-01 | WP03-23, WP03-25, WP03-26, WP03-27 |
-| ERP-BP-01 | WP04-01, WP04-02, WP04-03, WP04-38 |
+| ERP-BP-01 | WP04-01, WP04-02, WP04-03, WP04-38, WP04-40 |
 | ERP-EST-01 | WP04-07, WP04-08, WP04-09, WP04-33 |
-| ERP-QTN-01 | WP04-10, WP04-11, WP04-12 |
+| ERP-QTN-01 | WP04-10, WP04-11, WP04-12, WP04-41 |
 | INT-COM-01 | WP02-22 |
 | ENG-PROD-01 | WP05-02, WP05-10 |
 | ENG-REV-01 | WP05-03, WP05-11, WP05-12 |
@@ -93,10 +93,10 @@
 | FIN-GL-01 | WP11-14, WP11-15, WP11-16, WP11-17 |
 | FIN-CLOSE-01 | WP11-08, WP11-56, WP11-57, WP11-58, WP11-68 |
 | FIN-REPORT-01 | WP11-59, WP11-60, WP11-61 |
-| FIN-AP-01 | WP11-18, WP11-19, WP11-20, WP11-21, WP11-22, WP11-23, WP11-24, WP11-25, WP11-64, WP11-66 |
-| FIN-AR-01 | WP11-26, WP11-27, WP11-28, WP11-29, WP11-30, WP11-31, WP11-32, WP11-33, WP11-34, WP11-62, WP11-64 |
+| FIN-AP-01 | WP11-18, WP11-19, WP11-20, WP11-21, WP11-22, WP11-23, WP11-24, WP11-25, WP11-64, WP11-66, WP11-69 |
+| FIN-AR-01 | WP11-26, WP11-27, WP11-28, WP11-29, WP11-30, WP11-31, WP11-32, WP11-33, WP11-34, WP11-62, WP11-64, WP11-69 |
 | FIN-INV-01 | WP11-35, WP11-36, WP11-37, WP11-38, WP11-43, WP11-44, WP11-45, WP11-63 |
-| FIN-FX-01 | WP11-09, WP11-10, WP11-46, WP11-47, WP11-64, WP11-67 |
+| FIN-FX-01 | WP11-09, WP11-10, WP11-46, WP11-47, WP11-64, WP11-67, WP11-69 |
 | OA-DEF-01 | WP12-01, WP12-02 |
 | OA-FORM-01 | WP12-03, WP12-04, WP12-05 |
 | OA-TASK-01 | WP12-08, WP12-09, WP12-10, WP12-11, WP12-20, WP12-20b |
@@ -139,7 +139,7 @@
 | WMS-AUTO-01 | WP10-42, WP10-43 |
 | WMS-ANALYTICS-01 | WP10-44, WP10-45 |
 | FIN-BUD-01 | WP11-12, WP11-13, WP11-48 |
-| FIN-BANK-01 | WP11-11, WP11-49, WP11-50, WP11-51, WP11-64 |
+| FIN-BANK-01 | WP11-11, WP11-49, WP11-50, WP11-51, WP11-64, WP11-69 |
 | FIN-ASSET-01 | WP11-52, WP11-53, WP11-54, WP11-55 |
 | OA-CONN-01 | WP12-13, WP12-14, WP12-14b, WP12-15, WP12-15b, WP12-16, WP12-17, WP12-18 |
 | SPACE-MASTER-01 | WP13-01, WP13-03 |
