@@ -283,7 +283,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await AssertPortalAudit(h, before, SpaceAuditOutcome.Failed, false);
     }
 
-    private sealed class OutputFault(object value) : ObjectResult(value)
+    private sealed class PortalAuditOutputFault(object value) : ObjectResult(value)
     {
         public override Task ExecuteResultAsync(ActionContext context) => throw new IOException("模拟输出失败。");
     }
@@ -295,7 +295,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var before = await new SpaceAuditMetricsSnapshotProvider(h.Main.Db).GetSnapshotAsync();
         var response = await AuditedPortal(h, nameof(h.Controller.GetPortalPublishedScene),
             async () => await h.Controller.GetPortalPublishedScene(h.Site, default),
-            resultFactory: value => new OutputFault(value));
+            resultFactory: value => new PortalAuditOutputFault(value));
         Assert.Equal(500, response.Status);
         await AssertPortalAudit(h, before, SpaceAuditOutcome.Failed, false);
     }
