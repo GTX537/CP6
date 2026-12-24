@@ -77,3 +77,9 @@ W 表示 `CP6.Core/Services/Wms`，V 表示其 `Reservations` 子目录。其余
 |roster4|12 通过|修正夹具的两序及十个相关旧用例。原拣货、UNRSV、原键、撤权同体、完整组、未知状态和后继处置均按原行为核验。|
 
 权限种子用例复用 roster1。roster2 与 roster3 后仅变更旧单夹具，其他成功用例不重复执行。没有更改外部 DTO，未另起主线服务进行双程序逐字节重放。没有新增页面、迁移或数据库授权。未运行全量、Actions 或部署。
+
+## 复核后续联验
+
+- 接入 WP10-59 时，在 `ReservationUseGroupsPostgreSqlTests.cs` 的共同夹具中同时保留 `reverseLines` 和 `registeredTransfer`，默认值均为 `false`，调用时具名传参。保留反序行、真实 TRANSFER 和出生沙箱。复核所用 WP10-59 提交为 `2cf5aea8d7cb97467fffbd47061ebfb29dbc3f14`，其 WMS 产品与上述夹具相对父提交 `2197b53ed096d5fa0947064b29cd6bce94301d08` 未变。
+- 合并后用同一笔 4＋6 两腿和第二笔 Claim 联验正序与反序。来源过账先采集容量，再过预留门，最后应用容量，原件分别保存 `reservationGroupDigest` 和 `capacityGroup` 并注册终检。容量不足或名册换版时均应整笔回滚，两门都通过时核对回执与重放。来源与计划都未提供容量信息时复验原路径。
+- 真实专业源配置与上线业务链仍待验证。WP10-10 提供真实 Stage、逐笔专业执行、批准和调拨参加者，WP10-11 核对在途及后继处置，WP10-60、WP10-61 核对移动资格。WP10-54 负责重绑，WP10-55 负责原操作恢复。其余消费方按上文原验收分工接入。
