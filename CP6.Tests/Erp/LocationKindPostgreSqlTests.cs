@@ -61,7 +61,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private sealed record KindSetup(LocationKindAddressV1 A, LocationKindAddressV1 B, SimulatedKinds Source,
         OperationsOwnerV1 Authority, LocationKindOwnerV1 Master);
 
-    private static OperationsOwnerV1 KindAuthority(Harness h)
+    private static OperationsOwnerV1 KindAuthority(Harness h, Func<CancellationToken, Task<Guid>>? actor = null)
     {
         var catalog = new AuthorizationCatalogStoreV1();
         foreach (var (resource, fields) in new (string, string[])[]
@@ -77,7 +77,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             catalog.RegisterFields(resource, fields.Select(f => new FieldRegistry.Field(f, f)));
         }
         catalog.Seal();
-        return new(h.Db, new OperationsHttp { HttpContext = h.Http }, _ => Task.FromResult(h.User), catalog.Capture);
+        return new(h.Db, new OperationsHttp { HttpContext = h.Http }, actor ?? (_ => Task.FromResult(h.User)), catalog.Capture);
     }
 
     private static async Task<KindSetup> KindSeed(Harness h)
@@ -308,7 +308,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             int kinds = 0, sites = 0, hierarchy = 0, controls = 0;
             hook.Before = cmd =>
             {
-                if (cmd.CommandText.StartsWith("LOCK TABLE cp6_location_kind_v1.heads", StringComparison.Ordinal)) kinds++;
+                if (cmd.CommandText == "SELECT cp6_location_kind_v1.lock_read()") kinds++;
                 if (cmd.CommandText.StartsWith("LOCK TABLE public.\"Space_Site\"", StringComparison.Ordinal)) sites++;
                 if (cmd.CommandText.StartsWith("LOCK TABLE cp6_location_hierarchy_v1.heads", StringComparison.Ordinal)) hierarchy++;
                 if (cmd.CommandText.StartsWith("LOCK TABLE cp6_location_control_v1.controls", StringComparison.Ordinal)) controls++;
@@ -460,5 +460,163 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await h.Db.WmsRoleScopes.ExecuteDeleteAsync();
         Assert.Equal(hidden, await KindHidden(() => f.Master.CheckAsync(c)));
         Assert.Equal(hidden, await KindHidden(() => f.Master.RecoverAsync(f.A, Guid.NewGuid())));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Kind58_future_and_expiration_at_last_hold_abort_both_ends()
+    {
+        await using var h = await Seed();
+        var f = await KindSeed(h);
+        var future = await ApprovedKinds(h, KindChange(f.A) with { From = DateTimeOffset.UtcNow.AddHours(2) });
+        Assert.Equal("LOCATION_KIND_OUTSIDE_WINDOW", (await f.Master.CheckAsync(future)).Reason);
+        Assert.Equal("LOCATION_KIND_OUTSIDE_WINDOW",
+            (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => f.Master.ApplyAsync(future))).Message);
+        var until = DateTimeOffset.UtcNow.AddSeconds(3);
+        var expiring = await ApprovedKinds(h, KindChange(f.A) with { Until = until }, KindChange(f.B) with { Until = until });
+        int held = 0;
+        f.Source.OnHold = async (_, ct) =>
+        {
+            if (++held == 3)
+            {
+                var delay = until - DateTimeOffset.UtcNow + TimeSpan.FromMilliseconds(100);
+                if (delay > TimeSpan.Zero) await Task.Delay(delay, ct);
+            }
+        };
+        var error = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => f.Master.ApplyAsync(expiring));
+        Assert.Equal(3, held);
+        Assert.Equal(412, error.Status);
+        Assert.Equal(0, await KindRows(h));
+        Assert.Equal(await KindHidden(() => f.Master.RecoverAsync(f.A, expiring.OperationId)),
+            await KindHidden(() => f.Master.HistoryAsync(f.B, 1)));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Kind58_orphan_role_does_not_reactivate_and_admin_has_no_implicit_kind_actions()
+    {
+        await using var h = await Seed();
+        var f = await KindSeed(h);
+        var cmd = await ApprovedKinds(h, KindChange(f.A));
+        await h.Db.Sys_MenuActions.Where(a => a.MenuId == 402 && a.ActionCode == "kind-register").ExecuteDeleteAsync();
+        await h.Db.Sys_RoleActions.Where(a => a.MenuId == 402 && a.ActionCode == "kind-revoke").ExecuteDeleteAsync();
+        h.Db.Sys_Roles.Add(new() { RoleId = 1, RoleName = "管理员" });
+        h.Db.Sys_UserRoles.Add(new() { UserId = h.User, RoleId = 1 });
+        await h.Db.SaveChangesAsync();
+        h.Db.ChangeTracker.Clear();
+        CP6.WebApi.Seed.WmsPermissionSeed.EnsureSeeded(h.Db);
+        h.Db.ChangeTracker.Clear();
+        Assert.False(await h.Db.Sys_MenuActions.AnyAsync(a => a.MenuId == 402 && a.ActionCode == "kind-register"));
+        Assert.True(await h.Db.Sys_RoleActions.AnyAsync(a => a.MenuId == 402 && a.RoleId == 72 && a.ActionCode == "kind-register"));
+        Assert.False(await h.Db.Sys_RoleActions.AnyAsync(a => a.MenuId == 402 && a.RoleId == 1 &&
+            (a.ActionCode == "kind-register" || a.ActionCode == "kind-revoke")));
+        var hidden = await KindHidden(() => f.Master.ApplyAsync(cmd));
+        Assert.Equal(0, await KindRows(h));
+        await h.Db.Sys_RoleActions.Where(a => a.MenuId == 402 && a.ActionCode == "kind-register").ExecuteDeleteAsync();
+        CP6.WebApi.Seed.WmsPermissionSeed.EnsureSeeded(h.Db);
+        h.Db.ChangeTracker.Clear();
+        Assert.Equal(2, await h.Db.Sys_MenuActions.CountAsync(a => a.MenuId == 402 &&
+            (a.ActionCode == "kind-register" || a.ActionCode == "kind-revoke")));
+        Assert.Equal(hidden, await KindHidden(() => f.Master.ApplyAsync(cmd)));
+        await EngineeringAction(h, "wms-location", "kind-register");
+        var first = Assert.Single((await f.Master.ApplyAsync(cmd)).Versions);
+        var revoke = await ApprovedKinds(h, KindChange(f.A, "SIM-A", first, true));
+        Assert.Equal(hidden, await KindHidden(() => f.Master.ApplyAsync(revoke)));
+        Assert.Equal(first, (await f.Master.CurrentAsync(f.A)).Current);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Kind58_first_end_expires_while_waiting_for_second_final_hold()
+    {
+        await using var h = await Seed();
+        var f = await KindSeed(h);
+        var ends = new[] { f.A, f.B }.OrderBy(x => x.LocationId).ToArray();
+        var until = DateTimeOffset.UtcNow.AddSeconds(3);
+        var cmd = await ApprovedKinds(h, KindChange(ends[0]) with { Until = until }, KindChange(ends[1]));
+        int holds = 0;
+        f.Source.OnHold = async (db, ct) =>
+        {
+            if (++holds != 4) return;
+            await KindWaitUntilExpired(db, cmd.Changes[0], ct);
+        };
+        var result = await Record.ExceptionAsync(() => f.Master.ApplyAsync(cmd));
+        Assert.Equal(4, holds);
+        var rows = await KindRows(h);
+        Assert.True(rows == 0, $"第二端最终复核时数据库已确认第一端过期，版本、头、操作合计应为 0，实际 {rows}。");
+        var error = Assert.IsType<OrderPriceCorrectionException>(result);
+        Assert.Equal((412, "LOCATION_KIND_OUTSIDE_WINDOW"), (error.Status, error.Message));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Kind58_expired_first_end_rejected_immediately_and_both_valid_until_final_authority()
+    {
+        var reads = new CommandHook();
+        var writes = new StartWriteHook();
+        await using var h = await Seed(reads, writes);
+        var f = await KindSeed(h);
+        var (service, input, move) = await KindSlot(h, f);
+        var ends = new[] { f.A, f.B }.OrderBy(x => x.LocationId).ToArray();
+        var expired = await ApprovedKinds(h, KindChange(ends[0]) with { Until = DateTimeOffset.UtcNow.AddHours(-1) },
+            KindChange(ends[1]));
+        var failure = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => f.Master.ApplyAsync(expired));
+        Assert.Equal((422, "LOCATION_KIND_OUTSIDE_WINDOW"), (failure.Status, failure.Message));
+        Assert.Equal(1, f.Source.Reads);
+        Assert.Equal(0, await KindRows(h));
+
+        var valid = await ApprovedKinds(h, KindChange(ends[0]), KindChange(ends[1], "SIM-B"));
+        string last = "";
+        reads.Before = writes.Before = cmd => { last = cmd.CommandText; return Task.CompletedTask; };
+        var result = await f.Master.ApplyAsync(valid);
+        void FinalClock()
+        {
+            Assert.Equal(2, last.Split("clock_timestamp()", StringSplitOptions.None).Length);
+            last = "";
+        }
+        FinalClock();
+        Assert.Equal(2, result.Versions.Length);
+        foreach (var version in result.Versions)
+        {
+            Assert.Equal(version, (await f.Master.CurrentAsync(version.Change.Address)).Current);
+            FinalClock();
+        }
+        var preview = await service.PreviewLocationKindsAsync(f.Master, input, SlotSelection(move), [f.A, f.B]);
+        FinalClock();
+        Assert.NotNull(preview.Draft);
+        var revoke = await ApprovedKinds(h, KindChange(ends[0], "SIM-A", result.Versions[0], true)
+            with { Until = DateTimeOffset.UtcNow.AddMinutes(-1) });
+        Assert.Equal("LOCATION_KIND_OUTSIDE_WINDOW", (await f.Master.CheckAsync(revoke)).Reason);
+        Assert.Equal("LOCATION_KIND_OUTSIDE_WINDOW",
+            (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => f.Master.ApplyAsync(revoke))).Message);
+        Assert.Equal(5, await KindRows(h));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Kind58_expiration_during_outer_authority_recheck_rolls_back_even_after_all_holds()
+    {
+        await using var h = await Seed();
+        var f = await KindSeed(h);
+        var until = DateTimeOffset.UtcNow.AddSeconds(3);
+        var command = await ApprovedKinds(h, KindChange(f.A) with { Until = until }, KindChange(f.B));
+        var waited = false;
+        var owner = KindAuthority(h, async ct =>
+        {
+            if (f.Source.Reads == 4 && !waited)
+            {
+                await KindWaitUntilExpired(h.Db, command.Changes[0], ct);
+                waited = true;
+            }
+            return h.User;
+        });
+        var master = new LocationKindOwnerV1(h.Db, owner, ScopeFence(h), f.A.SandboxId, f.Source);
+        var error = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => master.ApplyAsync(command));
+        Assert.True(waited);
+        Assert.Equal(412, error.Status);
+        Assert.Equal(0, await KindRows(h));
+    }
+
+    private static async Task KindWaitUntilExpired(CP6Context db, LocationKindChangeV1 first, CancellationToken ct)
+    {
+        // 由同一隔离数据库确认跨过右开端点。调用方的时钟只用于估算等待时长。
+        var wait = first.Until - DateTimeOffset.UtcNow + TimeSpan.FromMilliseconds(120);
+        if (wait > TimeSpan.Zero) await Task.Delay(wait, ct);
+        Assert.False(await new LocationKindStoreV1(db).ValidWindow(first, ct));
     }
 }

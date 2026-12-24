@@ -163,6 +163,7 @@ internal sealed class LocationKindOwnerV1(CP6Context db, OperationsOwnerV1 owner
                 {
                     if (await Store.Load(a, null, t) != version || await SourceFailure(version.OperationId, version.Change, t) != null)
                         throw Stale();
+                    access.RequireLocationKindWindow(version.Change);
                 });
             }
             values[a] = new(state, native.WarehouseCode, native.LocationRef, state == "CURRENT" ? version : null);
@@ -214,13 +215,20 @@ internal sealed class LocationKindOwnerV1(CP6Context db, OperationsOwnerV1 owner
     internal Task<LocationKindResultV1> ApplyAsync(LocationKindCommandV1 command, CancellationToken ct = default) =>
         Run(true, (access, t) => ApplyOwnedAsync(access, command, t), ct);
 
-    internal Task<LocationKindCheckV1> CheckAsync(LocationKindCommandV1 command, CancellationToken ct = default) =>
-        Run(false, async (access, t) =>
+    internal async Task<LocationKindCheckV1> CheckAsync(LocationKindCommandV1 command, CancellationToken ct = default)
+    {
+        try
         {
-            try { return await Process(access, command, false, t); }
-            catch (OrderPriceCorrectionException e) when (e.Status is 400 or 409 or 412 or 422)
-            { return new LocationKindCheckV1("REJECTED", null, e.Message); }
-        }, ct);
+            return await Run(false, async (access, t) =>
+            {
+                try { return await Process(access, command, false, t); }
+                catch (OrderPriceCorrectionException e) when (e.Status is 400 or 409 or 412 or 422)
+                { return new LocationKindCheckV1("REJECTED", null, e.Message); }
+            }, ct);
+        }
+        catch (OrderPriceCorrectionException e) when (e is { Status: 412, Message: "LOCATION_KIND_OUTSIDE_WINDOW" })
+        { return new("REJECTED", null, e.Message); }
+    }
 
     internal async Task<LocationKindResultV1> ApplyOwnedAsync(OperationsAccessV1 access,
         LocationKindCommandV1 command, CancellationToken ct)
@@ -276,7 +284,11 @@ internal sealed class LocationKindOwnerV1(CP6Context db, OperationsOwnerV1 owner
             if (await SourceFailure(op, c, ct) is { } failure) throw new OrderPriceCorrectionException(failure, 422);
             next.Add(c.Address.LocationId, new(op, access.ActorId, (prior?.Revision ?? 0) + 1, c));
         }
-        if (!persist) return new("NOT_REGISTERED", null, null);
+        if (!persist)
+        {
+            foreach (var change in sorted) access.RequireLocationKindWindow(change);
+            return new("NOT_REGISTERED", null, null);
+        }
 
         var result = new LocationKindResultV1(op, [.. changes.Select(c => next[c.Address.LocationId])]);
         foreach (var v in next.Values) await Store.Append(v, ct);
@@ -290,8 +302,12 @@ internal sealed class LocationKindOwnerV1(CP6Context db, OperationsOwnerV1 owner
             if (actual == null || !Matches(actual, bytes) || !actual.Result.SequenceEqual(Encode(result))
                 || actual.Actor != access.ActorId || !actual.Objects.SequenceEqual(objects)) throw Unavailable();
             foreach (var v in next.Values)
+            {
                 if (await Store.Load(v.Change.Address, null, t, staged: true) != v || await SourceFailure(op, v.Change, t) != null)
                     throw Stale();
+                // 撤销也有独立批准。核对本次变更的窗口，不要求被撤销的旧版仍在有效期内。
+                access.RequireLocationKindWindow(v.Change);
+            }
         });
         return new("REGISTERED", result, null);
     }

@@ -32,6 +32,18 @@ public sealed class LocationKindEvidenceV1 : Migration
               FOREIGN KEY(tenant_id,environment_id,sandbox_id,location_id,revision)
                 REFERENCES cp6_location_kind_v1.versions);
 
+            -- 普通读者无需表写权。固定对象、锁序和锁模式，无调用方提供的标识符或动态 SQL。
+            CREATE FUNCTION cp6_location_kind_v1.lock_read() RETURNS void
+            LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $lock$
+            BEGIN
+              LOCK TABLE cp6_location_kind_v1.heads,cp6_location_kind_v1.versions IN SHARE MODE;
+            END $lock$;
+            CREATE FUNCTION cp6_location_kind_v1.lock_write() RETURNS void
+            LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $lock$
+            BEGIN
+              LOCK TABLE cp6_location_kind_v1.heads,cp6_location_kind_v1.versions IN SHARE ROW EXCLUSIVE MODE;
+            END $lock$;
+
             CREATE FUNCTION cp6_location_kind_v1.advance() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $body$
             BEGIN
               IF TG_TABLE_NAME='heads' THEN
@@ -98,7 +110,9 @@ public sealed class LocationKindEvidenceV1 : Migration
                 who:=pg_get_userbyid(r.grantee);
                 EXECUTE format('GRANT USAGE ON SCHEMA cp6_location_kind_v1 TO %I',who);
                 EXECUTE format('GRANT SELECT ON ALL TABLES IN SCHEMA cp6_location_kind_v1 TO %I',who);
+                EXECUTE format('GRANT EXECUTE ON FUNCTION cp6_location_kind_v1.lock_read() TO %I',who);
                 IF r.writer THEN
+                  EXECUTE format('GRANT EXECUTE ON FUNCTION cp6_location_kind_v1.lock_write() TO %I',who);
                   EXECUTE format('GRANT INSERT ON cp6_location_kind_v1.versions TO %I',who);
                   EXECUTE format('GRANT INSERT,UPDATE ON cp6_location_kind_v1.heads TO %I',who);
                 END IF;

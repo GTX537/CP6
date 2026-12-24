@@ -7,8 +7,36 @@ using Microsoft.EntityFrameworkCore;
 
 namespace CP6.Core.Services.Integration;
 
+public sealed partial class OperationsOwnerV1
+{
+    // ExecuteAsync 的三参数终检先走完整的四参数核权（含最后一次主体读取），再检查本事务的类型有效窗。
+    // 只有登记或签发当前类型的根访问器会累积有效窗。其他业务仍走原核权路径。
+    private async Task ValidateFinalAuthorityAsync(OperationsAccessV1 access, Guid subject, CancellationToken ct)
+    {
+        await ValidateFinalAuthorityAsync(access, subject, ct, organizationContext: null);
+        await access.ValidateLocationKindWindowAsync(ct);
+    }
+}
+
 internal sealed partial class OperationsAccessV1
 {
+    private (DateTimeOffset From, DateTimeOffset Until)? locationKindWindow;
+
+    internal void RequireLocationKindWindow(LocationKindChangeV1 change)
+    {
+        // 同一根事务可能分多次解析。只保留全部半开窗的交集，不能用后一次覆盖前一次。
+        locationKindWindow = locationKindWindow is { } prior
+            ? (prior.From > change.From ? prior.From : change.From, prior.Until < change.Until ? prior.Until : change.Until)
+            : (change.From, change.Until);
+    }
+
+    internal async Task ValidateLocationKindWindowAsync(CancellationToken ct)
+    {
+        if (locationKindWindow is { } window &&
+            !await new LocationKindStoreV1(db).ValidWindow(window.From, window.Until, ct))
+            throw new OrderPriceCorrectionException("LOCATION_KIND_OUTSIDE_WINDOW", 412);
+    }
+
     internal IQueryable<Warehouse> MasterWarehouses()
     {
         var rows=db.Warehouses.AsNoTracking().Where(x=>x.TenantId==db.CurrentTenantId && !x.IsDeleted);

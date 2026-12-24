@@ -29,8 +29,8 @@ internal sealed class LocationKindStoreV1(CP6Context db)
             SELECT cp6_location_control_v1.ready() AND cp6_location_draft_v1.ready() AS "Value"
             """).SingleAsync(ct)) throw Unavailable();
         // 读锁覆盖尚无首版的空头。写事务起步即持有写模式，不先读再升级。
-        const string shared = "LOCK TABLE cp6_location_kind_v1.heads,cp6_location_kind_v1.versions IN SHARE MODE";
-        const string exclusive = "LOCK TABLE cp6_location_kind_v1.heads,cp6_location_kind_v1.versions IN SHARE ROW EXCLUSIVE MODE";
+        const string shared = "SELECT cp6_location_kind_v1.lock_read()";
+        const string exclusive = "SELECT cp6_location_kind_v1.lock_write()";
         await db.Database.ExecuteSqlRawAsync(write ? exclusive : shared, ct);
     }
 
@@ -78,9 +78,14 @@ internal sealed class LocationKindStoreV1(CP6Context db)
     }
 
     internal Task<bool> ValidWindow(LocationKindChangeV1 c, CancellationToken ct) =>
-        db.Database.SqlQuery<bool>($"""
-            SELECT clock_timestamp()>={c.From} AND clock_timestamp()<{c.Until} AS "Value"
-            """).SingleAsync(ct);
+        ValidWindow(c.From, c.Until, ct);
+
+    internal async Task<bool> ValidWindow(DateTimeOffset from, DateTimeOffset until, CancellationToken ct)
+    {
+        var now = await db.Database.SqlQueryRaw<DateTimeOffset>(
+            """SELECT pg_catalog.clock_timestamp() AS "Value" """).SingleAsync(ct);
+        return from <= now && now < until;
+    }
 
     internal Task<bool> CommittedSource(LocationKindHeldV1 held, CancellationToken ct) =>
         db.Database.SqlQuery<bool>($"""
