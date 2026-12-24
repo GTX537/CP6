@@ -110,21 +110,41 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         {
             running = RunSourceMetadataWorker(signals, 1);
             var atStep = await SpaceArtifactWorkerFixture.ReadAsync<Guid>(signals, 1, "at-step");
-            await using var tenantHold = await HoldUnderlayTenant(control, writer.Tenant);
-            var pause = Pause();
-            pauseWait = await WaitForFence(observer, control.ProcessID, "%UPDATE%Sys_Tenants%", null, pause);
-            SpaceArtifactWorkerFixture.Write(signals, 1, "release", true);
-            workerWait = await WaitForFence(observer, pauseWait.Backend, "%cp6_authentication_v1.acquire%", null, running);
-            before = await ReadSourceMetadataSnapshot(space, fileRoot, jobId, request.SourceId);
-            Assert.Equal(atStep, before.Job.ActiveAttemptId);
-            await tenantHold.RollbackAsync();
-            paused = await pause;
+            try
+            {
+                await using var tenantHold = await HoldUnderlayTenant(control, writer.Tenant);
+                var pause = Pause();
+                pauseWait = await WaitForFence(observer, control.ProcessID, "%UPDATE%Sys_Tenants%", null, pause);
+                SpaceArtifactWorkerFixture.Write(signals, 1, "release", true);
+                workerWait = await WaitForFence(observer, pauseWait.Backend, "%cp6_authentication_v1.acquire%", null, running);
+                before = await ReadSourceMetadataSnapshot(space, fileRoot, jobId, request.SourceId);
+                Assert.Equal(atStep, before.Job.ActiveAttemptId);
+                await tenantHold.RollbackAsync();
+                paused = await pause;
+            }
+            finally
+            {
+                await WeeklyObservation.RunAsync("47.fence", async () =>
+                {
+                    if (pauseWait != null)
+                        WeeklyObservation.Record("47.pause", new { pauseWait.Blocker, pauseWait.Backend, pauseWait.WaitEvent });
+                    if (workerWait != null)
+                        WeeklyObservation.Record("47.worker", new { workerWait.Blocker, workerWait.Backend, workerWait.WaitEvent });
+                    else if (running.IsCompletedSuccessfully)
+                    {
+                        var early = await running;
+                        WeeklyObservation.Record("47.early", new { early.Processed, error = early.Error != null });
+                    }
+                });
+            }
         }
 
         using var signedPause = paused;
         Assert.Equal(HttpStatusCode.OK, signedPause.StatusCode);
         Assert.False((await NumberHttpData<TenantManagementReceiptV1>(signedPause)).Snapshot.Enable);
         var first = await running;
+        WeeklyObservation.Run("47.result", () =>
+            WeeklyObservation.Record("47.result", new { first.Processed, error = first.Error != null }));
         Assert.Null(first.Error);
         Assert.Equal(1, first.Processed);
         var after = await ReadSourceMetadataSnapshot(space, fileRoot, jobId, request.SourceId);

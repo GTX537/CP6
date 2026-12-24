@@ -307,9 +307,23 @@ internal sealed class AuthenticationApiProcess(Process process, Func<HttpClient>
             if (pair.Key != sourceFixture) start.Environment[pair.Key] = pair.Value;
         var ready = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var log = new StringBuilder(); var child = new Process { StartInfo = start, EnableRaisingEvents = true };
+        string? firstError = null;
         void Read(string? line)
         {
             if (line == null) return;
+            if (WeeklyObservation.Enabled && !ready.Task.IsCompleted) WeeklyObservation.Run("host.output", () =>
+            {
+                var category = line switch
+                {
+                    _ when line.Contains("Address already in use", StringComparison.OrdinalIgnoreCase) => "ADDRESS_IN_USE",
+                    _ when line.Contains("SocketException", StringComparison.Ordinal) => "SOCKET",
+                    _ when line.Contains("NpgsqlException", StringComparison.Ordinal) => "DATABASE",
+                    _ when line.Contains("Unhandled exception", StringComparison.OrdinalIgnoreCase) => "UNHANDLED",
+                    _ when line.Contains("fail:", StringComparison.OrdinalIgnoreCase) => "HOST_FAILURE",
+                    _ => null
+                };
+                if (category != null) Interlocked.CompareExchange(ref firstError, category, null);
+            });
             lock(log) log.AppendLine(line.Replace(connection, "[owned connection]").Replace(secret, "[key]"));
             var at = line.IndexOf("Now listening on: ", StringComparison.Ordinal);
             if (at >= 0) ready.TrySetResult(line[(at + "Now listening on: ".Length)..].Trim());
@@ -321,6 +335,7 @@ internal sealed class AuthenticationApiProcess(Process process, Func<HttpClient>
             if (!child.Start()) throw new InvalidOperationException("Owned API failed to start.");
             child.BeginOutputReadLine(); child.BeginErrorReadLine();
             var url = await ready.Task.WaitAsync(TimeSpan.FromSeconds(40));
+            WeeklyObservation.Run("host.ready", () => WeeklyObservation.Record("host.ready", new { child.Id, firstError }));
             var origin = new Uri(url);
             var timeout = requestTimeout ?? OwnedTestTimeout.Get(OwnedTestTimeout.HttpSeconds, 30);
             HttpClient CreateClient()
@@ -336,9 +351,13 @@ internal sealed class AuthenticationApiProcess(Process process, Func<HttpClient>
         }
         catch
         {
-            if (!child.HasExited) child.Kill(entireProcessTree: true);
-            await child.WaitForExitAsync(); child.Dispose();
+            var exited = child.HasExited;
+            if (!exited) child.Kill(entireProcessTree: true);
+            await child.WaitForExitAsync();
+            var record = CaptureExit(child, "host.startup.exit", exited, firstError);
+            child.Dispose();
             lock(log) File.WriteAllText(Path.Combine(directory, "startup.log"), log.ToString());
+            record?.Invoke();
             throw;
         }
     }
@@ -369,14 +388,30 @@ internal sealed class AuthenticationApiProcess(Process process, Func<HttpClient>
             await insert.ExecuteNonQueryAsync();
         }
     }
+    // 释放前只取快照，原清理和日志都结束后再追加观测。
+    private static Action? CaptureExit(Process child, string stage, bool exited, string? firstError)
+    {
+        if (!WeeklyObservation.Enabled) return null;
+        try
+        {
+            var snapshot = new { child.Id, child.ExitCode, exited, firstError };
+            return () => WeeklyObservation.Record(stage, snapshot);
+        }
+        catch (Exception) { return () => WeeklyObservation.Record("观测失败", stage); }
+    }
+
+    private Action? recordStop;
     internal async Task StopAsync()
     {
-        if (!process.HasExited) process.Kill(entireProcessTree: true);
+        var exited = process.HasExited;
+        if (!exited) process.Kill(entireProcessTree: true);
         await process.WaitForExitAsync();
+        recordStop = CaptureExit(process, "host.stop", exited, null);
     }
     public override async ValueTask DisposeAsync()
     {
         await base.DisposeAsync(); await StopAsync(); process.Dispose();
         saveLog();
+        recordStop?.Invoke();
     }
 }

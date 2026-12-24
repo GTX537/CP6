@@ -29,7 +29,32 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var before = await discovery.Database.SqlQuery<Guid>($"""
                 SELECT tenant_id AS "Value" FROM cp6_fin_fx_v1.consumer_intents WHERE owner={RfqRoute.Owner}
                 """).ToArrayAsync();
-            await fixtures.RunRfqFlow("FX");
+            using (new WeeklyObservation.Commands(data =>
+            {
+                var sql = data.Command.CommandText;
+                if (!sql.Contains("pg_catalog.pg_locks", StringComparison.Ordinal) ||
+                    !sql.Contains("T_EstimateCalcProcess", StringComparison.Ordinal)) return;
+                using var peer = new NpgsqlConnection(discovery.Database.GetConnectionString());
+                peer.Open();
+                using var read = new NpgsqlCommand("""
+                    SELECT c.relname, l.mode FROM pg_catalog.pg_locks l
+                    JOIN pg_catalog.pg_class c ON c.oid=l.relation
+                    WHERE l.pid=@pid AND l.locktype='relation' AND l.granted
+                      AND c.relnamespace='public'::regnamespace AND c.relname IN
+                      ('T_EstimateCalc','T_EstimateCalcProcess','T_ProductMaster','T_ProductProcess',
+                       'T_ProductMaterial','T_Quotation','T_QuotationDetail','T_Order','T_OrderDetail')
+                    ORDER BY 1,2
+                    """, peer);
+                read.Parameters.AddWithValue("pid", ((NpgsqlConnection)data.Connection).ProcessID);
+                using var rows = read.ExecuteReader();
+                var locks = new List<string>();
+                while (rows.Read()) locks.Add(rows.GetString(0) + "/" + rows.GetString(1));
+                WeeklyObservation.Record("16.beforeUseGate", new { locks,
+                    isolation = data.Command.Transaction?.IsolationLevel.ToString(),
+                    issuance = new System.Diagnostics.StackTrace().GetFrames().Any(frame =>
+                        frame.GetMethod()?.DeclaringType?.FullName?.Contains("RfqRevisionOwner", StringComparison.Ordinal) == true) });
+            }).Start())
+                await fixtures.RunRfqFlow("FX");
             var sample = await discovery.Database.SqlQuery<RfqSample>($"""
                 SELECT i.tenant_id AS "Tenant", i.actor_id AS "Actor", o.context_id AS "Context",
                     i.command_id AS "Command", o.id AS "Selection", f.series_id AS "Series", (o.body->'rate')::text AS "RateJson"

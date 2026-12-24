@@ -21,6 +21,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             beforeCheck: async () => {
                 await h.Db.Sys_Users.Where(u => u.Id == cosigner).ExecuteUpdateAsync(u => u.SetProperty(p => p.RoleId, 76));
                 await TaskPermission(h, cosigner);
+                // 技术检查会记录角色 72 的权限版本，先配齐委派权限，送审后再创建实际委派。
+                await GrantManagement(h);
             }, selectReviewers: iteration => [iteration.Reviewer, cosigner]);
         var reviewer = f.Source.Iteration.Reviewer;
         var iterationId = f.Source.Context.IterationId;
@@ -56,7 +58,20 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(cBefore, await cOwner.ContextAsync(c.Id));
         Assert.False(await h.Db.Database.SqlQuery<Guid>($"SELECT id AS \"Value\" FROM cp6_approval_decision_v2.votes WHERE tenant_id={h.Tenant} AND instance_id={b.InstanceId}").AnyAsync());
         Assert.False(await h.Db.Database.SqlQuery<Guid>($"SELECT id AS \"Value\" FROM cp6_approval_decision_v2.decisions WHERE tenant_id={h.Tenant} AND submission_id={f.Submission}").AnyAsync());
-        Assert.Equal("IN_REVIEW", (await owner.ContextAsync(iterationId)).Iteration.Body.Iteration!.Stage);
+        var beforeSign = await owner.ContextAsync(iterationId);
+        Assert.Equal("IN_REVIEW", beforeSign.Iteration.Body.Iteration!.Stage);
+        WeeklyObservation.Run("97.beforeSign", () =>
+        {
+            foreach (var frozen in detail.Package.Candidates)
+            {
+                var live = beforeSign.Candidates.FirstOrDefault(x => x.Reference.Id == frozen.Reference.Id);
+                WeeklyObservation.Record("97.beforeSign", new { submitted = frozen.Reference.Version,
+                    current = live?.Reference.Version, same = live?.Reference == frozen.Reference,
+                    isCurrent = live?.IsCurrent, drift = live?.SourceDrift, findings = live?.Findings.Length,
+                    technical = live?.Original.Definition.TechnicalSource.State,
+                    manifest = live?.Original.Definition.TechnicalSource.Manifest != null });
+            }
+        });
         Assert.Null((await owner.ApplicationAsync(iterationId, f.Submission)).Receipt);
 
         var signed = await cOwner.DecideAsync(c.Id, new(Guid.NewGuid(), "approve", "C 独立签署",
