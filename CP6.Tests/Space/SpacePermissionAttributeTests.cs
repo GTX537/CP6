@@ -84,6 +84,9 @@ public class SpacePermissionAttributeTests
             ["SpaceDesignV1Controller.GetVersion"] = "space:model:read",
             ["SpaceDesignV1Controller.GetFloors"] = "space:model:read",
             ["SpaceDesignV1Controller.GetScene"] = "space:model:read",
+            ["SpaceDesignCodingController.ReadCommandContext"] = "space:model:read",
+            ["SpaceDesignCodingController.ReadCommandBatch"] = "space:model:read",
+            ["SpaceDesignCodingController.ReadCommandRegistration"] = "space:model:read",
             ["SpaceEditLeaseController.GetEditLease"] = "space:model:edit",
             ["SpaceCadParseController.GetPreparationStatus"] =
                 "space:source:upload",
@@ -325,6 +328,31 @@ public class SpacePermissionAttributeTests
         Assert.True(
             offenders.Count == 0,
             "只读端点权限越界:\n" + string.Join("\n", offenders));
+    }
+
+    [Fact]
+    public void Master_registration_body_check_is_read_gated_on_the_exact_post_route()
+    {
+        const string route = "versions/{versionId:guid}/floors/{floorLogicalId:guid}/command-batches/{commandBatchId:guid}/registration";
+        var action = Assert.Single(ActionMethods(typeof(SpaceDesignCodingController)),
+            m => m.GetCustomAttribute<HttpPostAttribute>()?.Template == route);
+        Assert.Equal(("space", "model:read"), ReadPermission(action)!.Value);
+        Assert.True(action.GetCustomAttribute<RequirePermissionAttribute>()!.HideDeniedResource);
+    }
+
+    [Theory]
+    [InlineData("versions/{versionId:guid}/floors/{floorLogicalId:guid}/command-batches/context")]
+    [InlineData("versions/{versionId:guid}/floors/{floorLogicalId:guid}/command-batches/{commandBatchId:guid}")]
+    [InlineData("versions/{versionId:guid}/floors/{floorLogicalId:guid}/command-batches/{commandBatchId:guid}/registration")]
+    public void Master_command_reads_require_current_model_read_on_the_exact_route(string route)
+    {
+        var action = Assert.Single(ActionMethods(typeof(SpaceDesignCodingController))
+            .Where(m => m.GetCustomAttribute<HttpGetAttribute>()?.Template == route));
+        Assert.False(IsMutating(action));
+        var permission = ReadPermission(action);
+        Assert.True(permission.HasValue);
+        Assert.Equal(("space", "model:read"), (permission.Value.menu, permission.Value.action));
+        Assert.True(action.GetCustomAttribute<RequirePermissionAttribute>()!.HideDeniedResource);
     }
 
     [Theory]
