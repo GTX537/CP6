@@ -244248,16 +244248,20 @@
           {
             "path": "D:/CP6-local/dispatch/DEV-2/WP10-58/R1.md",
             "sha256": "0ff61aca17f34cb2f4bdc9472f8fdaed8e8ed9285212b6d6eaa8059a262d60c7"
+          },
+          {
+            "path": "D:/CP6-local/dispatch/DEV-2/WP10-58/R2.md",
+            "sha256": "04cac4457dfe6d791682d122c9241f7ed2dbb3609f77c1e1f3fd3274e4a3f6c5"
           }
         ],
         "ledger_authorization": {
-          "path": "D:/CP6-local/dispatch/DEV-2/WP10-58/C2.md",
-          "sha256": "b3fdf67fab8d63ed01a2920cbc076c3b497624ef9643b14522bbb4550cef5344"
+          "path": "D:/CP6-local/dispatch/DEV-2/WP10-58/R2.md",
+          "sha256": "04cac4457dfe6d791682d122c9241f7ed2dbb3609f77c1e1f3fd3274e4a3f6c5"
         },
         "entry_evidence": "D:/CP6-local/dispatch/DEV-2/WP10-58/PRECHECK.md",
         "delivery_report": "docs/development/evidence/WP10-58/DELIVERY.md",
         "worker_start_received": true,
-        "dispatch_scope": "正式作业库位类型的登记、撤销、按版读取、当前复核、原键查回及 SLOT 两端预览。R1 统一复核整批有效窗，补齐类型新表的读写取锁权限。"
+        "dispatch_scope": "正式作业库位类型的登记、撤销、按版读取、当前复核、原键查回及 SLOT 两端预览。R1 统一复核整批有效窗，补齐类型新表的读写取锁权限。R2 让同一根事务的派生访问器共用有效期交集，未接入根终检的访问器使用类型时明确拒绝。"
       },
       "blockers": [],
       "validation_evidence": [
@@ -244272,14 +244276,26 @@
           "observed_at": "2026-12-24T17:29:21.7888158Z",
           "scope": "接合后十项目 Release 构建通过。隔离库类型 27、专项门禁 6、采购和移库写入 2、SLOT 25、旧入口 53、初始化与采用 19，共 132/132 通过，0 失败、0 跳过。首轮复核的三项失败均已复现并转绿。",
           "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP10-58/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/WP10-58/r2-20261224T200726Z/summary-checked.txt",
+          "sha256": "ec84c0058babe71b98034ee4ea2c7384e7d0afc9e82c365dff52a5ead721e6c0",
+          "source_sha": "afa853331b26d44e26a3fb4f58b3de76ddd43b47",
+          "source_tree": "c898f08540e0cdce4e75b68c63dee640039305e4",
+          "command": "heavy-guard 一次排队内执行红态与定稿构建、run-cp6-tests.py --no-build --jobs 1 --timeout-seconds 900",
+          "environment": "Windows，隔离 PostgreSQL 18，端口 55471–55479，外部专业依据仅由隔离夹具模拟。",
+          "observed_at": "2026-12-24T21:34:28.6948959Z",
+          "scope": "R2 定稿十项目 Release 构建通过。隔离库类型 39、专项门禁 6、旧入口真实写入 6、SLOT 25，共 76/76 通过，0 失败。另选的 RMA 租户 HTTP 用例需专用夹具，本轮未执行，不计通过。12 条嵌套用例中 8 条先失败后转绿，4 条为对照。",
+          "result": "PASS"
         }
       ],
       "delivery_evidence": {
         "path": "docs/development/evidence/WP10-58/DELIVERY.md",
-        "source_sha": "9370778af4317c89e0c2d17642a012ce15fa608f",
-        "remote_main_sha": "9370778af4317c89e0c2d17642a012ce15fa608f",
+        "source_sha": "afa853331b26d44e26a3fb4f58b3de76ddd43b47",
+        "remote_main_sha": "afa853331b26d44e26a3fb4f58b3de76ddd43b47",
         "pr_url": "https://github.com/GTX537/CP6/pull/1528",
-        "scope": "正式作业库位类型的登记、撤销、按版读取、当前复核、原键查回及 SLOT 两端预览。R1 统一复核整批有效窗，补齐类型新表的读写取锁权限。首轮独立复核 FAIL，返工 1 轮。R1 与台账登记均待独立复核。主总控推送、R1 与登记独立复核 PASS、随 #1528 受保护合入 main 并回读确认后，单卡 DONE 才生效。两项 SHA 均指登记前的接合提交，尚未确认远端采用。"
+        "scope": "正式作业库位类型的登记、撤销、按版读取、当前复核、原键查回及 SLOT 两端预览。整批有效期由同一根事务的派生访问器共用，在最后统一核对一次。首轮及 R1 独立复核均 FAIL，返工 2 轮。R2 与台账登记均待独立复核。主总控推送、R2 与登记独立复核 PASS、随 #1528 受保护合入 main 并回读确认后，单卡 DONE 才生效。两项 SHA 均指登记前的产品提交，尚未确认远端采用。"
       },
       "entry_conditions": [
         "派工前复核最新 Main、Handoff 决定、来源结余、全部直接前置及其拆分余卡 DONE，核对采用版本、迁移占号与独占资源。",
@@ -244291,10 +244307,10 @@
         "report": "docs/development/evidence/WP10-58/DELIVERY.md",
         "started_at": "2026-12-24T04:57:18.832459Z",
         "official_started_at": "2026-12-24T04:57:18.832459Z",
-        "technical_verified_at": "2026-12-24T17:29:21.7888158Z",
-        "verified_at": "2026-12-24T17:35:03.856178Z",
-        "verification_time_evidence": "技术核对时间取 R1 执行回执结束时间，登记时间为 C2 核对证据的时点，独立复核尚未完成。",
-        "effective_seconds": 5842,
+        "technical_verified_at": "2026-12-24T21:34:28.6948959Z",
+        "verified_at": "2026-12-24T21:36:36.787378Z",
+        "verification_time_evidence": "技术核对时间取 R2 验证组全部结束的时点，登记时间为本次核对证据的时点，独立复核尚未完成。",
+        "effective_seconds": 8014,
         "size": "M",
         "budget_seconds": 14400,
         "mandatory_split_seconds": 21600,
@@ -244317,11 +244333,13 @@
         "accounting_evidence": {
           "round_effective_seconds": [
             2926,
-            2915.861
+            2915.861,
+            341.633,
+            1829.787
           ],
-          "development_effective_seconds": 5841.861,
-          "as_of": "2026-12-24T17:29:21.7888158Z",
-          "note": "按首轮及 R1 执行回执累计，向上取整。首轮独立复核另计 1642.848 秒。C2 仅登记，属于 R1 续做，起止及有效秒数另见同目录 RECEIPT-C2.md。"
+          "development_effective_seconds": 8013.281,
+          "as_of": "2026-12-24T21:36:36.787378Z",
+          "note": "依次为首轮、R1、C2 登记和 R2，向上取整。R2 含中断前会话约 230 秒，截至本次登记，已扣等锁 3436 秒，收尾秒数见同目录 RECEIPT-R2.md。首轮独立复核 1642.848 秒和 R1 独立复核 1315.981 秒另计。"
         },
         "validation_history": [
           {
@@ -244355,13 +244373,36 @@
             "candidate_commit": "9370778af4317c89e0c2d17642a012ce15fa608f",
             "candidate_tree": "e937f678adce2c5f57d41ff9a9beb8bd6f5b136b",
             "scope": "接合后十项目 Release 构建通过。隔离库类型 27、专项门禁 6、采购和移库写入 2、SLOT 25、旧入口 53、初始化与采用 19，共 132/132 通过，0 失败、0 跳过。首轮复核的三项失败均已复现并转绿。"
+          },
+          {
+            "stage": "R1 独立复核",
+            "receipt": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-58/WP10-58-VERIFY-R1/RECEIPT.md",
+              "sha256": "5bb3f710ab2c76b68afbcdcc081075e920214b5a1670490686b6cfb258802785"
+            },
+            "observed_at": "2026-12-24T20:01:50.2063700Z",
+            "result": "FAIL",
+            "scope": "首轮两处问题已修复。子访问器登记的有效期没有参加根事务最后一次读钟，嵌套解析和嵌套登记各有一条失败用例。"
+          },
+          {
+            "stage": "R2 执行",
+            "receipt": {
+              "path": "D:/CP6-test-artifacts/WP10-58/r2-20261224T200726Z/summary-checked.txt",
+              "sha256": "ec84c0058babe71b98034ee4ea2c7384e7d0afc9e82c365dff52a5ead721e6c0"
+            },
+            "observed_at": "2026-12-24T21:34:28.6948959Z",
+            "result": "PASS",
+            "candidate_commit": "afa853331b26d44e26a3fb4f58b3de76ddd43b47",
+            "candidate_tree": "c898f08540e0cdce4e75b68c63dee640039305e4",
+            "scope": "R2 定稿十项目 Release 构建通过。隔离库类型 39、专项门禁 6、旧入口真实写入 6、SLOT 25，共 76/76 通过，0 失败。另选的 RMA 租户 HTTP 用例需专用夹具，本轮未执行，不计通过。12 条嵌套用例中 8 条先失败后转绿，4 条为对照。"
           }
         ],
-        "rework_rounds": 1,
+        "rework_rounds": 2,
         "independent_review": {
           "initial_result": "FAIL",
           "current_status": "PENDING",
-          "scope": "首轮独立复核 FAIL，返工 1 轮。R1 与台账登记均待独立复核。主总控推送、R1 与登记独立复核 PASS、随 #1528 受保护合入 main 并回读确认后，单卡 DONE 才生效。"
+          "scope": "首轮及 R1 独立复核均 FAIL，返工 2 轮。R2 与台账登记均待独立复核。主总控推送、R2 与登记独立复核 PASS、随 #1528 受保护合入 main 并回读确认后，单卡 DONE 才生效。",
+          "r1_result": "FAIL"
         },
         "original_acceptance": {
           "path": "docs/development/evidence/WP10-58/DELIVERY.md",
