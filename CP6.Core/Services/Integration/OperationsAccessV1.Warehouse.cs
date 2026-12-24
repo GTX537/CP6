@@ -64,6 +64,7 @@ internal sealed partial class OperationsAccessV1
         foreach(var field in new[]{c.LocationName!=null?"LocationName":null,c.Barcode!=null?"Barcode":null}.OfType<string>())
             if(!authority.Fields.Fields[field].CanWrite)throw new OrderPriceCorrectionException("FIELD_WRITE_FORBIDDEN",403);
     }
+    internal bool KindFieldsReadable => authority.Fields.Fields.Values.All(field => field.CanRead);
     internal bool LocationNameReadable=>MasterRead("LocationName");
     internal bool LocationNameWritable=>authority.Fields.Fields["LocationName"].CanWrite;
     internal void RequireWarehouseCreateFields(WarehouseDraftCommandV1 c)
