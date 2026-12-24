@@ -117,11 +117,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     // 首轮仓外红态的双库位真入库夹具。仅模拟外部来源、免检及用途许可。
-    private async Task<Wp1007Fixture> ReservationSetup(Harness h,string first="15",string second="15")
+    private async Task<Wp1007Fixture> ReservationSetup(Harness h,string first="15",string second="15",
+        PhysicalReturnFixture? physical = null)
     {
         foreach(var action in new[]{"rsv-read","rsv-register","rsv-plan","rsv-prepare","rsv-commit","rsv-allocate","rsv-operation-read"})
             await EngineeringAction(h,"wms-stock",action);
-        var fixture = await PhysicalReturnSetup(h, false, 100m);
+        var fixture = physical ?? await PhysicalReturnSetup(h, false, 100m);
         await EngineeringAction(h, "wms-stock", "query");
         await EngineeringAction(h, "wms-stock", "edit");
         if (!await h.Db.Database.SqlQueryRaw<bool>("""SELECT EXISTS(SELECT FROM cp6_scope_authorization_v1.environment) AS "Value" """).SingleAsync())
