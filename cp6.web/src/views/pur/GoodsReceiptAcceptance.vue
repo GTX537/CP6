@@ -16,6 +16,7 @@
     <div v-if="settled" data-test="original" class="recovery">
       <span>{{ t('原收货单') }} {{ settled.request.receiptId }} · {{ t('原请求') }} {{ settled.request.requestKey }}</span>
       <span v-if="settled.result">{{ t('已提交，验收应用编号') }} {{ settled.result.applicationId }}。{{ t('历史回执不代表当前有效量') }}</span>
+      <button v-if="settled.recheck && pending === settled.request" data-test="recover" type="button" :disabled="busy" @click="recover('query')">{{ t('查询原结果') }}</button>
       <button v-if="!receipt" data-test="open" type="button" :disabled="busy" @click="emit('open', settled.request.receiptId)">{{ t('查看原收货单当前状态') }}</button>
     </div>
     <template v-if="view">
@@ -68,7 +69,7 @@ const pending = shallowRef<AcceptanceIntent>()
 const recovery = ref<'QUERY' | 'RETRY' | 'NOT_REGISTERED'>('QUERY')
 const retryable = computed(() => pending.value?.state === 'ROLLED_BACK' || recovery.value !== 'QUERY')
 // 已有结论的原请求。仅作历史说明，当前数量与状态一律另读。
-const settled = shallowRef<{ request: AcceptanceIntent; result?: AcceptanceResult }>()
+const settled = shallowRef<{ request: AcceptanceIntent; result?: AcceptanceResult; recheck?: boolean }>()
 const sameTarget = computed(() => !props.receipt || !pending.value ||
   canonicalGrId(props.receipt.id) === canonicalGrId(pending.value.receiptId))
 const view = shallowRef<AcceptanceView>()
@@ -254,6 +255,12 @@ async function recover(action: 'send' | 'query' | 'end', source = pending.value)
     async function locked(lock: Lock | null) {
       entered = true
       if (!active()) return
+      // 匹配的历史回执可以展示，清号仍须取得锁后复核存档。
+      if (!lock && accepted && sameTarget.value && snapshot === expected && current()) {
+        settled.value = { request: original, result: accepted, recheck: true }
+        notice.value = '验收已提交，其他窗口正在处理，暂时保留原编号。请稍后再查询原结果以完成核对'
+        return
+      }
       if (!lock || snapshot !== expected || !unchanged(before)) {
         syncRecord()
         if (!lock) notice.value = '其他窗口正在处理，请稍后查询原结果'
@@ -266,6 +273,7 @@ async function recover(action: 'send' | 'query' | 'end', source = pending.value)
       try { await Promise.race([run(), cancelled]) } finally { stop() }
     }
   }
+  if (action === 'query' && settled.value?.recheck) settled.value = undefined
   notice.value = ''
   view.value = undefined
   recovery.value = 'QUERY'

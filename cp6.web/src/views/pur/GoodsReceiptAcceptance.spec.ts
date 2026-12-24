@@ -1178,3 +1178,75 @@ it.each(['直接查回', '核对已登记'] as const)('页面锁不可用时%s�
   expect(stored()).toBeNull()
   expect(post).toHaveBeenCalledTimes(1)
 })
+
+it('提交已落库但回包滞留，另一页显示已查回的回执并在锁释放后收尾', async () => {
+  let applied = false
+  vi.spyOn(acceptanceApi, 'read').mockImplementation(async () => applied ? wire.applied : wire.ready)
+  let lose!: () => void
+  const post = vi.spyOn(acceptanceApi, 'apply').mockImplementation(() => new Promise((_, reject) => {
+    applied = true
+    lose = () => reject(new Error('回包超时'))
+  }))
+  const query = vi.spyOn(acceptanceApi, 'query').mockImplementation(committed)
+  const first = openWire()
+  await flushPromises()
+  await click(first, '[data-test="apply"]')
+  const saved = stored()!
+  const raw = localStorage.getItem(slot())
+  expect(post).toHaveBeenCalledTimes(1)
+  const second = openWire()
+  await flushPromises()
+  expect(query.mock.calls).toEqual([[saved]])
+  expect(localStorage.getItem(slot())).toBe(raw)
+  const shown = second.find('[data-test="original"]').exists()
+  const message = second.get('[role="status"]').text()
+  const history = shown ? second.get('[data-test="original"]').text() : ''
+  const canQuery = second.find('[data-test="recover"]').exists()
+  lose()
+  await flushPromises()
+  if (canQuery) await click(second, '[data-test="recover"]')
+  expect(stored()).toBeNull()
+  expect(post).toHaveBeenCalledTimes(1)
+  expect(shown).toBe(true)
+  expect(history).toContain(saved.applicationId)
+  expect(history).toContain(saved.requestKey)
+  expect(message).toContain('暂时保留原编号')
+  expect(message).toContain('稍后')
+  expect(canQuery).toBe(true)
+  expect(query.mock.calls).toEqual([[saved], [saved]])
+  expect(second.get('[data-test="original"]').text()).toContain(saved.applicationId)
+  expect(second.find('[data-test="recover"]').exists()).toBe(false)
+})
+
+it.each(['换人', '换单', '存档换版', '原编号变化'] as const)('查回后等待锁忙通知期间%s，不展示旧回执或清号', async change => {
+  const { post, original } = await loseReply()
+  const key = slot()
+  const raw = localStorage.getItem(key)!
+  const query = vi.spyOn(acceptanceApi, 'query').mockImplementation(committed)
+  let notify!: () => void
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: {
+    async request(name: string, options: LockOptions, run: (lock: null) => Promise<void>) {
+      expect(name).toBe(key)
+      expect(options.ifAvailable).toBe(true)
+      await new Promise<void>(done => { notify = done })
+      await run(null)
+    },
+  } })
+  const panel = openWire()
+  await flushPromises()
+  expect(query.mock.calls).toEqual([[original]])
+  if (change === '换人') changeIdentity()
+  else if (change === '换单') await panel.setProps({ receipt })
+  else {
+    const field = change === '存档换版' ? 'revision' : 'requestKey'
+    localStorage.setItem(key, JSON.stringify({ ...JSON.parse(raw), [field]: crypto.randomUUID() }))
+  }
+  const current = localStorage.getItem(key)
+  expect(current).not.toBeNull()
+  notify()
+  await flushPromises()
+  expect(panel.find('[data-test="original"]').exists()).toBe(false)
+  expect(panel.text()).not.toContain('验收已提交')
+  expect(localStorage.getItem(key)).toBe(current)
+  expect(post).toHaveBeenCalledTimes(1)
+})
