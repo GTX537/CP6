@@ -102,7 +102,7 @@ function step(s: Step | null, kind: string, canonical: string, etag: string) {
     && etag === '"WMSA1:' + canonical.toLowerCase() + ':' + s.executionRevision + ':' + s.attemptId.toLowerCase() + ':' + s.attemptRevision + '"'
 }
 
-function validCommand(c: Command, plan: Plan) {
+function validCommand(c: Command, plan: Pick<Plan, 'canonicalId' | 'semanticDigest'>) {
   return shape(c, 'operationId canonicalId semanticDigest step etag') && uuid(c.operationId) && id(c.canonicalId, plan.canonicalId)
     && c.semanticDigest === plan.semanticDigest && step(c.step, c.step?.kind, c.canonicalId, c.etag)
     && ['ADOPT', 'ABANDON', 'LOOKUP_PROTECTION', 'CONTINUE_BUSINESS', 'CONFIRM_COMMITTED', 'RELEASE_SEALED'].includes(c.step.kind)
@@ -130,7 +130,7 @@ export function validView(v: AdoptionView, warehouse: string, canonical: string)
 }
 
 // 只在两边都通过完整结构检查后比较。可空字段允许省略，业务字符串保留原值。
-function same(a: unknown, b: unknown, key = ''): boolean {
+export function same(a: unknown, b: unknown, key = ''): boolean {
   if (a == null || b == null) return a == null && b == null
   if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((v, i) => same(v, b[i]))
   if (typeof a === 'object' && typeof b === 'object')
@@ -150,20 +150,66 @@ export function matches(p: Pending, v: AdoptionView): boolean {
   if (!validPending(p, warehouse) || !validView(v, warehouse, p.command.canonicalId)
     || !same(v.plan, before.plan) || !same(v.command, p.command)) return false
   if (before.receipt && !same(v.receipt, before.receipt) || before.closure && !same(v.closure, before.closure)) return false
-  if (p.command.step.kind === 'ABANDON') return v.state === 'SEALED_NO_EFFECT'
-  if (p.command.step.kind === 'ADOPT' && v.state === 'OPEN') return false
-  return true
+  return matchesEffect(p.command, v)
+}
+
+function matchesEffect(c: Command, v: AdoptionView) {
+  if (c.step.kind === 'ABANDON') return v.state === 'SEALED_NO_EFFECT'
+  return c.step.kind !== 'ADOPT' || v.state !== 'OPEN'
 }
 
 export function matchesRegistration(p: Pending, reply: Registration): boolean {
-  if (!shape(reply, 'warehouseId command registration', 'result reason')
-    || !validPending(p, reply.warehouseId) || !validCommand(reply.command, p.original.plan)
-    || !same(p.command, reply.command)) return false
-  if (reply.registration === 'REGISTERED') return reply.reason == null && !!reply.result && matches(p, reply.result)
+  return validPending(p, p?.original?.plan?.warehouseId)
+    && registrationMatchesCommand(p.command, p.original.plan.warehouseId, reply)
+    && (!reply.result || matches(p, reply.result))
+}
+
+export function registrationMatchesCommand(command: Command, warehouse: string, reply: Registration): boolean {
+  if (!shape(reply, 'warehouseId command registration', 'result reason') || !id(reply.warehouseId, warehouse)
+    || !validCommand(reply.command, command) || !same(command, reply.command)) return false
+  if (reply.registration === 'REGISTERED') return reply.reason == null && !!reply.result
   if (reply.result != null) return false
   if (reply.registration === 'NOT_REGISTERED') return reply.reason == null || reply.reason === 'SPACE_ADOPTION_ACTION_DENIED'
   return reply.registration === 'REJECTED_BEFORE_REGISTRATION' && (reply.reason === 'RECOVERY_VERSION_STALE'
-    || reply.reason === 'STALE_PREDECESSOR' && ['ADOPT', 'LOOKUP_PROTECTION'].includes(p.command.step.kind)
-    || reply.reason === 'SPACE_ADOPTION_OVERLAP' && p.command.step.kind === 'ADOPT'
-    || reply.reason === 'ALREADY_APPLIED' && p.command.step.kind === 'ABANDON')
+    || reply.reason === 'STALE_PREDECESSOR' && ['ADOPT', 'LOOKUP_PROTECTION'].includes(command.step.kind)
+    || reply.reason === 'SPACE_ADOPTION_OVERLAP' && command.step.kind === 'ADOPT'
+    || reply.reason === 'ALREADY_APPLIED' && command.step.kind === 'ABANDON')
+}
+
+// 同一原号可能有多次发送。重试前就存在的未知结果不能被本次回滚或拒绝覆盖。
+export type SavedAdoption = {
+  command: Command; frozen: string; state: Pending['state']; sent: true; retriedUnknown: boolean; revision: string
+}
+
+export function parseSaved(raw: string, canonical: string): SavedAdoption {
+  const p = JSON.parse(raw)
+  if (!shape(p, 'command frozen state sent retriedUnknown revision') || !hash(p.frozen) || !uuid(p.revision)
+    || p.sent !== true || typeof p.retriedUnknown !== 'boolean'
+    || !(p.state === 'UNKNOWN' || p.state === 'ROLLED_BACK' && !p.retriedUnknown)
+    || !id(p.command?.canonicalId, canonical) || !hash(p.command.semanticDigest) || !validCommand(p.command, p.command))
+    throw new Error('无法核实本地原操作')
+  return p
+}
+
+// 与 same 使用相同的 UUID 和可空字段语义。只存比较所需摘要，避免持久保存成员、库位及写集。
+function normalized(value: unknown, key = ''): unknown {
+  if (Array.isArray(value)) return value.map(v => normalized(v))
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value)
+    .filter(([, v]) => v != null).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+    .map(([k, v]) => [k, normalized(v, k)]))
+  return (key === 'id' || key.endsWith('Id') || key === 'baseReceipt') && uuid(value) ? value.toLowerCase() : value
+}
+
+export async function frozenDigest(view: AdoptionView, command: Command) {
+  const { plan, receipt, closure } = view
+  const original = { plan, receipt: command.step.kind === 'CONFIRM_COMMITTED' ? receipt : null,
+    closure: command.step.kind === 'RELEASE_SEALED' ? closure : null }
+  const bytes = new TextEncoder().encode(JSON.stringify(normalized(original)))
+  const hash = await crypto.subtle.digest('SHA-256', bytes)
+  return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('')
+}
+
+export async function matchesSaved(p: SavedAdoption, warehouse: string, view: AdoptionView) {
+  return validView(view, warehouse, p.command.canonicalId) && same(view.command, p.command)
+    && matchesEffect(p.command, view) && await frozenDigest(view, p.command) === p.frozen
 }
