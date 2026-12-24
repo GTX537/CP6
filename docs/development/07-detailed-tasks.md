@@ -2,13 +2,13 @@
 
 台账日期：2026-12-23。由 roadmap.json 生成；S01 已交付：12/12。S02-00 多租户设计前置保留。
 
-全部已登记任务 419 项，已交付 219 项。任务大小和类型不同，这不是总工时百分比。设计任务完成不代表业务代码或运行验收通过。
+全部已登记任务 419 项，已交付 222 项。任务大小和类型不同，这不是总工时百分比。设计任务完成不代表业务代码或运行验收通过。
 
 任务卡和目标主体责任见[工作包任务索引](10-work-package-tasks.md)。Main／CRM 双线并行，每线一次一卡。仅在 CRM 线无可开工卡时，总控才可经 `bind` 将 DEV-2 借给 Main 并记日志。借位后 Main 最多 4 卡并行（等于开发席位数）。一卡只占一个开发席位，并行各卡的互斥资源（`exclusive_resources`）不得重叠。核对完整前置后选择下一卡。[两机席位决定](decisions/DECISION-20261216-two-host.md)
 
 原 375 卡及其全部出口保留；已登记 15 次拆卡。拆后原卡 DONE 仅表示已验证部分，完整前置和目标仍等待全部余卡 DONE。
 
-原号 DONE 190/375；完整 DONE 187/375。完整 DONE 要求原号及其全部余卡 DONE；余卡不重复计作原号。获批补正完整 DONE 17/29，沿用原卡池内划拨。
+原号 DONE 192/375；完整 DONE 189/375。完整 DONE 要求原号及其全部余卡 DONE；余卡不重复计作原号。获批补正完整 DONE 18/29，沿用原卡池内划拨。
 
 ## WP01 现有实现与设计对照
 
@@ -339,7 +339,7 @@
 | [WP10-41 样品真实保管移动、借还轮次与未归还义务](../../docs/development/task-plans/WP10.md#wp10-41) | Main | 待安排 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP10-05, WP10-10, WP10-63 | CODE / L | 未领取 |
 | [WP10-42 仓储设备真实任务、OEM回执与源Owner应用](../../docs/development/task-plans/WP10.md#wp10-42) | Main | 待安排 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP02-19, WP10-09, WP10-12 | CODE / L | 未领取 |
 | [WP10-43 遥测真实来源、迟到读数与版本化告警](../../docs/development/task-plans/WP10.md#wp10-43) | Main | 已交付 | S01-02, S01-05, S02-00, WP02-10, WP02-12, WP02-13, WP02-19 | CODE / M | CP6-EXEC |
-| [WP10-44 仓储报表固定cut、双时间与权威维度](../../docs/development/task-plans/WP10.md#wp10-44) | Main | 待安排 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP02-23, WP10-05 | CODE / L | 未领取 |
+| [WP10-44 仓储报表固定cut、双时间与权威维度](../../docs/development/task-plans/WP10.md#wp10-44) | Main | 已交付 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP02-23, WP10-05 | CODE / L | CP6-EXEC |
 | [WP10-45 仓储ABC、库龄呆滞与分析发布](../../docs/development/task-plans/WP10.md#wp10-45) | Main | 待安排 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP10-44 | CODE / M | 未领取 |
 | [WP10-46 采购质量结果在库存正式应用与可用性回流](../../docs/development/task-plans/WP10.md#wp10-46) | Main | 已交付 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP09-04, WP10-14 | CODE / L | CP6-EXEC |
 | [WP10-47 既有物料、UOM与容量维度原Owner目录适配](../../docs/development/task-plans/WP10.md#wp10-47) | Main | 已交付 | S01-02, S01-07, S02-00, WP02-03, WP02-10, WP02-13 | CODE / M | CP6-EXEC |
@@ -357,7 +357,7 @@
 | [WP10-59 库存整组移动的共享容量域净额裁决与原件](../../docs/development/task-plans/WP10.md#wp10-59) | Main | 待安排 | S01-02, S01-07, S02-00, WP02-03, WP02-10, WP02-13, WP10-01, WP10-47, WP10-02, WP10-03, WP10-04, WP10-56 | CODE / M | 未领取 |
 | [WP10-60 库存移动逐段资格的批量定位、预锁与当前限制裁决](../../docs/development/task-plans/WP10.md#wp10-60) | Main | 待安排 | 共22项，详见任务卡 | CODE / M | 未领取 |
 | [WP10-61 库存移动的实际质量使用、撤回屏障与并发恢复](../../docs/development/task-plans/WP10.md#wp10-61) | Main | 待安排 | S01-02, S01-07, S02-00, WP02-03, WP02-10, WP02-13, WP10-60, WP10-03, WP10-46, WP09-02, WP09-04 | CODE / M | 未领取 |
-| [WP10-62 预留使用参加者名册的真实签发、写者围栏与撤销复核](../../docs/development/task-plans/WP10.md#wp10-62) | Main | 待安排 | S01-02, S01-07, S02-00, WP02-03, WP02-10, WP02-13, WP10-03, WP10-04, WP10-25, WP10-07, WP10-08, WP10-56 | CODE / M | 未领取 |
+| [WP10-62 预留使用参加者名册的真实签发、写者围栏与撤销复核](../../docs/development/task-plans/WP10.md#wp10-62) | Main | 已交付 | S01-02, S01-07, S02-00, WP02-03, WP02-10, WP02-13, WP10-03, WP10-04, WP10-25, WP10-07, WP10-08, WP10-56 | CODE / M | CP6-EXEC |
 | [WP10-63 调拨来源适配、原创建槽纯查与永久关闭及本地页面](../../docs/development/task-plans/WP10.md#wp10-63) | Main | 待安排 | 共14项，详见任务卡 | CODE / M | 未领取 |
 
 ## WP11 财务核算与结算
@@ -468,7 +468,7 @@
 | [WP13-01 空间源身份与正式WMS映射目录](../../docs/development/task-plans/WP13.md#wp13-01) | Main | 已交付 | S01-02, S01-05, S01-07, S02-00, WP02-10, WP02-13, WP10-49 | CODE / M | CP6-EXEC |
 | [WP13-02 设计永久冻结门与全部写者参加](../../docs/development/task-plans/WP13.md#wp13-02) | Main | 已交付 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP02-21, WP13-01 | CODE / L | CP6-EXEC |
 | [WP13-03 编码拖拽重建的完整预览与原命令](../../docs/development/task-plans/WP13.md#wp13-03) | Main | 待安排 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP13-01, WP13-02 | CODE / M | 未领取 |
-| [WP13-04 S5完整成员grant集合和61字段映射底座](../../docs/development/task-plans/WP13.md#wp13-04) | Main | 待安排 | S01-02, S01-05, S01-07, S02-00, WP02-10, WP02-13 | CODE / L | 未领取 |
+| [WP13-04 S5完整成员grant集合和61字段映射底座](../../docs/development/task-plans/WP13.md#wp13-04) | Main | 已交付 | S01-02, S01-05, S01-07, S02-00, WP02-10, WP02-13 | CODE / L | CP6-EXEC |
 | [WP13-05 外部门户全出口撤权重核与安全分页](../../docs/development/task-plans/WP13.md#wp13-05) | Main | 待安排 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP10-05, WP10-09, WP10-50, WP13-04, WP13-10 | CODE / L | 未领取 |
 | [WP13-06 CAD/Excel来源解析、映射与完整预览](../../docs/development/task-plans/WP13.md#wp13-06) | Main | 待安排 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP02-14, WP02-21, WP13-01 | CODE / M | 未领取 |
 | [WP13-07 导入队列到实际提交的原子应用](../../docs/development/task-plans/WP13.md#wp13-07) | Main | 待安排 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP02-21, WP13-02, WP13-06 | CODE / L | 未领取 |
