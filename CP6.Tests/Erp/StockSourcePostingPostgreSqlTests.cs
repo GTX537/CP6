@@ -16,7 +16,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     // 只模拟上游已保存的来源与质量决定。读取、两条账腿、库存、原结果及队列运行在真实库存 Owner 和 PostgreSQL 内。
     private sealed class SimulatedQuantitySource : IStockQuantitySourceV1
     {
-        public string Producer => "SIMULATED-STOCK-SOURCE";
+        public IStockCapacityGroupSourceV1? CapacityGroups { get; set; }
+        public string Producer { get; init; } = "SIMULATED-STOCK-SOURCE";
         internal readonly Dictionary<Guid,StockPostingAuthorityV1> Plans=new();
         internal bool Visible=true;
         internal string? AbortOnce;
