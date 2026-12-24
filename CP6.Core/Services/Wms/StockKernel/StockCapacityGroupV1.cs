@@ -130,16 +130,18 @@ internal sealed class StockCapacityGroupV1
         StockCommittedCutV1 committed,CancellationToken ct)
     {
         await CheckSource(StockCapacityPhaseV1.Hold,ct);
-        await db.Database.ExecuteSqlRawAsync("LOCK TABLE cp6_capacity_v1.domains IN SHARE ROW EXCLUSIVE MODE",ct);
-        var paths=await CheckLocations(effects,ct);
-        CheckBindings(paths,effects);
-        CheckConversions();
-        await CheckDirectory(ct);
-        var groups=Groups(posting,plan.Canonical,Proof);
         try
         {
-            if(plan.Manifest.PostingKind=="TRANSIT_RECEIVE" && groups.Length!=0)
-                await Cap.CheckTransitReceipts(db,space,groups,effects,committed,ct);
+            // 来源门已按 Root 互斥。先读切点内不可变的发出原件，再进目录门，不延长目录锁。
+            var transit=plan.Manifest.PostingKind=="TRANSIT_RECEIVE";
+            var rates=transit ? await Cap.ReadTransit(db,space,effects,committed,ct)??throw Missing() : null;
+            await db.Database.ExecuteSqlRawAsync("LOCK TABLE cp6_capacity_v1.domains IN SHARE ROW EXCLUSIVE MODE",ct);
+            var paths=await CheckLocations(effects,ct);
+            CheckBindings(paths,effects);
+            CheckConversions();
+            await CheckDirectory(ct);
+            var groups=Groups(posting,plan.Canonical,Proof);
+            if(transit && !await Cap.CheckTransitReceipts(db,space,groups,effects,committed,ct,rates)) throw Missing();
             return await Cap.ApplyGroups(db,space,groups,ct);
         }
         catch(InvalidOperationException error) when(error.Message is "CAPACITY_REVISION_CONFLICT" or

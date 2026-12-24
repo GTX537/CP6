@@ -49,6 +49,9 @@ internal static class StockPostingProviderV1
 {
     private static Exception Invalid() => RmaFormalStoreV1.Error("SOURCE_BINDING_MISMATCH",409);
 
+    internal static string ScopeDigest(Guid environment,string mode,Guid? sandbox,ReturnStockScopeV1 scope)=>
+        StockPlanContractV1.Digest("STK-SOURCE-SCOPE/1",new {Environment=environment,Mode=mode,Sandbox=sandbox,Scope=scope});
+
     internal static StockPostingSourceCutV1 Validate(CP6Context db,OperationsAccessV1 access,IStockQuantitySourceV1 provider,
         ReturnStockPlanRefV1 intent,StockPostingAuthorityV1 source)
     {
@@ -146,7 +149,7 @@ internal static class StockPostingProviderV1
             source.Request.Use,OriginalMovement=original,Lines=stable });
         if(source.CapacityGroup!=null)
             semantic=StockPlanContractV1.Digest("STK-CAPACITY-GROUP/1",new {semantic,source.CapacityGroup});
-        var scopeDigest=StockPlanContractV1.Digest("STK-SOURCE-SCOPE/1",new { source.Scope.Environment,source.Scope.Mode,source.Scope.Sandbox,source.Manifest.Scope });
+        var scopeDigest=ScopeDigest(source.Scope.Environment,source.Scope.Mode,source.Scope.Sandbox,source.Manifest.Scope);
         return new(source.Canonical,transport,"POSTING",alias?.Decision??source.Authority,scopeDigest,
             semantic,debits.ToArray(),effects.SelectMany(e=>e.Spans).Select(s=>s.RootId).Distinct().ToArray(),
             source.Lines.SelectMany(l=>l.Claims).Select(c=>c.ClaimId).Distinct().ToArray());

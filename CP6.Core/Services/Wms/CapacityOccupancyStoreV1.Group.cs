@@ -53,10 +53,7 @@ internal sealed partial class CapacityOccupancyStoreV1
     private static void CheckRegisteredRate(Share prior,GroupItem item)
     {
         var f=item.Basis.Fragment;
-        var conversion=prior.Conversion;
-        if(conversion.Owner==f.Conversion.Owner && conversion.Id==f.Conversion.Id &&
-            conversion.Version==f.Conversion.Version && conversion.Digest!=f.Conversion.Digest)
-            throw Error("CAPACITY_SHARE_MISMATCH");
+        CheckDigest(prior.Conversion,f.Conversion);
         if(prior.Uom!=item.Unit)
         {
             if(prior.Kind=="PHYSICAL") throw Error("CAPACITY_SHARE_MISMATCH");
@@ -67,53 +64,365 @@ internal sealed partial class CapacityOccupancyStoreV1
             throw Error("CAPACITY_SHARE_MISMATCH");
     }
 
-    private sealed record DispatchSpan(string Producer,string ExecutionKey,string Account,Guid Root,decimal Start,decimal End);
-    private sealed record ReleasedShare(string Operation,decimal Start,decimal End,byte[] Body);
+    private static InvalidOperationException Mismatch()=>Error("CAPACITY_SHARE_MISMATCH");
 
-    // 实收没有本次 FROM 地点腿。按库存同一已提交切点找出进入该在途账户的根段，
-    // 再用原执行及当前域定位实际释放的份额。跨域或发出时无指标时不虚构一笔来源扣减。
-    internal static async Task CheckTransitReceipts(CP6Context db,Space space,GroupInput[] groups,
-        StockPostingLineEffectV1[] effects,StockCommittedCutV1 committed,CancellationToken ct)
+    private sealed record TransitSpan(int Position,Guid Posting,string LineKey,int Ordinal,Guid Root,
+        decimal Start,decimal End);
+    private sealed record PostedRow(Guid Posting,string Producer,string ExecutionKey,string ScopeDigest,
+        string ResultDigest,byte[] Body,byte[] Intent);
+    private sealed record PostedIntent(Guid Environment,string Mode,Guid? Sandbox,ReturnStockManifestV1 Manifest,ReturnStockPlanRequestV1 Request,
+        StockPostingLineAuthorityV1[] Lines,StockCapacityProofV1? CapacityGroup);
+    private sealed record Posting(PostedIntent Intent,ReturnStockResponseV1 Response,StockSourceCanonicalV1 Canonical);
+    private sealed record DispatchRelease(Domain Domain,Operation Op,string Digest,string InputDigest,
+        StockCapacityFragmentV1 Fragment,Share? Original,Code Unit);
+    private sealed record ReleaseRow(int Position,byte[] Result,string InputDigest,byte[] Body,decimal Used);
+    internal sealed record TransitRate(string Line,Guid Root,decimal Start,decimal End,Domain Domain,
+        Share Original,Evidence Conversion);
+
+    // 只按锁住的 Root、在途账户和实际交集找正负腿，不用执行时间推断提交次序。
+    // 每份不可变回执只读一次。仓库不是空间的一部分，原执行的范围摘要按它自己的仓域复算。
+    internal static async Task<TransitRate[]?> ReadTransit(CP6Context db,Space space,StockPostingLineEffectV1[] effects,
+        StockCommittedCutV1 committed,CancellationToken ct)
     {
-        var accounts=effects.ToDictionary(e=>e.LineKey,e=>StockPostingLegsV1.Account(e.From),StringComparer.Ordinal);
-        var accountIds=accounts.Values.Distinct().ToArray();
-        var roots=effects.SelectMany(e=>e.Spans).Select(s=>s.RootId).Distinct().ToArray();
-        var dispatched=await db.Database.SqlQuery<DispatchSpan>($"""
-            SELECT e.producer AS "Producer",e.execution_key AS "ExecutionKey",r.account_digest AS "Account",
+        var requested=effects.SelectMany(e=>e.Spans.Select(s=>new {e.LineKey,e.Unit,s.RootId,
+            Account=StockPostingLegsV1.Account(e.From),Start=StockRmaPostingV1.Number(s.From),End=StockRmaPostingV1.Number(s.To)})).ToArray();
+        var rows=await db.Database.SqlQuery<TransitSpan>($"""
+            SELECT (q.n-1)::int AS "Position",r.terminal_id AS "Posting",r.line_key AS "LineKey",r.ordinal AS "Ordinal",
                    r.root_id AS "Root",r.range_from AS "Start",r.range_to AS "End"
-            FROM cp6_stock_posting_v1.root_legs r
+            FROM unnest({requested.Select(x=>x.RootId).ToArray()},{requested.Select(x=>x.Account).ToArray()},
+                        {requested.Select(x=>x.Start).ToArray()},{requested.Select(x=>x.End).ToArray()})
+                 WITH ORDINALITY AS q(root,account,lo,hi,n)
+            JOIN cp6_stock_posting_v1.root_legs r ON r.root_id=q.root AND r.account_digest=q.account
+              AND r.range_from<q.hi AND r.range_to>q.lo
             JOIN cp6_stock_posting_v1.executions e USING(tenant_id,terminal_owner,terminal_id)
-            WHERE r.tenant_id={db.CurrentTenantId} AND r.terminal_owner='WMS-STOCK-01' AND r.ordinal=1
-              AND r.root_id=ANY({roots}) AND r.account_digest=ANY({accountIds})
+            WHERE r.tenant_id={db.CurrentTenantId} AND r.terminal_owner='WMS-STOCK-01' AND e.write_kind='POSTING'
               AND e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
               AND pg_visible_in_snapshot(e.writer_xid,{committed.For(db)}::pg_snapshot)
             """).ToArrayAsync(ct);
-        if(dispatched.Length==0) return; // 在途持有量仍由 RequireHeld 逐段核实。
-        var sandbox=space.SandboxScopeId??Guid.Empty;
-        foreach(var group in groups)
+        if(rows.Length==0) return null;
+        var postings=await Originals(db,space,rows.Select(r=>r.Posting).Distinct().ToArray(),committed,ct);
+        var scoped=rows.Where(r=>postings.ContainsKey(r.Posting)).ToLookup(r=>r.Position);
+        var releases=new List<DispatchRelease>();
+        var matches=new List<(int Position,int Release)>();
+        var sources=new Dictionary<Guid,Dictionary<(string,Guid,decimal,decimal),List<int>>>();
+        for(var i=0;i<requested.Length;i++)
         {
-            var domain=DomainKey(group.Domain);
-            var operations=dispatched.GroupBy(d=>new StockSourceCanonicalV1(d.Producer,d.ExecutionKey))
-                .ToDictionary(g=>Hash(Canonical(GroupOperation(g.Key,group.Domain))),
-                    g=>g.ToLookup(d=>(d.Root,d.Start,d.End),d=>d.Account));
-            var operationIds=operations.Keys.ToArray();
-            var released=await db.Database.SqlQuery<ReleasedShare>($"""
-                SELECT u.operation_key AS "Operation",u.range_from AS "Start",u.range_to AS "End",s.body_bytes AS "Body"
-                FROM cp6_capacity_v1.used_ranges u JOIN cp6_capacity_v1.shares s
-                  USING(environment_id,sandbox_id,tenant_id,domain_key,share_key)
-                WHERE u.tenant_id={db.CurrentTenantId} AND u.environment_id={space.EnvironmentId} AND u.sandbox_id={sandbox}
-                  AND u.domain_key={domain} AND u.operation_key=ANY({operationIds})
-                  AND u.kind='RELEASED' AND s.kind='PHYSICAL'
-                """).ToArrayAsync(ct);
-            var arrivals=group.Items.ToLookup(i=>(accounts[i.LineKey],i.Basis.Fragment.Root!.Value),
-                i=>(Item:i,Start:Number(Quantity(i.Basis.Fragment.From)),End:Number(Quantity(i.Basis.Fragment.To))));
-            foreach(var row in released)
+            var q=requested[i];
+            var changes=new SortedDictionary<decimal,int>{{q.Start,0},{q.End,0}};
+            foreach(var row in scoped[i])
             {
-                var prior=JsonSerializer.Deserialize<Share>(row.Body,Json)!;
-                var root=prior.Original.Id;
-                foreach(var account in operations[row.Operation][(root,row.Start,row.End)])
-                foreach(var arrival in arrivals[(account,root)])
-                    if(arrival.Start<row.End && arrival.End>row.Start) CheckRegisteredRate(prior,arrival.Item);
+                var start=Math.Max(q.Start,row.Start);
+                var end=Math.Min(q.End,row.End);
+                var delta=row.Ordinal==1?1:-1;
+                changes[start]=changes.GetValueOrDefault(start)+delta;
+                changes[end]=changes.GetValueOrDefault(end)-delta;
+                if(row.Ordinal==0) continue;
+                var posting=postings[row.Posting];
+                if(!sources.TryGetValue(row.Posting,out var segments))
+                    sources.Add(row.Posting,segments=Dispatch(posting,space,releases));
+                if(!segments.TryGetValue((row.LineKey,row.Root,row.Start,row.End),out var indices)) throw Mismatch();
+                foreach(var index in indices)
+                {
+                    if(releases[index].Unit!=new Code(q.Unit.Id,q.Unit.Version)) throw Mismatch();
+                    matches.Add((i,index));
+                }
+            }
+            int held=0;
+            foreach(var (point,delta) in changes)
+            {
+                held+=delta;
+                if(held!=(point==q.End?0:1)) return null;
+            }
+        }
+
+        var selected=matches.Select(m=>m.Release).Distinct().ToArray();
+        var shares=await ReleasedShares(db,space,selected.Select(i=>releases[i]).ToArray(),ct);
+        var byIndex=selected.Zip(shares).ToDictionary(p=>p.First,p=>p.Second);
+        return matches.Select(m=>
+        {
+            var q=requested[m.Position];
+            var release=releases[m.Release];
+            var f=release.Fragment;
+            return new TransitRate(q.LineKey,q.RootId,Number(Quantity(f.PriorRange!.From)),Number(Quantity(f.PriorRange.To)),
+                release.Domain,byIndex[m.Release],f.Conversion);
+        }).ToArray();
+    }
+
+    private static async Task<Dictionary<Guid,Posting>> Originals(CP6Context db,Space space,Guid[] ids,
+        StockCommittedCutV1 committed,CancellationToken ct)
+    {
+        var rows=await db.Database.SqlQuery<PostedRow>($"""
+            SELECT e.terminal_id AS "Posting",e.producer AS "Producer",e.execution_key AS "ExecutionKey",
+                   e.scope_digest AS "ScopeDigest",e.result_digest AS "ResultDigest",p.body AS "Body",p.original_intent AS "Intent"
+            FROM cp6_stock_posting_v1.executions e JOIN cp6_stock_posting_v1.results p
+              ON (p.tenant_id,p.owner,p.terminal_id)=(e.tenant_id,e.terminal_owner,e.terminal_id)
+            WHERE e.tenant_id={db.CurrentTenantId} AND e.terminal_owner='WMS-STOCK-01' AND e.terminal_id=ANY({ids})
+              AND e.write_kind='POSTING' AND e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+              AND pg_visible_in_snapshot(e.writer_xid,{committed.For(db)}::pg_snapshot)
+            """).ToArrayAsync(ct);
+        if(rows.Length!=ids.Length) throw Mismatch();
+        var result=new Dictionary<Guid,Posting>();
+        foreach(var row in rows)
+        {
+            var intent=JsonSerializer.Deserialize<PostedIntent>(row.Intent,Json)??throw Mismatch();
+            if(intent.Manifest?.Scope==null || intent.Request==null || intent.Lines==null || intent.Environment==Guid.Empty ||
+                intent.Mode is not ("REAL" or "DEMO") ||
+                (intent.Mode=="REAL"?intent.Sandbox!=null:intent.Sandbox.GetValueOrDefault()==Guid.Empty) ||
+                StockPostingProviderV1.ScopeDigest(intent.Environment,intent.Mode,intent.Sandbox,intent.Manifest.Scope)!=row.ScopeDigest)
+                throw Mismatch();
+            if(intent.Environment!=space.EnvironmentId || intent.Sandbox!=space.SandboxScopeId ||
+                intent.Mode!=(space.Mode=="PRODUCTION"?"REAL":"DEMO")) continue;
+            var response=JsonSerializer.Deserialize<ReturnStockResponseV1>(row.Body,Json)??throw Mismatch();
+            if(response.OperationId!=row.Posting || response.Status!="SUCCEEDED" || response.Result==null ||
+                response.Simulation!=(intent.Mode=="DEMO") || response.Locator?.Producer!=row.Producer ||
+                response.Locator.ExecutionKey!=row.ExecutionKey || RmaFormalStoreV1.Digest(response)!=row.ResultDigest)
+                throw Mismatch();
+            result.Add(row.Posting,new(intent,response,new(row.Producer,row.ExecutionKey)));
+        }
+        return result;
+    }
+
+    // 先从原发出回执取实际操作引用，原行和专业证明独立限定应有片段。没有指标也必须有该根段的原行。
+    private static Dictionary<(string,Guid,decimal,decimal),List<int>> Dispatch(Posting posting,Space space,List<DispatchRelease> releases)
+    {
+        var (intent,response,canonical)=posting;
+        if(intent.Manifest.PostingKind is not ("TRANSIT_DISPATCH" or "SHIP")) throw Mismatch();
+        var refs=(response.Result!.CapacityTransitions??[]).ToLookup(r=>r.OperationKey);
+        var expected=new Dictionary<string,List<(Guid Location,Guid Root)>>();
+        var segments=new Dictionary<(string,Guid,decimal,decimal),List<int>>();
+        var groups=intent.CapacityGroup==null?null:StockCapacityGroupV1.Groups(response.OperationId,canonical,intent.CapacityGroup)
+            .ToDictionary(g=>g.Domain);
+        var inputs=groups?.ToDictionary(p=>p.Key,p=>GroupDigest(new {action="STOCK_GROUP",input=p.Value}));
+        var originals=groups?.Values.SelectMany(g=>g.Items).ToDictionary(i=>(i.LineKey,i.Side,i.Basis.Domain,i.Basis.Fragment),i=>i.Basis.Original);
+        if(!intent.Request.Data.TryGetProperty("lines",out var data) || data.ValueKind!=JsonValueKind.Array) throw Mismatch();
+        var lines=data.EnumerateArray().ToDictionary(l=>l.GetProperty("clientLineKey").GetString()!);
+        foreach(var line in intent.Lines)
+        {
+            var cuts=line.Capacity??[];
+            if(line.Places is not {Length:1}) throw Mismatch();
+            var location=line.Places[0].Location;
+            var roots=response.Result.Roots.Where(r=>r.LineKey==line.LineKey).Select(r=>r.RootId).ToHashSet();
+            var original=intent.Manifest.Parts.SingleOrDefault(p=>p.ClientLineKey==line.LineKey);
+            if(original==null || original.BaseUomRef!=line.Unit || roots.Count==0) throw Mismatch();
+            if(!lines.TryGetValue(line.LineKey,out var wire) || !wire.TryGetProperty("spans",out var selection) ||
+                selection.Deserialize<ReturnStockSpanV1[]>(Json) is not {Length:>0} spans) throw Mismatch();
+            foreach(var span in spans)
+            {
+                if(!roots.Contains(span.RootId)) throw Mismatch();
+                segments.Add((line.LineKey,span.RootId,StockRmaPostingV1.Number(span.From),StockRmaPostingV1.Number(span.To)),[]);
+            }
+            if(groups!=null)
+            {
+                var leg=intent.CapacityGroup!.Legs.SingleOrDefault(l=>l.LineKey==line.LineKey && l.Side=="FROM");
+                if(leg==null || leg.Location!=location || leg.Unit!=line.Unit || leg.Basis.Length!=cuts.Sum(c=>c.Fragments.Length) ||
+                    leg.Basis.Length!=spans.Length*cuts.Length)
+                    throw Mismatch();
+            }
+            foreach(var cut in cuts)
+            foreach(var f in cut.Fragments)
+            {
+                if(cut.Side!="FROM" || f.Kind!="RELEASE_PHYSICAL" || f.Root is not {} root || !roots.Contains(root) ||
+                    f.Prior==null || f.PriorRange==null || f.Conversion==null) throw Mismatch();
+                var start=StockRmaPostingV1.Number(f.From);
+                var end=StockRmaPostingV1.Number(f.To);
+                var bound=f.PriorRange;
+                if(Number(Quantity(bound.From))!=start || Number(Quantity(bound.To))!=end) throw Mismatch();
+                Operation op;
+                string digest;
+                Share? prior=null;
+                if(groups==null)
+                {
+                    if(cut.Domain.LocationId!=location || cut.Domain.WarehouseId!=line.Places[0].Warehouse) throw Mismatch();
+                    op=StockPostingCapacityV1.PartOperation(response.OperationId,line.LineKey,cut,root,bound);
+                    digest=GroupDigest(new {action="RELEASE",input=new {source=f.Prior,range=bound,authority=f.Relation}});
+                }
+                else
+                {
+                    if(!originals!.TryGetValue((line.LineKey,"FROM",cut.Domain,f),out prior) || prior==null) throw Mismatch();
+                    op=GroupOperation(canonical,cut.Domain);
+                    digest=inputs![cut.Domain];
+                }
+                var reference=refs[op.Key].FirstOrDefault()??throw Mismatch();
+                if(!expected.TryGetValue(op.Key,out var members)) expected.Add(op.Key,members=[]);
+                members.Add((location,root));
+                var key=(line.LineKey,root,start,end);
+                if(!segments.TryGetValue(key,out var indices)) throw Mismatch();
+                indices.Add(releases.Count);
+                releases.Add(new(cut.Domain,op,reference.Digest,digest,f,prior,new(line.Unit.Id,line.Unit.Version)));
+            }
+            foreach(var span in spans)
+                if(segments[(line.LineKey,span.RootId,StockRmaPostingV1.Number(span.From),StockRmaPostingV1.Number(span.To))].Count!=cuts.Length)
+                    throw Mismatch();
+        }
+        if(refs.Count!=expected.Count) throw Mismatch();
+        foreach(var (op,members) in expected)
+        {
+            var batch=refs[op].ToArray();
+            if(batch.Any(r=>r.Environment!=space.EnvironmentId || r.Sandbox!=space.SandboxScopeId || r.Digest!=batch[0].Digest) ||
+                !members.Order().SequenceEqual(batch.Select(r=>(r.Location,r.Root)).Order())) throw Mismatch();
+        }
+        return segments;
+    }
+
+    // 以回执引用、操作原文摘要和旧份额键同时约束查询。主键最后一列也要核，不能用一次操作的另一段充数。
+    private static async Task<Share[]> ReleasedShares(CP6Context db,Space space,DispatchRelease[] releases,CancellationToken ct)
+    {
+        if(releases.Length==0) return [];
+        var sandbox=space.SandboxScopeId??Guid.Empty;
+        var rows=await db.Database.SqlQuery<ReleaseRow>($"""
+            /* stock-transit-release */
+            SELECT (q.n-1)::int AS "Position",o.result_bytes AS "Result",o.input_digest AS "InputDigest",
+                   s.body_bytes AS "Body",u.capacity_quantity AS "Used"
+            FROM unnest({releases.Select(r=>DomainKey(r.Domain)).ToArray()},{releases.Select(r=>Key(r.Fragment.Prior!)).ToArray()},
+                        {releases.Select(r=>GroupDigest(r.Op)).ToArray()},{releases.Select(r=>Number(Quantity(r.Fragment.PriorRange!.From))).ToArray()},
+                        {releases.Select(r=>Number(Quantity(r.Fragment.PriorRange!.To))).ToArray()})
+                 WITH ORDINALITY AS q(domain,share,op,lo,hi,n)
+            JOIN cp6_capacity_v1.used_ranges u ON u.domain_key=q.domain AND u.share_key=q.share AND u.operation_key=q.op
+              AND u.range_from=q.lo AND u.range_to=q.hi
+            JOIN cp6_capacity_v1.shares s USING(environment_id,sandbox_id,tenant_id,domain_key,share_key)
+            JOIN cp6_capacity_v1.operations o ON (o.environment_id,o.sandbox_id,o.tenant_id,o.domain_key,o.operation_key)
+                =(u.environment_id,u.sandbox_id,u.tenant_id,u.domain_key,u.operation_key)
+            WHERE u.environment_id={space.EnvironmentId} AND u.sandbox_id={sandbox} AND u.tenant_id={db.CurrentTenantId}
+              AND u.kind='RELEASED' AND s.kind='PHYSICAL'
+            """).ToArrayAsync(ct);
+        if(rows.Length!=releases.Length) throw Mismatch();
+        var result=new Share[rows.Length];
+        foreach(var row in rows)
+        {
+            var expected=releases[row.Position];
+            var f=expected.Fragment;
+            var receipt=JsonSerializer.Deserialize<Receipt>(row.Result,Json)??throw Mismatch();
+            var prior=JsonSerializer.Deserialize<Share>(row.Body,Json)??throw Mismatch();
+            if(result[row.Position]!=null || row.InputDigest!=expected.InputDigest || Hash(row.Result)!=expected.Digest || receipt.Space!=space ||
+                receipt.TenantId!=db.CurrentTenantId || receipt.Operation!=expected.Op || receipt.Result.Domain!=expected.Domain ||
+                receipt.Action!=(expected.Original==null?"RELEASE":"STOCK_GROUP") || receipt.InputDigest!=expected.InputDigest ||
+                prior.Kind!="PHYSICAL" || prior.Key!=f.Prior || prior.Original.Id!=f.Root || prior.Uom!=expected.Unit ||
+                expected.Original!=null && expected.Original!=prior || Measure(prior,f.PriorRange!)!=StockDirectMoveValuesV1.Number(f.MetricQuantity) ||
+                row.Used!=StockRmaPostingV1.Number(f.MetricQuantity)) throw Mismatch();
+            CheckDigest(prior.Conversion,f.Conversion);
+            result[row.Position]=prior;
+        }
+        return result;
+    }
+
+    private static void CheckDigest(Evidence saved,Evidence current)
+    {
+        if(saved.Owner==current.Owner && saved.Id==current.Id && saved.Version==current.Version && saved.Digest!=current.Digest)
+            throw Mismatch();
+    }
+
+    internal static async Task<bool> CheckTransitReceipts(CP6Context db,Space space,GroupInput[] groups,
+        StockPostingLineEffectV1[] effects,StockCommittedCutV1 committed,CancellationToken ct,TransitRate[]? rates=null)
+    {
+        rates??=await ReadTransit(db,space,effects,committed,ct);
+        if(rates==null) return false;
+        var byRoot=rates.ToLookup(r=>(r.Line,r.Root));
+        foreach(var group in groups)
+        foreach(var item in group.Items)
+        {
+            var f=item.Basis.Fragment;
+            var start=Number(Quantity(f.From));
+            var end=Number(Quantity(f.To));
+            foreach(var sent in byRoot[(item.LineKey,f.Root!.Value)])
+            {
+                if(start>=sent.End || end<=sent.Start) continue;
+                CheckDigest(sent.Conversion,f.Conversion);
+                if(DomainKey(sent.Domain)!=DomainKey(group.Domain)) continue;
+                if(sent.Domain!=group.Domain) throw Mismatch();
+                CheckRegisteredRate(sent.Original,item);
+            }
+            // 异单位没有可相减的共同坐标。根从零开始，未收从原份额起点开始，分别验证两端的精确映射。
+            if(item.Basis.Original is {Kind:"UNRECEIVED"} due && due.Uom!=item.Unit)
+            {
+                var (origin,limit)=Bounds(due.Range);
+                var (left,right)=Bounds(f.PriorRange!);
+                var capacity=Quantity(due.CapacityQuantity);
+                if(capacity==0 || f.Numerator==0 || left<origin || right>limit ||
+                    Quantity(f.From)*f.Numerator*(limit-origin)!=(left-origin)*capacity*f.Denominator ||
+                    Quantity(f.To)*f.Numerator*(limit-origin)!=(right-origin)*capacity*f.Denominator) throw Mismatch();
+            }
+        }
+        await CheckPhysicalHistory(db,space,groups,committed,ct);
+        return true;
+    }
+
+    private sealed record PhysicalKey(Domain Domain,Guid Root,ShareKey Share,Operation Op);
+    private sealed record PhysicalRow(int Position,byte[] Body);
+
+    // 前几次实收可与本段完全不相交。用 root_legs 的租户、根前缀取已提交入位操作，
+    // 再由真实库存回执定位新旧两种实物份额。只比较同一原单位和换算身份，不在域内枚举所有份额。
+    private static async Task CheckPhysicalHistory(CP6Context db,Space space,GroupInput[] groups,
+        StockCommittedCutV1 committed,CancellationToken ct)
+    {
+        if(groups.Length==0) return;
+        var arrivals=groups.SelectMany(g=>g.Items).ToLookup(i=>(i.Basis.Domain,i.Basis.Fragment.Root!.Value));
+        var roots=arrivals.Select(g=>g.Key.Item2).Distinct().ToArray();
+        var ids=await db.Database.SqlQuery<Guid>($"""
+            SELECT DISTINCT r.terminal_id AS "Value"
+            FROM cp6_stock_posting_v1.root_legs r
+            JOIN cp6_stock_posting_v1.legs l USING(tenant_id,terminal_owner,terminal_id,line_key,ordinal)
+            JOIN cp6_stock_posting_v1.executions e USING(tenant_id,terminal_owner,terminal_id)
+            WHERE r.tenant_id={db.CurrentTenantId} AND r.root_id=ANY({roots}) AND r.terminal_owner='WMS-STOCK-01'
+              AND r.ordinal=1 AND l.kind='LOCATION' AND e.write_kind='POSTING'
+              AND e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+              AND pg_visible_in_snapshot(e.writer_xid,{committed.For(db)}::pg_snapshot)
+            """).ToArrayAsync(ct);
+        if(ids.Length==0) return;
+        var history=await Originals(db,space,ids,committed,ct);
+        var keys=new List<PhysicalKey>();
+        foreach(var (posting,(intent,response,canonical)) in history)
+        {
+            var references=response.Result!.CapacityTransitions??[];
+            void Add(Domain domain,Guid location,Guid root,ShareKey share,Operation op)
+            {
+                if(!arrivals.Contains((domain,root))) return;
+                if(!references.Any(r=>r.Root==root && r.OperationKey==op.Key && r.Location==location &&
+                    r.Environment==space.EnvironmentId && r.Sandbox==space.SandboxScopeId)) throw Mismatch();
+                keys.Add(new(domain,root,share,op));
+            }
+            if(intent.CapacityGroup is {} proof)
+            {
+                foreach(var group in StockCapacityGroupV1.Groups(posting,canonical,proof))
+                foreach(var item in group.Items)
+                    if(item.Added is {} added)
+                        Add(group.Domain,item.Location,added.Original.Id,added.Key,GroupOperation(canonical,group.Domain));
+            }
+            else
+            {
+                foreach(var line in intent.Lines)
+                foreach(var cut in (line.Capacity??[]).Where(c=>c.Side=="TO"))
+                foreach(var f in cut.Fragments)
+                {
+                    var root=f.Root??response.Result.Roots.Single(r=>r.LineKey==line.LineKey).RootId;
+                    var bound=new Range(StockDirectMoveValuesV1.Text(StockDirectMoveValuesV1.Number(f.From)),
+                        StockDirectMoveValuesV1.Text(StockDirectMoveValuesV1.Number(f.To)));
+                    var op=StockPostingCapacityV1.PartOperation(posting,line.LineKey,cut,root,bound);
+                    Add(cut.Domain,cut.Domain.LocationId,root,new(op.Owner,root.ToString("D"),op.Key),op);
+                }
+            }
+        }
+        if(keys.Count==0) return;
+        var sandbox=space.SandboxScopeId??Guid.Empty;
+        var rows=await db.Database.SqlQuery<PhysicalRow>($"""
+            SELECT (q.n-1)::int AS "Position",s.body_bytes AS "Body"
+            FROM unnest({keys.Select(k=>DomainKey(k.Domain)).ToArray()},{keys.Select(k=>Key(k.Share)).ToArray()},
+                        {keys.Select(k=>GroupDigest(k.Op)).ToArray()}) WITH ORDINALITY AS q(domain,share,op,n)
+            JOIN cp6_capacity_v1.shares s ON s.domain_key=q.domain AND s.share_key=q.share AND s.operation_key=q.op
+            WHERE s.environment_id={space.EnvironmentId} AND s.sandbox_id={sandbox} AND s.tenant_id={db.CurrentTenantId}
+              AND s.kind='PHYSICAL'
+            """).ToArrayAsync(ct);
+        if(rows.Length!=keys.Count) throw Mismatch();
+        foreach(var row in rows)
+        {
+            var key=keys[row.Position];
+            var prior=JsonSerializer.Deserialize<Share>(row.Body,Json)??throw Mismatch();
+            if(prior.Key!=key.Share || prior.Kind!="PHYSICAL" || prior.Original.Id!=key.Root) throw Mismatch();
+            foreach(var item in arrivals[(key.Domain,key.Root)])
+            {
+                var current=item.Basis.Fragment.Conversion;
+                if(prior.Uom==item.Unit && prior.Conversion.Owner==current.Owner &&
+                    prior.Conversion.Id==current.Id && prior.Conversion.Version==current.Version)
+                    CheckRegisteredRate(prior,item);
             }
         }
     }

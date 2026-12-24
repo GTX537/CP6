@@ -210,7 +210,9 @@ public partial class StockMovementService
                     current.Manifest.Parts.Single(p=>p.ClientLineKey==effect.LineKey).BaseQuantity)))];
             else
             {
-                await StockPostingLegsV1.RequireHeld(_db,effect,ct,committed);
+                // 整组实收已按同一切点和原执行空间逐段核过持有量，不能再混入其他沙箱的正负腿。
+                if(capacityGroup==null || current.Manifest.PostingKind!="TRANSIT_RECEIVE")
+                    await StockPostingLegsV1.RequireHeld(_db,effect,ct,committed);
                 await RequireReturnOrigin(effect,current,ct);
                 await StockControlRangesV1.CheckPosting(_db,effect,item.Claims,ct);
             }

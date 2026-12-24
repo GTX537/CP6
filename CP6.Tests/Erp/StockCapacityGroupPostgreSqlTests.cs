@@ -9,6 +9,7 @@ using CP6.Core.Services.Wms;
 using CP6.Core.Services.Wms.StockKernel;
 using CP6.Tests.Platform;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using static CP6.Core.Services.Wms.Reservations.RsvRules;
 using Cap = CP6.Core.Services.Wms.CapacityOccupancyStoreV1;
@@ -917,5 +918,523 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await opening.Source.Publish(h.Db,proof);
         c.Quantity.Plans[c.Plan.Id]=initial;
         Assert.Equal(6,(await c.Post(h.Db)).Result!.RelatedMovementIds.Length);
+    }
+
+    private static StockCapacityProofV1 WithBasis(StockCapacityProofV1 proof,
+        Func<StockCapacityBasisV1,StockCapacityBasisV1> map) =>
+        proof with { Legs=proof.Legs.Select(l=>l with {Basis=l.Basis.Select(map).ToArray()}).ToArray() };
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1059_transit_exact_eighth_place_two_dispatches_and_split_receipts()
+    {
+        var probe=new TransitQueryProbe();
+        await using var h=await Seed(probe);
+        var g=await FreeSetup(h);
+        var a=(await g.Receive(g.A,12,1)) with {CapacityQuantity=Text(4.00000002m)};
+        var initial=await g.Head(a);
+        await using var peer=server.Context(new TenantContext {CurrentTenantId=h.Tenant});
+        await peer.Database.OpenConnectionAsync();
+        var oldCut=await StockCommittedCutV1.Capture(peer,default);
+        // 每两件 0.66666667 KG。单件四舍五入到八位不再精确，偶数件可精确表达。
+        StockCapacityProofV1 Exact(StockCapacityProofV1 proof,decimal qty) =>
+            WithBasis(proof,b=>b with {Fragment=b.Fragment with {
+                Conversion=a.Conversion,Numerator=66_666_667,Denominator=200_000_000,
+                MetricQuantity=Text(qty*0.333333335m)}});
+        foreach(var start in new[]{0,6})
+        {
+            var send=await g.Plan("TRANSIT_DISPATCH",(g.A,null,[Segment(a,start,start+6)],6));
+            await g.Issue(send,Exact(g.Approve(send,await g.Head(),5,a),6));
+            Assert.Equal("SUCCEEDED",(await g.Post(send)).Status);
+        }
+        Assert.Equal(Text(0),(await g.Head()).Physical);
+        var one=await g.Plan("TRANSIT_RECEIVE",(null,g.B,[Segment(a,0,1)],1));
+        var rounded=WithBasis(g.Approve(one,await g.Head(),5),b=>b with {Fragment=b.Fragment with {
+            Conversion=a.Conversion,Numerator=33_333_334,Denominator=100_000_000,MetricQuantity=Text(0.33333334m)}});
+        var groups=StockCapacityGroupV1.Groups(Guid.NewGuid(),one.Canonical,rounded);
+        var effects=StockPostingLegsV1.Plan(one.Manifest,one.Request,one.Conversions);
+        Assert.False(await Cap.CheckTransitReceipts(peer,g.Space,groups,effects,oldCut,default));
+        var now=await StockCommittedCutV1.Capture(peer,default);
+        var mismatch=await Assert.ThrowsAsync<InvalidOperationException>(()=>Cap.CheckTransitReceipts(peer,g.Space,groups,effects,now,default));
+        Assert.Equal("CAPACITY_SHARE_MISMATCH",mismatch.Message);
+        output.WriteLine("双连接，发出前切点不见该释放，发出后切点识别错误比例。");
+        await RejectConversion(g,one,rounded);
+        foreach(var start in new[]{4,0,8})
+        {
+            var receive=await g.Plan("TRANSIT_RECEIVE",(null,g.B,[Segment(a,start,start+4)],4));
+            var proof=Exact(g.Approve(receive,await g.Head(),5),4);
+            if(start==4) await RejectConversion(g,receive,WithBasis(proof,b=>b with {Fragment=b.Fragment with {
+                Numerator=33_333_333,Denominator=100_000_000,MetricQuantity=Text(1.33333332m)}}));
+            await g.Issue(receive,proof);
+            var response=await g.Post(receive);
+            Assert.Equal("SUCCEEDED",response.Status);
+            Assert.Equal(FormalJson(response),FormalJson(await g.Post(receive)));
+            output.WriteLine($"实收 [{start},{start+4})，域实物 {(await g.Head()).Physical}");
+        }
+        Assert.Equal(initial with {Revision="6"},await g.Head());
+        Assert.Equal(12m,await h.Db.Stocks.Where(s=>s.LocationCd=="CAP-B").SumAsync(s=>s.PhysicalQty));
+        await TransitReleasePlans(h,probe);
+        // 在原沙箱再发一批，另一沙箱不得核销这条在途持有量。
+        var next=await g.Receive(g.A,2,2);
+        var sendNext=await g.Plan("TRANSIT_DISPATCH",(g.A,null,[Segment(next,0,2)],2));
+        await g.Issue(sendNext,g.Approve(sendNext,await g.Head(next),10,next));
+        Assert.Equal("SUCCEEDED",(await g.Post(sendNext)).Status);
+        var other=g with {Sandbox=Guid.NewGuid()};
+        var stray=await other.Plan("TRANSIT_RECEIVE",(null,other.B,[Segment(next,0,2)],2));
+        var sandboxHead=await other.Head();
+        await other.Issue(stray,other.Approve(stray,sandboxHead,2));
+        var before=await CapacityFootprint(h);
+        var failure=await Record.ExceptionAsync(()=>other.Post(stray));
+        var after=await other.Head();
+        output.WriteLine($"同租户、环境、账户，另一沙箱接收 2 件。原沙箱发出 4 KG，实收申报 2 KG。结果 {failure?.Message??"成功"}，接收域 {sandboxHead.Physical} → {after.Physical}，写集 {before} → {await CapacityFootprint(h)}");
+        var rejected=Assert.IsType<OrderPriceCorrectionException>(failure);
+        Assert.Equal((422,"STOCK_CAPACITY_SOURCE_REQUIRED"),(rejected.Status,rejected.Message));
+        Assert.Equal(sandboxHead,after);
+        Assert.Equal(before,await CapacityFootprint(h));
+        var corrected=stray with {Scope=stray.Scope with {Sandbox=g.Sandbox}};
+        await g.Issue(corrected,g.Approve(corrected,await g.Head(),10,next));
+        Assert.Equal("SUCCEEDED",(await g.Post(corrected)).Status);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1059_transit_legacy_dispatch_then_group_receipt_same_registered_domain()
+    {
+        await using var h=await Seed();
+        var g=await FreeSetup(h);
+        var a=await g.Receive(g.A,5,2);
+        // 旧接口只读端点的域，故以实际来源 A 为锚。实收时 B 的指标映射到该共享域。
+        var leaf=g with {Parent=g.A.LocationId};
+        var head=await leaf.Head(a);
+        var send=await g.Plan("TRANSIT_DISPATCH",(g.A,null,[Segment(a,0,5)],5));
+        var version=GroupRef("PRODUCT");
+        var basis=WithBasis(leaf.Approve(send,head,10,a),b=>b with {Fragment=b.Fragment with {Conversion=version}});
+        var legacy=Declare(send,basis) with {CapacityGroup=null};
+        Assert.Null(g.Source.CapacityGroups);
+        g.Source.Plans[send.Intent.Id]=legacy;
+        var sent=await g.Post(send);
+        Assert.Equal("SUCCEEDED",sent.Status);
+        Assert.Single(sent.Result!.CapacityTransitions!);
+        var empty=await leaf.Head();
+        Assert.Equal((Text(0),"2"),(empty.Physical,empty.Revision));
+        var used=await h.Db.Database.SqlQuery<decimal>($"""
+            SELECT capacity_quantity AS "Value" FROM cp6_capacity_v1.used_ranges
+            WHERE tenant_id={h.Tenant} AND sandbox_id={g.Sandbox} AND kind='RELEASED'
+            """).SingleAsync();
+        Assert.Equal(10m,used);
+        var receive=await g.Plan("TRANSIT_RECEIVE",(null,g.B,[Segment(a,0,5)],5));
+        StockCapacityProofV1 Arrival(int rate)
+        {
+            var p=leaf.Approve(receive,empty,rate*5,a);
+            var m=Assert.Single(p.Sets.SelectMany(s=>s.Metrics));
+            p=p with {Sets=[MetricSet(g.B.WarehouseId,g.B.LocationId,g.Parent,m),MetricSet(g.B.WarehouseId,g.Parent,null)]};
+            return WithBasis(p,b=>b with {Fragment=b.Fragment with {Conversion=version,
+                Numerator=rate,MetricQuantity=Text(5*rate)}});
+        }
+        await g.Issue(receive,Arrival(1));
+        var before=await CapacityFootprint(h);
+        var error=await Record.ExceptionAsync(()=>g.Post(receive));
+        var actual=await leaf.Head();
+        var dest=await h.Db.Stocks.Where(s=>s.LocationCd=="CAP-B").SumAsync(s=>s.PhysicalQty);
+        output.WriteLine($"旧单片发出实际释放 {used} KG，组实收 5 件申报 5 KG，上限 5。结果 {error?.Message??"成功"}，B 实物件数 {dest}，域 {empty.Physical} → {actual.Physical}，修订 {empty.Revision} → {actual.Revision}，写集 {before} → {await CapacityFootprint(h)}");
+        var rejected=Assert.IsType<OrderPriceCorrectionException>(error);
+        Assert.Equal((422,"STOCK_CAPACITY_SOURCE_REQUIRED"),(rejected.Status,rejected.Message));
+        Assert.Equal(empty,actual);
+        Assert.Equal(before,await CapacityFootprint(h));
+        await RejectConversion(leaf,receive,WithBasis(Arrival(2),b=>b with {Fragment=b.Fragment with
+            {Conversion=version with {Digest=GroupRef("PRODUCT").Digest}}}));
+        await g.Issue(receive,WithBasis(Arrival(2),b=>b with {Fragment=b.Fragment with {Numerator=4,Denominator=2}}));
+        Assert.Equal("SUCCEEDED",(await g.Post(receive)).Status);
+        Assert.Equal(Text(10),(await leaf.Head()).Physical);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1059_transit_box_obligation_without_dispatch_metric_split_receipts_same_evidence()
+    {
+        await using var h=await Seed();
+        var g=await FreeSetup(h);
+        var a=await g.Receive(g.A,12,2);
+        var dispatch=await g.Plan("TRANSIT_DISPATCH",(g.A,null,[Segment(a,0,12)],12));
+        await g.Issue(dispatch,g.Approve(dispatch,null,null));
+        Assert.Equal("SUCCEEDED",(await g.Post(dispatch)).Status);
+        // 发出时无容量指标。目的地按 6 箱、每箱 4 KG 登记，实际按件分两次收货。
+        g=await ArrivalWarehouse(g);
+        var box=new Cap.Share(new("SIMULATED-IN","arrival","boxes"),"UNRECEIVED",GroupRef("SIMULATED-IN"),
+            new("BOX","1"),new(Text(0),Text(6)),Text(24),GroupRef("PRODUCT"),GroupRef("SIMULATED-IN"));
+        Assert.NotEqual(box.Uom,a.Uom);
+        var initial=await g.Head(box);
+        StockCapacityProofV1 Match(StockPostingAuthorityV1 plan,Cap.Snapshot head,int count,int rate,int start,int end) =>
+            WithBasis(g.Approve(plan,head,24,a),b=>b with {Original=box,Fragment=b.Fragment with {
+                Kind="REALIZE_UNRECEIVED",Prior=box.Key,PriorRange=new(Text(start),Text(end)),
+                Numerator=rate,MetricQuantity=Text(count*rate),Conversion=a.Conversion}});
+        var first=await g.Plan("TRANSIT_RECEIVE",(null,g.B,[Segment(a,0,4)],4));
+        var ok=Match(first,initial,4,2,0,2);
+        await g.Issue(first,ok);
+        Assert.Equal("SUCCEEDED",(await g.Post(first)).Status);
+        var partial=await g.Head();
+        Assert.Equal((Text(8),Text(16)),(partial.Physical,partial.Unreceived));
+        var second=await g.Plan("TRANSIT_RECEIVE",(null,g.B,[Segment(a,4,12)],8));
+        await RejectConversion(g,second,Match(second,partial,8,1,2,6));
+        var wrong=Match(second,partial,8,1,2,4);
+        var f=ok.Legs.Single().Basis.Single().Fragment;
+        var s=wrong.Legs.Single().Basis.Single().Fragment;
+        Assert.Equal((f.Root,f.Conversion,ok.Legs[0].Unit),(s.Root,s.Conversion,wrong.Legs[0].Unit));
+        await g.Issue(second,wrong);
+        var before=await CapacityFootprint(h);
+        var error=await Record.ExceptionAsync(()=>g.Post(second));
+        var after=await g.Head();
+        var count=await h.Db.Stocks.Where(x=>x.LocationCd=="BIN-B").SumAsync(x=>x.PhysicalQty);
+        output.WriteLine($"同根同域同换算，第一收 4 件 ×2，第二收 8 件 ×1，分别销 2 箱。第二收 {error?.Message??"成功"}，B 件数 {count}，实物 {partial.Physical} → {after.Physical}，未收 {partial.Unreceived} → {after.Unreceived}，修订 {partial.Revision} → {after.Revision}，写集 {before} → {await CapacityFootprint(h)}");
+        var rejected=Assert.IsType<OrderPriceCorrectionException>(error);
+        Assert.Equal((422,"STOCK_CAPACITY_SOURCE_REQUIRED"),(rejected.Status,rejected.Message));
+        Assert.Equal(partial,after);
+        Assert.Equal(before,await CapacityFootprint(h));
+        await RejectConversion(g,second,WithBasis(Match(second,partial,8,2,2,6),b=>b with
+            {Fragment=b.Fragment with {Conversion=a.Conversion with {Digest=GroupRef("PRODUCT").Digest}}}));
+        await g.Issue(second,WithBasis(Match(second,partial,8,2,2,6),b=>b with
+            {Fragment=b.Fragment with {Numerator=4,Denominator=2}}));
+        Assert.Equal("SUCCEEDED",(await g.Post(second)).Status);
+        Assert.Equal((Text(24),Text(0)),((await g.Head()).Physical,(await g.Head()).Unreceived));
+    }
+
+    private async Task<FreeGroup> ArrivalWarehouse(FreeGroup g)
+    {
+        var db=g.H.Db;
+        var warehouse=new CP6.Entity.DomainModels.Wms.Warehouse {WarehouseCd="CAP-W2",WarehouseName="分收仓"};
+        var parent=new CP6.Entity.DomainModels.Wms.Location {WarehouseCd="CAP-W2",LocationCd="BIN-P",LocationName="父位",AreaCd="A"};
+        var place=new CP6.Entity.DomainModels.Wms.Location {WarehouseCd="CAP-W2",LocationCd="BIN-B",LocationName="实收位",AreaCd="A",ParentLocationCd="BIN-P"};
+        db.Warehouses.Add(warehouse);
+        db.Locations.AddRange(parent,place);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var destination=new ReturnStockPlaceV1("LOCATION",warehouse.Id,place.Id);
+        return g with {A=destination,B=destination,Parent=parent.Id};
+    }
+
+    [CurrentPermissionPostgresFact]
+    public Task WP1059_transit_matrix_group()=>TransitMatrix("整组");
+
+    [CurrentPermissionPostgresFact]
+    public Task WP1059_transit_matrix_single()=>TransitMatrix("旧单片");
+
+    [CurrentPermissionPostgresFact]
+    public Task WP1059_transit_matrix_empty()=>TransitMatrix("无登记");
+
+    // 每个组合独立根和空间。一次、分次、交叉段及第二次改报复用同笔发出的不同区间。
+    private async Task TransitMatrix(string source)
+    {
+        await using var h=await Seed();
+        var local=await FreeSetup(h);
+        var remote=await ArrivalWarehouse(local);
+        foreach(var area in new[]{"同沙箱","异沙箱","跨仓"})
+        foreach(var domain in new[]{"同域","不同域","无指标"})
+        foreach(var unit in new[]{"同单位","异单位","无义务"})
+        {
+            if(domain=="同域" && (source=="无登记" || area=="跨仓") || domain=="无指标" && unit!="无义务") continue;
+            var label=$"{source}/{domain}/{unit}/{area}";
+            output.WriteLine($"准备 {label}");
+            var sender=local with {Sandbox=Guid.NewGuid(),Source=new()};
+            var receiver=(area=="跨仓"?remote:local) with {Sandbox=area=="异沙箱"?Guid.NewGuid():sender.Sandbox,Source=new()};
+            var outbound=sender with {Parent=sender.A.LocationId};
+            var inbound=receiver with {Parent=domain=="同域"?sender.A.LocationId:receiver.B.LocationId};
+            var a=await sender.Receive(sender.A,16,domain=="不同域"?3:2);
+            var conversion=GroupRef("PRODUCT");
+            var registered=source!="无登记";
+            if(registered) await outbound.Head(a);
+            foreach(var (start,end) in new[]{(0,4),(4,10),(10,16)})
+            {
+                var send=await sender.Plan("TRANSIT_DISPATCH",(sender.A,null,[Segment(a,start,end)],end-start));
+                var head=registered?await outbound.Head():null;
+                var proof=sender.Approve(send,head,null,a);
+                if(head!=null)
+                {
+                    var m=Metric(outbound.Domain,new(head.Revision,null,GroupRef("WMS-MASTER-01")),"UNLIMITED");
+                    proof=WithBasis(proof with {Sets=[MetricSet(sender.A.WarehouseId,sender.A.LocationId,sender.Parent,m),
+                        MetricSet(sender.A.WarehouseId,sender.Parent,null)]},b=>b with
+                        {Fragment=b.Fragment with {Conversion=conversion}});
+                }
+                if(source=="旧单片")
+                    sender.Source.Plans[send.Intent.Id]=Declare(send,proof) with {CapacityGroup=null};
+                else if(registered || start!=0) await sender.Issue(send,proof);
+                var sent=await sender.Post(send);
+                Assert.Equal("SUCCEEDED",sent.Status);
+                Assert.Equal(registered?1:0,sent.Result!.CapacityTransitions?.Length??0);
+            }
+            var metric=domain!="无指标";
+            var ratio=unit=="异单位"?2:1;
+            var due=unit=="无义务"?null:new Cap.Share(new("SIMULATED-IN","arrival",Guid.NewGuid().ToString("D")),
+                "UNRECEIVED",GroupRef("SIMULATED-IN"),ratio==1?a.Uom:new("BOX","1"),new(Text(100),Text(100+16/ratio)),
+                Text(32),GroupRef("PRODUCT"),GroupRef("SIMULATED-IN"));
+            if(metric) await inbound.Head(due==null?[]:[due]);
+
+            async Task Receive(string step,int left,int right,bool change=false)
+            {
+                var plan=await receiver.Plan("TRANSIT_RECEIVE",(null,receiver.B,[Segment(a,left,right)],right-left));
+                var head=metric?await inbound.Head():null;
+                var proof=receiver.Approve(plan,head,null,a);
+                var rate=change?1:2;
+                if(head!=null)
+                {
+                    var m=Metric(inbound.Domain,new(head.Revision,null,GroupRef("WMS-MASTER-01")),"UNLIMITED");
+                    proof=WithBasis(proof with {Sets=[MetricSet(receiver.B.WarehouseId,receiver.B.LocationId,receiver.Parent,m),
+                        MetricSet(receiver.B.WarehouseId,receiver.Parent,null)]},b=>b with {Original=due,Fragment=b.Fragment with
+                        {
+                            Kind=due==null?"KNOWN_NONE":"REALIZE_UNRECEIVED",Prior=due?.Key,
+                            PriorRange=due==null?null:new(Text(100+left/ratio),Text(100+left/ratio+(right-left)*rate/(2*ratio))),
+                            Numerator=rate*2,Denominator=2,MetricQuantity=Text((right-left)*rate),Conversion=conversion
+                        }});
+                }
+                await receiver.Issue(plan,proof);
+                if(area=="异沙箱" || change)
+                {
+                    var before=await CapacityFootprint(h);
+                    var ex=await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>receiver.Post(plan));
+                    Assert.Equal((422,"STOCK_CAPACITY_SOURCE_REQUIRED"),(ex.Status,ex.Message));
+                    Assert.Equal(before,await CapacityFootprint(h));
+                    if(head!=null) Assert.Equal(head,await inbound.Head());
+                    output.WriteLine($"核对 {label}/{step} 拒绝");
+                    return;
+                }
+                var received=await receiver.Post(plan);
+                Assert.Equal("SUCCEEDED",received.Status);
+                Assert.Equal(metric?1:0,received.Result!.CapacityTransitions?.Length??0);
+                output.WriteLine($"核对 {label}/{step} 放行");
+            }
+            await Receive("一次",0,4);
+            await Receive("分次",4,8);
+            if(metric) await Receive("二次变比",8,12,true);
+            await Receive("部分相交",8,12);
+            await Receive("尾段",12,16);
+            if(metric && area!="异沙箱")
+            {
+                var head=await inbound.Head();
+                Assert.Equal((Text(32),Text(0)),(head.Physical,head.Unreceived));
+            }
+        }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1059_transit_legacy_sandbox_gap_is_follow_up_only()
+    {
+        await using var h=await Seed();
+        var g=await FreeSetup(h);
+        var root=await g.Receive(g.A,2,1);
+        var send=await g.Plan("TRANSIT_DISPATCH",(g.A,null,[Segment(root,0,2)],2));
+        Assert.Equal("SUCCEEDED",(await g.Post(send)).Status);
+        var other=g with {Sandbox=Guid.NewGuid()};
+        var receive=await other.Plan("TRANSIT_RECEIVE",(null,g.B,[Segment(root,0,2)],2));
+        await RejectTransit(other,receive,other.Approve(receive,null,null));
+        other.Source.CapacityGroups=null;
+        other.Source.Plans[receive.Intent.Id]=receive;
+        var old=await other.Post(receive);
+        output.WriteLine($"旧入口跨沙箱收货 {old.Status}，无容量引用。保留原行为，交总控另排。");
+        Assert.Equal("SUCCEEDED",old.Status);
+        Assert.Null(old.Result!.CapacityTransitions);
+    }
+
+    private static async Task RejectTransit(FreeGroup g,StockPostingAuthorityV1 plan,StockCapacityProofV1 proof)
+    {
+        await g.Issue(plan,proof);
+        var before=await CapacityFootprint(g.H);
+        var error=await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>g.Post(plan));
+        Assert.Equal((422,"STOCK_CAPACITY_SOURCE_REQUIRED"),(error.Status,error.Message));
+        Assert.Equal(before,await CapacityFootprint(g.H));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1059_transit_actual_dispatch_digest_missing_release_and_precise_retry()
+    {
+        var probe=new TransitQueryProbe();
+        await using var h=await Seed(probe);
+        var g=await FreeSetup(h);
+        var a=await g.Receive(g.A,6,2);
+        a=a with {Key=a.Key with {Lineage=a.Original.Id.ToString("D").ToUpperInvariant()}};
+        var send=await g.Plan("TRANSIT_DISPATCH",(g.A,null,[Segment(a,0,6)],6));
+        var version=GroupRef("PRODUCT");
+        await g.Issue(send,WithBasis(g.Approve(send,await g.Head(a),12,a),
+            b=>b with {Fragment=b.Fragment with {Conversion=version}}));
+        Assert.Equal("SUCCEEDED",(await g.Post(send)).Status);
+        var receive=await g.Plan("TRANSIT_RECEIVE",(null,g.B,[Segment(a,0,6)],6));
+        var good=WithBasis(g.Approve(receive,await g.Head(),12,a),b=>b with
+            {Fragment=b.Fragment with {Conversion=version,Numerator=4,Denominator=2}});
+        await RejectConversion(g,receive,WithBasis(good,b=>b with {Fragment=b.Fragment with
+            {Conversion=version with {Digest=GroupRef("PRODUCT").Digest}}}));
+        // 同一已提交切点下，逐项遮住实际查询结果。只干预测试读取，不修改已提交原件。
+        probe.HideRelease=true;
+        await RejectConversion(g,receive,good);
+        probe.HideRelease=false;
+        await g.Issue(receive,good);
+        var before=await CapacityFootprint(h);
+        var ok=await g.Post(receive);
+        Assert.Equal("SUCCEEDED",ok.Status);
+        Assert.Equal(Text(12),(await g.Head()).Physical);
+        Assert.NotEqual(before,await CapacityFootprint(h));
+        Assert.Equal(FormalJson(ok),FormalJson(await g.Post(receive)));
+        var repeated=await g.Plan("TRANSIT_RECEIVE",(null,g.B,[Segment(a,2,4)],2));
+        await RejectConversion(g,repeated,g.Approve(repeated,await g.Head(),24,a));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1059_transit_box_coordinates_and_other_root_rate()
+    {
+        await using var h=await Seed();
+        var g=await FreeSetup(h);
+        var a=await g.Receive(g.A,8,2);
+        var b=await g.Receive(g.A,4,3);
+        var send=await g.Plan("TRANSIT_DISPATCH",(g.A,null,[Segment(a,0,8),Segment(b,0,4)],12));
+        await g.Issue(send,g.Approve(send,null,null));
+        await g.Post(send);
+        var box=new Cap.Share(new("SIMULATED-IN","arrival","boxes"),"UNRECEIVED",GroupRef("SIMULATED-IN"),
+            new("BOX","1"),new(Text(100),Text(104)),Text(16),GroupRef("PRODUCT"),GroupRef("SIMULATED-IN"));
+        var head=await g.Head(box);
+        var last=await g.Plan("TRANSIT_RECEIVE",(null,g.B,[Segment(a,4,8)],4));
+        StockCapacityProofV1 Boxes(StockPostingAuthorityV1 plan,Cap.Snapshot current,int start) =>
+            WithBasis(g.Approve(plan,current,null,a),basis=>basis with {Original=box,Fragment=basis.Fragment with
+            {
+                Conversion=a.Conversion,Kind="REALIZE_UNRECEIVED",Prior=box.Key,
+                PriorRange=new(Text(start),Text(start+2))
+            }});
+        // 相同总量和相同长度，错位两箱仍须拒绝。先收尾段，再补首段。
+        await RejectConversion(g,last,Boxes(last,head,100));
+        await g.Issue(last,Boxes(last,head,102));
+        await g.Post(last);
+        var first=await g.Plan("TRANSIT_RECEIVE",(null,g.B,[Segment(a,0,4)],4));
+        await g.Issue(first,Boxes(first,await g.Head(),100));
+        await g.Post(first);
+        var second=await g.Plan("TRANSIT_RECEIVE",(null,g.B,[Segment(b,0,4)],4));
+        await g.Issue(second,WithBasis(g.Approve(second,await g.Head(),null,b),
+            basis=>basis with {Fragment=basis.Fragment with {Conversion=a.Conversion}}));
+        Assert.Equal("SUCCEEDED",(await g.Post(second)).Status);
+        var done=await g.Head();
+        Assert.Equal((Text(28),Text(0)),(done.Physical,done.Unreceived));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1059_transit_legacy_partial_receipt_binds_next_group_rate()
+    {
+        await using var h=await Seed();
+        var g=await FreeSetup(h);
+        var a=await g.Receive(g.A,6,2);
+        var send=await g.Plan("TRANSIT_DISPATCH",(g.A,null,[Segment(a,0,6)],6));
+        await g.Post(send);
+        var leaf=g with {Parent=g.B.LocationId};
+        var first=await g.Plan("TRANSIT_RECEIVE",(null,g.B,[Segment(a,0,2)],2));
+        var old=WithBasis(leaf.Approve(first,await leaf.Head(),12,a),
+            b=>b with {Fragment=b.Fragment with {Conversion=a.Conversion}});
+        g.Source.Plans[first.Intent.Id]=Declare(first,old) with {CapacityGroup=null};
+        Assert.Single((await g.Post(first)).Result!.CapacityTransitions!);
+        var last=await g.Plan("TRANSIT_RECEIVE",(null,g.B,[Segment(a,2,6)],4));
+        var head=await leaf.Head();
+        var good=leaf.Approve(last,head,12,a);
+        var m=Assert.Single(good.Sets.SelectMany(s=>s.Metrics));
+        good=WithBasis(good with {Sets=[MetricSet(g.B.WarehouseId,g.B.LocationId,g.Parent,m),
+            MetricSet(g.B.WarehouseId,g.Parent,null)]},b=>b with {Fragment=b.Fragment with {Conversion=a.Conversion}});
+        await RejectConversion(leaf,last,WithBasis(good,b=>b with {Fragment=b.Fragment with
+            {Numerator=1,MetricQuantity=Text(4)}}));
+        await g.Issue(last,good);
+        Assert.Equal("SUCCEEDED",(await g.Post(last)).Status);
+        Assert.Equal(Text(12),(await leaf.Head()).Physical);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1059_transit_uncommitted_dispatch_is_not_held()
+    {
+        await using var h=await Seed();
+        var g=await FreeSetup(h);
+        var a=await g.Receive(g.A,4,2);
+        var send=await g.Plan("TRANSIT_DISPATCH",(g.A,null,[Segment(a,0,4)],4));
+        var receive=await g.Plan("TRANSIT_RECEIVE",(null,g.B,[Segment(a,0,4)],4));
+        var effects=StockPostingLegsV1.Plan(receive.Manifest,receive.Request,receive.Conversions);
+        await g.Issue(send,g.Approve(send,null,null));
+        var owner=FormalRmaAuthority(h);
+        var stock=new StockMovementService(h.Db,new WmsSequenceService(h.Db),owner:owner);
+        var before=await CapacityFootprint(h);
+        var aborted=await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>owner.ExecuteAsync<int>(
+            OperationsOwnerV1.Stock,"query",true,async(access,ct)=>
+            {
+                var tx=h.Db.Database.CurrentTransaction!;
+                await tx.CreateSavepointAsync("dispatch",ct);
+                await stock.PostSourceWithinOwnerAsync(access,g.Source,send.Intent,send.Intent.Id,ct);
+                await tx.ReleaseSavepointAsync("dispatch",ct);
+                var cut=await StockCommittedCutV1.Capture(h.Db,ct);
+                Assert.Null(await Cap.ReadTransit(h.Db,g.Space,effects,cut,ct));
+                throw new RollbackCapacityProbe();
+            },default));
+        Assert.IsType<RollbackCapacityProbe>(aborted.InnerException);
+        Assert.Equal(before,await CapacityFootprint(h));
+    }
+
+    // 捕获本次实跑的 SQL 和参数，再对同结构的隔离临时表查看实际执行计划。
+    private sealed class TransitQueryProbe : DbCommandInterceptor
+    {
+        internal bool HideRelease;
+        internal readonly Dictionary<int,(string Sql,(string Name,object Value)[] Args)> Reads=new();
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
+            CommandEventData eventData,InterceptionResult<DbDataReader> result,CancellationToken cancellationToken=default)
+        {
+            if(command.CommandText.Contains("/* stock-transit-release */",StringComparison.Ordinal))
+            {
+                var args=command.Parameters.Cast<DbParameter>().Select(p=>(p.ParameterName,p.Value!)).ToArray();
+                var size=args.Select(p=>p.Item2).OfType<string[]>().First().Length;
+                Reads[size]=(command.CommandText,args);
+                if(HideRelease) command.CommandText="SELECT * FROM ("+command.CommandText+") AS hidden WHERE false";
+            }
+            return base.ReaderExecutingAsync(command,eventData,result,cancellationToken);
+        }
+    }
+
+    private async Task TransitReleasePlans(Harness h,TransitQueryProbe probe)
+    {
+        Assert.True(probe.Reads.ContainsKey(1) && probe.Reads.ContainsKey(2));
+        await using var tx=await h.Db.Database.BeginTransactionAsync();
+        await using var cmd=h.Db.Database.GetDbConnection().CreateCommand();
+        cmd.Transaction=tx.GetDbTransaction();
+        cmd.CommandText="""
+            CREATE TEMP TABLE probe_used (LIKE cp6_capacity_v1.used_ranges INCLUDING INDEXES) ON COMMIT DROP;
+            CREATE TEMP TABLE probe_shares (LIKE cp6_capacity_v1.shares INCLUDING INDEXES) ON COMMIT DROP;
+            CREATE TEMP TABLE probe_ops (LIKE cp6_capacity_v1.operations INCLUDING INDEXES) ON COMMIT DROP;
+            INSERT INTO probe_used SELECT * FROM cp6_capacity_v1.used_ranges WHERE tenant_id=@tenant;
+            INSERT INTO probe_shares SELECT * FROM cp6_capacity_v1.shares WHERE tenant_id=@tenant;
+            INSERT INTO probe_ops SELECT * FROM cp6_capacity_v1.operations WHERE tenant_id=@tenant;
+            INSERT INTO probe_used
+            SELECT u.environment_id,u.sandbox_id,u.tenant_id,u.domain_key,lpad(i::text,64,'0'),lpad(i::text,64,'0'),
+                'RELEASED',0,1,1 FROM (SELECT * FROM probe_used LIMIT 1) u CROSS JOIN generate_series(1,60000) i;
+            INSERT INTO probe_shares
+            SELECT environment_id,sandbox_id,tenant_id,domain_key,share_key,'PHYSICAL',0,1,1,
+                convert_to(repeat('b',512),'UTF8'),repeat('f',64),operation_key FROM probe_used WHERE share_key=operation_key;
+            INSERT INTO probe_ops
+            SELECT environment_id,sandbox_id,tenant_id,domain_key,operation_key,'x'::bytea,repeat('f',64),
+                'x'::bytea,'x'::bytea,repeat('f',64) FROM probe_used WHERE share_key=operation_key;
+            ANALYZE probe_used;
+            ANALYZE probe_shares;
+            ANALYZE probe_ops;
+            """;
+        var tenant=cmd.CreateParameter();
+        tenant.ParameterName="tenant";
+        tenant.Value=h.Tenant;
+        cmd.Parameters.Add(tenant);
+        await cmd.ExecuteNonQueryAsync();
+        foreach(var (size,(sql,args)) in probe.Reads.OrderBy(p=>p.Key))
+        {
+            cmd.Parameters.Clear();
+            foreach(var (name,value) in args)
+            {
+                var p=cmd.CreateParameter();
+                p.ParameterName=name;
+                p.Value=value;
+                cmd.Parameters.Add(p);
+            }
+            cmd.CommandText="EXPLAIN (ANALYZE,BUFFERS,COSTS OFF,TIMING OFF) "+sql
+                .Replace("cp6_capacity_v1.used_ranges","probe_used").Replace("cp6_capacity_v1.shares","probe_shares")
+                .Replace("cp6_capacity_v1.operations","probe_ops");
+            await using var reader=await cmd.ExecuteReaderAsync();
+            var plan=new List<string>();
+            while(await reader.ReadAsync()) plan.Add(reader.GetString(0));
+            output.WriteLine($"同域另加 60000 条，取 {size} 个释放段。");
+            foreach(var line in plan) output.WriteLine(line);
+            Assert.Matches($@"actual rows={size}(\.0+)? loops=1",plan[0]);
+            Assert.DoesNotContain(plan,line=>line.Contains("Seq Scan on probe_",StringComparison.Ordinal));
+            foreach(var table in new[]{"probe_used","probe_shares","probe_ops"})
+                Assert.Contains(plan,line=>line.Contains(table+"_pkey",StringComparison.Ordinal));
+        }
     }
 }
