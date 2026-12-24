@@ -69,7 +69,7 @@ internal sealed partial class CapacityOccupancyStoreV1
     private sealed record TransitSpan(int Position,Guid Posting,string LineKey,int Ordinal,Guid Root,
         decimal Start,decimal End);
     private sealed record TransitQuery(string LineKey,ReturnStockCodeV1 Unit,Guid RootId,string Account,
-        decimal Start,decimal End,StockTransitPairV1? Origin=null);
+        decimal Start,decimal End,StockTransitPairV1? Origin=null,bool ZeroAnchor=false);
     private sealed record PostedRow(Guid Posting,string Producer,string ExecutionKey,string ScopeDigest,
         string ResultDigest,byte[] Body,byte[] Intent);
     private sealed record PostedIntent(Guid Environment,string Mode,Guid? Sandbox,ReturnStockManifestV1 Manifest,ReturnStockPlanRequestV1 Request,
@@ -94,9 +94,15 @@ internal sealed partial class CapacityOccupancyStoreV1
         var anchors=new HashSet<TransitQuery>();
         foreach(var (line,basis) in bindings??[])
         {
-            if(basis?.TransitPair is not {} pair) continue;
-            if(pair.Dispatch==Guid.Empty || string.IsNullOrWhiteSpace(pair.LineKey) || basis.Fragment?.Root is not {} root ||
+            if(basis?.Fragment?.Kind!="REALIZE_UNRECEIVED") continue;
+            if(basis.Fragment.Root is not {} root ||
                 !lines.TryGetValue((line,root),out var query)) throw Mismatch();
+            if(basis.TransitPair is not {} pair)
+            {
+                anchors.Add(query with {Start=0,End=Number(BigInteger.One),ZeroAnchor=true});
+                continue;
+            }
+            if(pair.Dispatch==Guid.Empty || string.IsNullOrWhiteSpace(pair.LineKey)) throw Mismatch();
             var start=Bounds(pair.RootRange).From;
             anchors.Add(query with {Start=Number(start),End=Number(start+1),Origin=pair});
         }
@@ -106,10 +112,11 @@ internal sealed partial class CapacityOccupancyStoreV1
                    r.root_id AS "Root",r.range_from AS "Start",r.range_to AS "End"
             FROM unnest({requested.Select(x=>x.RootId).ToArray()},{requested.Select(x=>x.Account).ToArray()},
                         {requested.Select(x=>x.Start).ToArray()},{requested.Select(x=>x.End).ToArray()},
-                        {requested.Select(x=>x.Origin?.Dispatch??Guid.Empty).ToArray()})
-                 WITH ORDINALITY AS q(root,account,lo,hi,origin,n)
+                        {requested.Select(x=>x.Origin?.Dispatch??Guid.Empty).ToArray()},{requested.Select(x=>x.ZeroAnchor).ToArray()})
+                 WITH ORDINALITY AS q(root,account,lo,hi,origin,zero_anchor,n)
             JOIN cp6_stock_posting_v1.root_legs r ON r.root_id=q.root AND r.account_digest=q.account
               AND r.range_from<q.hi AND r.range_to>q.lo
+              AND (NOT q.zero_anchor OR r.ordinal=1)
               AND (q.origin={Guid.Empty} OR (r.terminal_id=q.origin AND r.ordinal=1))
             JOIN cp6_stock_posting_v1.executions e USING(tenant_id,terminal_owner,terminal_id)
             WHERE r.tenant_id={db.CurrentTenantId} AND r.terminal_owner='WMS-STOCK-01' AND e.write_kind='POSTING'
@@ -125,26 +132,38 @@ internal sealed partial class CapacityOccupancyStoreV1
         for(var i=0;i<requested.Count;i++)
         {
             var q=requested[i];
+            var foundZero=false;
             var changes=new SortedDictionary<decimal,int>{{q.Start,0},{q.End,0}};
             foreach(var row in scoped[i])
             {
-                var start=Math.Max(q.Start,row.Start);
-                var end=Math.Min(q.End,row.End);
-                var delta=row.Ordinal==1?1:-1;
-                changes[start]=changes.GetValueOrDefault(start)+delta;
-                changes[end]=changes.GetValueOrDefault(end)-delta;
-                if(row.Ordinal==0) continue;
+                if(!q.ZeroAnchor)
+                {
+                    var start=Math.Max(q.Start,row.Start);
+                    var end=Math.Min(q.End,row.End);
+                    var delta=row.Ordinal==1?1:-1;
+                    changes[start]=changes.GetValueOrDefault(start)+delta;
+                    changes[end]=changes.GetValueOrDefault(end)-delta;
+                    if(row.Ordinal==0) continue;
+                }
                 var posting=postings[row.Posting];
+                if(q.ZeroAnchor && !posting.Intent.Lines.Any(l=>l.LineKey==row.LineKey && l.Unit==q.Unit)) continue;
                 if(q.Origin is {} origin && (origin.LineKey!=row.LineKey ||
                     !posting.Intent.Lines.Any(l=>l.LineKey==row.LineKey && l.Unit==q.Unit))) throw Mismatch();
                 if(!sources.TryGetValue(row.Posting,out var segments))
                     sources.Add(row.Posting,segments=Dispatch(posting,space,releases));
                 if(!segments.TryGetValue((row.LineKey,row.Root,row.Start,row.End),out var indices)) throw Mismatch();
+                if(q.ZeroAnchor) foundZero=true;
                 foreach(var index in indices)
                 {
                     if(releases[index].Unit!=new Code(q.Unit.Id,q.Unit.Version)) throw Mismatch();
                     matches.Add((i,index));
                 }
+            }
+            // 只证明原账户发过根零点，允许多次发出或已经收完。无指标时也要核原行、单位和根段。
+            if(q.ZeroAnchor)
+            {
+                if(!foundZero) return null;
+                continue;
             }
             int held=0;
             foreach(var (point,delta) in changes)
@@ -157,7 +176,7 @@ internal sealed partial class CapacityOccupancyStoreV1
         var selected=matches.Select(m=>m.Release).Distinct().ToArray();
         var shares=await ReleasedShares(db,space,selected.Select(i=>releases[i]).ToArray(),ct);
         var byIndex=selected.Zip(shares).ToDictionary(p=>p.First,p=>p.Second);
-        return matches.Where(m=>requested[m.Position].Origin==null).Select(m=>
+        return matches.Where(m=>requested[m.Position] is {Origin:null,ZeroAnchor:false}).Select(m=>
         {
             var q=requested[m.Position];
             var release=releases[m.Release];
@@ -356,13 +375,14 @@ internal sealed partial class CapacityOccupancyStoreV1
         if(left<first || right>last || !Maps(start,left) || !Maps(end,right)) throw Mismatch();
     }
 
-    private static void CheckFrozenPair(GroupItem current,StockCapacityFragmentV1 previous,StockTransitPairV1? pair)
+    private static void CheckFrozenPair(GroupItem current,StockCapacityFragmentV1 previous,StockTransitPairV1? pair,
+        bool legacyPiece=false)
     {
         var f=current.Basis.Fragment;
-        if(current.Basis.TransitPair!=pair ||
+        if((!legacyPiece && current.Basis.TransitPair!=pair) ||
             (BigInteger)previous.Numerator*f.Denominator!=(BigInteger)f.Numerator*previous.Denominator) throw Mismatch();
-        // 旧原件可能只核过长度，续收前仍要确认其两端符合旧映射。
-        if(pair==null) CheckProjection(current.Basis.Original!,current.Unit,previous,null);
+        // 单片从未存过配对，只能用本次核实的完整映射复算。登记组省略字段也已冻结零点关系。
+        if(legacyPiece || pair==null) CheckProjection(current.Basis.Original!,current.Unit,previous,current.Basis.TransitPair);
     }
 
     internal static async Task<bool> CheckTransitReceipts(CP6Context db,Space space,GroupInput[] groups,
@@ -394,19 +414,59 @@ internal sealed partial class CapacityOccupancyStoreV1
                 if(!pairs.TryAdd(key,item)) CheckFrozenPair(pairs[key],f,item.Basis.TransitPair);
             }
         }
-        await CheckPhysicalHistory(db,space,groups,pairs,committed,ct);
+        await CheckPhysicalHistory(db,space,groups,pairs,effects,committed,ct);
         return true;
     }
 
-    private sealed record PhysicalKey(Domain Domain,Guid Root,ShareKey Share,Operation Op);
+    private sealed record LegacyUse(Guid Posting,string Line,string Account,StockCapacityFragmentV1 Fragment);
+    private sealed record PhysicalKey(Domain Domain,Guid Root,ShareKey Share,Operation Op,LegacyUse? Use);
     private sealed record PhysicalRow(int Position,byte[] Body);
+
+    // 旧单片的实物量和义务实耗分别写入。用原操作定位真实核销，再核同一在途账户的出腿。
+    private static async Task CheckLegacyUses(CP6Context db,Space space,PhysicalKey[] keys,CancellationToken ct)
+    {
+        if(keys.Length==0) return;
+        var uses=keys.Select(k=>k.Use!).ToArray();
+        var sandbox=space.SandboxScopeId??Guid.Empty;
+        var matched=await db.Database.SqlQuery<long>($"""
+            SELECT count(*) AS "Value"
+            FROM unnest({keys.Select(k=>DomainKey(k.Domain)).ToArray()},{keys.Select(k=>GroupDigest(k.Op)).ToArray()},
+                        {uses.Select(u=>Key(u.Fragment.Prior!)).ToArray()},{uses.Select(u=>Number(Quantity(u.Fragment.PriorRange!.From))).ToArray()},
+                        {uses.Select(u=>Number(Quantity(u.Fragment.PriorRange!.To))).ToArray()},{uses.Select(u=>Number(Quantity(u.Fragment.MetricQuantity))).ToArray()},
+                        {uses.Select(u=>u.Posting).ToArray()},{uses.Select(u=>u.Line).ToArray()},{uses.Select(u=>u.Account).ToArray()},
+                        {keys.Select(k=>k.Root).ToArray()},{uses.Select(u=>Number(Quantity(u.Fragment.From))).ToArray()},
+                        {uses.Select(u=>Number(Quantity(u.Fragment.To))).ToArray()})
+                 AS q(domain,op,share,lo,hi,amount,posting,line,account,root,start_at,end_at)
+            JOIN cp6_capacity_v1.used_ranges u ON u.domain_key=q.domain AND u.operation_key=q.op AND u.share_key=q.share
+              AND u.range_from=q.lo AND u.range_to=q.hi AND u.capacity_quantity=q.amount AND u.kind='REALIZED'
+            JOIN cp6_stock_posting_v1.root_legs r ON r.tenant_id=u.tenant_id AND r.terminal_owner='WMS-STOCK-01'
+              AND r.terminal_id=q.posting AND r.line_key=q.line AND r.ordinal=0 AND r.account_digest=q.account
+              AND r.root_id=q.root AND r.range_from=q.start_at AND r.range_to=q.end_at
+            WHERE u.environment_id={space.EnvironmentId} AND u.sandbox_id={sandbox} AND u.tenant_id={db.CurrentTenantId}
+            """).SingleAsync(ct);
+        if(matched!=keys.Length) throw Mismatch();
+    }
 
     // 前几次实收可与本段完全不相交。用 root_legs 的租户、根前缀取已提交入位操作，
     // 再由真实库存回执定位新旧两种实物份额。只比较同一原单位和换算身份，不在域内枚举所有份额。
     private static async Task CheckPhysicalHistory(CP6Context db,Space space,GroupInput[] groups,
-        Dictionary<(Domain,Guid,ShareKey),GroupItem> pairs,StockCommittedCutV1 committed,CancellationToken ct)
+        Dictionary<(Domain,Guid,ShareKey),GroupItem> pairs,StockPostingLineEffectV1[] effects,
+        StockCommittedCutV1 committed,CancellationToken ct)
     {
         if(groups.Length==0) return;
+        var accounts=effects.ToDictionary(e=>e.LineKey,e=>StockPostingLegsV1.Account(e.From),StringComparer.Ordinal);
+        var implicitOwners=new Dictionary<(Domain,Guid),ShareKey>();
+        foreach(var ((domain,root,prior),item) in pairs)
+            if(item.Basis.TransitPair==null && !implicitOwners.TryAdd((domain,root),prior)) throw Mismatch();
+
+        // 有多份义务本身不构成冲突。只在本次沿用零点时，排除原件已将零点给另一份义务的情形。
+        void CheckZeroOwner(Domain domain,Guid root,ShareKey prior,StockTransitPairV1? pair)
+        {
+            if(implicitOwners.TryGetValue((domain,root),out var owner) && owner!=prior &&
+                (pair==null || Bounds(pair.RootRange).From.IsZero)) throw Mismatch();
+        }
+        foreach(var ((domain,root,prior),item) in pairs)
+            CheckZeroOwner(domain,root,prior,item.Basis.TransitPair);
         var arrivals=groups.SelectMany(g=>g.Items).ToLookup(i=>(i.Basis.Domain,i.Basis.Fragment.Root!.Value));
         var roots=arrivals.Select(g=>g.Key.Item2).Distinct().ToArray();
         var ids=await db.Database.SqlQuery<Guid>($"""
@@ -425,18 +485,25 @@ internal sealed partial class CapacityOccupancyStoreV1
         foreach(var (posting,(intent,response,canonical)) in history)
         {
             var references=response.Result!.CapacityTransitions??[];
-            void CheckPrevious(Domain domain,Guid root,StockCapacityFragmentV1 fragment,StockTransitPairV1? pair)
+            LegacyUse? CheckPrevious(Domain domain,Guid root,StockCapacityFragmentV1 fragment,StockTransitPairV1? pair,
+                StockPostingLineAuthorityV1? legacy=null)
             {
-                if(intent.Manifest.PostingKind=="TRANSIT_RECEIVE" && fragment.Kind=="REALIZE_UNRECEIVED" &&
-                    fragment.Prior is {} prior && pairs.TryGetValue((domain,root,prior),out var current))
-                    CheckFrozenPair(current,fragment,pair);
+                if(intent.Manifest.PostingKind!="TRANSIT_RECEIVE" || fragment.Kind!="REALIZE_UNRECEIVED" ||
+                    fragment.Prior is not {} prior) return null;
+                if(legacy==null || Quantity(fragment.From).IsZero) CheckZeroOwner(domain,root,prior,pair);
+                if(!pairs.TryGetValue((domain,root,prior),out var current)) return null;
+                CheckFrozenPair(current,fragment,pair,legacy!=null);
+                if(legacy==null) return null;
+                if(current.Unit!=new Code(legacy.Unit.Id,legacy.Unit.Version) ||
+                    !MatchesMeasure(current.Basis.Original!,fragment.PriorRange!,fragment.MetricQuantity)) throw Mismatch();
+                return new(posting,legacy.LineKey,accounts[current.LineKey],fragment);
             }
-            void Add(Domain domain,Guid location,Guid root,ShareKey share,Operation op)
+            void Add(Domain domain,Guid location,Guid root,ShareKey share,Operation op,LegacyUse? use=null)
             {
                 if(!arrivals.Contains((domain,root))) return;
                 if(!references.Any(r=>r.Root==root && r.OperationKey==op.Key && r.Location==location &&
                     r.Environment==space.EnvironmentId && r.Sandbox==space.SandboxScopeId)) throw Mismatch();
-                keys.Add(new(domain,root,share,op));
+                keys.Add(new(domain,root,share,op,use));
             }
             if(intent.CapacityGroup is {} proof)
             {
@@ -458,12 +525,15 @@ internal sealed partial class CapacityOccupancyStoreV1
                     var bound=new Range(StockDirectMoveValuesV1.Text(StockDirectMoveValuesV1.Number(f.From)),
                         StockDirectMoveValuesV1.Text(StockDirectMoveValuesV1.Number(f.To)));
                     var op=StockPostingCapacityV1.PartOperation(posting,line.LineKey,cut,root,bound);
-                    CheckPrevious(cut.Domain,root,f,null);
-                    Add(cut.Domain,cut.Domain.LocationId,root,new(op.Owner,root.ToString("D"),op.Key),op);
+                    var normalized=f with {From=bound.From,To=bound.To,
+                        MetricQuantity=StockDirectMoveValuesV1.Text(StockDirectMoveValuesV1.Number(f.MetricQuantity))};
+                    var use=CheckPrevious(cut.Domain,root,normalized,null,line);
+                    Add(cut.Domain,cut.Domain.LocationId,root,new(op.Owner,root.ToString("D"),op.Key),op,use);
                 }
             }
         }
         if(keys.Count==0) return;
+        await CheckLegacyUses(db,space,keys.Where(k=>k.Use!=null).ToArray(),ct);
         var sandbox=space.SandboxScopeId??Guid.Empty;
         var rows=await db.Database.SqlQuery<PhysicalRow>($"""
             SELECT (q.n-1)::int AS "Position",s.body_bytes AS "Body"
@@ -479,6 +549,8 @@ internal sealed partial class CapacityOccupancyStoreV1
             var key=keys[row.Position];
             var prior=JsonSerializer.Deserialize<Share>(row.Body,Json)??throw Mismatch();
             if(prior.Key!=key.Share || prior.Kind!="PHYSICAL" || prior.Original.Id!=key.Root) throw Mismatch();
+            if(key.Use?.Fragment is {} old && (prior.Range!=new Range(old.From,old.To) ||
+                prior.CapacityQuantity!=old.MetricQuantity)) throw Mismatch();
             foreach(var item in arrivals[(key.Domain,key.Root)])
             {
                 var current=item.Basis.Fragment.Conversion;

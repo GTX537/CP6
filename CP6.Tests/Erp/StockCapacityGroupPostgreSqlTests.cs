@@ -1743,6 +1743,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 }
             }
             var head=await dest.Head(mappings.Select(m=>m.Due).ToArray());
+            var checkedZero=false;
             async Task Receive(int from,int to)
             {
                 var pieces=mappings.Where(m=>Qty(m.Pair.RootRange.From)<start+to && Qty(m.Pair.RootRange.To)>start+from)
@@ -1757,6 +1758,24 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                     decimal Project(string value)=>100+(Qty(value)-Qty(pair.RootRange.From))/(boxes?2:1);
                     return Paired(b,root,due,pair,Project(f.From),Project(f.To));
                 });
+                if(!checkedZero)
+                {
+                    // 逐根单独查缺省起点，避免同组其他根的拒绝遮住某一格。完整显式配对仍按原顺序过账。
+                    var effects=StockPostingLegsV1.Plan(plan.Manifest,plan.Request,plan.Conversions);
+                    var cut=await StockCommittedCutV1.Capture(h.Db,default);
+                    var leg=Assert.Single(proof.Legs);
+                    foreach(var root in roots)
+                    {
+                        var part=leg.Basis.First(b=>b.Fragment.Root==root.Original.Id);
+                        var implicitBasis=part with {TransitPair=null};
+                        var rates=await Cap.ReadTransit(h.Db,dest.Space,effects,cut,default,[(leg.LineKey,implicitBasis)]);
+                        Assert.Equal(start==0,rates!=null);
+                        if(start!=0)
+                            await RejectConversion(dest,plan,WithBasis(proof,b=>b==part?implicitBasis:b));
+                    }
+                    checkedZero=true;
+                    output.WriteLine($"零点 {start}/{order}/{(boxes?"异":"同")} {(start==0?"有正腿":"无正腿拒绝")} 4 格");
+                }
                 await dest.Issue(plan,proof);
                 Assert.Equal("SUCCEEDED",(await dest.Post(plan)).Status);
                 head=await dest.Head();
@@ -1773,6 +1792,327 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.Equal((Text(64),Text(0)),(head.Physical,head.Unreceived));
             output.WriteLine($"配对 {start}/{order}/{(boxes?"异":"同")} 一对一、一对多、多对一、多对多均收平 64 KG");
         }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task I2VR3_two_roots_one_booking_three_uses()
+    {
+        await using var h=await Seed();
+        var g=await FreeSetup(h);
+        var a=await g.Receive(g.A,10,2);
+        var b=await g.Receive(g.A,9,2);
+        var d=await ArrivalWarehouse(g);
+        var due=PairDue(a,true,"shared",12);
+        var head=await d.Head(due);
+        var one=await g.Plan("TRANSIT_DISPATCH",(g.A,null,[Segment(a,2,6),Segment(b,3,9)],10));
+        await g.Issue(one,g.Approve(one,null,null));
+        var sent=await g.Post(one);
+        var two=await g.Plan("TRANSIT_DISPATCH",(g.A,null,[Segment(a,6,8)],2));
+        await g.Issue(two,g.Approve(two,null,null));
+        Assert.Equal("SUCCEEDED",(await g.Post(two)).Status);
+        var pa=new StockTransitPairV1(sent.OperationId,one.Lines.Single().LineKey,new(Text(2),Text(8)),new(Text(100),Text(103)));
+        var pb=pa with {RootRange=new(Text(3),Text(9)),ObligationRange=new(Text(103),Text(106))};
+        var receive=await d.Plan("TRANSIT_RECEIVE",(null,d.B,[Segment(b,3,9),Segment(a,6,8),Segment(a,2,6)],12));
+        var proof=WithBasis(d.Approve(receive,head,24,a,b),x=>x.Fragment.Root==b.Original.Id
+            ?Paired(x,b,due,pb,103,106):x.Fragment.From==Text(6)?Paired(x,a,due,pa,102,103):Paired(x,a,due,pa,100,102));
+        await d.Issue(receive,proof);
+        var saved=await d.Post(receive);
+        Assert.Equal("SUCCEEDED",saved.Status);
+        var after=await d.Head();
+        Assert.Equal((Text(24),Text(0),Text(24),"2"),(after.Physical,after.Unreceived,after.Total,after.Revision));
+        Assert.Equal(3,saved.Result!.CapacityTransitions!.Length);
+        Assert.Single(saved.Result.CapacityTransitions.Select(x=>x.OperationKey).Distinct());
+        var ranges=await h.Db.Database.SqlQuery<decimal>($"""
+            SELECT range_from AS "Value" FROM cp6_capacity_v1.used_ranges WHERE tenant_id={h.Tenant}
+            """).Order().ToArrayAsync();
+        Assert.Equal(new decimal[]{100,102,103},ranges);
+        var writes=await CapacityFootprint(h);
+        Assert.Equal(FormalJson(saved),FormalJson(await d.Post(receive)));
+        Assert.Equal(writes,await CapacityFootprint(h));
+        output.WriteLine("两根、两笔发出、一份预占，反序三片核销起点 100、102、103，域仅升一版，24 KG 收平且重放不增。");
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task I2VR3_late_origin_cut_and_equivalent_rate()
+    {
+        await using var h=await Seed();
+        var g=await FreeSetup(h);
+        var a=await g.Receive(g.A,12,2);
+        var d=await ArrivalWarehouse(g);
+        var due=PairDue(a,true,"late");
+        var head=await d.Head(due);
+        var tail=await g.Plan("TRANSIT_DISPATCH",(g.A,null,[Segment(a,8,12)],4));
+        await g.Issue(tail,g.Approve(tail,null,null));
+        var last=await g.Post(tail);
+        await using var peer=server.Context(new TenantContext {CurrentTenantId=h.Tenant});
+        await peer.Database.OpenConnectionAsync();
+        var cut=await StockCommittedCutV1.Capture(peer,default);
+        var front=await g.Plan("TRANSIT_DISPATCH",(g.A,null,[Segment(a,4,8)],4));
+        await g.Issue(front,g.Approve(front,null,null));
+        var first=await g.Post(front);
+        var pair=new StockTransitPairV1(first.OperationId,front.Lines.Single().LineKey,new(Text(4),Text(12)),due.Range);
+        var p=await d.Plan("TRANSIT_RECEIVE",(null,d.B,[Segment(a,8,12)],4));
+        var proof=WithBasis(d.Approve(p,head,16,a),x=>Paired(x,a,due,pair,102,104));
+        var effects=StockPostingLegsV1.Plan(p.Manifest,p.Request,p.Conversions);
+        var groups=StockCapacityGroupV1.Groups(Guid.NewGuid(),p.Canonical,proof);
+        Assert.NotNull(await Cap.ReadTransit(peer,d.Space,effects,cut,default));
+        Assert.False(await Cap.CheckTransitReceipts(peer,d.Space,groups,effects,cut,default));
+        Assert.True(await Cap.CheckTransitReceipts(peer,d.Space,groups,effects,await StockCommittedCutV1.Capture(peer,default),default));
+        await RejectConversion(d,p,WithBasis(proof,x=>x with {TransitPair=pair with {Dispatch=last.OperationId,LineKey=tail.Lines.Single().LineKey}}));
+        await d.Issue(p,proof);
+        Assert.Equal("SUCCEEDED",(await d.Post(p)).Status);
+        head=await d.Head();
+        Assert.Equal((Text(8),Text(8)),(head.Physical,head.Unreceived));
+        var q=await d.Plan("TRANSIT_RECEIVE",(null,d.B,[Segment(a,4,8)],4));
+        var correct=WithBasis(d.Approve(q,head,16,a),x=>Paired(x,a,due,pair,100,102));
+        await RejectConversion(d,q,WithBasis(correct,x=>x with {Fragment=x.Fragment with {
+            Conversion=GroupRef("PRODUCT"),Numerator=1,MetricQuantity=Text(4),PriorRange=new(Text(100),Text(101))}}));
+        await d.Issue(q,WithBasis(correct,x=>x with {Fragment=x.Fragment with {Numerator=6,Denominator=3}}));
+        var ok=await d.Post(q);
+        Assert.Equal("SUCCEEDED",ok.Status);
+        var done=await d.Head();
+        Assert.Equal((Text(16),Text(0)),(done.Physical,done.Unreceived));
+        var writes=await CapacityFootprint(h);
+        Assert.Equal(FormalJson(ok),FormalJson(await d.Post(q)));
+        Assert.Equal(writes,await CapacityFootprint(h));
+        output.WriteLine("旧切点有尾段、无起点，拒绝。新切点放行。错发出及换比例均无写入，原键 6/3 收平 16 KG。");
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task I2VR3_partial_booking_requires_zero_before_first_receipt()
+    {
+        await using var h=await Seed();
+        var g=await FreeSetup(h);
+        var a=await g.Receive(g.A,12,2);
+        var d=await ArrivalWarehouse(g);
+        var due=PairDue(a,true,"partial");
+        var head=await d.Head(due);
+        var send=await g.Plan("TRANSIT_DISPATCH",(g.A,null,[Segment(a,4,12)],8));
+        await g.Issue(send,g.Approve(send,null,null));
+        var sent=await g.Post(send);
+        var pair=new StockTransitPairV1(sent.OperationId,send.Lines.Single().LineKey,new(Text(4),Text(12)),due.Range);
+        var first=await d.Plan("TRANSIT_RECEIVE",(null,d.B,[Segment(a,4,8)],4));
+        var right=WithBasis(d.Approve(first,head,16,a),x=>Paired(x,a,due,pair,100,102));
+        var old=WithBasis(right,x=>Paired(x,a,due,null,102,104));
+        var zero=await d.Plan("TRANSIT_RECEIVE",(null,d.B,[Segment(a,0,4)],4));
+        var effects=StockPostingLegsV1.Plan(zero.Manifest,zero.Request,zero.Conversions);
+        Assert.Null(await Cap.ReadTransit(h.Db,d.Space,effects,await StockCommittedCutV1.Capture(h.Db,default),default));
+
+        await RejectConversion(d,first,old);
+        await d.Issue(first,right);
+        Assert.Equal("SUCCEEDED",(await d.Post(first)).Status);
+        head=await d.Head();
+        Assert.Equal((Text(8),Text(8)),(head.Physical,head.Unreceived));
+        var tail=await d.Plan("TRANSIT_RECEIVE",(null,d.B,[Segment(a,8,12)],4));
+        await d.Issue(tail,WithBasis(d.Approve(tail,head,16,a),x=>Paired(x,a,due,pair,102,104)));
+        Assert.Equal("SUCCEEDED",(await d.Post(tail)).Status);
+        var done=await d.Head();
+        Assert.Equal((Text(16),Text(0)),(done.Physical,done.Unreceived));
+        var used=await h.Db.Database.SqlQuery<decimal>($"""
+            SELECT range_from AS "Value" FROM cp6_capacity_v1.used_ranges WHERE tenant_id={h.Tenant}
+            """).Order().ToArrayAsync();
+        Assert.Equal(new decimal[]{100,102},used);
+    }
+
+    [TenantManagementPostgresTheory]
+    [InlineData("0.00000000","4.00000000",false)]
+    [InlineData("0","4",false)]
+    [InlineData("0.00","4.0",false)]
+    [InlineData("4.00000000","8.00000000",false)]
+    [InlineData("4","8",true)]
+    public async Task I2VR3_legacy_piece_continuation(string left,string right,bool misplaced)
+    {
+        await using var h=await Seed();
+        var g=await FreeSetup(h);
+        var origin=Qty(left);
+        var mid=Qty(right);
+        var end=origin+8;
+        var a=await g.Receive(g.A,end,2);
+        var send=await g.Plan("TRANSIT_DISPATCH",(g.A,null,[Segment(a,origin,end)],8));
+        var sent=await g.Post(send);
+        Assert.Equal("SUCCEEDED",sent.Status);
+        var leaf=g with {Parent=g.B.LocationId};
+        var due=PairDue(a,true,"legacy-plain");
+        var head=await leaf.Head(due);
+        var p=await g.Plan("TRANSIT_RECEIVE",(null,g.B,[Segment(a,origin,mid)],mid-origin));
+        var split=100+(mid-origin)/2;
+        var old=WithBasis(leaf.Approve(p,head,16,a),x=>
+        {
+            var b=Paired(x,a,due,null,misplaced?101:100,misplaced?103:split);
+            return b with {Fragment=b.Fragment with {From=left,To=right,MetricQuantity="8.0",Numerator=6,Denominator=3}};
+        });
+        g.Source.Plans[p.Intent.Id]=Declare(p,old) with {CapacityGroup=null};
+        var original=await g.Post(p);
+        Assert.Equal("SUCCEEDED",original.Status);
+        Task<byte[]> BytesOfFirst()=>h.Db.Database.SqlQuery<byte[]>($"""
+            SELECT original_intent AS "Value" FROM cp6_stock_posting_v1.results
+            WHERE tenant_id={h.Tenant} AND owner='WMS-STOCK-01' AND terminal_id={original.OperationId}
+            """).SingleAsync();
+        var bytes=await BytesOfFirst();
+        using var doc=JsonDocument.Parse(bytes);
+        var f=doc.RootElement.GetProperty("lines")[0].GetProperty("capacity")[0].GetProperty("fragments")[0];
+        Assert.Equal((left,right),(f.GetProperty("from").GetString(),f.GetProperty("to").GetString()));
+        var half=await leaf.Head();
+        Assert.Equal((Text((mid-origin)*2),Text((end-mid)*2)),(half.Physical,half.Unreceived));
+        var q=await g.Plan("TRANSIT_RECEIVE",(null,g.B,[Segment(a,mid,end)],end-mid));
+        var pair=origin==0?null:new StockTransitPairV1(sent.OperationId,send.Lines.Single().LineKey,
+            new(Text(origin),Text(end)),due.Range);
+        var good=WithBasis(leaf.Approve(q,half,16,a),x=>Paired(x,a,due,pair,split,104));
+        var metric=Assert.Single(good.Sets.SelectMany(s=>s.Metrics));
+        good=good with {Sets=[MetricSet(g.B.WarehouseId,g.B.LocationId,g.Parent,metric),
+            MetricSet(g.B.WarehouseId,g.Parent,null)]};
+        if(misplaced) await RejectConversion(leaf,q,good);
+        else
+        {
+            await RejectConversion(leaf,q,WithBasis(good,x=>Paired(x,a,due,pair,100,102)));
+            await RejectConversion(leaf,q,WithBasis(good,x=>x with {Fragment=x.Fragment with {From=mid.ToString("0",CultureInfo.InvariantCulture)}}));
+            await g.Issue(q,good);
+            Assert.Equal("SUCCEEDED",(await g.Post(q)).Status);
+            var final=await leaf.Head();
+            Assert.Equal((Text(16),Text(0)),(final.Physical,final.Unreceived));
+        }
+        var settled=await CapacityFootprint(h);
+        Assert.Equal(FormalJson(original),FormalJson(await g.Post(p)));
+        Assert.Equal(bytes,await BytesOfFirst());
+        Assert.Equal(settled,await CapacityFootprint(h));
+    }
+
+    [TenantManagementPostgresTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WP1059_zero_claimed_by_other_obligation(bool together)
+    {
+        await using var h=await Seed();
+        var g=await FreeSetup(h);
+        var a=await g.Receive(g.A,12,2);
+        var d=await ArrivalWarehouse(g);
+        var alpha=PairDue(a,true,"alpha",4);
+        var beta=PairDue(a,true,"beta");
+        var head=await d.Head(alpha,beta);
+        var send=await g.Plan("TRANSIT_DISPATCH",(g.A,null,[Segment(a,0,12)],12));
+        await g.Issue(send,g.Approve(send,null,null));
+        var sent=await g.Post(send);
+        var pair=new StockTransitPairV1(sent.OperationId,send.Lines.Single().LineKey,new(Text(4),Text(12)),beta.Range);
+        var zeroPair=pair with {RootRange=new(Text(0),Text(4)),ObligationRange=alpha.Range};
+        var start=Segment(a,0,4);
+        var middle=Segment(a,4,8);
+        if(!together)
+        {
+            var front=await d.Plan("TRANSIT_RECEIVE",(null,d.B,[start],4));
+            await d.Issue(front,WithBasis(d.Approve(front,head,24,a),x=>Paired(x,a,alpha,null,100,102)));
+            Assert.Equal("SUCCEEDED",(await d.Post(front)).Status);
+            head=await d.Head();
+        }
+        ReturnStockSpanV1[] spans=together?[middle,start]:[middle];
+        var plan=await d.Plan("TRANSIT_RECEIVE",(null,d.B,spans,together?8:4));
+        var good=WithBasis(d.Approve(plan,head,24,a),x=>x.Fragment.From==Text(0)
+            ?Paired(x,a,alpha,null,100,102):Paired(x,a,beta,pair,100,102));
+        var missing=WithBasis(good,x=>x.Original==beta?Paired(x,a,beta,null,102,104):x);
+        await RejectConversion(d,plan,missing);
+        if(together)
+            await RejectConversion(d,plan,WithBasis(missing,x=>x.Original==alpha?x with {TransitPair=zeroPair}:x));
+        await d.Issue(plan,good);
+        Assert.Equal("SUCCEEDED",(await d.Post(plan)).Status);
+        var tail=await d.Plan("TRANSIT_RECEIVE",(null,d.B,[Segment(a,8,12)],4));
+        await d.Issue(tail,WithBasis(d.Approve(tail,await d.Head(),24,a),x=>Paired(x,a,beta,pair,102,104)));
+        Assert.Equal("SUCCEEDED",(await d.Post(tail)).Status);
+        var done=await d.Head();
+        Assert.Equal((Text(24),Text(0)),(done.Physical,done.Unreceived));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1059_zero_same_transaction_late_commit_other_dispatch_and_spent()
+    {
+        await using var h=await Seed();
+        var g=await FreeSetup(h);
+        var a=await g.Receive(g.A,12,2);
+        var d=await ArrivalWarehouse(g);
+        var due=PairDue(a,true,"split-zero",12);
+        var head=await d.Head(due);
+        var tail=await g.Plan("TRANSIT_DISPATCH",(g.A,null,[Segment(a,4,12)],8));
+        await g.Issue(tail,g.Approve(tail,null,null));
+        Assert.Equal("SUCCEEDED",(await g.Post(tail)).Status);
+        var first=await d.Plan("TRANSIT_RECEIVE",(null,d.B,[Segment(a,4,8)],4));
+        var proof=WithBasis(d.Approve(first,head,24,a),x=>Paired(x,a,due,null,102,104));
+        var effects=StockPostingLegsV1.Plan(first.Manifest,first.Request,first.Conversions);
+        var groups=StockCapacityGroupV1.Groups(Guid.NewGuid(),first.Canonical,proof);
+        var front=await g.Plan("TRANSIT_DISPATCH",(g.A,null,[Segment(a,0,4)],4));
+        await g.Issue(front,g.Approve(front,null,null));
+        await using var peer=server.Context(new TenantContext {CurrentTenantId=h.Tenant});
+        await peer.Database.OpenConnectionAsync();
+        var before=await CapacityFootprint(h);
+        var owner=FormalRmaAuthority(h);
+        var stock=new StockMovementService(h.Db,new WmsSequenceService(h.Db),owner:owner);
+        var aborted=await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>owner.ExecuteAsync<int>(
+            OperationsOwnerV1.Stock,"query",true,async(access,ct)=>
+            {
+                var tx=h.Db.Database.CurrentTransaction!;
+                await tx.CreateSavepointAsync("zero_dispatch",ct);
+                await stock.PostSourceWithinOwnerAsync(access,g.Source,front.Intent,front.Intent.Id,ct);
+                await tx.ReleaseSavepointAsync("zero_dispatch",ct);
+                var own=await StockCommittedCutV1.Capture(h.Db,ct);
+                Assert.NotNull(await Cap.ReadTransit(h.Db,d.Space,effects,own,ct));
+                Assert.False(await Cap.CheckTransitReceipts(h.Db,d.Space,groups,effects,own,ct));
+                throw new RollbackCapacityProbe();
+            },default));
+        Assert.IsType<RollbackCapacityProbe>(aborted.InnerException);
+        Assert.Equal(before,await CapacityFootprint(h));
+        var cut=await StockCommittedCutV1.Capture(peer,default);
+        Assert.Equal("SUCCEEDED",(await g.Post(front)).Status);
+        Assert.NotNull(await Cap.ReadTransit(peer,d.Space,effects,cut,default));
+        Assert.False(await Cap.CheckTransitReceipts(peer,d.Space,groups,effects,cut,default));
+        Assert.True(await Cap.CheckTransitReceipts(peer,d.Space,groups,effects,await StockCommittedCutV1.Capture(peer,default),default));
+
+        // 本次只收另一笔的中段。零点随后也收完，末次仍按同一关系收平。
+        await d.Issue(first,proof);
+        Assert.Equal("SUCCEEDED",(await d.Post(first)).Status);
+        foreach(var start in new[]{0,8})
+        {
+            var next=await d.Plan("TRANSIT_RECEIVE",(null,d.B,[Segment(a,start,start+4)],4));
+            await d.Issue(next,WithBasis(d.Approve(next,await d.Head(),24,a),
+                x=>Paired(x,a,due,null,100+start/2,102+start/2)));
+            Assert.Equal("SUCCEEDED",(await d.Post(next)).Status);
+        }
+        var done=await d.Head();
+        Assert.Equal((Text(24),Text(0)),(done.Physical,done.Unreceived));
+    }
+
+    [TenantManagementPostgresTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WP1059_legacy_all_pieces_must_match_even_if_disjoint(bool wrong)
+    {
+        await using var h=await Seed();
+        var g=await FreeSetup(h);
+        var a=await g.Receive(g.A,12,2);
+        var dispatch=await g.Plan("TRANSIT_DISPATCH",(g.A,null,[Segment(a,4,12)],8));
+        var sent=await g.Post(dispatch);
+        var leaf=g with {Parent=g.B.LocationId};
+        var due=PairDue(a,true,"legacy-multiple");
+        var head=await leaf.Head(due);
+        var p=await g.Plan("TRANSIT_RECEIVE",(null,g.B,[Segment(a,4,6),Segment(a,6,8)],4));
+        var old=WithBasis(leaf.Approve(p,head,18,a),x=>x.Fragment.From==Text(4)
+            ?Paired(x,a,due,null,100,101):Paired(x,a,due,null,101,wrong?101.5m:102));
+        g.Source.Plans[p.Intent.Id]=Declare(p,old) with {CapacityGroup=null};
+        var original=await g.Post(p);
+        Assert.Equal("SUCCEEDED",original.Status);
+        var half=await leaf.Head();
+        Assert.Equal((Text(8),Text(wrong?10:8)),(half.Physical,half.Unreceived));
+        var q=await g.Plan("TRANSIT_RECEIVE",(null,g.B,[Segment(a,8,12)],4));
+        var pair=new StockTransitPairV1(sent.OperationId,dispatch.Lines.Single().LineKey,new(Text(4),Text(12)),due.Range);
+        var proof=WithBasis(leaf.Approve(q,half,18,a),x=>Paired(x,a,due,pair,102,104));
+        var metric=Assert.Single(proof.Sets.SelectMany(s=>s.Metrics));
+        proof=proof with {Sets=[MetricSet(g.B.WarehouseId,g.B.LocationId,g.Parent,metric),
+            MetricSet(g.B.WarehouseId,g.Parent,null)]};
+        if(wrong) await RejectConversion(leaf,q,proof);
+        else
+        {
+            await g.Issue(q,proof);
+            Assert.Equal("SUCCEEDED",(await g.Post(q)).Status);
+            var done=await leaf.Head();
+            Assert.Equal((Text(16),Text(0)),(done.Physical,done.Unreceived));
+        }
+        Assert.Equal(FormalJson(original),FormalJson(await g.Post(p)));
     }
 
     // 捕获本次实跑的 SQL 和参数，再对同结构的隔离临时表查看实际执行计划。
