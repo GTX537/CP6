@@ -831,13 +831,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal((Text(10),Text(4)),(after.Physical,after.Unreceived));
         var dispatch=await g.Plan("TRANSIT_DISPATCH",(g.A,null,[Segment(a,4,8)],4));
         await g.Issue(dispatch,g.Approve(dispatch,after,14,a));
-        await g.Post(dispatch);
+        var sent=await g.Post(dispatch);
         var receive=await g.Plan("TRANSIT_RECEIVE",(null,g.B,[Segment(a,4,8)],4));
         var proof=g.Approve(receive,await g.Head(),10);
         var leg=Assert.Single(proof.Legs);
         var basis=Assert.Single(leg.Basis);
-        var matched=basis with {Original=obligation,Fragment=basis.Fragment with
-            {Kind="REALIZE_UNRECEIVED",Prior=obligation.Key,PriorRange=obligation.Range}};
+        var pair=new StockTransitPairV1(sent.OperationId,dispatch.Lines.Single().LineKey,new(Text(4),Text(8)),obligation.Range);
+        var matched=Paired(basis,a,obligation,pair,100,104);
         await g.Issue(receive,proof with {Legs=[leg with {Basis=[matched]}]});
         var receipt=await g.Post(receive);
         Assert.Equal(FormalJson(receipt),FormalJson(await g.Post(receive)));
@@ -1451,6 +1451,328 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             },default));
         Assert.IsType<RollbackCapacityProbe>(aborted.InnerException);
         Assert.Equal(before,await CapacityFootprint(h));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task I2VR2_same_transit_two_connections_disjoint_halves()
+    {
+        await using var h=await Seed();
+        var g=await FreeSetup(h);
+        var a=await g.Receive(g.A,8,2);
+        var send=await g.Plan("TRANSIT_DISPATCH",(g.A,null,[Segment(a,0,8)],8));
+        await g.Issue(send,g.Approve(send,await g.Head(a),16,a));
+        Assert.Equal("SUCCEEDED",(await g.Post(send)).Status);
+        var empty=await g.Head();
+        var next=g with {Source=new()};
+        var first=await g.Plan("TRANSIT_RECEIVE",(null,g.B,[Segment(a,0,4)],4));
+        var second=await next.Plan("TRANSIT_RECEIVE",(null,g.A,[Segment(a,4,8)],4));
+        StockCapacityProofV1 Proof(StockPostingAuthorityV1 p,Cap.Snapshot head)=>
+            WithBasis(g.Approve(p,head,16,a),x=>x with {Fragment=x.Fragment with {Conversion=a.Conversion}});
+        var issued=await g.Issue(first,Proof(first,empty));
+        await next.Issue(second,Proof(second,empty));
+        await using var peer=server.Context(new TenantContext {CurrentTenantId=h.Tenant});
+        await peer.Database.OpenConnectionAsync();
+        var pid=await peer.Database.SqlQueryRaw<int>("SELECT pg_backend_pid() AS \"Value\"").SingleAsync();
+        var started=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blocked=false;
+        issued.Before=async (db,phase)=>
+        {
+            if(phase!=StockCapacityPhaseV1.Hold) return;
+            started.TrySetResult(true);
+            for(var i=0;i<200 && !blocked;i++)
+            {
+                blocked=await db.Database.SqlQuery<bool>($"""SELECT pg_backend_pid()=ANY(pg_blocking_pids({pid})) AS "Value" """).SingleAsync();
+                if(!blocked) await Task.Delay(25);
+            }
+        };
+        var left=g.Post(first);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        var right=Record.ExceptionAsync(()=>next.Post(second,peer));
+        await Task.WhenAll(left,right);
+        Assert.Equal("SUCCEEDED",left.Result.Status);
+        var conflict=Assert.IsType<OrderPriceCorrectionException>(right.Result);
+        var mid=await g.Head();
+        output.WriteLine($"双连接实测阻塞={blocked}，先收结果={left.Result.Status}，后收={conflict.Message}，域={mid.Physical}，修订={mid.Revision}");
+        Assert.True(blocked);
+        Assert.Equal((409,"CAPACITY_REVISION_CONFLICT"),(conflict.Status,conflict.Message));
+        Assert.Equal((Text(8),"3"),(mid.Physical,mid.Revision));
+        await next.Issue(second,Proof(second,mid));
+        var done=await next.Post(second,peer);
+        Assert.Equal("SUCCEEDED",done.Status);
+        var after=await CapacityFootprint(h);
+        Assert.Equal(FormalJson(done),FormalJson(await next.Post(second,peer)));
+        Assert.Equal(FormalJson(left.Result),FormalJson(await g.Post(first)));
+        Assert.Equal(after,await CapacityFootprint(h));
+        var head=await g.Head();
+        Assert.Equal((Text(16),"4"),(head.Physical,head.Revision));
+        var duplicate=await g.Plan("TRANSIT_RECEIVE",(null,g.B,[Segment(a,3,5)],2));
+        await RejectTransit(g,duplicate,Proof(duplicate,head));
+        output.WriteLine("后收刷新域修订后原键成功，双键重放写集不变，合计 16 KG，跨已结段重复收被拒。");
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task I2VR2_cross_warehouse_old_and_group_dispatched_adjacent_ranges()
+    {
+        await using var h=await Seed();
+        var g=await FreeSetup(h);
+        var a=await g.Receive(g.A,8,2);
+        var leaf=g with {Parent=g.A.LocationId};
+        var head=await leaf.Head(a);
+        var first=await g.Plan("TRANSIT_DISPATCH",(g.A,null,[Segment(a,0,3)],3));
+        var v=GroupRef("PRODUCT");
+        var old=WithBasis(leaf.Approve(first,head,16,a),x=>x with {Fragment=x.Fragment with {Conversion=v}});
+        g.Source.Plans[first.Intent.Id]=Declare(first,old) with {CapacityGroup=null};
+        Assert.Single((await g.Post(first)).Result!.CapacityTransitions!);
+        var last=await g.Plan("TRANSIT_DISPATCH",(g.A,null,[Segment(a,3,8)],5));
+        var current=leaf.Approve(last,await leaf.Head(),16,a);
+        var metric=Assert.Single(current.Sets.SelectMany(s=>s.Metrics));
+        current=WithBasis(current with {Sets=[MetricSet(g.A.WarehouseId,g.A.LocationId,g.Parent,metric),
+            MetricSet(g.A.WarehouseId,g.Parent,null)]},x=>x with {Fragment=x.Fragment with {Conversion=v}});
+        await g.Issue(last,current);
+        Assert.Single((await g.Post(last)).Result!.CapacityTransitions!);
+        Assert.Equal(Text(0),(await leaf.Head()).Physical);
+        var receiver=await ArrivalWarehouse(g);
+        var whole=await receiver.Plan("TRANSIT_RECEIVE",(null,receiver.B,[Segment(a,0,8)],8));
+        var proof=WithBasis(receiver.Approve(whole,await receiver.Head(),16,a),
+            x=>x with {Fragment=x.Fragment with {Conversion=v,Numerator=6,Denominator=3}});
+        await RejectConversion(receiver,whole,WithBasis(proof,x=>x with {Fragment=x.Fragment with
+            {Conversion=v with {Digest=GroupRef("PRODUCT").Digest}}}));
+        await receiver.Issue(whole,proof);
+        var ok=await receiver.Post(whole);
+        Assert.Equal("SUCCEEDED",ok.Status);
+        Assert.Equal(FormalJson(ok),FormalJson(await receiver.Post(whole)));
+        Assert.Equal(Text(16),(await receiver.Head()).Physical);
+        output.WriteLine("旧 3 件与新 5 件相邻发出，跨仓合收 8 件。换算异摘要拒，原键等值 6/3 成功并可重放。");
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task I2VR2_two_sandboxes_mixed_roots_no_destination_metrics()
+    {
+        await using var h=await Seed();
+        var g=await FreeSetup(h);
+        var other=g with {Sandbox=Guid.NewGuid(),Source=new()};
+        var a=await g.Receive(g.A,3,1);
+        var b=await other.Receive(other.A,5,1);
+        foreach(var (sender,item,count) in new[]{(g,a,3),(other,b,5)})
+        {
+            var send=await sender.Plan("TRANSIT_DISPATCH",(sender.A,null,[Segment(item,0,count)],count));
+            await sender.Issue(send,sender.Approve(send,null,null));
+            Assert.Equal("SUCCEEDED",(await sender.Post(send)).Status);
+        }
+        var mixed=await g.Plan("TRANSIT_RECEIVE",(null,g.B,[Segment(a,0,3),Segment(b,0,5)],8));
+        await RejectTransit(g,mixed,g.Approve(mixed,null,null));
+        foreach(var (receiver,item,count) in new[]{(other,b,5),(g,a,3)})
+        {
+            var receive=await receiver.Plan("TRANSIT_RECEIVE",(null,receiver.B,[Segment(item,0,count)],count));
+            await receiver.Issue(receive,receiver.Approve(receive,null,null));
+            var ok=await receiver.Post(receive);
+            Assert.Equal("SUCCEEDED",ok.Status);
+            Assert.Null(ok.Result!.CapacityTransitions);
+        }
+        Assert.Equal(8m,await h.Db.Stocks.Where(s=>s.LocationCd=="CAP-B").SumAsync(s=>s.PhysicalQty));
+        output.WriteLine("两个沙箱均有真实发出，混合两根整笔拒绝且写集不变。分别回到本沙箱后均成功，共 8 件。");
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task I2VR2_partial_dispatch_independent_box_obligation()
+    {
+        await using var h=await Seed();
+        var g=await FreeSetup(h);
+        var a=await g.Receive(g.A,12,2);
+        var send=await g.Plan("TRANSIT_DISPATCH",(g.A,null,[Segment(a,4,12)],8));
+        await g.Issue(send,g.Approve(send,null,null));
+        var sent=await g.Post(send);
+        Assert.Equal("SUCCEEDED",sent.Status);
+        var dest=await ArrivalWarehouse(g);
+        var due=new Cap.Share(new("SIMULATED-IN","arrival","tail"),"UNRECEIVED",GroupRef("SIMULATED-IN"),
+            new("BOX","1"),new(Text(100),Text(104)),Text(16),GroupRef("PRODUCT"),GroupRef("SIMULATED-IN"));
+        var initial=await dest.Head(due);
+        var plan=await dest.Plan("TRANSIT_RECEIVE",(null,dest.B,[Segment(a,4,12)],8));
+        var pair=new StockTransitPairV1(sent.OperationId,send.Lines.Single().LineKey,new(Text(4),Text(12)),due.Range);
+        var proof=WithBasis(dest.Approve(plan,initial,16,a),x=>Paired(x,a,due,pair,100,104));
+        await RejectConversion(dest,plan,WithBasis(proof,x=>x with {TransitPair=null}));
+        await dest.Issue(plan,proof);
+        var received=await dest.Post(plan);
+        Assert.Equal("SUCCEEDED",received.Status);
+        var after=await dest.Head();
+        Assert.Equal((Text(16),Text(0)),(after.Physical,after.Unreceived));
+        var writes=await CapacityFootprint(h);
+        Assert.Equal(FormalJson(received),FormalJson(await dest.Post(plan)));
+        Assert.Equal(writes,await CapacityFootprint(h));
+    }
+
+    private static Cap.Share PairDue(Cap.Share root,bool boxes,string id,int count=8)=>
+        new(new("SIMULATED-IN","arrival",id),"UNRECEIVED",GroupRef("SIMULATED-IN"),
+            boxes?new("BOX","1"):root.Uom,new(Text(100),Text(100+count/(boxes?2:1))),
+            Text(2*count),GroupRef("PRODUCT"),GroupRef("SIMULATED-IN"));
+
+    private static StockCapacityBasisV1 Paired(StockCapacityBasisV1 basis,Cap.Share root,Cap.Share due,
+        StockTransitPairV1? pair,decimal start,decimal end) =>
+        basis with {Original=due,TransitPair=pair,Fragment=basis.Fragment with {
+            Kind="REALIZE_UNRECEIVED",Prior=due.Key,PriorRange=new(Text(start),Text(end)),Conversion=root.Conversion}};
+
+    [TenantManagementPostgresTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WP1059_pair_split(bool boxes)
+    {
+        await using var h=await Seed();
+        var g=await FreeSetup(h);
+        var a=await g.Receive(g.A,12,2);
+        var send=await g.Plan("TRANSIT_DISPATCH",(g.A,null,[Segment(a,4,12)],8));
+        await g.Issue(send,g.Approve(send,null,null));
+        var sent=await g.Post(send);
+        var dest=await ArrivalWarehouse(g);
+        var due=PairDue(a,boxes,"split");
+        var head=await dest.Head(due);
+        var pair=new StockTransitPairV1(sent.OperationId,send.Lines.Single().LineKey,new(Text(4),Text(12)),due.Range);
+        var middle=boxes?102:104;
+        var end=boxes?104:108;
+        var tail=await dest.Plan("TRANSIT_RECEIVE",(null,dest.B,[Segment(a,8,12)],4));
+        var finish=WithBasis(dest.Approve(tail,head,16,a),b=>Paired(b,a,due,pair,middle,end));
+        // 首收尾段。等长错位、无配对、错发出、错行和未发出的根起点均不能过。
+        await RejectConversion(dest,tail,WithBasis(finish,b=>Paired(b,a,due,pair,100,middle)));
+        await RejectConversion(dest,tail,WithBasis(finish,b=>b with {TransitPair=null}));
+        await RejectConversion(dest,tail,WithBasis(finish,b=>b with {TransitPair=pair with {Dispatch=Guid.NewGuid()}}));
+        await RejectConversion(dest,tail,WithBasis(finish,b=>b with {TransitPair=pair with {LineKey="missing"}}));
+        var absent=pair with {RootRange=new(Text(0),Text(8))};
+        var first=await dest.Plan("TRANSIT_RECEIVE",(null,dest.B,[Segment(a,4,8)],4));
+        await RejectConversion(dest,first,WithBasis(dest.Approve(first,head,16,a),b=>Paired(b,a,due,absent,middle,end)));
+        // 同一收货分成两片，后片临时重置两个起点。两片各自精确，合起来不能有两套配对。
+        var mixed=await dest.Plan("TRANSIT_RECEIVE",(null,dest.B,[Segment(a,4,8),Segment(a,8,12)],8));
+        var reset=pair with {RootRange=new(Text(8),Text(12)),ObligationRange=new(Text(middle),Text(end))};
+        await RejectConversion(dest,mixed,WithBasis(dest.Approve(mixed,head,16,a),b=>b.Fragment.From==Text(4)
+            ?Paired(b,a,due,pair,100,middle):Paired(b,a,due,reset,middle,end)));
+        await dest.Issue(tail,finish);
+        var received=await dest.Post(tail);
+        Assert.Equal("SUCCEEDED",received.Status);
+        head=await dest.Head();
+        Assert.Equal((Text(8),Text(8)),(head.Physical,head.Unreceived));
+        // 重建同一根的首段请求以带入新库存池版本。截短配对单看本段也精确，但与第一次冻结的不同。
+        first=await dest.Plan("TRANSIT_RECEIVE",(null,dest.B,[Segment(a,4,8)],4));
+        var begin=WithBasis(dest.Approve(first,head,16,a),b=>Paired(b,a,due,pair,100,middle));
+        var shortened=pair with {RootRange=new(Text(4),Text(8)),ObligationRange=new(Text(100),Text(middle))};
+        await RejectConversion(dest,first,WithBasis(begin,b=>b with {TransitPair=shortened}));
+        await dest.Issue(first,begin);
+        var completed=await dest.Post(first);
+        Assert.Equal("SUCCEEDED",completed.Status);
+        var done=await dest.Head();
+        Assert.Equal((Text(16),Text(0)),(done.Physical,done.Unreceived));
+        var writes=await CapacityFootprint(h);
+        Assert.Equal(FormalJson(received),FormalJson(await dest.Post(tail)));
+        Assert.Equal(FormalJson(completed),FormalJson(await dest.Post(first)));
+        Assert.Equal(writes,await CapacityFootprint(h));
+        output.WriteLine($"按{(boxes?"箱":"件")}预占，尾段先收 8 KG，换配对拒绝，原键更正后 16 KG，未收清零，两键重放无新增。");
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1059_pair_legacy()
+    {
+        await using var h=await Seed();
+        var g=await FreeSetup(h);
+        var a=await g.Receive(g.A,8,2);
+        var send=await g.Plan("TRANSIT_DISPATCH",(g.A,null,[Segment(a,0,8)],8));
+        await g.Issue(send,g.Approve(send,null,null));
+        var sent=await g.Post(send);
+        var due=PairDue(a,true,"legacy");
+        var head=await g.Head(due);
+        var first=await g.Plan("TRANSIT_RECEIVE",(null,g.B,[Segment(a,0,4)],4));
+        var legacy=WithBasis(g.Approve(first,head,16,a),b=>Paired(b,a,due,null,100,102));
+        await g.Issue(first,legacy);
+        var old=await g.Post(first);
+        Assert.Equal("SUCCEEDED",old.Status);
+        Task<byte[]> Original()=>h.Db.Database.SqlQuery<byte[]>($"""
+            SELECT original_intent AS "Value" FROM cp6_stock_posting_v1.results WHERE tenant_id={h.Tenant}
+                AND owner='WMS-STOCK-01' AND terminal_id={old.OperationId}
+            """).SingleAsync();
+        var bytes=await Original();
+        using var doc=JsonDocument.Parse(bytes);
+        var proof=doc.RootElement.GetProperty("capacityGroup");
+        Assert.False(proof.GetProperty("legs")[0].GetProperty("basis")[0].TryGetProperty("transitPair",out _));
+        Assert.Equal(Cap.GroupDigest(legacy),Cap.GroupDigest(proof));
+        var last=await g.Plan("TRANSIT_RECEIVE",(null,g.B,[Segment(a,4,8)],4));
+        var tail=WithBasis(g.Approve(last,await g.Head(),16,a),b=>Paired(b,a,due,null,102,104));
+        var changed=new StockTransitPairV1(sent.OperationId,send.Lines.Single().LineKey,
+            new(Text(4),Text(8)),new(Text(102),Text(104)));
+        await RejectConversion(g,last,WithBasis(tail,b=>b with {TransitPair=changed}));
+        await g.Issue(last,tail);
+        Assert.Equal("SUCCEEDED",(await g.Post(last)).Status);
+        var writes=await CapacityFootprint(h);
+        Assert.Equal(FormalJson(old),FormalJson(await g.Post(first)));
+        Assert.Equal(bytes,await Original());
+        Assert.Equal(writes,await CapacityFootprint(h));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1059_pair_matrix()
+    {
+        await using var h=await Seed();
+        var local=await FreeSetup(h);
+        var remote=await ArrivalWarehouse(local);
+        foreach(var start in new[]{0,4})
+        foreach(var boxes in new[]{false,true})
+        foreach(var order in new[]{"整段","前先","后先"})
+        {
+            var g=local with {Sandbox=Guid.NewGuid(),Source=new()};
+            var dest=remote with {Sandbox=g.Sandbox,Source=new()};
+            var roots=new List<Cap.Share>();
+            for(int i=0;i<4;i++) roots.Add(await g.Receive(g.A,start+8,2));
+            ReturnStockSpanV1 Span(int i,int from,int to)=>Segment(roots[i],start+from,start+to);
+            // 四个根依次覆盖一对一、一对多、多对一、多对多。第四根的第二笔发出跨两份义务。
+            async Task<(Guid Id,string Line)> Send(params ReturnStockSpanV1[] spans)
+            {
+                var send=await g.Plan("TRANSIT_DISPATCH",(g.A,null,spans,spans.Sum(s=>Qty(s.To)-Qty(s.From))));
+                await g.Issue(send,g.Approve(send,null,null));
+                var result=await g.Post(send);
+                Assert.Equal("SUCCEEDED",result.Status);
+                return (result.OperationId,send.Lines.Single().LineKey);
+            }
+            var one=await Send(Span(0,0,8),Span(1,0,8),Span(2,0,4),Span(3,0,2));
+            var two=await Send(Span(2,4,8),Span(3,2,6));
+            await Send(Span(3,6,8));
+            var mappings=new List<(Cap.Share Root,Cap.Share Due,StockTransitPairV1 Pair)>();
+            for(int i=0;i<4;i++)
+            {
+                var width=i%2==0?8:4;
+                for(int offset=0;offset<8;offset+=width)
+                {
+                    var due=PairDue(roots[i],boxes,$"pair-{i}-{offset}",width);
+                    var origin=i==3 && offset==4?two:one;
+                    mappings.Add((roots[i],due,new(origin.Id,origin.Line,
+                        new(Text(start+offset),Text(start+offset+width)),due.Range)));
+                }
+            }
+            var head=await dest.Head(mappings.Select(m=>m.Due).ToArray());
+            async Task Receive(int from,int to)
+            {
+                var pieces=mappings.Where(m=>Qty(m.Pair.RootRange.From)<start+to && Qty(m.Pair.RootRange.To)>start+from)
+                    .Select(m=>Segment(m.Root,Math.Max(start+from,Qty(m.Pair.RootRange.From)),
+                        Math.Min(start+to,Qty(m.Pair.RootRange.To)))).ToArray();
+                var plan=await dest.Plan("TRANSIT_RECEIVE",(null,dest.B,pieces,4*(to-from)));
+                var proof=WithBasis(dest.Approve(plan,head,64,roots.ToArray()),b=>
+                {
+                    var f=b.Fragment;
+                    var (root,due,pair)=mappings.Single(m=>m.Root.Original.Id==f.Root &&
+                        Qty(m.Pair.RootRange.From)<=Qty(f.From) && Qty(m.Pair.RootRange.To)>=Qty(f.To));
+                    decimal Project(string value)=>100+(Qty(value)-Qty(pair.RootRange.From))/(boxes?2:1);
+                    return Paired(b,root,due,pair,Project(f.From),Project(f.To));
+                });
+                await dest.Issue(plan,proof);
+                Assert.Equal("SUCCEEDED",(await dest.Post(plan)).Status);
+                head=await dest.Head();
+                Assert.Equal(Text(64),head.Total);
+            }
+            if(order=="整段") await Receive(0,8);
+            else
+            {
+                var first=order=="前先"?0:4;
+                await Receive(first,first+4);
+                Assert.Equal((Text(32),Text(32)),(head.Physical,head.Unreceived));
+                await Receive(4-first,8-first);
+            }
+            Assert.Equal((Text(64),Text(0)),(head.Physical,head.Unreceived));
+            output.WriteLine($"配对 {start}/{order}/{(boxes?"异":"同")} 一对一、一对多、多对一、多对多均收平 64 KG");
+        }
     }
 
     // 捕获本次实跑的 SQL 和参数，再对同结构的隔离临时表查看实际执行计划。

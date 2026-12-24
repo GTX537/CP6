@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Integration;
 using CP6.Entity.DomainModels.Wms;
@@ -25,7 +26,14 @@ internal sealed record StockCapacityMetricV1(Cap.Domain Domain,Cap.Evidence Mapp
     Cap.Condition Condition,Cap.Evidence? LegacyZero=null);
 internal sealed record StockCapacityLegV1(string LineKey,string Side,Guid Warehouse,Guid Location,ReturnStockCodeV1 Unit,
     ReturnStockSpanV1[] Spans,StockCapacityBasisV1[] Basis);
-internal sealed record StockCapacityBasisV1(Cap.Domain Domain,StockCapacityFragmentV1 Fragment,Cap.Share? Original);
+// 专业签发指定包含配对起点的原发出行。根段可以跨笔，义务段也可以只占原份额的一部分。
+internal sealed record StockTransitPairV1(Guid Dispatch,string LineKey,Cap.Range RootRange,Cap.Range ObligationRange);
+internal sealed record StockCapacityBasisV1(Cap.Domain Domain,StockCapacityFragmentV1 Fragment,Cap.Share? Original)
+{
+    // 不改变旧签发和旧组操作的规范原文及摘要。
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public StockTransitPairV1? TransitPair { get; init; }
+}
 
 internal sealed class StockCapacityGroupV1
 {
@@ -134,7 +142,8 @@ internal sealed class StockCapacityGroupV1
         {
             // 来源门已按 Root 互斥。先读切点内不可变的发出原件，再进目录门，不延长目录锁。
             var transit=plan.Manifest.PostingKind=="TRANSIT_RECEIVE";
-            var rates=transit ? await Cap.ReadTransit(db,space,effects,committed,ct)??throw Missing() : null;
+            var rates=transit ? await Cap.ReadTransit(db,space,effects,committed,ct,
+                Proof.Legs.SelectMany(l=>(l?.Basis??[]).Select(b=>(l!.LineKey,b))))??throw Missing() : null;
             await db.Database.ExecuteSqlRawAsync("LOCK TABLE cp6_capacity_v1.domains IN SHARE ROW EXCLUSIVE MODE",ct);
             var paths=await CheckLocations(effects,ct);
             CheckBindings(paths,effects);
@@ -354,13 +363,15 @@ internal sealed class StockCapacityGroupV1
         }
     }
 
-    private static void CheckFragment(string side,StockCapacityBasisV1 basis)
+    private void CheckFragment(string side,StockCapacityBasisV1 basis)
     {
         var f=basis.Fragment;
         var bound=new Cap.Range(f.From,f.To);
         try { Cap.RequireMeasure(bound,f.MetricQuantity,f.Numerator,f.Denominator); }
         catch(InvalidOperationException) { throw Missing(); }
         if(side=="FROM" ? f.Kind!="RELEASE_PHYSICAL" : f.Kind is not ("KNOWN_NONE" or "REALIZE_UNRECEIVED"))
+            throw Missing();
+        if(basis.TransitPair!=null && (plan.Manifest.PostingKind!="TRANSIT_RECEIVE" || f.Kind!="REALIZE_UNRECEIVED"))
             throw Missing();
         if(f.Kind=="KNOWN_NONE")
         {
