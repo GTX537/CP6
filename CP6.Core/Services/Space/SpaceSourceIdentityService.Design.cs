@@ -19,7 +19,9 @@ public sealed partial class SpaceSourceIdentityService
     }
 
     // 只读当前草稿和它实际继承的已发布父版。数据库行号、克隆时间及楼层总修订不参与逐位内容比较。
-    private static Task<DesignRow[]> DesignRowsAsync(CP6Context db, DraftEdit edit, CancellationToken ct)
+    // 将受保护事务里已计算的改动覆盖到原行。由 PostgreSQL 用真实列类型和同一投影计算逐位内容。
+    private static Task<DesignRow[]> DesignRowsAsync(CP6Context db, DraftEdit edit, CancellationToken ct,
+        string updates = "{}")
     {
         var ids = edit.Sources.Keys.ToArray();
         return db.Database.SqlQuery<DesignRow>($"""
@@ -37,28 +39,40 @@ public sealed partial class SpaceSourceIdentityService
               ON d."TenantId"=m."TenantId" AND d."Id"=m."ActiveDraftVersionId" AND d."ModelId"=m."Id"
             JOIN public."Space_ModelVersion" v ON v."ModelId"=m."Id" AND v."TenantId"=m."TenantId"
               AND (v."Id"=d."Id" OR v."Id"=d."BasedOnVersionId" AND v."Id"=m."CurrentPublishedVersionId")
-            JOIN public."Space_LocationRevision" l ON l."TenantId"=v."TenantId" AND l."ModelVersionId"=v."Id"
-            JOIN public."Space_FloorRevision" f ON f."TenantId"=v."TenantId" AND f."ModelVersionId"=v."Id"
-              AND f."LogicalId"=l."FloorLogicalId" AND f."SiteLogicalId"=m."SiteId"
-            JOIN public."Space_RackRevision" r ON r."TenantId"=v."TenantId" AND r."ModelVersionId"=v."Id"
-              AND r."LogicalId"=l."RackLogicalId" AND r."FloorLogicalId"=f."LogicalId"
-            JOIN public."Space_RackLevelRevision" k ON k."TenantId"=v."TenantId" AND k."ModelVersionId"=v."Id"
-              AND k."RackLogicalId"=r."LogicalId" AND k."LevelNo"=l."LevelNo"
+            CROSS JOIN (SELECT CAST({updates} AS jsonb) AS data) patch
+            JOIN public."Space_LocationRevision" src ON src."TenantId"=v."TenantId" AND src."ModelVersionId"=v."Id"
+              AND src."LogicalId"=ANY({ids})
+            CROSS JOIN LATERAL jsonb_populate_record(src,
+              coalesce(patch.data->'Space_LocationRevision'->(src."Id"::text), jsonb_build_object())) l
+            JOIN public."Space_FloorRevision" fl ON fl."TenantId"=v."TenantId" AND fl."ModelVersionId"=v."Id"
+              AND fl."LogicalId"=l."FloorLogicalId" AND fl."SiteLogicalId"=m."SiteId" AND fl."LogicalId"={edit.FloorId}
+            CROSS JOIN LATERAL jsonb_populate_record(fl,
+              coalesce(patch.data->'Space_FloorRevision'->(fl."Id"::text), jsonb_build_object())) f
+            JOIN public."Space_RackRevision" rack ON rack."TenantId"=v."TenantId" AND rack."ModelVersionId"=v."Id"
+              AND rack."LogicalId"=l."RackLogicalId" AND rack."FloorLogicalId"=f."LogicalId"
+            CROSS JOIN LATERAL jsonb_populate_record(rack,
+              coalesce(patch.data->'Space_RackRevision'->(rack."Id"::text), jsonb_build_object())) r
+            JOIN public."Space_RackLevelRevision" lvl ON lvl."TenantId"=v."TenantId" AND lvl."ModelVersionId"=v."Id"
+              AND lvl."RackLogicalId"=r."LogicalId" AND lvl."LevelNo"=l."LevelNo"
+            CROSS JOIN LATERAL jsonb_populate_record(lvl,
+              coalesce(patch.data->'Space_RackLevelRevision'->(lvl."Id"::text), jsonb_build_object())) k
             JOIN public."Space_Location" n ON n."TenantId"=v."TenantId" AND n."Id"=l."LogicalId"
             WHERE m."TenantId"={edit.TenantId} AND m."SiteId"={edit.SiteId} AND d."Id"={edit.VersionId}
-              AND l."LogicalId"=ANY({ids}) AND f."LogicalId"={edit.FloorId} AND NOT l."IsDeleted" AND NOT n."IsDeleted"
+              AND NOT l."IsDeleted" AND NOT n."IsDeleted"
               AND NOT r."IsDeleted" AND NOT k."IsDeleted" AND NOT f."IsDeleted" AND NOT v."IsDeleted"
             ORDER BY l."LogicalId",v."Id"
             """).ToArrayAsync(ct);
     }
 
-    internal static async Task SaveDesignEditAsync(CP6Context db, Guid actor, Guid site, Guid version, Guid floor,
-        long content, Guid batch, Guid[] ids, Func<CancellationToken, Task> persist, CancellationToken ct)
+    internal sealed record DesignEditPlan(DraftEdit Edit, Dictionary<Guid, string> Expected, HashSet<Guid> Changed);
+
+    internal static async Task<DesignEditPlan?> CheckDesignEditAsync(CP6Context db, Guid actor, Guid site,
+        Guid version, Guid floor, long content, Guid batch, Guid[] ids, Func<string> updates, CancellationToken ct)
     {
         if (actor == Guid.Empty || batch == Guid.Empty || db.CurrentTenantId == Guid.Empty) throw Conflict();
         var edit = await CaptureAsync(db, db.CurrentTenantId, site, floor, ids, ct);
         // 没有源观察时，设计命令原件和逐项前后值是唯一证据。不向旧表补行或签发正式修订。
-        if (edit == null) { await persist(ct); return; }
+        if (edit == null) return null;
         if (edit.VersionId != version || edit.ContentRevision != content || content == long.MaxValue) throw Conflict();
         var native = await PersistedAsync(db, edit, ct);
         var rows = await DesignRowsAsync(db, edit, ct);
@@ -77,7 +91,28 @@ public sealed partial class SpaceSourceIdentityService
                 !published.Materialized || published.Payload != row.Payload) throw Conflict();
         }
 
+        var expected = (await DesignRowsAsync(db, edit, ct, updates())).Where(x => x.Version == version)
+            .ToDictionary(x => x.Id, x => x.Payload);
+        if (expected.Count != current.Count) throw Conflict();
+        var changed = new HashSet<Guid>();
+        foreach (var (id, row) in current)
+        {
+            if (!expected.TryGetValue(id, out var payload)) throw Conflict();
+            if (row.Payload == payload) continue;
+            var (sequence, prior) = edit.Sources[id];
+            RequireAdvanceableRevision(prior, sequence);
+            changed.Add(id);
+        }
+        return new(edit, expected, changed);
+    }
+
+    internal static async Task SaveDesignEditAsync(CP6Context db, Guid actor, Guid site, Guid version, Guid floor,
+        long content, Guid batch, Guid[] ids, Func<string> updates, Func<CancellationToken, Task> persist, CancellationToken ct)
+    {
+        var plan = await CheckDesignEditAsync(db, actor, site, version, floor, content, batch, ids, updates, ct);
         await persist(ct);
+        if (plan == null) return;
+        var edit = plan.Edit;
         var saved = await ActiveAsync(db, site, ct);
         if (saved.Version != version || saved.Content != content + 1 || !await db.Database.SqlQuery<bool>($"""
             SELECT EXISTS (SELECT FROM public."Space_ElementCommandBatch"
@@ -87,10 +122,11 @@ public sealed partial class SpaceSourceIdentityService
             """).SingleAsync(ct)) throw Conflict();
         var after = await DesignRowsAsync(db, edit, ct);
         var changes = after.Where(x => x.Version == version).ToArray();
-        if (changes.Length != current.Count) throw Conflict();
+        if (changes.Length != plan.Expected.Count || changes.Any(row =>
+            !plan.Expected.TryGetValue(row.Id, out var payload) || payload != row.Payload)) throw Conflict();
         foreach (var row in changes)
         {
-            if (row.Payload == current[row.Id].Payload) continue;
+            if (!plan.Changed.Contains(row.Id)) continue;
             var (sequence, prior) = edit.Sources[row.Id];
             // NativeEtag 绑定真实草稿内容。PublishVersion 仍只保留物理原件最后的发布号。
             var item = prior with { FloorCode = row.FloorCode, LocationCode = row.Code, ItemDigest = row.ItemDigest,

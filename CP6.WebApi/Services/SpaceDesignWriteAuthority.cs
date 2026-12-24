@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Text.Json;
 using CP6.Core.EFDbContext;
 using CP6.Core.Persistence;
 using CP6.Core.Services.Common;
@@ -7,6 +8,7 @@ using CP6.Core.Services.Space;
 using CP6.Core.Services.Sys;
 using CP6.Space.Application;
 using CP6.Space.Contracts;
+using CP6.Space.Domain;
 using CP6.Space.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -21,10 +23,25 @@ internal sealed class SpaceDesignWriteAuthority(
     public Task HoldReferencesAsync(SpaceContext space, bool coding, CancellationToken ct) =>
         WithCoreAsync(space, core => SpaceSourceIdentityService.HoldDesignReferencesAsync(core, coding, ct), ct);
 
+    // 仅取服务端预演已修改的原行。按表和物理行号隔离，不把草稿值覆盖到同逻辑号的发布父版。
+    private static string DesignUpdates(SpaceContext space, Guid version) =>
+        JsonSerializer.Serialize(space.ChangeTracker.Entries<SpaceRevisionEntity>()
+            .Where(x => x.Entity.ModelVersionId == version && x.State == EntityState.Modified &&
+                x.Entity is SpaceLocationRevision or SpaceRackRevision or SpaceRackLevelRevision or SpaceFloorRevision)
+            .GroupBy(x => x.Metadata.GetTableName()!)
+            .ToDictionary(g => g.Key, g => g.ToDictionary(x => x.Entity.Id, x => x.Properties
+                .Where(p => p.IsModified).ToDictionary(p => p.Metadata.GetColumnName(), p => p.CurrentValue))));
+
+    public Task CheckDesignAsync(SpaceContext space, Guid site, Guid version, Guid floor, long content,
+        Guid batch, Guid[] locations, CancellationToken ct) =>
+        WithCoreAsync(space, core => SpaceSourceIdentityService.CheckDesignEditAsync(core, execution.ActorId,
+            site, version, floor, content, batch, locations, () => DesignUpdates(space, version), ct), ct);
+
     public Task SaveDesignAsync(SpaceContext space, Guid site, Guid version, Guid floor, long content,
         Guid batch, Guid[] locations, CancellationToken ct) =>
         WithCoreAsync(space, core => SpaceSourceIdentityService.SaveDesignEditAsync(core, execution.ActorId,
-            site, version, floor, content, batch, locations, t => space.SaveChangesAsync(t), ct), ct);
+            site, version, floor, content, batch, locations, () => DesignUpdates(space, version),
+            t => space.SaveChangesAsync(t), ct), ct);
 
     private async Task WithCoreAsync(SpaceContext space, Func<CP6Context, Task> action, CancellationToken ct)
     {

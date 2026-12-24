@@ -21,6 +21,7 @@ export type MasterProposal = {
 type Body = LocationCodingEnvelope | (MasterRequest & { proposalHash: string })
 export type PendingCommand = Scope & {
   stamp: string; kind: 'coding' | 'master'; body: Body; expected: unknown
+  sequence?: string
   unresolved?: boolean
   phase: 'UNKNOWN' | 'ROLLED_BACK' | 'CONFLICT' | 'UNREGISTERED'
 }
@@ -210,6 +211,7 @@ export function useMasterCommand(version: Ref<string>, floor: Ref<string>, api: 
   const comparison = shallowRef<Body | null>(null)
   const notice = shallowRef('')
   const reason = shallowRef('')
+  const verifiedPending = shallowRef(false)
   const ready = shallowRef(false)
   const synchronized = shallowRef(0)
   const stale = shallowRef(false)
@@ -286,6 +288,7 @@ export function useMasterCommand(version: Ref<string>, floor: Ref<string>, api: 
   }
   async function restore() {
     const start = ++generation
+    verifiedPending.value = false
     ready.value = false
     key = ''
     raw = null
@@ -307,7 +310,7 @@ export function useMasterCommand(version: Ref<string>, floor: Ref<string>, api: 
       if (raw !== null) {
         const saved: PendingCommand = storage(() => JSON.parse(raw!))
         if (!saved || saved.stamp !== owner || !sameId(saved.version, s.version) || !sameId(saved.floor, s.floor) ||
-            !object(saved.body) || !id(envelope(saved.body)?.commandBatchId) || !hash(saved.body.proposalHash) ||
+            !id(saved.sequence) || !object(saved.body) || !id(envelope(saved.body)?.commandBatchId) || !hash(saved.body.proposalHash) ||
             !['master', 'coding'].includes(saved.kind) || !['UNKNOWN', 'CONFLICT', 'ROLLED_BACK'].includes(saved.phase) ||
             saved.unresolved !== (saved.phase === 'UNKNOWN')) return fail(storageFailure)
         pending.value = { ...saved, stamp }
@@ -338,30 +341,47 @@ export function useMasterCommand(version: Ref<string>, floor: Ref<string>, api: 
   }
   function clear() {
     storage(() => localStorage.removeItem(key))
+    verifiedPending.value = false
     raw = null
     pending.value = null
     reason.value = ''
     generation++
   }
-  async function operate<T>(record: PendingCommand | null, run: (check: () => void) => Promise<T>): Promise<T> {
+  function sameArchive(saved: PendingCommand, value: PendingCommand | null) {
+    return value && value.stamp === stamp && value.kind === saved.kind &&
+      sameId(value.version, version.value) && sameId(value.floor, floor.value) &&
+      sameId(saved.sequence, value.sequence) &&
+      sameId(envelope(saved.body).commandBatchId, envelope(value.body).commandBatchId) &&
+      JSON.stringify(saved.expected) === JSON.stringify(value.expected)
+  }
+  async function prepare(record: PendingCommand | null, reading = false) {
     const n = generation
     await restoring
     if (n !== generation || pending.value !== record) throw new Error(changed)
     if (!ready.value || !key) return fail(notice.value || queryFailure)
     const name = key
+    const archive = raw
     const original = record && JSON.stringify(record.body)
+    const saved: PendingCommand | null = archive && record ? storage(() => JSON.parse(archive)) : null
     const current = ticket()
+    verifiedPending.value = false
     notice.value = ''
     const check = () => {
       if (!current() || stamp !== storage(identityStamp) || key !== name) throw new Error(changed)
       if (storage(() => localStorage.getItem(name)) !== raw ||
-          record && (JSON.stringify(record.body) !== original || JSON.stringify(pending.value?.body) !== original)) {
+          record && (JSON.stringify(record.body) !== original || JSON.stringify(pending.value?.body) !== original ||
+            !saved || saved.stamp !== name || JSON.stringify(saved.body) !== original ||
+            reading && (archive !== raw || !sameArchive(saved, pending.value)))) {
         reload()
         stale.value = true
         notice.value = changed
         throw new Error(changed)
       }
     }
+    return { name, check }
+  }
+  async function operate<T>(record: PendingCommand | null, run: (check: () => void) => Promise<T>): Promise<T> {
+    const { name, check } = await prepare(record)
     return locked(name, async () => {
       check()
       return run(check)
@@ -416,14 +436,13 @@ export function useMasterCommand(version: Ref<string>, floor: Ref<string>, api: 
         !sameId(reply.modelVersionId, record.version) || !sameId(reply.floorLogicalId, record.floor) ||
         !sameId(reply.commandBatchId, batch)) return fail(queryFailure)
     if (reply.registration === 'REGISTERED' && reply.reason == null) {
-      if (reply.assessment === 'DIFFERENT') {
-        save({ ...record, phase: 'CONFLICT', unresolved: false })
-        return 'DIFFERENT'
-      }
+      if (reply.assessment === 'DIFFERENT') return 'DIFFERENT'
       if (reply.assessment === 'MATCH') return 'MATCH'
     }
     if (reply.registration === 'NOT_REGISTERED') {
       if (reply.assessment === 'ALLOWED_NOW' && reply.reason == null) return 'ABSENT'
+      if (reply.assessment === 'UNKNOWN' && reply.reason == null)
+        return fail('当前无法判断能否登记，请保留原编号并稍后查回')
       if (reply.assessment === 'WOULD_REJECT' && text(reply.reason) && /^([A-Z][A-Z0-9_]+)$/.test(reply.reason)) {
         reason.value = reply.reason
         return 'ABSENT'
@@ -435,40 +454,62 @@ export function useMasterCommand(version: Ref<string>, floor: Ref<string>, api: 
     const response = await api.get(scope(), envelope(record.body).commandBatchId).catch(() => null)
     check()
     if (!response) return fail(queryFailure)
-    return complete(record, response, check)
+    return response
   }
   function recover() {
     const record = pending.value
     if (!record) throw new Error('没有可恢复的命令')
-    return operate(record, async check => {
-      if (record.phase === 'ROLLED_BACK') return write(record, check)
-      const original = { ...record, phase: 'UNKNOWN' as const, unresolved: true }
-      if (record.phase === 'UNREGISTERED') pending.value = original
-      reason.value = ''
-      let response: unknown
-      try {
-        response = await api.get(scope(), envelope(record.body).commandBatchId)
-      } catch (error) {
+    if (record.phase === 'ROLLED_BACK') return operate(record, check => write(record, check))
+    return readResult(record)
+  }
+  async function readResult(record: PendingCommand) {
+    const { name, check } = await prepare(record, true)
+    check()
+    const original = { ...record, phase: 'UNKNOWN' as const, unresolved: true }
+    if (record.phase === 'UNREGISTERED') pending.value = original
+    reason.value = ''
+
+    // 读请求不占用页面锁。只在改变存档时尝试取锁，原窗口仍在提交时保留原号。
+    async function update(change: () => void) {
+      let updated = false
+      await navigator.locks?.request(name, { mode: 'exclusive', ifAvailable: true }, lock => {
         check()
-        if (record.phase !== 'CONFLICT' && object(error) && object(error.response) &&
-            error.response.status === 404 && object(error.response.data) && error.response.data.code === 404 &&
-            error.response.data.message === 'RESOURCE_NOT_FOUND') {
-          const status = await registration(original, check)
-          check()
-          if (status === 'ABSENT') pending.value = { ...original, phase: 'UNREGISTERED' }
-          if (status === 'MATCH') return lookup(original, check)
-          throw error
-        }
-        return fail(queryFailure)
-      }
+        if (!lock) return
+        change()
+        updated = true
+      })
+      if (!updated) check()
+      return updated
+    }
+    const conflict = () => save({ ...original, phase: 'CONFLICT', unresolved: false })
+    let response: unknown
+    try {
+      response = await api.get(scope(), envelope(record.body).commandBatchId)
+    } catch (error) {
       check()
-      if (!matchesResult(record, response)) {
-        // 只接受服务端用原正文算出的异体结论。单凭返回内容异常不能放弃。
-        await registration(original, check)
-        throw new Error('结果与原命令不一致，保留原编号等待查回')
-      }
-      return complete(record, response, check)
-    })
+      if (record.phase === 'CONFLICT' || !object(error) || !object(error.response) ||
+          error.response.status !== 404 || !object(error.response.data) || error.response.data.code !== 404 ||
+          error.response.data.message !== 'RESOURCE_NOT_FOUND') return fail(queryFailure)
+      const status = await registration(original, check)
+      check()
+      if (status === 'ABSENT') pending.value = { ...original, phase: 'UNREGISTERED' }
+      if (status === 'DIFFERENT') await update(conflict)
+      if (status !== 'MATCH') throw error
+      response = await lookup(original, check)
+    }
+    check()
+    if (!matchesResult(record, response)) {
+      // 只接受服务端用原正文算出的异体结论。单凭返回内容异常不能放弃。
+      const status = await registration(original, check)
+      check()
+      if (status === 'DIFFERENT') await update(conflict)
+      throw new Error('结果与原命令不一致，保留原编号等待查回')
+    }
+    if (!await update(clear)) {
+      check()
+      verifiedPending.value = true
+    }
+    return response
   }
   function retryUnregistered() {
     const record = pending.value
@@ -487,7 +528,8 @@ export function useMasterCommand(version: Ref<string>, floor: Ref<string>, api: 
         reason.value = ''
         const status = await registration(original, check)
         check()
-        if (status === 'MATCH') await lookup(original, check)
+        if (status === 'MATCH') complete(original, await lookup(original, check), check)
+        if (status === 'DIFFERENT') save({ ...original, phase: 'CONFLICT', unresolved: false })
         if (status !== 'ABSENT') return false
         storage(() => localStorage.setItem(key + '.comparison', JSON.stringify({ body: record.body })))
         comparison.value = record.body
@@ -514,6 +556,6 @@ export function useMasterCommand(version: Ref<string>, floor: Ref<string>, api: 
     window.removeEventListener(AUTH_EVENT, reload)
     window.removeEventListener('storage', synchronize)
   })
-  return { pending, comparison, notice, reason, ready, synchronized, stale, send, recover, retryUnregistered,
+  return { pending, comparison, notice, reason, verifiedPending, ready, synchronized, stale, send, recover, retryUnregistered,
     endUnregistered, discard, ticket, scope, reload }
 }

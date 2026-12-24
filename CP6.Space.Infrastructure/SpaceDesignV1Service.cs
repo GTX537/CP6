@@ -758,7 +758,7 @@ public sealed partial class SpaceDesignV1Service :
             var model = await FindModelByVersionAsync(versionId, cancellationToken);
             EnsureWritable(model);
             // 只读核对已经按本人过滤登记。预演不能因其他人的同号记录而改变结论。
-            var original = review is { Preview: true, CheckingRegistration: true } ? null :
+            var original = review?.CheckingRegistration == true ? null :
                 await ReadElementCommandReplayAsync(request.CommandBatchId, requestHash, review, cancellationToken);
             if (original != null)
             {
@@ -927,7 +927,7 @@ public sealed partial class SpaceDesignV1Service :
                 review,
                 cancellationToken);
 
-            var batch = SpaceElementCommandBatch.Create(
+            var batch = review?.CheckingRegistration == true ? null : SpaceElementCommandBatch.Create(
                 _execution.TenantId,
                 request.CommandBatchId,
                 versionId,
@@ -941,7 +941,7 @@ public sealed partial class SpaceDesignV1Service :
                 requestHash,
                 _execution.ActorId,
                 RequireUtcNow());
-            _context.ElementCommandBatches.Add(batch);
+            if (batch != null) _context.ElementCommandBatches.Add(batch);
 
             var affectedElementCommands =
                 new Dictionary<Guid, SpaceElementCommandDto>();
@@ -1118,6 +1118,7 @@ public sealed partial class SpaceDesignV1Service :
                     }
                 }
 
+                if (batch == null) continue;
                 _context.ElementCommandRecords.Add(
                     SpaceElementCommandRecord.Create(
                         _execution.TenantId,
@@ -1131,10 +1132,12 @@ public sealed partial class SpaceDesignV1Service :
                         afterJson));
             }
 
-            var sourceLocationIds = await ReviewChangesAsync(model, version, floor, batch, inputHash, review, cancellationToken);
+            var sourceLocationIds = await ReviewChangesAsync(model, version, floor,
+                request.CommandBatchId, inputHash, review, cancellationToken);
             floor.AdvanceRevision(request.ExpectedFloorRevision);
             version.TouchContent();
-            if (review?.Preview != true) await SaveMasterAsync(model, version, batch, sourceLocationIds, cancellationToken);
+            await ProcessMasterChangesAsync(model, version, floorLogicalId, request.CommandBatchId,
+                sourceLocationIds, review, cancellationToken);
 
             var affected = affectedElementCommands
                 .OrderBy(pair => pair.Key)
@@ -1182,10 +1185,16 @@ public sealed partial class SpaceDesignV1Service :
                     .ToArray());
             if (review?.Preview == true)
             {
+                if (review.CheckingRegistration)
+                {
+                    await CheckOwnCommandIdsAsync(versionId, floorLogicalId, request.Commands.Select(x => x.CommandId).ToArray(),
+                        SpaceErrorCodes.CommandConflict, cancellationToken);
+                    await EnsureActiveEditLeaseAsync(versionId, floorLogicalId, request.LeaseId, request.ClientInstanceId, cancellationToken);
+                }
                 await EndPreviewAsync(transaction, cancellationToken);
                 return response;
             }
-            batch.Complete(
+            batch!.Complete(
                 floor.Revision,
                 version.ContentRevision,
                 JsonSerializer.Serialize(response, JsonOptions));
@@ -1270,7 +1279,7 @@ public sealed partial class SpaceDesignV1Service :
             var model = await FindModelByVersionAsync(versionId, cancellationToken);
             EnsureWritable(model);
             // 只读核对已经按本人过滤登记。预演不能因其他人的同号记录而改变结论。
-            var original = review is { Preview: true, CheckingRegistration: true } ? null :
+            var original = review?.CheckingRegistration == true ? null :
                 await ReadLayoutCommandReplayAsync(request.CommandBatchId, requestHash, review, cancellationToken);
             if (original != null)
             {
@@ -1411,7 +1420,7 @@ public sealed partial class SpaceDesignV1Service :
             var levels = new List<SpaceRackLevelRevision>();
             var locations = new List<SpaceLocationRevision>();
             var commandResults = new List<SpaceLayoutCommandResultDto>();
-            var batch = SpaceElementCommandBatch.Create(
+            var batch = review?.CheckingRegistration == true ? null : SpaceElementCommandBatch.Create(
                 _execution.TenantId,
                 request.CommandBatchId,
                 versionId,
@@ -1425,7 +1434,7 @@ public sealed partial class SpaceDesignV1Service :
                 requestHash,
                 _execution.ActorId,
                 RequireUtcNow());
-            _context.ElementCommandBatches.Add(batch);
+            if (batch != null) _context.ElementCommandBatches.Add(batch);
 
             void EnsureRackParentIsValid(
                 Guid zoneLogicalId,
@@ -1946,6 +1955,7 @@ public sealed partial class SpaceDesignV1Service :
                         command.CommandId,
                         command.Type,
                         command.TargetLogicalId));
+                if (batch == null) continue;
                 _context.ElementCommandRecords.Add(
                     SpaceElementCommandRecord.Create(
                         _execution.TenantId,
@@ -1959,10 +1969,12 @@ public sealed partial class SpaceDesignV1Service :
                         afterJson));
             }
 
-            var sourceLocationIds = await ReviewChangesAsync(model, version, floor, batch, inputHash, review, cancellationToken);
+            var sourceLocationIds = await ReviewChangesAsync(model, version, floor,
+                request.CommandBatchId, inputHash, review, cancellationToken);
             floor.AdvanceRevision(request.ExpectedFloorRevision);
             version.TouchContent();
-            if (review?.Preview != true) await SaveMasterAsync(model, version, batch, sourceLocationIds, cancellationToken);
+            await ProcessMasterChangesAsync(model, version, floorLogicalId, request.CommandBatchId,
+                sourceLocationIds, review, cancellationToken);
 
             var response = new ApplySpaceLayoutCommandBatchResponse(
                 request.CommandBatchId,
@@ -1986,10 +1998,16 @@ public sealed partial class SpaceDesignV1Service :
                 IdempotentReplay: false);
             if (review?.Preview == true)
             {
+                if (review.CheckingRegistration)
+                {
+                    await CheckOwnCommandIdsAsync(versionId, floorLogicalId, request.Commands.Select(x => x.CommandId).ToArray(),
+                        SpaceErrorCodes.CommandConflict, cancellationToken);
+                    await EnsureActiveEditLeaseAsync(versionId, floorLogicalId, request.LeaseId, request.ClientInstanceId, cancellationToken);
+                }
                 await EndPreviewAsync(transaction, cancellationToken);
                 return response;
             }
-            batch.Complete(
+            batch!.Complete(
                 floor.Revision,
                 version.ContentRevision,
                 JsonSerializer.Serialize(response, JsonOptions));
@@ -2064,6 +2082,112 @@ public sealed partial class SpaceDesignV1Service :
         return proposal;
     }
 
+    // 登记核对和实际写入共用写前快照，含再次读取本批要替换的全部库位。
+    private async Task<(SpaceModelVersion Version, SpaceFloorRevision Floor, PreviewSpaceLocationCodesResponse Proposal,
+        SpaceLocationCodeProposalItemDto[] Items, Dictionary<Guid, SpaceLocationRevision> Locations)> PrepareCodingAsync(
+        SpaceModel model, Guid versionId, Guid floorLogicalId, ApplySpaceLocationCodesRequest request, CancellationToken cancellationToken)
+    {
+        await SpaceFrozenWriteGate.CheckAsync(_context, versionId, cancellationToken);
+        await AcquireFloorEditLockAsync(
+            versionId,
+            floorLogicalId,
+            cancellationToken);
+        await EnsureActiveEditLeaseAsync(
+            versionId,
+            floorLogicalId,
+            request.LeaseId,
+            request.ClientInstanceId,
+            cancellationToken);
+
+        var version = await _context.Versions
+                          .SingleOrDefaultAsync(
+                              candidate => candidate.Id == versionId,
+                              cancellationToken)
+                      ?? throw NotFound(
+                          SpaceErrorCodes.VersionNotFound,
+                          "Space version");
+        var floor = await _context.FloorRevisions
+                        .SingleOrDefaultAsync(
+                            candidate =>
+                                candidate.ModelVersionId == versionId &&
+                                candidate.LogicalId == floorLogicalId,
+                            cancellationToken)
+                    ?? throw NotFound(
+                        SpaceErrorCodes.LogicalIdNotFound,
+                        "Space floor logical identity");
+        if (version.Status != SpaceVersionStatus.Draft)
+        {
+            throw Conflict(
+                SpaceErrorCodes.VersionStateInvalid,
+                "Only a Draft version accepts generated location codes.",
+                "open-or-create-draft");
+        }
+        if (floor.Revision != request.ExpectedFloorRevision ||
+            version.ContentRevision != request.ExpectedContentRevision)
+        {
+            throw Conflict(
+                SpaceErrorCodes.CodingProposalStale,
+                "The location coding preview no longer matches the current Draft revision.",
+                "preview-location-codes-again");
+        }
+
+        var proposal = await BuildLocationCodeProposalAsync(
+            model,
+            versionId,
+            floorLogicalId,
+            request.Mode,
+            request.ScopeZoneLogicalId,
+            request.ExpectedFloorRevision,
+            request.ExpectedContentRevision,
+            cancellationToken);
+        if (!string.Equals(
+                proposal.ProposalHash,
+                request.ProposalHash,
+                StringComparison.Ordinal))
+        {
+            throw Conflict(
+                SpaceErrorCodes.CodingProposalStale,
+                "The location coding rules or Draft inputs changed after preview.",
+                "preview-location-codes-again");
+        }
+
+        if (proposal.Items.Any(x => x.Decision == CodingDecisionConflict))
+            throw Conflict(SpaceErrorCodes.CodingConflict, "预览仍有编码冲突，请修正规则后重新预览。", "preview-location-codes-again");
+        var changedItems = proposal.Items
+            .Where(item => item.Decision == CodingDecisionModify)
+            .ToArray();
+        if (changedItems.Length == 0)
+        {
+            throw new SpaceProblemException(
+                SpaceErrorCodes.CodingRuleInvalid,
+                422,
+                "The coding proposal contains no changes.",
+                recoveryAction: "adjust-coding-scope-or-mode");
+        }
+
+        var changedIds = changedItems
+            .Select(item => item.LocationLogicalId)
+            .ToArray();
+        var locations = await _context.LocationRevisions
+            .Where(location =>
+                location.ModelVersionId == versionId &&
+                location.FloorLogicalId == floorLogicalId &&
+                changedIds.Contains(location.LogicalId))
+            .ToDictionaryAsync(
+                location => location.LogicalId,
+                cancellationToken);
+        if (locations.Count != changedItems.Length)
+        {
+            throw Conflict(
+                SpaceErrorCodes.CodingProposalStale,
+                "A location from the coding preview is no longer available.",
+                "preview-location-codes-again");
+        }
+        if (floor.Revision == long.MaxValue || version.ContentRevision == long.MaxValue)
+            throw Invalid("commands", "楼层或草稿修订已达到上限。");
+        return (version, floor, proposal, changedItems, locations);
+    }
+
     public Task<ApplySpaceLocationCodesResponse> ApplyLocationCodesAsync(Guid versionId, Guid floorLogicalId,
         ApplySpaceLocationCodesRequest request, CancellationToken cancellationToken = default) =>
         RetryEditAsync(() => ApplyLocationCodesCoreAsync(versionId, floorLogicalId, request, cancellationToken));
@@ -2092,103 +2216,8 @@ public sealed partial class SpaceDesignV1Service :
                 await CommitModelEditAsync(transaction, cancellationToken);
                 return original;
             }
-            await SpaceFrozenWriteGate.CheckAsync(_context, versionId, cancellationToken);
-            await AcquireFloorEditLockAsync(
-                versionId,
-                floorLogicalId,
-                cancellationToken);
-            await EnsureActiveEditLeaseAsync(
-                versionId,
-                floorLogicalId,
-                request.LeaseId,
-                request.ClientInstanceId,
-                cancellationToken);
-
-            var version = await _context.Versions
-                              .SingleOrDefaultAsync(
-                                  candidate => candidate.Id == versionId,
-                                  cancellationToken)
-                          ?? throw NotFound(
-                              SpaceErrorCodes.VersionNotFound,
-                              "Space version");
-            var floor = await _context.FloorRevisions
-                            .SingleOrDefaultAsync(
-                                candidate =>
-                                    candidate.ModelVersionId == versionId &&
-                                    candidate.LogicalId == floorLogicalId,
-                                cancellationToken)
-                        ?? throw NotFound(
-                            SpaceErrorCodes.LogicalIdNotFound,
-                            "Space floor logical identity");
-            if (version.Status != SpaceVersionStatus.Draft)
-            {
-                throw Conflict(
-                    SpaceErrorCodes.VersionStateInvalid,
-                    "Only a Draft version accepts generated location codes.",
-                    "open-or-create-draft");
-            }
-            if (floor.Revision != request.ExpectedFloorRevision ||
-                version.ContentRevision != request.ExpectedContentRevision)
-            {
-                throw Conflict(
-                    SpaceErrorCodes.CodingProposalStale,
-                    "The location coding preview no longer matches the current Draft revision.",
-                    "preview-location-codes-again");
-            }
-
-
-            var proposal = await BuildLocationCodeProposalAsync(
-                model,
-                versionId,
-                floorLogicalId,
-                request.Mode,
-                request.ScopeZoneLogicalId,
-                request.ExpectedFloorRevision,
-                request.ExpectedContentRevision,
-                cancellationToken);
-            if (!string.Equals(
-                    proposal.ProposalHash,
-                    request.ProposalHash,
-                    StringComparison.Ordinal))
-            {
-                throw Conflict(
-                    SpaceErrorCodes.CodingProposalStale,
-                    "The location coding rules or Draft inputs changed after preview.",
-                    "preview-location-codes-again");
-            }
-
-            if (proposal.Items.Any(x => x.Decision == CodingDecisionConflict))
-                throw Conflict(SpaceErrorCodes.CodingConflict, "预览仍有编码冲突，请修正规则后重新预览。", "preview-location-codes-again");
-            var changedItems = proposal.Items
-                .Where(item => item.Decision == CodingDecisionModify)
-                .ToArray();
-            if (changedItems.Length == 0)
-            {
-                throw new SpaceProblemException(
-                    SpaceErrorCodes.CodingRuleInvalid,
-                    422,
-                    "The coding proposal contains no changes.",
-                    recoveryAction: "adjust-coding-scope-or-mode");
-            }
-
-            var changedIds = changedItems
-                .Select(item => item.LocationLogicalId)
-                .ToArray();
-            var locations = await _context.LocationRevisions
-                .Where(location =>
-                    location.ModelVersionId == versionId &&
-                    location.FloorLogicalId == floorLogicalId &&
-                    changedIds.Contains(location.LogicalId))
-                .ToDictionaryAsync(
-                    location => location.LogicalId,
-                    cancellationToken);
-            if (locations.Count != changedItems.Length)
-            {
-                throw Conflict(
-                    SpaceErrorCodes.CodingProposalStale,
-                    "A location from the coding preview is no longer available.",
-                    "preview-location-codes-again");
-            }
+            var (version, floor, proposal, changedItems, locations) =
+                await PrepareCodingAsync(model, versionId, floorLogicalId, request, cancellationToken);
 
             var batch = SpaceElementCommandBatch.Create(
                 _execution.TenantId,
@@ -2229,9 +2258,7 @@ public sealed partial class SpaceDesignV1Service :
                 _context.ElementCommandRecords.Add(
                     SpaceElementCommandRecord.Create(
                         _execution.TenantId,
-                        OperationId(Hash(
-                            $"location-coding-command\n{request.CommandBatchId:D}\n" +
-                            $"{item.LocationLogicalId:D}")),
+                        CodingCommandId(request.CommandBatchId, item.LocationLogicalId),
                         batch,
                         index,
                         "ApplyGeneratedLocationCode",

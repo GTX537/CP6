@@ -3352,7 +3352,9 @@ async function retryUnsavedEnvelope(resend = false): Promise<void> {
     if (resend) await master.retryUnregistered()
     else await master.recover()
     if (!active()) return
-    savedMaster()
+    // 另一页仍持锁时保留本页的查回入口，等存档同步或稍后再核对清除。
+    if (master.verifiedPending.value) saveState.value = 'saved'
+    else savedMaster()
     await loadScene()
     if (active()) ElMessage.success(t('已核对原命令结果'))
   } catch (error) {
@@ -4072,7 +4074,8 @@ function tabClientInstanceId(): string {
       <button type="button" :disabled="saveState === 'saving'" @click="master.reload()">重新核对本机记录</button>
     </div>
     <div v-if="(revisionConflict || pendingMaster) && (unsavedEnvelope || unsavedCodingEnvelope)" class="revision-recovery" role="alert">
-      <strong>{{ pendingMaster?.phase === 'UNREGISTERED' ? '服务端暂未登记此命令' : pendingMaster?.phase === 'UNKNOWN' ? '提交结果待查，保留原命令' : pendingMaster?.phase === 'CONFLICT' ? '编号已用于其他内容' : '提交未完成，输入已保留' }}</strong>
+      <strong v-if="master.verifiedPending.value">{{ t('已核对原命令结果') }}，等待其他页面同步，可稍后再次查回。</strong>
+      <strong v-else>{{ pendingMaster?.phase === 'UNREGISTERED' ? '服务端暂未登记此命令' : pendingMaster?.phase === 'UNKNOWN' ? '提交结果待查，保留原命令' : pendingMaster?.phase === 'CONFLICT' ? '编号已用于其他内容' : '提交未完成，输入已保留' }}</strong>
         <span>命令包 {{ unsavedCommandBatchId?.slice(0, 8) }}… 已保留。</span>
       <button v-if="pendingMaster" type="button" :disabled="saveState === 'saving'" @click="retryUnsavedEnvelope()">{{ pendingMaster.phase === 'ROLLED_BACK' ? '按原编号重试' : '按原编号查回' }}</button>
       <template v-if="pendingMaster?.phase === 'UNREGISTERED'">

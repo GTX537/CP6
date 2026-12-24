@@ -176,7 +176,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     private static async Task<(SpaceMasterService Master, RackDto Rack, SpaceSourceItemV1 Source)> RegisteredRack(
-        Harness h, string revision = "7", bool published = false, Action<SceneService>? scene = null)
+        Harness h, string revision = "7", bool published = false, Action<SceneService>? scene = null, bool register = true)
     {
         var (site, _, id, original) = await SourceOriginal(h, revision);
         await EngineeringAction(h, "space-floor", "edit");
@@ -196,7 +196,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         h.Db.ChangeTracker.Clear();
         var directory = Identities(h);
         var row = Assert.Single((await directory.ListAsync(site)).Items);
-        var registered = await directory.RecordAsync(original with { NativeEtag = row.NativeEtag, ItemDigest = row.ItemDigest });
+        var registered = register ? await directory.RecordAsync(original with { NativeEtag = row.NativeEtag, ItemDigest = row.ItemDigest }) : row;
         var master = new SpaceMasterService(h.Db, new LocationGeometryService(h.Db),
             (ILocationPublishService)null!, iam, PrivacySession(h), default);
         scene?.Invoke(new SceneService(h.Db, new LocationGeometryService(h.Db), null!,

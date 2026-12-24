@@ -188,6 +188,49 @@ describe('没有登记时的恢复和重新预览', () => {
     return { wrapper, state, post, get, resolve }
   }
 
+  it('原窗口提交已经落地但回包在途，另一窗口持有同一原号应能只读查回匹配结果', async () => {
+    const held = new Set<string>()
+    const request = vi.fn(async (name: string, options: LockOptions, run: (value: unknown) => Promise<unknown>) => {
+      if (held.has(name)) {
+        expect(options.ifAvailable).toBe(true)
+        return run(null)
+      }
+      held.add(name)
+      try { return await run({ name }) } finally { held.delete(name) }
+    })
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: { request } })
+    let deliver!: () => void
+    let committed = false
+    const first = open(vi.fn(async () => {
+      committed = true
+      return new Promise(resolve => { deliver = () => resolve(expected) })
+    }))
+    const sending = first.state.send('coding', body, expected)
+    await flushPromises()
+    expect(committed).toBe(true)
+    expect(held.size).toBe(1)
+    context.mockResolvedValueOnce({ ...target(), floorRevision: 1, contentRevision: 9 })
+    const second = open(vi.fn(), vi.fn().mockResolvedValue(expected))
+    try {
+      await flushPromises()
+      expect(second.state.pending.value?.body).toEqual(body)
+      expect(matchesResult(second.state.pending.value!, expected)).toBe(true)
+      const saved = localStorage.getItem(localStorage.key(0)!)
+      const answer = await second.state.recover().catch(err => err.message)
+      expect({ reads: second.get.mock.calls.length, matches: answer === expected,
+        writes: second.post.mock.calls.length, notice: second.state.notice.value, held: held.size })
+        .toEqual({ reads: 1, matches: true, writes: 0, notice: '', held: 1 })
+      expect(localStorage.getItem(localStorage.key(0)!)).toBe(saved)
+      expect(second.state.pending.value?.body).toEqual(body)
+      expect(second.state.verifiedPending.value).toBe(true)
+    } finally {
+      deliver()
+      await sending.catch(() => undefined)
+      first.wrapper.unmount()
+      second.wrapper.unmount()
+    }
+  })
+
   it.each([
     ['断网', new Error('模拟断网')], ['服务端异常', problem(500, 'INTERNAL_ERROR')],
     ['网关没有禁止缓存标记', new Error('命令响应缺少禁止缓存标记')],
@@ -279,6 +322,97 @@ describe('没有登记时的恢复和重新预览', () => {
     await expect(vm.state.send('coding', body, expected)).rejects.toThrow('断网')
     return vm
   }
+
+  it.each(['新编号', '同号新序号', '同号异体', '换人', '请求过期'])('只读查回迟到时遇到%s，不能清除存档', async change => {
+    const vm = await lost()
+    const name = localStorage.key(0)!
+    const stored = JSON.parse(localStorage.getItem(name)!)
+    let finish!: (result: unknown) => void
+    vm.get.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const reading = vm.state.recover()
+    await flushPromises()
+    expect(vm.get).toHaveBeenCalledOnce()
+    if (change === '新编号') stored.body.commandBatchId = uuid(87)
+    if (change === '同号新序号') stored.sequence = uuid(88)
+    if (change === '同号异体') stored.body.proposalHash = 'f'.repeat(64)
+    if (change === '换人') session.stamp = '模拟身份 B'
+    if (change === '请求过期') vm.state.ticket()
+    const latest = JSON.stringify(stored)
+    localStorage.setItem(name, latest)
+    finish(expected)
+    await expect(reading).rejects.toThrow()
+    expect(localStorage.getItem(name)).toBe(latest)
+    expect(vm.post).toHaveBeenCalledOnce()
+    vm.wrapper.unmount()
+  })
+
+  it('查回成功只在清档时取锁，锁内发现新编号就保留', async () => {
+    const vm = await lost()
+    const name = localStorage.key(0)!
+    const stored = JSON.parse(localStorage.getItem(name)!)
+    const latest = JSON.stringify({ ...stored, sequence: uuid(88), body: { ...body, commandBatchId: uuid(87) } })
+    vm.get.mockResolvedValueOnce(expected)
+    const request = vi.fn(async (_key, _options, run) => {
+      expect(vm.get).toHaveBeenCalledOnce()
+      localStorage.setItem(name, latest)
+      return run({})
+    })
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: { request } })
+    await expect(vm.state.recover()).rejects.toThrow()
+    expect(request).toHaveBeenCalledOnce()
+    expect(localStorage.getItem(name)).toBe(latest)
+    await flushPromises()
+    expect(vm.state.pending.value?.body).toEqual({ ...body, commandBatchId: uuid(87) })
+    vm.wrapper.unmount()
+  })
+
+  it('锁占用时 404 后可只读核对并查回，重发和本人结束仍互斥', async () => {
+    const vm = await lost()
+    const name = localStorage.key(0)!
+    const saved = localStorage.getItem(name)
+    const request = vi.fn(async (_key, _options, run) => run(null))
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: { request } })
+    await expect(vm.state.recover()).rejects.toBeTruthy()
+    expect(vm.state.pending.value?.phase).toBe('UNREGISTERED')
+    expect(request).not.toHaveBeenCalled()
+    await expect(vm.state.retryUnregistered()).rejects.toThrow('页面锁')
+    expect(await vm.state.endUnregistered(() => true)).toBe(false)
+    expect(vm.resolve).toHaveBeenCalledOnce()
+    vm.resolve.mockResolvedValueOnce({ ...registration, registration: 'REGISTERED', assessment: 'MATCH' })
+    vm.get.mockRejectedValueOnce(missing).mockResolvedValueOnce(expected)
+    await expect(vm.state.recover()).resolves.toEqual(expected)
+    expect(localStorage.getItem(name)).toBe(saved)
+    expect(vm.state.verifiedPending.value).toBe(true)
+    expect(vm.state.notice.value).toBe('')
+    expect(vm.post).toHaveBeenCalledOnce()
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: vi.fn(async (_k, _o, run) => run({})) } })
+    vm.get.mockResolvedValueOnce(expected)
+    await expect(vm.state.recover()).resolves.toEqual(expected)
+    expect(localStorage.getItem(name)).toBeNull()
+    expect(vm.state.verifiedPending.value).toBe(false)
+    vm.wrapper.unmount()
+  })
+
+  it('来源准入无法判断时不开放重发和结束', async () => {
+    const vm = await lost()
+    vm.resolve.mockResolvedValueOnce({ ...registration, assessment: 'UNKNOWN' })
+    await expect(vm.state.recover()).rejects.toThrow('无法判断')
+    expect(vm.state.pending.value?.phase).toBe('UNKNOWN')
+    expect(() => vm.state.retryUnregistered()).toThrow()
+    expect(await vm.state.endUnregistered(() => true)).toBe(false)
+    vm.wrapper.unmount()
+  })
+
+  it.each(['序号', '正文'])('查回之前核实存档%s，不发送遭改动的原请求', async field => {
+    const vm = await lost()
+    const saved = localStorage.getItem(localStorage.key(0)!)
+    if (field === '序号') vm.state.pending.value!.sequence = uuid(95)
+    else vm.state.pending.value!.body.proposalHash = 'c'.repeat(64)
+    await expect(vm.state.recover()).rejects.toThrow('已变化')
+    expect(vm.get).not.toHaveBeenCalled()
+    expect(localStorage.getItem(localStorage.key(0)!)).toBe(saved)
+    vm.wrapper.unmount()
+  })
 
   it('交班后本人换登录轮次回来仍能处理原编号，另一人看不到', async () => {
     const vm = await lost()

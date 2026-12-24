@@ -157,12 +157,18 @@ public sealed partial class SpaceSourceIdentityService
             !after.SequenceEqual(await PersistedAsync(db, edit, ct))) throw Conflict();
     }
 
+    private static long RequireAdvanceableRevision(SpaceSourceItemV1 prior, long sequence)
+    {
+        var previous = Positive(prior.SourceLocationRevision) ?? throw Conflict();
+        if (previous == long.MaxValue || sequence == long.MaxValue)
+            throw new OrderPriceCorrectionException("SPACE_SOURCE_REVISION_EXHAUSTED", 409);
+        return previous;
+    }
+
     private static async Task AppendSuccessorAsync(CP6Context db, Guid actor, Guid version, long content,
         SpaceSourceItemV1 prior, SpaceSourceItemV1 current, long sequence, Guid? batch, CancellationToken ct)
     {
-        var previous = Positive(prior.SourceLocationRevision) ?? throw Conflict();
-        if (previous == long.MaxValue)
-            throw new OrderPriceCorrectionException("SPACE_SOURCE_REVISION_EXHAUSTED", 409);
+        var previous = RequireAdvanceableRevision(prior, sequence);
         var tenant = db.CurrentTenantId;
         var site = current.Site.Id;
         var id = current.SourceLocationId;

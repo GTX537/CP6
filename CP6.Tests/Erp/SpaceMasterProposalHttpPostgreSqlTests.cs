@@ -10,6 +10,164 @@ namespace CP6.Tests.Erp;
 
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
+    private static async Task<(SpaceModelVersion Published, SpaceModelVersion Version, SpaceEditLease Lease)> SeedSourceDesign(
+        Harness h, CP6.Space.Infrastructure.SpaceContext space, CP6.Entity.DTOs.Space.RackDto rack,
+        CP6.Core.Services.Space.SpaceSourceItemV1 prior, int draftX, bool nameOnly = false)
+    {
+        var tenant = h.Tenant;
+        var site = prior.Site.Id;
+        var source = prior.SourceLocationId;
+        var model = SpaceModel.Create(tenant, site);
+        var published = SpaceModelVersion.CreateDraft(tenant, model.Id, 3, "模拟既有发布");
+        var version = SpaceModelVersion.CreateDraft(tenant, model.Id, 4, "模拟编辑", published.Id);
+        var level = Guid.NewGuid();
+        space.AddRange(model, published, version);
+        foreach (var snapshot in new[] { published, version })
+        {
+            var floor = SpaceFloorRevision.Create(tenant, snapshot.Id, prior.FloorId, site, 0, prior.FloorCode, "模拟楼层");
+            var zone = SpaceZoneRevision.Create(tenant, snapshot.Id, rack.ZoneId, floor.LogicalId, "Z", 1);
+            var row = SpaceRackRevision.Create(tenant, snapshot.Id, rack.Id!.Value, floor.LogicalId, zone.LogicalId, "R");
+            row.ConfigureGeometry(snapshot.Id == version.Id ? draftX : 0, 0, 0, 0, 200, 100, 100);
+            space.AddRange(floor, zone, row,
+                SpaceRackLevelRevision.Create(tenant, snapshot.Id, level, row.LogicalId, 1, 0, 100,
+                    nameOnly ? 1 : 2, 1, 100, 100, maxLoad: nameOnly ? null : 0, beamHeight: 0),
+                SpaceLocationRevision.Create(tenant, snapshot.Id, source, floor.LogicalId, row.LogicalId,
+                    prior.LocationCode, 1, 1, 1, 100, 100, 100));
+        }
+        await space.SaveChangesAsync();
+        published.BeginValidation();
+        published.MarkReady(SpaceDesignSampleHash, "模拟规则", SpaceDesignSampleHash);
+        published.BeginPublishing();
+        published.MarkPublished(h.User, DateTime.UtcNow);
+        model.BeginCutover(Guid.NewGuid());
+        model.MarkFrozen();
+        model.MarkBootstrapping();
+        model.MarkVerified(published);
+        model.ActivateDesignV1();
+        model.ReserveDraft(version);
+        var lease = SpaceEditLease.Create(tenant, version.Id, prior.FloorId, h.User, "模拟编辑", Guid.NewGuid(),
+            DateTime.UtcNow, TimeSpan.FromMinutes(4));
+        space.EditLeases.Add(lease);
+        await space.SaveChangesAsync();
+        space.ChangeTracker.Clear();
+        return (published, version, lease);
+    }
+
+    [TenantManagementPostgresTheory]
+    [InlineData(20, "7", "SPACE_SOURCE_PREDECESSOR_CONFLICT")]
+    [InlineData(0, "9223372036854775807", "SPACE_SOURCE_REVISION_EXHAUSTED")]
+    public Task SpaceMasterProposal_source_registration_refusal(int draftX, string revision, string reason) =>
+        CheckSourceMove(draftX, revision, 150, reason);
+
+    [TenantManagementPostgresTheory]
+    [InlineData("9223372036854775807", 0, false)]
+    [InlineData("9223372036854775807", 0, true)]
+    [InlineData(null, 150, false)]
+    [InlineData("7", 150, false)]
+    public Task SpaceMasterProposal_source_registration_allowed(string? revision, int targetX, bool rename) =>
+        CheckSourceMove(0, revision, targetX, null, rename);
+
+    private async Task CheckSourceMove(int draftX, string? revision, int targetX, string? reason, bool rename = false)
+    {
+        await using var h = await Seed();
+        var (_, rack, prior) = await RegisteredRack(h, revision ?? "7", published: true, register: revision != null);
+        var source = prior.SourceLocationId;
+        var site = prior.Site.Id;
+        h.Db.WmsBins.Add(new() { Id = source, WarehouseCd = "W1", LocationCode = prior.LocationCode!, Version = 3 });
+        h.Db.Stocks.Add(new() { WarehouseCd = "W1", LocationCd = prior.LocationCode!, ProductCd = "SIM",
+            LotNo = "SIM", PhysicalQty = 9.12345678m, AvailableQty = 9.12345678m, UnitPrice = 1.25m });
+        await h.Db.SaveChangesAsync();
+        h.Db.ChangeTracker.Clear();
+        await GrantSpaceDesignActions(h, "model:edit", "model:read");
+        var connection = h.Db.Database.GetConnectionString()!;
+        await using var space = SpaceDesignContext(connection, new(h.Tenant, h.User));
+        await space.Database.MigrateAsync();
+        var (_, version, lease) = await SeedSourceDesign(h, space, rack, prior, draftX, nameOnly: rename);
+        await using var host = await AuthenticationApiProcess.Start(connection, SpaceDesignSettings(h.Tenant, site));
+        var actor = await Login(host, h);
+        var path = $"{SpaceDesignPath}/versions/{version.Id:D}/floors/{prior.FloorId:D}/";
+        var batch = Guid.NewGuid();
+        // 改名会把子库位纳入受影响集合，但不改变来源位置的业务内容。
+        var move = rename
+            ? new SpaceMasterCommand(null, new(1, batch, lease.ClientInstanceId, lease.LeaseId, 0, 0,
+                [new(Guid.NewGuid(), "UpdateRack", rack.Id!.Value, UpdateRack: new(rack.ZoneId, null, "R",
+                    "模拟改名", null, null, 0, 0, 0, 0, 200, 100, 100, [new(1, 0, 100, 1, 1, 100, 100, 0, null)]))]))
+            : new SpaceMasterCommand(new(1, batch, lease.ClientInstanceId, lease.LeaseId, 0,
+                [new(Guid.NewGuid(), "MoveObject", rack.Id!.Value, null, new(targetX, 0, 0))], 0), null);
+        Task<HttpResponseMessage> Post(string url, object data) =>
+            host.Send(OperationsRequest(actor, HttpMethod.Post, path + url, data));
+        using var preview = await Post("master-commands:preview", move);
+        Assert.True(preview.IsSuccessStatusCode, await OperationsFailure(preview));
+        var proposal = (await preview.Content.ReadFromJsonAsync<SpaceMasterProposal>())!;
+        if (rename)
+        {
+            Assert.Contains(proposal.Changes, x => x.LogicalId == source && x.Before == x.After);
+            Assert.Equal(rack.Id!.Value, Assert.Single(proposal.Changes, x => x.Before != x.After).LogicalId);
+        }
+        var command = move with { ProposalHash = proposal.ProposalHash };
+        async Task<long[]> Observations() => await h.Db.Database.SqlQuery<long>($"""
+            SELECT source_revision AS "Value" FROM cp6_space_source_v1.observations
+            WHERE tenant_id={h.Tenant} AND site_id={site} AND source_id={source} ORDER BY observation_no
+            """).ToArrayAsync();
+        var before = await Observations();
+        if (revision == null) Assert.Empty(before);
+        else Assert.Equal(long.Parse(revision), Assert.Single(before));
+        async Task Unchanged()
+        {
+            Assert.Empty(await space.ElementCommandBatches.AsNoTracking().ToArrayAsync());
+            Assert.Empty(await space.ElementCommandRecords.AsNoTracking().ToArrayAsync());
+            Assert.Equal(0L, (await space.Versions.AsNoTracking().SingleAsync(x => x.Id == version.Id)).ContentRevision);
+            Assert.Equal(0L, (await space.FloorRevisions.AsNoTracking().SingleAsync(x => x.ModelVersionId == version.Id)).Revision);
+            Assert.Equal(draftX, (await space.RackRevisions.AsNoTracking().SingleAsync(x => x.ModelVersionId == version.Id)).X);
+            Assert.Equal(before, await Observations());
+        }
+        using var check = await Post($"command-batches/{batch}/registration", new { master = command });
+        Assert.True(check.IsSuccessStatusCode, await OperationsFailure(check));
+        Assert.True(check.Headers.CacheControl?.NoStore);
+        var reply = await check.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("NOT_REGISTERED", reply.GetProperty("registration").GetString());
+        await Unchanged();
+        using var apply = await Post("master-commands:apply", command);
+        var actual = await apply.Content.ReadFromJsonAsync<JsonElement>();
+        var code = actual.TryGetProperty("code", out var error) ? error.GetString() : null;
+        var reported = reply.GetProperty("assessment").GetString();
+        var cause = reply.TryGetProperty("reason", out var why) ? why.GetString() : null;
+        await DeviceEvidence($"source-check-{draftX}-{revision ?? "none"}-{targetX}-{rename}.json",
+            new { reported, cause, status = (int)apply.StatusCode, code, reason });
+        if (reason != null)
+        {
+            Assert.Equal(HttpStatusCode.Conflict, apply.StatusCode);
+            Assert.Equal(reason, code);
+            await Unchanged();
+            Assert.Equal(("WOULD_REJECT", reason), (reported, cause));
+            return;
+        }
+        Assert.Equal(HttpStatusCode.OK, apply.StatusCode);
+        Assert.Equal("ALLOWED_NOW", reported);
+        Assert.Null(cause);
+        Assert.Equal(targetX, (await space.RackRevisions.AsNoTracking().SingleAsync(x => x.ModelVersionId == version.Id)).X);
+        Assert.Equal(revision == "7" ? new long[] { 7, 8 } : before, await Observations());
+        if (revision != "7") return;
+
+        // 新批次和双前驱都合法，但其中一条命令的编号已用于本人在该楼层的上一批。
+        var nextId = Guid.NewGuid();
+        var repeated = move with { Elements = move.Elements! with {
+            CommandBatchId = nextId, ExpectedContentRevision = 1, ExpectedFloorRevision = 1 } };
+        using var planned = await Post("master-commands:preview", repeated);
+        Assert.True(planned.IsSuccessStatusCode, await OperationsFailure(planned));
+        repeated = repeated with { ProposalHash = (await planned.Content.ReadFromJsonAsync<SpaceMasterProposal>())!.ProposalHash };
+        using var inspected = await Post($"command-batches/{nextId}/registration", new { master = repeated });
+        Assert.True(inspected.IsSuccessStatusCode, await OperationsFailure(inspected));
+        var assessment = await inspected.Content.ReadFromJsonAsync<JsonElement>();
+        using var refused = await Post("master-commands:apply", repeated);
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Equal("SPACE_COMMAND_CONFLICT", (await refused.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+        Assert.Equal("WOULD_REJECT", assessment.GetProperty("assessment").GetString());
+        Assert.Equal("SPACE_COMMAND_CONFLICT", assessment.GetProperty("reason").GetString());
+        Assert.Single(await space.ElementCommandBatches.AsNoTracking().ToArrayAsync());
+        Assert.Equal(new long[] { 7, 8 }, await Observations());
+    }
+
     [CurrentPermissionPostgresFact]
     public async Task SpaceMasterProposal_design_drag_preserves_legacy_snapshot_and_registers_real_draft_successors()
     {
@@ -30,38 +188,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var connection = h.Db.Database.GetConnectionString()!;
         await using var space = SpaceDesignContext(connection, new(tenant, h.User));
         await space.Database.MigrateAsync();
-        var model = SpaceModel.Create(tenant, site);
-        var published = SpaceModelVersion.CreateDraft(tenant, model.Id, 3, "模拟既有发布");
-        var version = SpaceModelVersion.CreateDraft(tenant, model.Id, 4, "模拟编辑", published.Id);
-        var level = Guid.NewGuid();
-        space.AddRange(model, published, version);
-        foreach (var snapshot in new[] { published, version })
-        {
-            var floor = SpaceFloorRevision.Create(tenant, snapshot.Id, prior.FloorId, site, 0, prior.FloorCode, "模拟楼层");
-            var zone = SpaceZoneRevision.Create(tenant, snapshot.Id, rack.ZoneId, floor.LogicalId, "Z", 1);
-            var row = SpaceRackRevision.Create(tenant, snapshot.Id, rack.Id!.Value, floor.LogicalId, zone.LogicalId, "R");
-            row.ConfigureGeometry(0, 0, 0, 0, 200, 100, 100);
-            space.AddRange(floor, zone, row,
-                SpaceRackLevelRevision.Create(tenant, snapshot.Id, level, row.LogicalId, 1, 0, 100, 2, 1, 100, 100, 0),
-                SpaceLocationRevision.Create(tenant, snapshot.Id, source, floor.LogicalId, row.LogicalId,
-                    prior.LocationCode, 1, 1, 1, 100, 100, 100));
-        }
-        await space.SaveChangesAsync();
-        published.BeginValidation();
-        published.MarkReady(SpaceDesignSampleHash, "模拟规则", SpaceDesignSampleHash);
-        published.BeginPublishing();
-        published.MarkPublished(h.User, DateTime.UtcNow);
-        model.BeginCutover(Guid.NewGuid());
-        model.MarkFrozen();
-        model.MarkBootstrapping();
-        model.MarkVerified(published);
-        model.ActivateDesignV1();
-        model.ReserveDraft(version);
-        var lease = SpaceEditLease.Create(tenant, version.Id, prior.FloorId, h.User, "模拟编辑", Guid.NewGuid(),
-            DateTime.UtcNow, TimeSpan.FromMinutes(4));
-        space.EditLeases.Add(lease);
-        await space.SaveChangesAsync();
-        space.ChangeTracker.Clear();
+        var (published, version, lease) = await SeedSourceDesign(h, space, rack, prior, 0);
         await using var host = await AuthenticationApiProcess.Start(connection, SpaceDesignSettings(tenant, site));
         var actor = await Login(host, h);
         var path = $"{SpaceDesignPath}/versions/{version.Id:D}/floors/{prior.FloorId:D}/master-commands:";

@@ -13,6 +13,9 @@ public interface ISpaceDraftSourceWriter
 {
     Task HoldReferencesAsync(SpaceContext space, bool coding, CancellationToken ct);
 
+    Task CheckDesignAsync(SpaceContext space, Guid site, Guid version, Guid floor, long content,
+        Guid batch, Guid[] locations, CancellationToken ct);
+
     Task SaveDesignAsync(SpaceContext space, Guid site, Guid version, Guid floor, long content,
         Guid batch, Guid[] locations, CancellationToken ct);
 }
@@ -33,7 +36,7 @@ public sealed partial class SpaceDesignV1Service
     private sealed class Review(string? expected)
     {
         public string? Expected { get; } = expected;
-        public bool Preview => Expected is null;
+        public bool Preview => Expected is null || CheckingRegistration;
         public bool CheckingRegistration { get; init; }
         public Dictionary<Guid, string> Conflicts { get; } = [];
         public SpaceMasterProposal? Result { get; set; }
@@ -119,7 +122,7 @@ public sealed partial class SpaceDesignV1Service
     public async Task<SpaceMasterRegistration?> CheckMasterRegistrationAsync(Guid versionId, Guid floorLogicalId,
         Guid commandBatchId, SpaceMasterCheck request, CancellationToken ct)
     {
-        Task<SpaceMasterRegistration?> Inspect(string? reason) =>
+        Task<SpaceMasterRegistration?> Inspect(string assessment, string? reason = null) =>
             ReadOwnBatchAsync<SpaceMasterRegistration>(versionId, floorLogicalId, commandBatchId, async batches =>
             {
                 var digest = OriginalRequestHash(versionId, floorLogicalId, commandBatchId, request);
@@ -128,25 +131,21 @@ public sealed partial class SpaceDesignV1Service
                     return new SpaceMasterRegistration(versionId, floorLogicalId, commandBatchId, "REGISTERED",
                         registered == digest ? "MATCH" : "DIFFERENT");
                 return new SpaceMasterRegistration(versionId, floorLogicalId, commandBatchId, "NOT_REGISTERED",
-                    reason == null ? "ALLOWED_NOW" : "WOULD_REJECT", reason);
+                    assessment, reason);
             }, ct);
 
-        var first = await Inspect(null);
+        var first = await Inspect("UNKNOWN");
         if (!first.HasValue || first.Value.Registration == "REGISTERED") return first;
-        string? reason;
         try
         {
             if (request.Coding != null)
-                reason = await CheckCodingAdmissionAsync(versionId, floorLogicalId, request.Coding, ct);
+                await RetryEditAsync(() => CheckCodingAdmissionAsync(versionId, floorLogicalId, request.Coding, ct));
             else
             {
-                var review = new Review(null) { CheckingRegistration = true };
-                await RunMasterAsync(versionId, floorLogicalId, request.Master!, review, ct);
-                var proposal = review.Result ?? throw Invalid("commands", "无法核对变更预览。");
-                reason = proposal.ProposalHash != request.Master!.ProposalHash ? SpaceErrorCodes.CodingProposalStale
-                    : proposal.Changes.Any(x => x.Conflict == "protected-location") ? "SPACE_LOCATION_REFERENCED"
-                    : proposal.Changes.Any(x => x.Conflict != null) || review.Conflicts.Count > 0
-                        ? SpaceErrorCodes.CodingConflict : null;
+                var master = request.Master!;
+                var review = new Review(master.ProposalHash) { CheckingRegistration = true };
+                await RunMasterAsync(versionId, floorLogicalId, master, review, ct);
+                if (review.Result == null) return await Inspect("UNKNOWN");
             }
         }
         catch (SpaceProblemException error) when (error.StatusCode == 404)
@@ -155,9 +154,16 @@ public sealed partial class SpaceDesignV1Service
         }
         catch (SpaceProblemException error) when (error.StatusCode is 400 or 403 or 409 or 422)
         {
-            reason = error.StatusCode == 403 ? SpaceErrorCodes.PermissionDenied : error.Code;
+            return await Inspect("WOULD_REJECT", error.StatusCode == 403 ? SpaceErrorCodes.PermissionDenied : error.Code);
         }
-        return await Inspect(reason);
+        catch (SpaceVersionConflictException) { return await Inspect("WOULD_REJECT", SpaceErrorCodes.VersionConflict); }
+        catch (SpaceVersionStateException) { return await Inspect("WOULD_REJECT", SpaceErrorCodes.VersionStateInvalid); }
+        catch (SpaceProblemException error) when (error.StatusCode == 503)
+        {
+            // 当前写门或快照无法核实，仍须重新核实读权与本人登记。
+            return await Inspect("UNKNOWN");
+        }
+        return await Inspect("ALLOWED_NOW");
     }
 
     private static string OriginalRequestHash(Guid version, Guid floor, Guid batch, SpaceMasterCheck request)
@@ -194,21 +200,33 @@ public sealed partial class SpaceDesignV1Service
     private static string CodingRequestHash(Guid version, Guid floor, ApplySpaceLocationCodesRequest request) =>
         Hash($"location-coding\n{version:D}\n{floor:D}\n" + JsonSerializer.Serialize(request, JsonOptions));
 
-    private async Task<string?> CheckCodingAdmissionAsync(Guid versionId, Guid floorId,
+    private async Task<bool> CheckCodingAdmissionAsync(Guid versionId, Guid floorId,
         ApplySpaceLocationCodesRequest command, CancellationToken ct)
     {
         await using var tx = await BeginModelEditAsync(ct);
         var model = await FindModelByVersionAsync(versionId, ct);
         EnsureWritable(model);
-        await SpaceFrozenWriteGate.CheckAsync(_context, versionId, ct);
-        await AcquireFloorEditLockAsync(versionId, floorId, ct);
+        var plan = await PrepareCodingAsync(model, versionId, floorId, command, ct);
+        await CheckOwnCommandIdsAsync(versionId, floorId,
+            plan.Items.Select(x => CodingCommandId(command.CommandBatchId, x.LocationLogicalId)).ToArray(),
+            SpaceErrorCodes.CodingConflict, ct);
         await EnsureActiveEditLeaseAsync(versionId, floorId, command.LeaseId, command.ClientInstanceId, ct);
-        var proposal = await BuildLocationCodeProposalAsync(model, versionId, floorId, command.Mode,
-            command.ScopeZoneLogicalId, command.ExpectedFloorRevision, command.ExpectedContentRevision, ct);
         await EndPreviewAsync(tx, ct);
-        if (proposal.ProposalHash != command.ProposalHash) return SpaceErrorCodes.CodingProposalStale;
-        if (proposal.Items.Any(x => x.Decision == CodingDecisionConflict)) return SpaceErrorCodes.CodingConflict;
-        return proposal.ChangedCount == 0 ? SpaceErrorCodes.CodingRuleInvalid : null;
+        return true;
+    }
+
+    private static Guid CodingCommandId(Guid batch, Guid location) =>
+        OperationId(Hash($"location-coding-command\n{batch:D}\n{location:D}"));
+
+    // 只能用本人在本版本、本楼层已可读取的记录预判命令主键冲突，不探查其他提交人的登记。
+    private async Task CheckOwnCommandIdsAsync(Guid version, Guid floor, Guid[] ids, string code, CancellationToken ct)
+    {
+        if (await (from record in _context.ElementCommandRecords.AsNoTracking()
+                   join batch in _context.ElementCommandBatches on record.CommandBatchId equals batch.Id
+                   where batch.ModelVersionId == version && batch.FloorLogicalId == floor &&
+                       batch.AppliedBy == _execution.ActorId && ids.Contains(record.Id)
+                   select record.Id).AnyAsync(ct))
+            throw Conflict(code, "命令编号已用于其他批次，请重新预览。", "reload-floor-scene");
     }
 
     private async Task<T?> ReadOwnBatchAsync<T>(Guid versionId, Guid floorLogicalId, Guid commandBatchId,
@@ -300,7 +318,7 @@ public sealed partial class SpaceDesignV1Service
             .OrderBy(x => x.Name, StringComparer.Ordinal).ToDictionary(x => x.Name, x => values[x]), JsonOptions);
 
     private async Task<Guid[]> ReviewChangesAsync(SpaceModel model, SpaceModelVersion version, SpaceFloorRevision floor,
-        SpaceElementCommandBatch batch, string inputHash, Review? review, CancellationToken ct)
+        Guid batchId, string inputHash, Review? review, CancellationToken ct)
     {
         RequireActiveDraft(model, version);
         var entries = _context.ChangeTracker.Entries<SpaceRevisionEntity>()
@@ -354,9 +372,9 @@ public sealed partial class SpaceDesignV1Service
         }, JsonOptions));
         if (review != null)
         {
-            review.Result = new(version.Id, floor.LogicalId, batch.Id, floor.Revision, version.ContentRevision,
+            review.Result = new(version.Id, floor.LogicalId, batchId, floor.Revision, version.ContentRevision,
                 hash, changes, default);
-            if (review.Preview) return ids;
+            if (review.Expected == null) return ids;
             if (review.Expected != hash)
                 throw Conflict(SpaceErrorCodes.CodingProposalStale, "草稿或关联事实已变化，请重新预览。", "preview-master-again");
         }
@@ -367,15 +385,20 @@ public sealed partial class SpaceDesignV1Service
         return ids;
     }
 
-    private async Task SaveMasterAsync(SpaceModel model, SpaceModelVersion version, SpaceElementCommandBatch batch,
-        Guid[] locations, CancellationToken ct)
+    private async Task ProcessMasterChangesAsync(SpaceModel model, SpaceModelVersion version, Guid floor, Guid batch,
+        Guid[] locations, Review? review, CancellationToken ct)
     {
+        if (review is { Expected: null }) return;
         if (version.Purpose == SpaceModelVersionPurpose.Production && locations.Length > 0 &&
             _context.Database.IsNpgsql() && _writeAuthority is ISpaceDraftSourceWriter writer)
-            await writer.SaveDesignAsync(_context, model.SiteId, batch.ModelVersionId, batch.FloorLogicalId,
-                version.ContentRevision - 1,
-                batch.Id, locations, ct);
-        else
+        {
+            var content = version.ContentRevision - 1;
+            if (review?.CheckingRegistration == true)
+                await writer.CheckDesignAsync(_context, model.SiteId, version.Id, floor, content, batch, locations, ct);
+            else
+                await writer.SaveDesignAsync(_context, model.SiteId, version.Id, floor, content, batch, locations, ct);
+        }
+        else if (review?.CheckingRegistration != true)
             await _context.SaveChangesAsync(ct);
     }
 
