@@ -61,13 +61,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private sealed record KindSetup(LocationKindAddressV1 A, LocationKindAddressV1 B, SimulatedKinds Source,
         OperationsOwnerV1 Authority, LocationKindOwnerV1 Master);
 
-    private static OperationsOwnerV1 KindAuthority(Harness h, Func<CancellationToken, Task<Guid>>? actor = null)
+    private static OperationsOwnerV1 KindAuthority(Harness h, Func<CancellationToken, Task<Guid>>? actor = null,
+        IMesCompletionSessionsV1? sessions = null)
     {
         var catalog = new AuthorizationCatalogStoreV1();
         foreach (var (resource, fields) in new (string, string[])[]
         {
             ("wms-warehouse", ["AddressText","ManagerCd","Remarks","WarehouseName"]),
-            ("wms-location", ["Barcode","LocationName"]), ("space-site", []),
+            ("wms-location", ["Barcode","LocationName"]), ("space-site", []), ("mes-machine", []),
             ("wms-slotting", ["ApproverCd","RecommendationsJson","Remarks"]),
             ("wms-stock", ["UnitPrice"]), ("wms-outbound-order", ["UnitPrice"]),
             ("wms-mobile", ["AssignedTo","ExceptionDescription","Instruction","Remarks"])
@@ -77,7 +78,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             catalog.RegisterFields(resource, fields.Select(f => new FieldRegistry.Field(f, f)));
         }
         catalog.Seal();
-        return new(h.Db, new OperationsHttp { HttpContext = h.Http }, actor ?? (_ => Task.FromResult(h.User)), catalog.Capture);
+        return new(h.Db, new OperationsHttp { HttpContext = h.Http }, actor ?? (_ => Task.FromResult(h.User)), catalog.Capture, sessions);
     }
 
     private static async Task<KindSetup> KindSeed(Harness h)
@@ -610,6 +611,283 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.True(waited);
         Assert.Equal(412, error.Status);
         Assert.Equal(0, await KindRows(h));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public Task Kind58_nested_split_root_control() => KindSplitReads(0, false);
+
+    [CurrentPermissionPostgresFact]
+    public Task Kind58_nested_short_child_before_long_root() => KindSplitReads(1, false);
+
+    [CurrentPermissionPostgresFact]
+    public Task Kind58_nested_long_root_before_short_child() => KindSplitReads(1, true);
+
+    [CurrentPermissionPostgresFact]
+    public Task Kind58_nested_grandchild_contributes_to_root() => KindSplitReads(2, false);
+
+    private async Task KindSplitReads(int depth, bool rootFirst)
+    {
+        var hook = new CommandHook();
+        await using var h = await Seed(hook);
+        var f = await KindSeed(h);
+        await using var peer = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+        await peer.Database.OpenConnectionAsync();
+        var early = KindChange(f.A) with { Until = DateTimeOffset.UtcNow.AddSeconds(8) };
+        await f.Master.ApplyAsync(await ApprovedKinds(h, early, KindChange(f.B, "SIM-B")));
+        f.Source.Reads = 0;
+        var waited = false;
+        var clocks = 0;
+        var auth = KindAuthority(h, async ct =>
+        {
+            if (!waited && f.Source.Reads == 4)
+            {
+                Assert.NotEqual(((Npgsql.NpgsqlConnection)h.Db.Database.GetDbConnection()).ProcessID,
+                    ((Npgsql.NpgsqlConnection)peer.Database.GetDbConnection()).ProcessID);
+                Assert.True(await new LocationKindStoreV1(peer).ValidWindow(early, ct));
+                await KindWaitUntilExpired(peer, early, ct);
+                waited = true;
+            }
+            return h.User;
+        });
+        var master = new LocationKindOwnerV1(h.Db, auth, ScopeFence(h), f.A.SandboxId, f.Source);
+        hook.Before = cmd =>
+        {
+            if (cmd.CommandText.Contains("pg_catalog.clock_timestamp()", StringComparison.Ordinal)) clocks++;
+            return Task.CompletedTask;
+        };
+        var error = await Record.ExceptionAsync(() => auth.ExecuteAsync(OperationsOwnerV1.Location, "query", false,
+            async (root, ct) =>
+            {
+                async Task Read(OperationsAccessV1 access, LocationKindAddressV1 address) =>
+                    Assert.Equal("CURRENT", (await master.ResolveOwnedAsync(access, [address], ct)).Single().State);
+                if (rootFirst) await Read(root, f.B);
+                // 根读取会缓存 query 子树。反序用独立动作，确保子回调排在根的长效回调之后。
+                var child = root;
+                for (var i = 0; i < depth; i++)
+                    child = rootFirst ? await child.ActionAsync(OperationsOwnerV1.Location, "kind-register", ct)
+                        : await child.SourceAsync(OperationsOwnerV1.Location, ct);
+                await Read(child, f.A);
+                if (!rootFirst) await Read(root, f.B);
+                return true;
+            }));
+        hook.Before = null;
+        Assert.True(waited);
+        Assert.Equal(4, f.Source.Reads);
+        Assert.Equal("UNKNOWN", (await master.CurrentAsync(f.A)).State);
+        Assert.Equal("CURRENT", (await master.CurrentAsync(f.B)).State);
+        var failure = Assert.IsType<OrderPriceCorrectionException>(error);
+        Assert.Equal((412, "LOCATION_KIND_OUTSIDE_WINDOW"), (failure.Status, failure.Message));
+        Assert.Equal(5, clocks); // 两次初读、两次持有复核、整批一次终检。
+    }
+
+    [CurrentPermissionPostgresFact]
+    public Task Kind58_nested_writer_expiry_rolls_back_versions_heads_and_operation() => KindNestedWriterExpires(1);
+
+    [CurrentPermissionPostgresFact]
+    public Task Kind58_nested_grandchild_writer_expiry_rolls_back_versions_heads_and_operation() => KindNestedWriterExpires(2);
+
+    private async Task KindNestedWriterExpires(int depth)
+    {
+        await using var h = await Seed();
+        var f = await KindSeed(h);
+        var change = KindChange(f.A) with { Until = DateTimeOffset.UtcNow.AddSeconds(5) };
+        var command = await ApprovedKinds(h, change);
+        var waited = false;
+        var auth = KindAuthority(h, async ct =>
+        {
+            if (!waited && f.Source.Reads == 2)
+            {
+                Assert.Equal(3, await KindRows(h));
+                await KindWaitUntilExpired(h.Db, change, ct);
+                waited = true;
+            }
+            return h.User;
+        });
+        var master = new LocationKindOwnerV1(h.Db, auth, ScopeFence(h), f.A.SandboxId, f.Source);
+        var error = await Record.ExceptionAsync(() => auth.ExecuteAsync(OperationsOwnerV1.Location, "query", true,
+            async (root, ct) =>
+            {
+                var access = root;
+                for (var i = 0; i < depth; i++) access = await access.SourceAsync(OperationsOwnerV1.Location, ct);
+                return await master.ApplyOwnedAsync(access, command, ct);
+            }));
+        Assert.True(waited);
+        Assert.Equal(2, f.Source.Reads);
+        Assert.Equal(0, await KindRows(h));
+        var failure = Assert.IsType<OrderPriceCorrectionException>(error);
+        Assert.Equal((412, "LOCATION_KIND_OUTSIDE_WINDOW"), (failure.Status, failure.Message));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Kind58_nested_valid_writer_recovers_by_original_key()
+    {
+        await using var h = await Seed();
+        var f = await KindSeed(h);
+        var command = await ApprovedKinds(h, KindChange(f.A));
+        var written = await f.Authority.ExecuteAsync(OperationsOwnerV1.Location, "query", true,
+            async (root, ct) => await f.Master.ApplyOwnedAsync(await root.SourceAsync(OperationsOwnerV1.Location, ct), command, ct));
+        Assert.Equal(3, await KindRows(h));
+        Assert.Equal(KindJournal.Encode(written), KindJournal.Encode(await f.Master.RecoverAsync(f.A, command.OperationId)));
+        Assert.Equal("CURRENT", (await f.Master.CurrentAsync(f.A)).State);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Kind58_nested_every_linked_access_kind_shares_root_window()
+    {
+        await using var h = await Seed();
+        var f = await KindSeed(h);
+        await EngineeringAction(h, "wms-stock", "query");
+        // 逐一核对各派生方式的登记处是否归入同一根事务。真实批准的到期等待由解析和登记用例覆盖。
+        var expired = KindChange(f.A) with { Until = DateTimeOffset.UtcNow.AddHours(-1) };
+        Task<bool> Register(OperationsAccessV1 access, CancellationToken ct)
+        {
+            access.RequireLocationKindWindow(expired);
+            return Task.FromResult(true);
+        }
+        async Task<string> Final(string resource, bool snapshot, Func<OperationsAccessV1, CancellationToken, Task> use)
+        {
+            var error = await Record.ExceptionAsync(() => f.Authority.ExecuteAsync(resource, "query", false,
+                async (root, ct) =>
+                {
+                    root.RequireLocationKindWindow(KindChange(f.B));
+                    await use(root, ct);
+                    return true;
+                }, stockQualitySnapshot: snapshot));
+            return error is OrderPriceCorrectionException e ? $"{e.Status} {e.Message}" : error?.ToString() ?? "NONE";
+        }
+        const string location = OperationsOwnerV1.Location;
+        var actual = new Dictionary<string, string>
+        {
+            ["动作"] = await Final(location, false, async (root, ct) =>
+                await Register(await root.ActionAsync(location, "kind-register", ct), ct)),
+            ["两层来源"] = await Final(location, false, async (root, ct) =>
+                await Register(await (await root.SourceAsync(location, ct)).SourceAsync(OperationsOwnerV1.Warehouse, ct), ct)),
+            ["独立观察"] = await Final(location, false, (root, ct) => root.EngineeringObservation(Register, ct)),
+            ["终检内观察"] = await Final(location, false, (root, ct) =>
+            {
+                root.AtCommit(t => root.EngineeringFinalObservation(Register, t));
+                return Task.CompletedTask;
+            }),
+            ["技术来源遍历"] = await Final(location, false, (root, ct) => root.ReadEngineeringSources(Register, ct)),
+            ["库存质量快照"] = await Final(OperationsOwnerV1.Stock, true, async (root, ct) =>
+                await Register(await root.ForStockQualitySnapshot(ScopeFence(h), ct), ct))
+        };
+        Assert.All(actual, row => Assert.Equal((row.Key, "412 LOCATION_KIND_OUTSIDE_WINDOW"), (row.Key, row.Value)));
+        // 同一 Owner 的下一笔事务不带入上面的过期窗。
+        Assert.Equal("NONE", await Final(location, false, (_, _) => Task.CompletedTask));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Kind58_nested_access_outside_root_final_is_rejected_before_any_effect()
+    {
+        await using var h = await Seed();
+        var f = await KindSeed(h);
+        await f.Master.ApplyAsync(await ApprovedKinds(h, KindChange(f.A)));
+        var command = await ApprovedKinds(h, KindChange(f.B, "SIM-B"));
+        f.Source.Reads = 0;
+        var failures = await f.Authority.ExecuteAsync(OperationsOwnerV1.Location, "query", true, async (root, ct) =>
+        {
+            // 这两种访问器的对象回调都不随本次根终检执行，登记后没有人再核对有效期。
+            var separate = new OperationsAccessV1(h.Db, f.Authority,
+                await f.Authority.AuthorityAsync(OperationsOwnerV1.Location, "query", ct)) { HoldsWriteFence = true };
+            return new[]
+            {
+                await Record.ExceptionAsync(() => f.Master.ResolveOwnedAsync(separate, [f.A], ct)),
+                await Record.ExceptionAsync(() => f.Master.ResolveOwnedAsync(root.ForStockRead(h.Db), [f.A], ct)),
+                await Record.ExceptionAsync(() => f.Master.ApplyOwnedAsync(separate, command, ct))
+            };
+        });
+        Assert.All(failures, KindRootRequired);
+        Assert.Equal(0, f.Source.Reads);
+        Assert.Equal(3, await KindRows(h));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Kind58_nested_resource_session_rejects_kind_instead_of_skipping_window()
+    {
+        await using var h = await Seed();
+        var f = await KindSeed(h);
+        await f.Master.ApplyAsync(await ApprovedKinds(h, KindChange(f.A)));
+        await GrantMachine(h);
+        await EngineeringAction(h, "mes-machine", "fact.read");
+        f.Source.Reads = 0;
+        var sessions = new SimulatedFactSessions(h.User, h.Tenant);
+        var owner = KindAuthority(h, sessions: sessions);
+        var master = new LocationKindOwnerV1(h.Db, owner, ScopeFence(h), f.A.SandboxId, f.Source);
+        var failures = await owner.ExecuteAsync(OperationsOwnerV1.Machine, "fact.read", true, async (root, ct) =>
+        {
+            var child = await root.SourceAsync(OperationsOwnerV1.Location, ct);
+            return new[]
+            {
+                await Record.ExceptionAsync(() => master.ResolveOwnedAsync(root, [f.A], ct)),
+                await Record.ExceptionAsync(() => master.ResolveOwnedAsync(child, [f.A], ct))
+            };
+        }, resourceFactSnapshot: true, resourceFactSession: _ => Task.FromResult(sessions.Capture(h.User, h.Tenant)));
+        Assert.All(failures, KindRootRequired);
+        Assert.Equal(0, f.Source.Reads);
+    }
+
+    private static void KindRootRequired(Exception? error)
+    {
+        var failure = Assert.IsType<OrderPriceCorrectionException>(error);
+        Assert.Equal((503, "LOCATION_KIND_WINDOW_ROOT_REQUIRED"), (failure.Status, failure.Message));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Kind58_nested_retry_after_40001_discards_aborted_window()
+    {
+        await using var h = await Seed();
+        var f = await KindSeed(h);
+        var early = KindChange(f.A) with { Until = DateTimeOffset.UtcNow.AddSeconds(6) };
+        await f.Master.ApplyAsync(await ApprovedKinds(h, early, KindChange(f.B, "SIM-B")));
+        var attempts = new List<Guid>();
+        var result = await EngineeringIterationService.RetrySerialization(() =>
+            f.Authority.ExecuteAsync(OperationsOwnerV1.Location, "query", false, async (root, ct) =>
+            {
+                attempts.Add(h.Db.Database.CurrentTransaction!.TransactionId);
+                var child = await root.SourceAsync(OperationsOwnerV1.Location, ct);
+                var views = await f.Master.ResolveOwnedAsync(child, [f.A, f.B], ct);
+                if (attempts.Count == 1)
+                {
+                    Assert.All(views, view => Assert.Equal("CURRENT", view.State));
+                    // 排在子树回调之后，第一笔已登记临期窗，第二笔重读时该端只剩 UNKNOWN。
+                    root.AtCommit(async t =>
+                    {
+                        await KindWaitUntilExpired(h.Db, early, t);
+                        await h.Db.Database.ExecuteSqlRawAsync(
+                            "DO $$ BEGIN RAISE EXCEPTION USING ERRCODE='40001', MESSAGE='隔离重试'; END $$", t);
+                    });
+                }
+                return views;
+            }), default);
+        Assert.Equal(2, attempts.Count);
+        Assert.NotEqual(attempts[0], attempts[1]);
+        Assert.Equal(("UNKNOWN", "CURRENT"), (result[0].State, result[1].State));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Kind58_nested_ordinary_query_has_no_extra_sql_after_final_subject()
+    {
+        var reads = new CommandHook();
+        var writes = new StartWriteHook();
+        await using var h = await Seed(reads, writes);
+        var f = await KindSeed(h);
+        int commands = 0, atSubject = 0;
+        reads.Before = writes.Before = cmd =>
+        {
+            commands++;
+            Assert.DoesNotContain("pg_catalog.clock_timestamp()", cmd.CommandText);
+            return Task.CompletedTask;
+        };
+        var auth = KindAuthority(h, _ => { atSubject = commands; return Task.FromResult(h.User); });
+        await auth.ExecuteAsync(OperationsOwnerV1.Location, "query", false, async (root, ct) =>
+        {
+            var child = await root.SourceAsync(OperationsOwnerV1.Warehouse, ct);
+            return await child.RequireMaster("warehouses", f.A.WarehouseId, ct);
+        });
+        output.WriteLine($"普通业务 SQL 共 {commands} 次，末次主体读取前 {atSubject} 次。");
+        Assert.True(atSubject > 0);
+        Assert.Equal(atSubject, commands);
     }
 
     private static async Task KindWaitUntilExpired(CP6Context db, LocationKindChangeV1 first, CancellationToken ct)

@@ -10,7 +10,10 @@ internal sealed partial class OperationsAccessV1
     internal async Task<T> EngineeringObservation<T>(Func<OperationsAccessV1, CancellationToken, Task<T>> read,
         CancellationToken ct, bool mergeCheckAuthorities = false)
     {
-        var observation = new OperationsAccessV1(db, owner, authority, [authority], storedSubjectSource);
+        var observation = new OperationsAccessV1(db, owner, authority, [authority], storedSubjectSource)
+        {
+            KindWindow = KindWindow
+        };
         // 每次独立观察都从原读取器重新取权，失败子树的中间授权不能进入下一次观察。
         var result = engineeringRead == null ? await read(observation, ct)
             : await observation.ReadEngineeringSources(read, ct);
@@ -31,7 +34,10 @@ internal sealed partial class OperationsAccessV1
     internal async Task<T> EngineeringFinalObservation<T>(Func<OperationsAccessV1, CancellationToken, Task<T>> read,
         CancellationToken ct, bool mergeCheckAuthorities = false)
     {
-        var observation = new OperationsAccessV1(db, owner, authority, [authority], storedSubjectSource);
+        var observation = new OperationsAccessV1(db, owner, authority, [authority], storedSubjectSource)
+        {
+            KindWindow = KindWindow
+        };
         var result = await read(observation, ct);
         await observation.ValidateFinalAsync(ct);
         if (mergeCheckAuthorities) JoinCheckAuthorities(observation);
@@ -67,7 +73,8 @@ internal sealed partial class OperationsAccessV1
         Dictionary<(string Resource, string Action), OperationsOwnerV1.Authority>? reads = [];
         var access = new OperationsAccessV1(db, owner, authority, Authorities, storedSubjectSource)
         {
-            engineeringRead = Read, HoldsWriteFence = HoldsWriteFence, IntakeCaller = IntakeCaller
+            engineeringRead = Read, HoldsWriteFence = HoldsWriteFence, IntakeCaller = IntakeCaller,
+            KindWindow = KindWindow
         };
         try
         {

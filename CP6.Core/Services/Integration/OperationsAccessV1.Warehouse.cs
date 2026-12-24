@@ -9,30 +9,41 @@ namespace CP6.Core.Services.Integration;
 
 public sealed partial class OperationsOwnerV1
 {
-    // ExecuteAsync 的三参数终检先走完整的四参数核权（含最后一次主体读取），再检查本事务的类型有效窗。
-    // 只有登记或签发当前类型的根访问器会累积有效窗。其他业务仍走原核权路径。
-    private async Task ValidateFinalAuthorityAsync(OperationsAccessV1 access, Guid subject, CancellationToken ct)
+    // 仅供 ExecuteAsync 的根事务使用。先走完整的共同终检（含最后一次主体读取），再核对整笔登记的类型有效期。
+    // 名称与共同终检分开。直接调用共同终检的根不持有有效期，在那里使用类型会被明确拒绝。
+    private async Task ValidateRootAuthorityAndKindWindowAsync(OperationsAccessV1 access, Guid subject, CancellationToken ct)
     {
-        await ValidateFinalAuthorityAsync(access, subject, ct, organizationContext: null);
+        await ValidateFinalAuthorityAsync(access, subject, ct);
         await access.ValidateLocationKindWindowAsync(ct);
     }
 }
 
 internal sealed partial class OperationsAccessV1
 {
-    private (DateTimeOffset From, DateTimeOffset Until)? locationKindWindow;
-
-    internal void RequireLocationKindWindow(LocationKindChangeV1 change)
+    // 一笔根事务的类型有效期交集。每次执行和每次整笔重试都由根新建。
+    internal sealed class LocationKindWindowV1
     {
-        // 同一根事务可能分多次解析。只保留全部半开窗的交集，不能用后一次覆盖前一次。
-        locationKindWindow = locationKindWindow is { } prior
-            ? (prior.From > change.From ? prior.From : change.From, prior.Until < change.Until ? prior.Until : change.Until)
-            : (change.From, change.Until);
+        internal (DateTimeOffset From, DateTimeOffset Until)? Value { get; private set; }
+
+        internal void Intersect(DateTimeOffset from, DateTimeOffset until) =>
+            Value = Value is { } prior
+                ? (prior.From > from ? prior.From : from, prior.Until < until ? prior.Until : until)
+                : (from, until);
     }
+
+    // 只有末尾会核对有效期的根才新建。对象回调随该根终检执行的派生访问器共用同一份，层数不限。
+    // 其余访问器保持为空，使用类型时明确拒绝，不能静默漏掉最后一次读钟。
+    internal LocationKindWindowV1? KindWindow { get; init; }
+
+    internal LocationKindWindowV1 RequireLocationKindRoot() =>
+        KindWindow ?? throw new OrderPriceCorrectionException("LOCATION_KIND_WINDOW_ROOT_REQUIRED", 503);
+
+    internal void RequireLocationKindWindow(LocationKindChangeV1 change) =>
+        RequireLocationKindRoot().Intersect(change.From, change.Until);
 
     internal async Task ValidateLocationKindWindowAsync(CancellationToken ct)
     {
-        if (locationKindWindow is { } window &&
+        if (KindWindow?.Value is { } window &&
             !await new LocationKindStoreV1(db).ValidWindow(window.From, window.Until, ct))
             throw new OrderPriceCorrectionException("LOCATION_KIND_OUTSIDE_WINDOW", 412);
     }
