@@ -275,6 +275,69 @@ public sealed class QuoteApprovalParticipantV1(CP6Context db, ScopeAuthorization
             throw Invalid("QUOTE_APPLICATION_REQUIRED");
     }
 
+    internal async Task<string> CheckQuoteVoters(QuoteStateV1 state, CancellationToken ct)
+    {
+        if (state.Review?.Approvers is not { Length: > 0 } voters) throw Missing();
+        var grants = new List<string>();
+        foreach (var actor in voters.Distinct().Order())
+        {
+            if (!await db.Sys_Users.AsNoTracking().AnyAsync(u => u.TenantId == db.CurrentTenantId &&
+                u.Id == actor && u.Enable, ct)) throw Missing();
+            grants.Add(await Eligible(state, actor, "confirm", ct));
+        }
+        return Digest(grants);
+    }
+
+    internal async Task RecheckSealed(OperationsAccessV1 access, FormalQuoteStoreV1 store,
+        FormalQuoteStoreV1.Lineage chain, QuoteStateV1 sealedState, CancellationToken ct)
+    {
+        var state = chain.Draft.Receipt.State;
+        var submitted = chain.Submission.Receipt.State;
+        var received = chain.Received.Receipt.State;
+        var approved = chain.Applied.Receipt.State;
+        if (decisions is not QuoteDecisionSourceV1 || submitted.Review is not { Submission: { } submission } initial ||
+            approved.Review is not { Application: { Application: "APPLIED" } application, Decision: "APPROVED",
+                Envelope: { } decision } review || received.Review == null || state.Sources is not { } sources ||
+            sealedState.Version is not { } version) throw Missing();
+        var editors = await store.Editors(state, chain.Submission.Actor, ct);
+        var technical = initial.Engineering;
+        var snapshot = ApprovalCanonicalV2.Bytes(new
+        {
+            state.QuoteId, state.TenantId, state.EnvironmentId, state.Revision, state.Body, sources, state.Watermark,
+            state.Editor, editors, state.SelectionExpiresAt, state.EvidenceMode, technical
+        });
+        var digest = ApprovalCanonicalV2.Digest(snapshot);
+        var reference = sources.Policy.Reference;
+        var policy = new ApprovalPolicyV2(new(reference.Owner, reference.Id.ToString("D"), reference.Version),
+            reference.Version, HashOf(sources.Policy));
+        var subject = new ApprovalSubjectV2(Owner, Profile.BizType, Profile.SubjectKind, state.QuoteId.ToString("D"),
+            Number(state.Revision), digest);
+        if (initial.SubmittedBy != chain.Submission.Actor || initial.Editor != state.Editor ||
+            submission.StarterId != initial.SubmittedBy || !editors.SequenceEqual(submission.SeparationSubjectIds.Order()) ||
+            submission.CommandId != chain.Submission.Command.OperationId || submission.Subject != subject ||
+            initial.Subject != subject || submission.Policy != policy || initial.Policy != policy ||
+            submission.Scope != Domain(state) || initial.SubmissionId != submission.SubmissionId ||
+            submission.Snapshot.CanonicalBytesBase64 != Convert.ToBase64String(snapshot) || submission.Snapshot.Digest != digest ||
+            submission.BusinessSubmittedRowVersion != RowVersion(submitted.Revision) ||
+            Digest(initial) != Digest(received.Review with { Approvers = null, DecisionId = null, Decision = null,
+                Envelope = null, EvidenceDigest = null }) ||
+            Digest(received.Review) != Digest(review with { Application = null, ApplicationId = null }) ||
+            Digest(review) != Digest(sealedState.Review) || Digest(review) != Digest(version.Content.Review) ||
+            chain.Received.Command.SubmissionId != submission.SubmissionId || chain.Received.Command.DecisionId != decision.DecisionId ||
+            chain.Applied.Command.SubmissionId != submission.SubmissionId || chain.Applied.Command.DecisionId != decision.DecisionId ||
+            review.ApplicationId != chain.Applied.Command.OperationId || application.ReceiptId != review.ApplicationId ||
+            application.DecisionId != decision.DecisionId || application.DecisionPayloadDigest != decision.PayloadDigest ||
+            application.ActionActorId != chain.Applied.Actor || application.Subject != subject || application.ProducerOwner != Owner ||
+            application.SubmissionId != submission.SubmissionId || application.OutcomeCode != "APPROVED" ||
+            application.BusinessResultVersion != Number(approved.Revision) ||
+            !await MatchesApplication(db, application, ApprovalCanonicalV2.Bytes(application), state.EvidenceMode, ct))
+            throw Invalid("QUOTE_APPLICATION_REQUIRED", 409);
+        foreach (var current in new[] { submitted, received, approved, sealedState })
+            if (Digest(current.Body) != Digest(state.Body) || Digest(current.Sources) != Digest(sources) ||
+                current.Watermark != state.Watermark || current.Editor != state.Editor) throw Missing();
+        await Recheck(access, approved, ct);
+    }
+
     internal async Task<QuoteReviewV1> Apply(OperationsAccessV1 access, QuoteStateV1 state, Guid operation,
         DateTimeOffset now, CancellationToken ct)
     {

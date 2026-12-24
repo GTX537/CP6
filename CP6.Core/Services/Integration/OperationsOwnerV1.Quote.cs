@@ -4,6 +4,15 @@ namespace CP6.Core.Services.Integration;
 
 public sealed partial class OperationsOwnerV1
 {
+    // 仅此方法可以延迟取图。终态查回不用进入写图，未命中只能由报价 Owner 在伙伴门之后继续。
+    internal Task<QuotePartnerCheckV1> ExecuteQuotePartnerAsync(FormalQuoteOwnerV1 quote, Guid commandKey,
+        QuotePartnerCommandV1? command, QuotePartnerContinuationV1? continuation, bool inspect, CancellationToken ct) =>
+        ExecuteCoreAsync(FormalQuoteOwnerV1.Resource, "query", command != null,
+            (access, token) => quote.PartnerSession(this, db, access, commandKey, command, continuation, inspect, token),
+            ct, quotePartner: true);
+
+    internal Task LockQuotePartnerGraphAsync(CancellationToken ct) => LockGraph(true, ct, FormalQuoteOwnerV1.Resource);
+
     internal async Task<OperationsAccessV1> QuoteEvidenceAccess(Guid actor, string action, CancellationToken ct)
     {
         if (actor == Guid.Empty || action is not ("query" or "edit" or "confirm"))

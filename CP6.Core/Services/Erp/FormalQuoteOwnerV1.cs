@@ -45,7 +45,7 @@ public sealed partial class FormalQuoteOwnerV1(CP6Context db, OperationsOwnerV1 
             if (!CanReadPrices(access) && (!summaryOnly || write)) throw Missing();
             var lease = await scope.AcquireAsync(token);
             access.AtCommit(last => scope.ValidateAsync(lease, last));
-            return await execute(access, new(db, scope.EnvironmentId, Mode, protection), token);
+            return await execute(access, new(db, scope.EnvironmentId, Mode, protection, commercial as IQuotePartnerOriginV1), token);
         }
         try
         {
