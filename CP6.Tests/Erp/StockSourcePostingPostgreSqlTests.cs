@@ -17,7 +17,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private sealed class SimulatedQuantitySource : IStockQuantitySourceV1
     {
         public IStockCapacityGroupSourceV1? CapacityGroups { get; set; }
-        public string Producer => "SIMULATED-STOCK-SOURCE";
+        public string Producer { get; init; } = "SIMULATED-STOCK-SOURCE";
         internal readonly Dictionary<Guid,StockPostingAuthorityV1> Plans=new();
         internal bool Visible=true;
         internal string? AbortOnce;

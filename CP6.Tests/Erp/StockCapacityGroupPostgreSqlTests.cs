@@ -6,6 +6,7 @@ using CP6.Core.Services.Common;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Wms;
+using CP6.Core.Services.Wms.Reservations;
 using CP6.Core.Services.Wms.StockKernel;
 using CP6.Tests.Platform;
 using Microsoft.EntityFrameworkCore;
@@ -918,6 +919,96 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await opening.Source.Publish(h.Db,proof);
         c.Quantity.Plans[c.Plan.Id]=initial;
         Assert.Equal(6,(await c.Post(h.Db)).Result!.RelatedMovementIds.Length);
+    }
+
+    [TenantManagementPostgresTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WP1059_transfer_reverse_two_claims_requires_roster_and_capacity(bool replaceRoster)
+    {
+        await using var h=await Seed();
+        var move=await GroupSetup(h,reverseLines:true,registeredTransfer:true);
+        var roster=await RosterSetup(move.A,move);
+        var signed=await roster.Sign();
+        var opening=await ApproveSwap(h.Db,move,true,88);
+        var plan=move.Quantity.Plans[move.Plan.Id];
+        Assert.Equal("TRANSFER",plan.Canonical.Producer);
+        Assert.Equal(move.B.Claim,Assert.Single(plan.Lines[0].Claims).ClaimId);
+        Assert.Equal(new[]{4m,5m,6m},move.Source.Stage!.Selection.Select(e=>e.To.Delta).Order());
+        var f=roster.Live.F;
+        var first=await f.Call("use",move.Inputs[0]);
+        var second=await f.Call("use",move.Inputs[1]);
+        var batch=move.Batch(second,first);
+        var ready=await f.Call("usePrepare",batch);
+        var groupDigest=ready.GetProperty("groupDigest").GetString();
+        Assert.False(string.IsNullOrEmpty(groupDigest));
+        Assert.Equal(groupDigest,(await f.Call("useProtect",batch)).GetProperty("groupDigest").GetString());
+        SourceUnknown(move);
+
+        Task<ReturnStockResponseV1> Post(CP6Context db)
+        {
+            var owner=FormalRmaAuthority(h with {Db=db});
+            var stock=new StockMovementService(db,new WmsSequenceService(db),owner:owner);
+            var source=new DownstreamSource(move.Quantity,roster.At(db).Authority);
+            return owner.ExecuteAsync(OperationsOwnerV1.Stock,"query",true,(access,t)=>
+                stock.PostSourceWithinOwnerAsync(access,source,move.Plan,move.Plan.Id,t),default);
+        }
+
+        var proof=opening.Proof;
+        if(replaceRoster)
+        {
+            var next=await roster.Registry.Write(Guid.NewGuid(),roster.Issue(signed.Change.Registrations,signed.Reference));
+            Assert.NotEqual(signed.Reference,next.Reference);
+        }
+        else
+        {
+            var limited=proof with {Sets=proof.Sets.Select(s=>s with {Metrics=s.Metrics.Select(m=>
+                m with {Condition=m.Condition with {Limit=Text(87)}}).ToArray()}).ToArray()};
+            await opening.Source.Publish(h.Db,limited);
+            move.Quantity.Plans[move.Plan.Id]=Declare(plan,limited);
+        }
+        var before=await CapacityFootprint(h);
+        var pools=h.Db.Stocks.AsNoTracking().Where(s=>move.A.F.Rows.Contains(s.Id)).OrderBy(s=>s.Id)
+            .Select(s=>new {s.Id,s.PhysicalQty,s.AllocatedQty});
+        var initial=await pools.ToArrayAsync();
+        var reason=replaceRoster?"USE_FENCE_CHANGED":"CAPACITY_LIMIT_EXCEEDED";
+        await RsvError(reason,()=>Post(h.Db));
+        Assert.Equal(before,await CapacityFootprint(h));
+        Assert.Equal(initial,await pools.ToArrayAsync());
+        Assert.Equal(0,move.Quantity.Decisions);
+        output.WriteLine($"反序 4＋6 和 5，{reason}，写集保持 {before}");
+        if(replaceRoster)return;
+
+        await opening.Source.Publish(h.Db,proof);
+        move.Quantity.Plans[move.Plan.Id]=plan;
+        var response=await Post(h.Db);
+        Assert.Equal("SUCCEEDED",response.Status);
+        Assert.Equal(6,response.Result!.RelatedMovementIds.Length);
+        Assert.Equal(6,response.Result.CapacityTransitions!.Length);
+        Assert.Single(response.Result.CapacityTransitions.Select(x=>x.OperationKey).Distinct());
+        await using var peer=server.Context(new TenantContext {CurrentTenantId=h.Tenant});
+        var bytes=await peer.Database.SqlQuery<byte[]>($"""
+            SELECT original_intent AS "Value" FROM cp6_stock_posting_v1.results
+            WHERE tenant_id={h.Tenant} AND terminal_id={response.OperationId} AND command_id={move.Plan.Id}
+            """).SingleAsync();
+        using var original=JsonDocument.Parse(bytes);
+        var saved=original.RootElement;
+        Assert.Equal(groupDigest,saved.GetProperty("reservationGroupDigest").GetString());
+        Assert.Equal(FormalJson(proof),FormalJson(saved.GetProperty("capacityGroup").Deserialize<StockCapacityProofV1>(RmaFormalStoreV1.Json)!));
+        var header=await peer.Database.SqlQuery<byte[]>($"""
+            SELECT body AS "Value" FROM cp6_reservation_v1.entries WHERE tenant_id={h.Tenant}
+            AND step='useGroup' AND producer='TRANSFER' AND source_id={move.Inputs[0].ExecutionIdentity.Id}
+            """).SingleAsync();
+        var frozen=JsonSerializer.Deserialize<RsvUseGroup>(header,RmaFormalStoreV1.Json)!;
+        Assert.Equal(groupDigest,frozen.Digest);
+        Assert.Equal(signed.Reference,frozen.Roster);
+        Assert.Equal(2,frozen.Stage.Claims.Length);
+        var after=await CapacityFootprint(h);
+        Assert.Equal(FormalJson(response),FormalJson(await Post(peer)));
+        Assert.Equal(after,await CapacityFootprint(h));
+        Assert.Equal(1,move.Quantity.Decisions);
+        await f.AssertStock(15);
+        output.WriteLine("原键更正成功，6 条容量引用共用一项操作，组摘要关联两份占用和原名册，换连接重放写集不变。");
     }
 
     private static StockCapacityProofV1 WithBasis(StockCapacityProofV1 proof,

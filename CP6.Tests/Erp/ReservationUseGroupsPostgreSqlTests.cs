@@ -165,8 +165,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await f.Run(reservation,Allocate,"1","5");
         var b=new ReleaseCase(f,new(f.Authority,reservation,claim),request,reservation,claim);
         var source=new SimulatedMoveSource(a,b);
-        var quantity=new SimulatedQuantitySource();
-        var producer=registeredTransfer?"TRANSFER":quantity.Producer;
+        var quantity=registeredTransfer?new SimulatedQuantitySource {Producer="TRANSFER"}:new SimulatedQuantitySource();
+        var producer=quantity.Producer;
         var first=await a.Intent("MOVE",producer);
         var second=b.Source.Sign((await b.Intent("MOVE",producer)) with {ExecutionIdentity=first.ExecutionIdentity});
         Assert.Equal(new[]{4m,6m},first.Legs.Select(l=>Qty(l.Quantity)).Order());
