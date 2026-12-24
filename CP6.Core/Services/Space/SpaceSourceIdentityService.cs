@@ -112,7 +112,9 @@ public sealed partial class SpaceSourceIdentityService(
             """, ct);
     }
 
-    private async Task RequireCommittedNative(CancellationToken ct)
+    private Task RequireCommittedNative(CancellationToken ct) => RequireCommittedNative(db, ct);
+
+    private static async Task RequireCommittedNative(CP6Context db, CancellationToken ct)
     {
         var clean = await db.Database.SqlQueryRaw<bool>("""
             SELECT current_setting('track_counts')::boolean AND NOT EXISTS (
@@ -129,15 +131,19 @@ public sealed partial class SpaceSourceIdentityService(
     }
 
     private sealed record Native(Space_Location Location, Space_Floor Floor);
-    private IQueryable<Native> Rows(Guid site, Guid? source = null) =>
+    private IQueryable<Native> Rows(Guid site, Guid? source = null) => Rows(db, Tenant, site, source);
+
+    private static IQueryable<Native> Rows(CP6Context db, Guid tenant, Guid site, Guid? source,
+        Guid[]? sources = null, Guid? floor = null) =>
         from l in db.Space_Locations.AsNoTracking()
         join f in db.Space_Floors.AsNoTracking() on l.FloorId equals (Guid?)f.Id
-        where l.TenantId == Tenant && f.TenantId == Tenant && f.SiteId == site && !l.IsDeleted && !f.IsDeleted
-              && (source == null || l.Id == source)
+        where l.TenantId == tenant && f.TenantId == tenant && f.SiteId == site && !l.IsDeleted && !f.IsDeleted
+              && (source == null || l.Id == source) && (floor == null || f.Id == floor)
+              && (sources == null || sources.Contains(l.Id))
         orderby l.Id
         select new Native(l, f);
 
-    private SpaceSourceItemV1 Project(Native row, EngineeringSourceRefV1 site)
+    private static SpaceSourceItemV1 Project(Native row, EngineeringSourceRefV1 site)
     {
         var l = row.Location;
         var f = row.Floor;
@@ -148,7 +154,7 @@ public sealed partial class SpaceSourceIdentityService(
             l.CodeOrigin, l.Col, l.Level, l.Depth, l.AbsX, l.AbsY, l.AbsZ, l.SizeW, l.SizeH, l.SizeD,
             l.LoadLimit, l.Capacity, l.CapacityUom, l.Placed, l.Status
         }));
-        return new(Tenant, site, f.Id, f.FloorCode, l.Id, l.LocationCode, l.CodeOrigin, l.Status,
+        return new(l.TenantId, site, f.Id, f.FloorCode, l.Id, l.LocationCode, l.CodeOrigin, l.Status,
             Convert.ToBase64String(l.RowVersion ?? []), l.Version.ToString(CultureInfo.InvariantCulture), digest);
     }
 

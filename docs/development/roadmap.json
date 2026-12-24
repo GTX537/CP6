@@ -171565,7 +171565,36 @@
         ]
       },
       "implementation_evidence": [],
-      "delivery_evidence": null
+      "delivery_evidence": null,
+      "completion_audit": {
+        "result": "GAPS_ASSIGNED",
+        "reviewed_at": "2026-12-24T04:52:17.503622+00:00",
+        "report": "docs/development/evidence/WP13-03/DELIVERY.md",
+        "original_cases_reviewed": 8,
+        "required_revision_cases": 0,
+        "gaps": [
+          {
+            "case_id": "SPACE-MASTER-01::AC-XM08",
+            "owner_task_id": "WP13-08",
+            "gap": "按固定来源修订 r7 验证正式发布快照与封存，确认后继 r8 不替换 r7，设计变更后旧发布预览失效。结合 AC-XM01、AC-XM02、AC-XM03、AC-XM05 实测缺证阻断、父子定义批准和正式编码长度准入，长源码不得截断为正式库位码。"
+          },
+          {
+            "case_id": "SPACE-MASTER-01::AC-XM04",
+            "owner_task_id": "WP14-07",
+            "gap": "联合验证工程许可、OA 审批决定与三维设计的实际采用，核对关联货架变更后库存不迁移、来源后继差异可回查。"
+          },
+          {
+            "case_id": "SPACE-MASTER-01::AC-XM06",
+            "owner_task_id": "WP14-08",
+            "gap": "联合验证跨域撤权、结果未知和迟到响应，核对按原键恢复原结果且不重复应用。"
+          },
+          {
+            "case_id": "SPACE-MASTER-01::AC-XM08",
+            "owner_task_id": "WP14-09",
+            "gap": "在独占 PostgreSQL 测试副本演练旧写者切换、应用兼容与回退，核对冻结后旧入口仍拒绝改写受保护位置，并比对原数据摘要。"
+          }
+        ]
+      }
     },
     {
       "id": "SPACE-DES-01",
@@ -244059,228 +244088,19 @@
         "file:Main:CP6.Tests/Erp/StockCapacityGroupMigrationPostgreSqlTests.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "DONE",
+      "state": "PLANNED",
       "plan_path": "docs/development/task-plans/WP10.md",
       "card_anchor": "wp10-59",
-      "entry_gate": "CONFIRMED",
-      "assignment": {
-        "chat_label": "CP6-EXEC",
-        "repository": "Main",
-        "owning_task_repository": "Main",
-        "slot": "DEV-4",
-        "branch": "codex/wp10-59",
-        "worktree": "D:/CP6-worktrees/wave17-dispatch-20261018",
-        "claimed_at": "2026-12-23T18:07:07.119965Z",
-        "baseline_sha": "69591c48a4fba93226dd89987e07a9e0244efea4",
-        "dispatch": {
-          "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-59/CARD.md",
-          "sha256": "f2bc08d628cbd1394b04c1442048f2b4adb1ae4b582190cbb95b5a0972730d4e"
-        },
-        "precheck": {
-          "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-59/PRECHECK.md",
-          "sha256": "dc94bf8ec94d4090ddb718a6d85c277b42e1b9faf9c5a84c9c65a71ffd0cfe0e"
-        },
-        "entry_evidence": "docs/development/evidence/WP10-59/DELIVERY.md",
-        "delivery_report": "docs/development/evidence/WP10-59/DELIVERY.md",
-        "worker_start_received": true,
-        "dispatch_scope": "库存整组移动共享域净额、在途分收与历史份额核对、逐域原件、容量迁移和预留名册联验。旧入口跨沙箱缺口交主控另排，正式调拨编排及交接由后继采用。"
-      },
+      "entry_gate": "NOT_CHECKED",
+      "assignment": null,
       "blockers": [],
-      "validation_evidence": [
-        {
-          "path": "docs/development/evidence/WP10-59/DELIVERY.md",
-          "original": "D:/CP6-test-artifacts/WP10-59/r3-20261224T040416Z/pairs/summary.json",
-          "sha256": "874e55ea19a07f509421f6db0a424bbf1a0ddb86361bcfd116aa38c8af2f2b0a",
-          "source_sha": "78156f5614aa9e23d21e11091ab1b9b7c998fabf",
-          "source_tree": "9fd08b9150f84985f190d81b29b99dd004017eb3",
-          "command": "python eng/development/run-cp6-tests.py --configuration Release --no-build --jobs 1 --timeout-seconds 900 --ports 55952-55960 --pg-bin \"C:/Program Files/PostgreSQL/18/bin\" --output \"D:/CP6-test-artifacts/WP10-59/r3-20261224T040416Z/pairs\" --filter \"FullyQualifiedName~.I2VR2_|FullyQualifiedName~.WP1059_pair_split|FullyQualifiedName~.WP1059_pair_legacy\"",
-          "environment": "Windows DEV-4，heavy-guard，Release，隔离 PostgreSQL 18，55952–55960，单进程串行",
-          "observed_at": "2026-12-24T05:36:50.457423Z",
-          "scope": "R3 复核四例及同异单位换配对、旧原件重放，7/7 通过，零跳过。构建输入和程序集摘要见交付说明。",
-          "result": "PASS"
-        },
-        {
-          "path": "docs/development/evidence/WP10-59/DELIVERY.md",
-          "original": "D:/CP6-test-artifacts/WP10-59/r3-20261224T040416Z/pair-matrix/summary.json",
-          "sha256": "9a9c0d7cdbc314757880fe52d2439a7ccf35f18ff46bdfd9126a0594243e303d",
-          "source_sha": "78156f5614aa9e23d21e11091ab1b9b7c998fabf",
-          "source_tree": "9fd08b9150f84985f190d81b29b99dd004017eb3",
-          "command": "python eng/development/run-cp6-tests.py --configuration Release --no-build --jobs 1 --timeout-seconds 900 --ports 55952-55960 --pg-bin \"C:/Program Files/PostgreSQL/18/bin\" --output \"D:/CP6-test-artifacts/WP10-59/r3-20261224T040416Z/pair-matrix\" --filter \"FullyQualifiedName~.WP1059_pair_matrix\"",
-          "environment": "Windows DEV-4，heavy-guard，Release，隔离 PostgreSQL 18，55952–55960，单进程串行",
-          "observed_at": "2026-12-24T05:38:37.232502Z",
-          "scope": "R3 48 格原配对与分收顺序，1/1 通过，零跳过。构建输入和程序集摘要见交付说明。",
-          "result": "PASS"
-        },
-        {
-          "path": "docs/development/evidence/WP10-59/DELIVERY.md",
-          "original": "D:/CP6-test-artifacts/WP10-59/r3-20261224T040416Z/probes/summary.json",
-          "sha256": "257ef25050a47500df5fd75f9ce877ec804f994d771cd60ffc0c51ec18008c1d",
-          "source_sha": "78156f5614aa9e23d21e11091ab1b9b7c998fabf",
-          "source_tree": "9fd08b9150f84985f190d81b29b99dd004017eb3",
-          "command": "python eng/development/run-cp6-tests.py --configuration Release --no-build --jobs 1 --timeout-seconds 900 --ports 55952-55960 --pg-bin \"C:/Program Files/PostgreSQL/18/bin\" --output \"D:/CP6-test-artifacts/WP10-59/r3-20261224T040416Z/probes\" --filter \"FullyQualifiedName~.WP1059_transit_exact_eighth_place_two_dispatches_and_split_receipts|FullyQualifiedName~.WP1059_transit_legacy_dispatch_then_group_receipt_same_registered_domain|FullyQualifiedName~.WP1059_transit_box_obligation_without_dispatch_metric_split_receipts_same_evidence|FullyQualifiedName~.WP1059_transit_legacy_sandbox_gap_is_follow_up_only|FullyQualifiedName~.WP1059_transit_actual_dispatch_digest_missing_release_and_precise_retry|FullyQualifiedName~.WP1059_transit_box_coordinates_and_other_root_rate|FullyQualifiedName~.WP1059_transit_legacy_partial_receipt_binds_next_group_rate|FullyQualifiedName~.WP1059_transit_uncommitted_dispatch_is_not_held\"",
-          "environment": "Windows DEV-4，heavy-guard，Release，隔离 PostgreSQL 18，55952–55960，单进程串行",
-          "observed_at": "2026-12-24T05:43:10.639185Z",
-          "scope": "R3 在途来源、提交切点、释放与历史换算、执行计划和旧入口对照，8/8 通过，零跳过。构建输入和程序集摘要见交付说明。",
-          "result": "PASS"
-        },
-        {
-          "path": "docs/development/evidence/WP10-59/DELIVERY.md",
-          "original": "D:/CP6-test-artifacts/WP10-59/r3-20261224T040416Z/joint/summary.json",
-          "sha256": "f6a94ea527ab6317047a015dcb70fa2756c960ede395c2cf04afc985a6e67413",
-          "source_sha": "78156f5614aa9e23d21e11091ab1b9b7c998fabf",
-          "source_tree": "9fd08b9150f84985f190d81b29b99dd004017eb3",
-          "command": "python eng/development/run-cp6-tests.py --configuration Release --no-build --jobs 1 --timeout-seconds 900 --ports 55952-55960 --pg-bin \"C:/Program Files/PostgreSQL/18/bin\" --output \"D:/CP6-test-artifacts/WP10-59/r3-20261224T040416Z/joint\" --filter \"FullyQualifiedName~.WP1059_transfer_reverse_two_claims_requires_roster_and_capacity\"",
-          "environment": "Windows DEV-4，heavy-guard，Release，隔离 PostgreSQL 18，55952–55960，单进程串行",
-          "observed_at": "2026-12-24T05:50:52.673469Z",
-          "scope": "R3 两份预留与容量的同事务联验及原键恢复，2/2 通过，零跳过。构建输入和程序集摘要见交付说明。",
-          "result": "PASS"
-        },
-        {
-          "path": "docs/development/evidence/WP10-59/DELIVERY.md",
-          "original": "D:/CP6-test-artifacts/WP10-59/r3-20261224T040416Z/matrix-empty/summary.json",
-          "sha256": "3694007521e677cd76522e17d2b820d048b41078bf5fcf9235b6957ce7120b96",
-          "source_sha": "78156f5614aa9e23d21e11091ab1b9b7c998fabf",
-          "source_tree": "9fd08b9150f84985f190d81b29b99dd004017eb3",
-          "command": "python eng/development/run-cp6-tests.py --configuration Release --no-build --jobs 1 --timeout-seconds 900 --ports 55952-55960 --pg-bin \"C:/Program Files/PostgreSQL/18/bin\" --output \"D:/CP6-test-artifacts/WP10-59/r3-20261224T040416Z/matrix-empty\" --filter \"FullyQualifiedName~.WP1059_transit_matrix_empty\"",
-          "environment": "Windows DEV-4，heavy-guard，Release，隔离 PostgreSQL 18，55952–55960，单进程串行",
-          "observed_at": "2026-12-24T05:44:54.155763Z",
-          "scope": "R3 无登记发出 45 格，1/1 通过，零跳过。构建输入和程序集摘要见交付说明。",
-          "result": "PASS"
-        },
-        {
-          "path": "docs/development/evidence/WP10-59/DELIVERY.md",
-          "original": "D:/CP6-test-artifacts/WP10-59/r3-20261224T040416Z/matrix-group/summary.json",
-          "sha256": "fdde396de35aa6bdbd89f475eca2801e98365bc3aed2bf469987e354cd02a4ae",
-          "source_sha": "78156f5614aa9e23d21e11091ab1b9b7c998fabf",
-          "source_tree": "9fd08b9150f84985f190d81b29b99dd004017eb3",
-          "command": "python eng/development/run-cp6-tests.py --configuration Release --no-build --jobs 1 --timeout-seconds 900 --ports 55952-55960 --pg-bin \"C:/Program Files/PostgreSQL/18/bin\" --output \"D:/CP6-test-artifacts/WP10-59/r3-20261224T040416Z/matrix-group\" --filter \"FullyQualifiedName~.WP1059_transit_matrix_group\"",
-          "environment": "Windows DEV-4，heavy-guard，Release，隔离 PostgreSQL 18，55952–55960，单进程串行",
-          "observed_at": "2026-12-24T05:47:09.927058Z",
-          "scope": "R3 整组发出 69 格，1/1 通过，零跳过。构建输入和程序集摘要见交付说明。",
-          "result": "PASS"
-        },
-        {
-          "path": "docs/development/evidence/WP10-59/DELIVERY.md",
-          "original": "D:/CP6-test-artifacts/WP10-59/r3-20261224T040416Z/matrix-single/summary.json",
-          "sha256": "e085bbbc0bc954f37a4226b5959e8a01d4b93f852ffe8c1c6d4744dceef3ee6e",
-          "source_sha": "78156f5614aa9e23d21e11091ab1b9b7c998fabf",
-          "source_tree": "9fd08b9150f84985f190d81b29b99dd004017eb3",
-          "command": "python eng/development/run-cp6-tests.py --configuration Release --no-build --jobs 1 --timeout-seconds 900 --ports 55952-55960 --pg-bin \"C:/Program Files/PostgreSQL/18/bin\" --output \"D:/CP6-test-artifacts/WP10-59/r3-20261224T040416Z/matrix-single\" --filter \"FullyQualifiedName~.WP1059_transit_matrix_single\"",
-          "environment": "Windows DEV-4，heavy-guard，Release，隔离 PostgreSQL 18，55952–55960，单进程串行",
-          "observed_at": "2026-12-24T05:49:19.457096Z",
-          "scope": "R3 旧单片发出 69 格，1/1 通过，零跳过。构建输入和程序集摘要见交付说明。",
-          "result": "PASS"
-        },
-        {
-          "path": "docs/development/evidence/WP10-59/DELIVERY.md",
-          "original": "D:/CP6-test-artifacts/WP10-59/r3-20261224T040416Z/group/summary.json",
-          "sha256": "a4904b6a0124974424602a9650fe949288b86185305b20c0390a7d562b324dab",
-          "source_sha": "78156f5614aa9e23d21e11091ab1b9b7c998fabf",
-          "source_tree": "9fd08b9150f84985f190d81b29b99dd004017eb3",
-          "command": "python eng/development/run-cp6-tests.py --configuration Release --no-build --jobs 1 --timeout-seconds 900 --ports 55952-55960 --pg-bin \"C:/Program Files/PostgreSQL/18/bin\" --output \"D:/CP6-test-artifacts/WP10-59/r3-20261224T040416Z/group\" --filter \"FullyQualifiedName~.WP1059_forward_preserves_every_original_acl_trigger_and_old_replay|FullyQualifiedName~.WP1010Probe_shared_domain_both_legs|FullyQualifiedName~.WP1010Probe_two_full_locations_zero_net|FullyQualifiedName~.WP1010Probe_two_locations_high_limit_control|FullyQualifiedName~.WP1059_reversed_selection_and_lost_commit_recover_once|FullyQualifiedName~.WP1059_conflicting_rate_same_root_domain_and_conversion|FullyQualifiedName~.WP1059_move_checks_digest_and_each_disjoint_segment_even_with_another_conversion|FullyQualifiedName~.WP1059_transit_checks_registered_release_and_realized_obligation_against_receipt|FullyQualifiedName~.WP1059_transit_new_domain_compares_all_segments_of_one_conversion_exactly|FullyQualifiedName~.WP1059_parent_two_rates_full_native_limits_zero_and_retry|FullyQualifiedName~.WP1059_gaps_release_exact_group_shares_and_dispatch_receive|FullyQualifiedName~.WP1059_missing_source_wrong_endpoint_metric_rule_or_measure_never_downgrades|FullyQualifiedName~.WP1059_empty_set_rule_race_final_fence_and_committed_only_lookup|FullyQualifiedName~.WP1059_limited_zero_all_leave_and_competing_products_share_one_head|FullyQualifiedName~.WP1059_target_write_failure_rolls_back_and_matched_arrival_uses_one_obligation|FullyQualifiedName~.WP1059_both_orders_reuse_root_and_reacquire_after_savepoint|FullyQualifiedName~.WP1059_second_domain_denial_rolls_back_first_and_preserves_claims\"",
-          "environment": "Windows DEV-4，heavy-guard，Release，隔离 PostgreSQL 18，55952–55960，单进程串行",
-          "observed_at": "2026-12-24T05:55:45.705220Z",
-          "scope": "R3 原三探针、并发与回滚、前滚和旧原件，17/17 通过，零跳过。构建输入和程序集摘要见交付说明。",
-          "result": "PASS"
-        },
-        {
-          "path": "docs/development/evidence/WP10-59/DELIVERY.md",
-          "original": "D:/CP6-test-artifacts/WP10-59/r3-20261224T040416Z/old/summary.json",
-          "sha256": "170fcd870d84c57943d8a3cadcc875cfed5fe444d2a0272c33188e5ec0b077e5",
-          "source_sha": "78156f5614aa9e23d21e11091ab1b9b7c998fabf",
-          "source_tree": "9fd08b9150f84985f190d81b29b99dd004017eb3",
-          "command": "python eng/development/run-cp6-tests.py --configuration Release --no-build --jobs 1 --timeout-seconds 900 --ports 55952-55960 --pg-bin \"C:/Program Files/PostgreSQL/18/bin\" --output \"D:/CP6-test-artifacts/WP10-59/r3-20261224T040416Z/old\" --filter \"FullyQualifiedName~.StockPosting_authorized_source_all_legs|FullyQualifiedName~.StockPosting_overlapping_moves|FullyQualifiedName~.StockPosting_standalone_sources|FullyQualifiedName~.StockPosting_savepoint_rollback_|FullyQualifiedName~.StockMove_actual_root_partition|FullyQualifiedName~.RepExecution_real_transfer_stock_claim|FullyQualifiedName~.TransferStage_actual_double_leg|FullyQualifiedName~.InboundProtocol_split_exact_source|FullyQualifiedName~.WP1008_one_ship_two_allocations|FullyQualifiedName~.WP1008_consumed_25|FullyQualifiedName~.WP1008_backed_two_locations|FullyQualifiedName~.WP1056_two_claim_move_protects|FullyQualifiedName~.WP1056_missing_or_changed_claim|FullyQualifiedName~.WP1056_staged_protection|FullyQualifiedName~.WP1056_existing_single_move_uses|FullyQualifiedName~.WP1056_unreserved_range_stays\"",
-          "environment": "Windows DEV-4，heavy-guard，Release，隔离 PostgreSQL 18，55952–55960，单进程串行",
-          "observed_at": "2026-12-24T06:01:45.641617Z",
-          "scope": "R3 旧过账、预留与补货，17/17 通过，零跳过。构建输入和程序集摘要见交付说明。",
-          "result": "PASS"
-        },
-        {
-          "path": "docs/development/evidence/WP10-59/DELIVERY.md",
-          "original": "D:/CP6-test-artifacts/WP10-59/r3-20261224T040416Z/store/summary.json",
-          "sha256": "d71743405530a7eab30de39b29bbdd0fd1a35fc88161c6d39e59f5a7b9ce192c",
-          "source_sha": "78156f5614aa9e23d21e11091ab1b9b7c998fabf",
-          "source_tree": "9fd08b9150f84985f190d81b29b99dd004017eb3",
-          "command": "python eng/development/run-cp6-tests.py --configuration Release --no-build --jobs 1 --timeout-seconds 900 --ports 55952-55960 --pg-bin \"C:/Program Files/PostgreSQL/18/bin\" --output \"D:/CP6-test-artifacts/WP10-59/r3-20261224T040416Z/store\" --filter \"FullyQualifiedName~.CapacityOccupancyPostgreSqlTests.\"",
-          "environment": "Windows DEV-4，heavy-guard，Release，隔离 PostgreSQL 18，55952–55960，单进程串行",
-          "observed_at": "2026-12-24T06:02:31.453355Z",
-          "scope": "R3 容量存储，12/12 通过，零跳过。构建输入和程序集摘要见交付说明。",
-          "result": "PASS"
-        },
-        {
-          "path": "docs/development/evidence/WP10-59/DELIVERY.md",
-          "original": "D:/CP6-test-artifacts/WP10-59/r3-20261224T040416Z/roster/summary.json",
-          "sha256": "84172b8c0e7a41b531769cea5aa85a06b847158597330fa2764d2843f31f48d2",
-          "source_sha": "78156f5614aa9e23d21e11091ab1b9b7c998fabf",
-          "source_tree": "9fd08b9150f84985f190d81b29b99dd004017eb3",
-          "command": "python eng/development/run-cp6-tests.py --configuration Release --no-build --jobs 1 --timeout-seconds 900 --ports 55952-55960 --pg-bin \"C:/Program Files/PostgreSQL/18/bin\" --output \"D:/CP6-test-artifacts/WP10-59/r3-20261224T040416Z/roster\" --filter \"FullyQualifiedName~.WP1062_\"",
-          "environment": "Windows DEV-4，heavy-guard，Release，隔离 PostgreSQL 18，55952–55960，单进程串行",
-          "observed_at": "2026-12-24T06:09:00.313950Z",
-          "scope": "R3 WP10-62 名册，15/15 通过，零跳过。构建输入和程序集摘要见交付说明。",
-          "result": "PASS"
-        }
-      ],
-      "delivery_evidence": {
-        "path": "docs/development/evidence/WP10-59/DELIVERY.md",
-        "source_sha": "78156f5614aa9e23d21e11091ab1b9b7c998fabf",
-        "remote_main_sha": "78156f5614aa9e23d21e11091ab1b9b7c998fabf",
-        "pr_url": "https://github.com/GTX537/CP6/pull/1522",
-        "scope": "库存整组共享域净额、在途分收、历史份额、精确配对及预留名册联验。旧入口跨沙箱缺口交主控另排，正式调拨编排及交接保留给后继。首轮 FAIL，R1 FAIL，R2 FAIL，R3 待独立复核。仅在主控推送、独立复核 PASS、随 #1522 受保护合入并回读远端主线后生效。两项 SHA 均指台账提交前的本地提交，未确认远端采用。"
-      },
+      "validation_evidence": [],
+      "delivery_evidence": null,
       "entry_conditions": [
         "派工前复核最新 Main、Handoff 决定、来源结余、全部直接前置及其拆分余卡 DONE，核对采用版本、迁移占号与独占资源。",
         "先用原 PostgreSQL 隔离夹具固定两项错拒和高限对照，区分外部专业依据与真实库存、预留、容量及权限。按原件确认共享映射，禁止从申报集合自行签发证明。"
       ],
-      "split_parent": null,
-      "card_execution": {
-        "result": "DONE",
-        "report": "docs/development/evidence/WP10-59/DELIVERY.md",
-        "started_at": "2026-12-23T18:07:07.119965Z",
-        "official_started_at": "2026-12-23T18:07:07.119965Z",
-        "technical_verified_at": "2026-12-24T06:10:19.620756Z",
-        "verified_at": "2026-12-24T06:10:19.620756Z",
-        "verification_time_evidence": "DEV-4 核对本轮输入、程序集、组合表、TRX 和提交的时间。首轮 FAIL，R1 FAIL，R2 FAIL，R3 待独立复核。仅在主控推送、独立复核 PASS、随 #1522 受保护合入并回读远端主线后生效。两项 SHA 均指台账提交前的本地提交，未确认远端采用。",
-        "effective_seconds": 10699,
-        "size": "M",
-        "budget_seconds": 14400,
-        "mandatory_split_seconds": 21600,
-        "new_splits": [],
-        "strict_prerequisites": [
-          "S01-02",
-          "S01-07",
-          "S02-00",
-          "WP02-03",
-          "WP02-10",
-          "WP02-13",
-          "WP02-13b",
-          "WP10-01",
-          "WP10-02",
-          "WP10-03",
-          "WP10-04",
-          "WP10-47",
-          "WP10-56"
-        ],
-        "new_product_execution": true,
-        "accounting_evidence": {
-          "round_effective_seconds": [
-            2358.309,
-            1738.33,
-            3606.593,
-            2995.692
-          ],
-          "development_effective_seconds": 10698.924,
-          "as_of": "2026-12-24T06:10:19.620756Z",
-          "note": "按 RECEIPT-C2.md 补齐 R2 收尾，前三轮约 7703.232 秒。R3 墙钟 7562.692 秒，排队 4567 秒。复核不计开发，预登记后差额见 RECEIPT-R3.md。"
-        },
-        "validation_history": [
-          "首轮 FAIL，修正同根换算与同域实物守恒，原四例转绿。",
-          "R1 FAIL，修正异沙箱、旧发出漏配和异单位分收变比，收窄历史查找。",
-          "R2 FAIL，非零起点子段与独立按箱义务被误拒。",
-          "R3 原例先红后绿，固定配对 48 格与原组合 183 格相符，定向实跑 82 项通过。首轮 FAIL，R1 FAIL，R2 FAIL，R3 待独立复核。仅在主控推送、独立复核 PASS、随 #1522 受保护合入并回读远端主线后生效。两项 SHA 均指台账提交前的本地提交，未确认远端采用。"
-        ],
-        "rework_rounds": 3,
-        "conclusion": "首轮 FAIL，R1 FAIL，R2 FAIL，R3 待独立复核。仅在主控推送、独立复核 PASS、随 #1522 受保护合入并回读远端主线后生效。两项 SHA 均指台账提交前的本地提交，未确认远端采用。"
-      }
+      "split_parent": null
     },
     {
       "id": "WP10-60",
@@ -256225,19 +256045,145 @@
         "file:Main:CP6.Space.Infrastructure/Cp6SpaceWmsAdapter.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP13.md",
       "card_anchor": "wp13-03",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-2",
+        "branch": "codex/wp13-03",
+        "worktree": "D:/CP6-worktrees/dev-2",
+        "claimed_at": "2026-12-23T09:29:41.677466Z",
+        "baseline_sha": "959771915de0ea41763aaa3f66a5eb843fab78ff",
+        "dispatch": {
+          "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP13-03/CARD.md",
+          "sha256": "515e9bfd44bdea3ae5157c8fd39f339db88a0277688a57ece43978c7fa5f3983"
+        },
+        "precheck": {
+          "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP13-03/PRECHECK.md",
+          "sha256": "157b5d2c4b785719e64cb5d27d1bb9da3591c85baefd74369ae1dfe603477cc2"
+        },
+        "entry_evidence": "docs/development/evidence/WP13-03/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP13-03/DELIVERY.md",
+        "worker_start_received": true,
+        "dispatch_scope": "三维仓库草稿编码、拖拽与重建。先核全量差异、冲突和引用，再筛选展示。固定范围和双前驱，原子写入并按原号恢复，旧入口保留冻结和引用保护。实际采用、跨域恢复和旧写者切换分别交 WP14-07、WP14-08、WP14-09。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP13-03/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/LAND-20261224/20261224T040202Z/release.log",
+          "sha256": "79aefd98f205f9c87b194c4f8c9dcf9805faf61d81a92114cbe99ad39671dbee",
+          "source_sha": "a2516b7f2bc2344002920995ea674e4930e43971",
+          "source_tree": "950eee64decabd6d75f85170cf691abc2164d61c",
+          "command": "pwsh -NoProfile -File D:/CP6-local/tools/heavy-guard.ps1 LAND1224-release pwsh -NoProfile -File D:/CP6-test-artifacts/LAND-20261224/20261224T040202Z/release.ps1",
+          "environment": "Windows DEV-2，接合提交 511f8645b0afd6e15e1316cfa7a9448c40b330fc，仅交付说明后补。本地依赖，单组限时 900 秒。",
+          "observed_at": "2026-12-24T04:10:30.3452678Z",
+          "scope": "十项目 Release 一次构建，316 个警告、0 个错误。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP13-03/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/LAND-20261224/20261224T040202Z/pg/summary.json",
+          "sha256": "8f132e933cfae27223b96ad7abb6583cec46ddb68d708a9b3ec69ad0d6948b20",
+          "source_sha": "a2516b7f2bc2344002920995ea674e4930e43971",
+          "source_tree": "950eee64decabd6d75f85170cf691abc2164d61c",
+          "command": "pwsh -NoProfile -File D:/CP6-local/tools/heavy-guard.ps1 LAND1224-pg pwsh -NoProfile -File D:/CP6-test-artifacts/LAND-20261224/20261224T040202Z/pg.ps1",
+          "environment": "Windows DEV-2，接合提交 511f8645b0afd6e15e1316cfa7a9448c40b330fc，仅交付说明后补。Release，隔离 PostgreSQL 18，55471–55479，--no-build --jobs 1 --timeout-seconds 900。",
+          "observed_at": "2026-12-24T04:44:55.7011745Z",
+          "scope": "三维编辑、来源、设计写入、权限路由与过滤器、门户、迁移目录和身份依赖共 226 项通过，未跳过。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP13-03/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/LAND-20261224/20261224T040202Z/web.log",
+          "sha256": "f77adf70931f10040d9a11b1008440634f244165ecce3a4d9acf0f58b598b89e",
+          "source_sha": "a2516b7f2bc2344002920995ea674e4930e43971",
+          "source_tree": "950eee64decabd6d75f85170cf691abc2164d61c",
+          "command": "pwsh -NoProfile -File D:/CP6-local/tools/heavy-guard.ps1 LAND1224-web pwsh -NoProfile -File D:/CP6-test-artifacts/LAND-20261224/20261224T040202Z/web.ps1",
+          "environment": "Windows DEV-2，接合提交 511f8645b0afd6e15e1316cfa7a9448c40b330fc，仅交付说明后补。本地依赖，单组限时 900 秒。",
+          "observed_at": "2026-12-24T04:11:02.8906540Z",
+          "scope": "三维编辑相关 Vitest 17 文件 227 项通过，单工作进程。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP13-03/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/LAND-20261224/20261224T040202Z/times.txt",
+          "sha256": "c0fb6f5a74038678661e015dd325ae8b5e081c6507c2970a783d971b5956aa6a",
+          "source_sha": "a2516b7f2bc2344002920995ea674e4930e43971",
+          "source_tree": "950eee64decabd6d75f85170cf691abc2164d61c",
+          "command": "pwsh -NoProfile -File D:/CP6-local/tools/heavy-guard.ps1 LAND1224-types pwsh -NoProfile -File D:/CP6-test-artifacts/LAND-20261224/20261224T040202Z/types.ps1",
+          "environment": "Windows DEV-2，接合提交 511f8645b0afd6e15e1316cfa7a9448c40b330fc，仅交付说明后补。本地依赖，单组限时 900 秒。",
+          "observed_at": "2026-12-24T04:16:20.9817876Z",
+          "scope": "vue-tsc --build 退出 0。",
+          "result": "PASS"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP13-03/DELIVERY.md",
+        "source_sha": "a2516b7f2bc2344002920995ea674e4930e43971",
+        "remote_main_sha": "a2516b7f2bc2344002920995ea674e4930e43971",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1516",
+        "scope": "三维仓库草稿编码、拖拽与重建。先核全量差异、冲突和引用，再筛选展示。固定范围和双前驱，原子写入并按原号恢复，旧入口保留冻结和引用保护。实际采用、跨域恢复和旧写者切换分别交 WP14-07、WP14-08、WP14-09。产品独立复核首轮 FAIL，R1 FAIL，R2 FAIL，R3 PASS，共返工 3 轮。LAND-20261224 接合与登记待独立复核。仅在主控推送、接合与登记独立复核 PASS、随本批受保护 PR 合入并回读远端主线后生效。#1516 只定位候选，两项 SHA 均为台账提交前的本地提交。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：S02-00采用后的PostgreSQL布局/上下文、IAM当前授权与所有写者最终fence、Main Owner事务/原键查询与审计。",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
-      ]
+      ],
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP13-03/DELIVERY.md",
+        "started_at": "2026-12-23T09:29:41.677466Z",
+        "official_started_at": "2026-12-23T09:29:41.677466Z",
+        "technical_verified_at": "2026-12-24T04:45:27.705426Z",
+        "verified_at": "2026-12-24T04:45:27.705426Z",
+        "verification_time_evidence": "本机核对接合证据的时间。产品独立复核首轮 FAIL，R1 FAIL，R2 FAIL，R3 PASS，共返工 3 轮。LAND-20261224 接合与登记待独立复核。仅在主控推送、接合与登记独立复核 PASS、随本批受保护 PR 合入并回读远端主线后生效。#1516 只定位候选，两项 SHA 均为台账提交前的本地提交。",
+        "effective_seconds": 17212,
+        "size": "M",
+        "budget_seconds": 19800,
+        "mandatory_split_seconds": 21600,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "S01-02",
+          "S01-05",
+          "S02-00",
+          "WP02-10",
+          "WP02-13",
+          "WP13-01",
+          "WP13-02",
+          "WP02-13b"
+        ],
+        "new_product_execution": true,
+        "accounting_evidence": {
+          "round_effective_seconds": [
+            6888,
+            4250,
+            2473,
+            672,
+            2929
+          ],
+          "development_effective_seconds": 17212,
+          "as_of": "2026-12-24T04:45:27.705426Z",
+          "original_budget_seconds": 14400,
+          "additional_seconds": [
+            1800,
+            3600
+          ],
+          "note": "沿用执行回执保守口径。预检和首轮按 594 + 6294 秒上界，随后依次为 R1、R2、C2 补验、R3，累计约 17212 秒。C2 不另算返工。复核、接合与登记不重复计入开发。依据用户 2026-12-22、12-23 对本机主总控的授权，主总控从已完成卡结余先划拨 1800 秒，再划拨 3600 秒，M 档原上限 14400 秒先至 16200 秒，再至 19800 秒。项目总工时不变。见 WP13-03 的 r2/C2.md 第 7 行和 r3/R3.md 第 3 行。"
+        },
+        "validation_history": [
+          "首轮 FAIL，页面失败后锁住整层，旧入口漏拦和误拦。R1 修正恢复与拓扑保护。",
+          "R1 FAIL，未决原编号丢失。R2 按人员和对象留存，并在结束前核对登记。",
+          "R2 FAIL，来源拒绝误报允许及持锁时查回失败。R3 共用来源检查并允许跨窗只读查回，独立复核 PASS。",
+          "产品独立复核首轮 FAIL，R1 FAIL，R2 FAIL，R3 PASS，共返工 3 轮。LAND-20261224 接合与登记待独立复核。仅在主控推送、接合与登记独立复核 PASS、随本批受保护 PR 合入并回读远端主线后生效。#1516 只定位候选，两项 SHA 均为台账提交前的本地提交。"
+        ],
+        "rework_rounds": 3,
+        "conclusion": "产品独立复核首轮 FAIL，R1 FAIL，R2 FAIL，R3 PASS，共返工 3 轮。LAND-20261224 接合与登记待独立复核。仅在主控推送、接合与登记独立复核 PASS、随本批受保护 PR 合入并回读远端主线后生效。#1516 只定位候选，两项 SHA 均为台账提交前的本地提交。"
+      }
     },
     {
       "id": "WP13-04",
