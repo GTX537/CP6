@@ -94,7 +94,24 @@ internal sealed class FormalQuoteStoreV1(CP6Context db, Guid environment, string
         Decode(await Rows().SingleOrDefaultAsync(row => row.Root == id && row.Version == number &&
             row.Action == "SEAL" && row.Outcome == "COMMITTED", ct));
 
-    internal sealed record Lineage(Original Creation, Original Draft, Original Submission, Original Received, Original Applied);
+    internal sealed record Lineage(Original Creation, Original Draft, Original Submission, Original? Withdrawal,
+        Original Received, Original Applied);
+
+    private static bool Follows(QuoteStateV1 before, QuoteCommandV1 command, QuoteStateV1 after) =>
+        (before.Phase, command.Action, after.Phase) switch
+        {
+            ("DRAFT" or "REJECTED" or "WITHDRAWN", "SAVE", "DRAFT") => true,
+            ("SEALED" or "APPROVED" or "DECIDED", "REVISE", "DRAFT") => before.Review?.Decision == "APPROVED",
+            ("DRAFT", "SUBMIT", "REVIEW") => after.Review?.Submission?.CommandId == command.OperationId,
+            ("REVIEW", "WITHDRAW", "WITHDRAW_PENDING") => after.Review?.Withdrawal?.Fact.OwnerCommandId == command.OperationId,
+            ("REVIEW" or "WITHDRAW_PENDING", "RECEIVE", "DECIDED") =>
+                before.Review?.SubmissionId == command.SubmissionId && after.Review?.DecisionId == command.DecisionId,
+            ("DECIDED", "APPLY", "APPROVED" or "REJECTED" or "WITHDRAWN") =>
+                before.Review?.Decision == after.Phase && before.Review.SubmissionId == command.SubmissionId &&
+                before.Review.DecisionId == command.DecisionId && after.Review?.ApplicationId == command.OperationId,
+            ("APPROVED", "SEAL", "SEALED") => true,
+            _ => false
+        };
 
     // 按真正的父摘要和强标签回溯。版本号只在 SEAL 递增，不能把封存后的号用来找本稿编辑者。
     internal async Task<Lineage> Trace(Original seal, CancellationToken ct)
@@ -106,7 +123,8 @@ internal sealed class FormalQuoteStoreV1(CP6Context db, Guid environment, string
         var originals = rows.Select(row => Decode(row)!).ToArray();
         var creation = originals[0];
         if (creation.Command.Action is not ("CREATE" or "COPY") || creation.Receipt.State.ParentDigest != null ||
-            creation.Receipt.State.VersionNo != 0 || originals[^1].Receipt.ETag != seal.Receipt.ETag) throw Corrupt();
+            creation.Receipt.State.Phase != "DRAFT" || creation.Receipt.State.VersionNo != 0 ||
+            originals[^1].Receipt.ETag != seal.Receipt.ETag) throw Corrupt();
         for (var i = 0; i < originals.Length; i++)
         {
             var entry = originals[i];
@@ -115,7 +133,8 @@ internal sealed class FormalQuoteStoreV1(CP6Context db, Guid environment, string
                 current.Body.LegalEntityKey != state.Body.LegalEntityKey) throw Corrupt();
             if (i == 0) continue;
             var prior = originals[i - 1].Receipt;
-            if (entry.Command.IfMatch != prior.ETag || current.ParentDigest != Digest(prior.State) ||
+            if (!Follows(prior.State, entry.Command, current) || entry.Command.IfMatch != prior.ETag ||
+                current.ParentDigest != Digest(prior.State) ||
                 current.VersionNo != prior.State.VersionNo + (entry.Command.Action == "SEAL" ? 1 : 0)) throw Corrupt();
         }
         var parents = originals.ToDictionary(item => Digest(item.Receipt.State), StringComparer.Ordinal);
@@ -123,7 +142,9 @@ internal sealed class FormalQuoteStoreV1(CP6Context db, Guid environment, string
             parents.TryGetValue(hash, out var prior) ? prior : throw Corrupt();
         var apply = Parent(seal);
         var receive = Parent(apply);
-        var submit = Parent(receive);
+        var open = Parent(receive);
+        var withdrawal = open.Command.Action == "WITHDRAW" ? open : null;
+        var submit = withdrawal == null ? open : Parent(withdrawal);
         var draft = Parent(submit);
         if (seal.Command.Action != "SEAL" || state.Phase != "SEALED" || apply.Command.Action != "APPLY" ||
             state.Review?.ApplicationId != apply.Command.OperationId ||
@@ -132,7 +153,7 @@ internal sealed class FormalQuoteStoreV1(CP6Context db, Guid environment, string
             receive.Receipt.State.Phase != "DECIDED" || submit.Command.Action != "SUBMIT" ||
             submit.Receipt.State.Phase != "REVIEW" || draft.Receipt.State.Phase != "DRAFT" ||
             draft.Command.Action is not ("SAVE" or "REVISE" or "CREATE" or "COPY")) throw Corrupt();
-        return new(creation, draft, submit, receive, apply);
+        return new(creation, draft, submit, withdrawal, receive, apply);
     }
 
     private static string? SealIntent(QuoteCommandV1 command) => command.Action != "SEAL" ? null :

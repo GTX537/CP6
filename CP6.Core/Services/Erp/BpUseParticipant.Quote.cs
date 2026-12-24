@@ -37,17 +37,17 @@ internal sealed partial class BpUseParticipant
             """).SingleAsync(ct)) throw BpUseScopeGate.LockUnproven();
     }
 
-    internal sealed class QuotePreparation(BpUseReceipt receipt, Func<CancellationToken, Task> verify,
+    internal sealed class QuotePreparation(Func<DateTimeOffset, BpUseReceipt> receipt, Func<CancellationToken, Task> verify,
         Func<QuotePartnerResultV1, CancellationToken, Task> complete)
     {
-        internal BpUseReceipt Receipt => receipt;
+        internal BpUseReceipt At(DateTimeOffset at) => receipt(at);
         internal Task Verify(CancellationToken ct) => verify(ct);
         internal Task Complete(QuotePartnerResultV1 effect, CancellationToken ct) => complete(effect, ct);
     }
 
     internal async Task<QuotePreparation> PrepareQuote(NpgsqlTransaction tx, OperationsAccessV1 access,
         BusinessPartnerWorkspaceV1 workspace, FormalQuoteStoreV1.Original seal, QuotePartnerCommandV1 command,
-        IQuoteFinanceContextV1? contexts, CancellationToken ct)
+        IQuoteFinanceContextV1? contexts, FormalQuoteOwnerV1.PartnerValidation validation, CancellationToken ct)
     {
         BpUseScopeGate.RequireTransaction(db, tx);
         var state = seal.Receipt.State;
@@ -68,11 +68,9 @@ internal sealed partial class BpUseParticipant
         await BpUseScopeGate.RequireBeforeEstimateAndQuoteAsync(db, ct);
         await BpUseScopeGate.LockAsync(db, legal, false, ct);
         SheetPriceSourceFenceV1.Enable(db);
+        // 七张目录表的写触发器要求法人排他门。修订由不可变触发器和已持门的头指针保护。
         await db.Database.ExecuteSqlRawAsync("""
             LOCK TABLE public."T_WebBusinessPartner" IN SHARE MODE;
-            LOCK TABLE main_bp.use_writer_scopes,main_bp.scopes,main_bp.bases,main_bp.base_grants,
-                main_bp.option_values,main_bp.heads,main_bp.relations,main_bp.profile_revisions IN SHARE MODE;
-            LOCK TABLE main_bp.use_receipts IN ROW EXCLUSIVE MODE
             """, ct);
         await QuoteGuards(tenant, legal, ct);
         if (!await db.Database.SqlQuery<bool>($"""
@@ -90,7 +88,7 @@ internal sealed partial class BpUseParticipant
         }
         catch (Exception error) when (error is CryptographicException or JsonException) { throw BpUseScopeGate.Unproven(); }
         if (partner.Hash != profile.Digest || partner.Code != state.Sources?.CustomerKey) throw BpUseScopeGate.Unproven();
-        var sources = await workspace.QuoteDependencies(access, tx, partner, id, state.EnvironmentId, contexts, ct);
+        var sources = await workspace.QuoteDependencies(access, tx, partner, id, state.EnvironmentId, contexts, validation, ct);
         if (!sources.Any(r => r.Purpose == "BP_IDENTITY" && r.Owner == BusinessPartnerIdentityOwnerV1.Owner &&
             r.Id == id.ToString("D") && r.Version == identity.Version && r.Digest == identity.Digest))
             throw BpUseScopeGate.Unproven();
@@ -102,11 +100,15 @@ internal sealed partial class BpUseParticipant
                 OR (consumer_id={consumer.Id} AND consumer_version={consumer.Version} AND purpose={consumer.Purpose}))) AS "Value"
             """).SingleAsync(ct)) throw Conflict();
 
-        var now = clock.GetUtcNow().ToUniversalTime();
-        var receipt = new BpUseReceipt(command.UseKey, new(id, partner.Code, legal, Text(profile.Revision), partner.Hash),
-            null, null, command.Purpose, consumer, partner.Roles, partner.Currency, sources,
-            now.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture), command.EffectId.ToString("D"), "");
-        receipt = receipt with { ReceiptHash = ReceiptDigest(receipt) };
+        // 先固定参与者及来源，报价取得全部门后才用共同数据库时点形成回执。
+        var basis = new BpUseReceipt(command.UseKey, new(id, partner.Code, legal, Text(profile.Revision), partner.Hash),
+            null, null, command.Purpose, consumer, partner.Roles, partner.Currency, sources, "", command.EffectId.ToString("D"), "");
+        var basisDigest = ReceiptDigest(basis);
+        BpUseReceipt At(DateTimeOffset at)
+        {
+            var stamped = basis with { ValidatedAt = at.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture) };
+            return stamped with { ReceiptHash = ReceiptDigest(stamped) };
+        }
         // 代次最后写入。回滚至任一前序保存点都会恢复先前值，哪怕外层已经持有同一法人门。
         var generation = Guid.NewGuid().ToString("D");
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT set_config('cp6.quote_bp_prepared',{generation},true)", ct);
@@ -114,7 +116,7 @@ internal sealed partial class BpUseParticipant
         async Task Verify(CancellationToken token)
         {
             BpUseScopeGate.RequireTransaction(db, tx);
-            if (db.CurrentTenantId != tenant || access.ActorId != actor || ReceiptDigest(receipt) != receipt.ReceiptHash ||
+            if (db.CurrentTenantId != tenant || access.ActorId != actor || ReceiptDigest(basis) != basisDigest ||
                 !await db.Database.SqlQuery<bool>($"""
                     SELECT coalesce(current_setting('cp6.quote_bp_prepared',true)={generation},false) AS "Value"
                     """).SingleAsync(token)) throw BpUseScopeGate.LockUnproven();
@@ -123,6 +125,8 @@ internal sealed partial class BpUseParticipant
         async Task Complete(QuotePartnerResultV1 effect, CancellationToken token)
         {
             await Verify(token);
+            var now = effect.RecordedAt;
+            var receipt = At(now);
             if (used || effect.Actor != actor || effect.Tenant != tenant || effect.Command != command ||
                 effect.Environment != state.EnvironmentId || effect.Mode != state.EvidenceMode ||
                 effect.Receipt.ReceiptHash != receipt.ReceiptHash || ReceiptDigest(effect.Receipt) != receipt.ReceiptHash ||
@@ -138,7 +142,7 @@ internal sealed partial class BpUseParticipant
                 ON CONFLICT DO NOTHING
                 """, token) != 1) throw Conflict();
         }
-        return new(receipt, Verify, Complete);
+        return new(At, Verify, Complete);
     }
 
     private static byte[] QuoteFingerprint(QuotePartnerResultV1 effect) => SHA256.HashData(Canonical(new

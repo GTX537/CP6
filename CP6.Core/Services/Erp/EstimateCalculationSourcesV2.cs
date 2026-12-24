@@ -1,7 +1,6 @@
 using System.Text.Json;
 using CP6.Core.Services.ErpIntegration;
 using CP6.Core.Services.Integration;
-using Microsoft.EntityFrameworkCore;
 using static CP6.Core.Services.Erp.EstimateDraftRulesV2;
 using static CP6.Core.Services.Erp.EstimateSheetPriceValuesV2;
 
@@ -117,15 +116,7 @@ public sealed partial class EstimateSheetPriceOwnerV2
     // 其余关系在本事务中有写入便关闭，防止把同事务新证据（含子事务）当作已提交。
     internal static async Task<string> CaptureCalculationCut(CP6.Core.EFDbContext.CP6Context context, CancellationToken ct)
     {
-        var cut = await context.Database.SqlQueryRaw<string>("""
-            SELECT pg_catalog.pg_current_snapshot()::text AS "Value"
-            WHERE pg_catalog.current_setting('track_counts') = 'on'
-              AND NOT EXISTS (
-                SELECT FROM pg_catalog.pg_stat_xact_all_tables written
-                WHERE written.relid <> 'cp6_platform_admin_guard_v1.root'::regclass
-                  AND (written.n_tup_ins > 0 OR written.n_tup_upd > 0 OR written.n_tup_del > 0)
-              )
-            """).SingleOrDefaultAsync(ct);
+        var cut = await Plm.EngineeringQuoteStoreV1.CommittedCut(context, ct);
         return cut ?? throw Failure("EST_CALCULATION_SOURCE_UNCOMMITTED", 409);
     }
 }

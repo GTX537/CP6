@@ -133,9 +133,41 @@ public sealed partial class FormalQuoteOwnerV1
         return seal!;
     }
 
+    // 每次整笔重试独立收集已持门的上下文。历史查回只重核当前披露所需的财务期限。
+    internal sealed class PartnerValidation(CP6Context context)
+    {
+        private readonly HashSet<Guid> finance = [];
+        internal void IncludeFinance(Guid id) => finance.Add(id);
+        internal Func<CancellationToken, Task>? CheckStaff { get; set; }
+        internal Action<DateTimeOffset>? CheckTerms { get; set; }
+
+        internal Task<DateTimeOffset> DatabaseTime(CancellationToken ct) =>
+            context.Database.SqlQueryRaw<DateTimeOffset>("""SELECT pg_catalog.clock_timestamp() AS "Value" """).SingleAsync(ct);
+
+        internal async Task<DateTimeOffset> Validate(Guid actor, CancellationToken ct)
+        {
+            if (CheckTerms == null && finance.Count == 0) return default;
+            DateTimeOffset[] expiries = [];
+            if (finance.Count != 0)
+            {
+                var ids = finance.ToArray();
+                expiries = await context.Database.SqlQuery<DateTimeOffset>($"""
+                    SELECT expires_at AS "Value" FROM cp6_fin_mfg_v1.contexts
+                    WHERE tenant_id={context.CurrentTenantId} AND subject_id={actor} AND token=ANY({ids})
+                    """).ToArrayAsync(ct);
+                if (expiries.Length != ids.Length) throw Missing();
+            }
+            if (CheckStaff != null) await CheckStaff(ct);
+            var at = await DatabaseTime(ct);
+            if (expiries.Any(end => end <= at)) throw Missing();
+            CheckTerms?.Invoke(at);
+            return at;
+        }
+    }
+
     internal async Task<QuotePartnerCheckV1> PartnerSession(OperationsOwnerV1 outer, CP6Context context,
         OperationsAccessV1 access, Guid key, QuotePartnerCommandV1? command, QuotePartnerContinuationV1? continuation,
-        bool inspect, CancellationToken ct)
+        bool inspect, PartnerValidation validation, CancellationToken ct)
     {
         if (!ReferenceEquals(context, db) || !ReferenceEquals(outer, authority) || !access.OwnsContext(db) ||
             Native.IsolationLevel != System.Data.IsolationLevel.ReadCommitted || !scope.Owns(db)) throw Unavailable();
@@ -171,7 +203,7 @@ public sealed partial class FormalQuoteOwnerV1
                 if (dependency.Purpose == "BP_ROLE_DEPENDENCY")
                     await partners.QuoteProfile(access, Guid.Parse(dependency.Id), prior.Origin.Legal, null, null, ct);
             }
-            await partners.ReadQuoteFinance(access, Native, prior, financeContext, ct);
+            await partners.ReadQuoteFinance(access, Native, prior, financeContext, validation, ct);
             if (historical.Receipt.State.Version.Usages.Length != 0)
                 await (estimates ?? throw Missing()).ReadQuoteUses(access, historical.Receipt.State.Version, ct);
             await participant.RequireQuoteReceipt(prior, ct);
@@ -205,32 +237,47 @@ public sealed partial class FormalQuoteOwnerV1
             origin.Id == Guid.Empty || origin.Version <= 0 || origin.Mode != Mode || origin.Tenant != state.TenantId ||
             origin.Environment != state.EnvironmentId || origin.Creator != creation.Actor ||
             origin.Creation != creation.Command.OperationId || origin.Quote != state.QuoteId || origin.Legal != state.Body.LegalEntityKey ||
-            origin.Customer != state.Body.Customer?.Id || origin.Offer != state.Body.OfferKey || origin.ValidUntil <= Now ||
+            origin.Customer != state.Body.Customer?.Id || origin.Offer != state.Body.OfferKey ||
             origin.ReasonDigest != Digest(state.Body.ManualOriginReason) || origin.Digest != Digest(creation.Receipt.State.Body) ||
             creation.Command.LegacyNo != null) throw Unavailable();
-        var prepared = await participant.PrepareQuote(Native, write, partners, seal, command, financeContext, ct);
+        var prepared = await participant.PrepareQuote(Native, write, partners, seal, command, financeContext, validation, ct);
         await authority.LockQuotePartnerGraphAsync(ct);
-        await db.Database.ExecuteSqlRawAsync("""LOCK TABLE public."M_Staff" IN SHARE MODE""", ct);
-        if (!await MasterDataService.ActiveStaffs(db).AnyAsync(s => s.StaffCd == state.Body.StaffCd &&
-            s.BaseCd == state.Body.BaseCd && s.TenantId == state.TenantId, ct)) throw Missing();
+        // 员工不在 BP 法人门内。普通报价角色只有读权，按同一员工主键和行版本做乐观复核。
+        var staff = MasterDataService.ActiveStaffs(db).Where(s => s.StaffCd == state.Body.StaffCd &&
+            s.BaseCd == state.Body.BaseCd && s.TenantId == state.TenantId).Select(s => new { s.Id, s.RowVersion });
+        var initial = await staff.SingleOrDefaultAsync(ct) ?? throw Missing();
+        if (initial.RowVersion is not { Length: 8 }) throw Missing();
+        validation.CheckStaff = async last =>
+        {
+            var current = await staff.SingleOrDefaultAsync(last);
+            if (current == null || current.Id != initial.Id || !initial.RowVersion.AsSpan().SequenceEqual(current.RowVersion))
+                throw Missing();
+        };
 
         async Task<string> Recheck(CancellationToken token)
         {
             await EngineeringQuoteStoreV1.RequireCommitted(db, token);
-            if (origin.ValidUntil <= Now || await origins.HoldOriginAsync(db, Native, state.QuoteId, origin.Creation, token) != origin)
+            if (await origins.HoldOriginAsync(db, Native, state.QuoteId, origin.Creation, token) != origin)
                 throw Unavailable();
-            var observed = await Prepare(write, state, state.Body, token);
+            var observed = await Prepare(write, state, state.Body, token, validation);
             if (Digest(observed.Observation.Sources) != Digest(state.Sources) || observed.Observation.Watermark != state.Watermark ||
                 Digest(observed.Totals) != Digest(version.Content.Totals)) throw Invalid("QUOTE_SOURCE_STALE", 412);
-            if (state.Sources!.Fx is { } fx) await CheckPartnerRate(write, state, fx, token);
+            if (state.Sources!.Fx is { } fx) await CheckPartnerRate(write, state, fx, validation, token);
             await approval.RecheckSealed(write, store, chain, state, token);
             var engineering = version.Content.Engineering;
-            var current = await Technical(write, observed, new(engineering.Policy, engineering.Proof), command.Action, token);
+            var current = await Technical(write, observed, new(engineering.Policy, engineering.Proof), command.Action, token, partnerUse: true);
             if (state.Body.Lines.Any(l => l.Estimate != null) || version.Corrections.Length != 0)
                 await (estimates ?? throw Unavailable()).RecheckQuoteUse(write, seal, token);
             else if (version.Usages.Length != 0 || version.Content.Disclosures.Length != 0) throw OriginalUnavailable();
+            validation.CheckTerms = at =>
+            {
+                if (origin.ValidUntil <= at) throw Unavailable();
+                Calculate(state.Body, observed.Observation.Sources, at);
+                if (at < current.ObservedAt || current.Basis!.ValidUntil <= at)
+                    throw Invalid("QUOTE_ENGINEERING_CHANGED", 412);
+            };
             return Digest(new { origin, version.Digest, version.Usages, version.Corrections, current.Policy, current.Proof,
-                voters, observed.Observation.Watermark, prepared.Receipt.ReceiptHash });
+                voters, observed.Observation.Watermark });
         }
 
         var evidence = await Recheck(ct);
@@ -241,15 +288,19 @@ public sealed partial class FormalQuoteOwnerV1
         if (await Recheck(ct) != evidence) throw BpUseScopeGate.LockUnproven();
         await prepared.Verify(ct);
         await EngineeringQuoteStoreV1.RequireCommitted(db, ct);
+        // 先完成自写检查，再取得本次插入所需的锁，避免把用途账的预锁与上次残留计数配对。
+        if (!inspect) await db.Database.ExecuteSqlRawAsync("LOCK TABLE main_bp.use_receipts IN ROW EXCLUSIVE MODE", ct);
+        var at = await validation.Validate(actor, ct);
         access.AtCommit(async last =>
         {
             await prepared.Verify(last);
-            if (origin.ValidUntil <= Now || await origins.HoldOriginAsync(db, Native, state.QuoteId, origin.Creation, last) != origin ||
+            if (await origins.HoldOriginAsync(db, Native, state.QuoteId, origin.Creation, last) != origin ||
                 await approval.CheckQuoteVoters(state, last) != voters) throw BpUseScopeGate.Unproven();
         });
         if (inspect) return new("NOT_OBSERVED", null, null);
+        var receipt = prepared.At(at);
         var result = new QuotePartnerResultV1(db.CurrentTenantId, scope.EnvironmentId, Mode, actor, command, continuation,
-            origin, evidence, prepared.Receipt, Now);
+            origin, Digest(new { evidence, receipt.ReceiptHash }), receipt, at);
         var protector = UseProtector(protection, result.Tenant, actor);
         var payload = new ProtectedUse(protector.Protect(MainOwnerOperationJournalV1.Encode(result)));
         await new MainOwnerOperationJournalV1(db).Store(QuotePartnerResultV1.Owner, QuotePartnerResultV1.Contract,
@@ -267,13 +318,15 @@ public sealed partial class FormalQuoteOwnerV1
         return new("REGISTERED", null, result);
     }
 
-    private async Task CheckPartnerRate(OperationsAccessV1 access, QuoteStateV1 state, QuoteFxBasisV1 fx, CancellationToken ct)
+    private async Task CheckPartnerRate(OperationsAccessV1 access, QuoteStateV1 state, QuoteFxBasisV1 fx,
+        PartnerValidation validation, CancellationToken ct)
     {
         // Prepare 已经用原币种版本执行 FX 准入读。这里只在同一已持有的账套门内核币对、用途和日期。
         var context = await (financeContext ?? throw Unavailable()).CurrentAsync(db, Native, access.ActorId,
             state.Body.LegalEntityKey, ct);
         var ledger = await new ManufacturingFinanceScopeV1(db, scope.EnvironmentId.ToString("D"))
             .RequireContextAsync(context, access.ActorId, ct);
+        validation.IncludeFinance(context);
         var store = new FxPublicationStoreV1(db, ledger.Id, committedHistory: true);
         var series = await store.Series().SingleOrDefaultAsync(s => s.Id == fx.Root, ct);
         var version = await store.Latest<FxVersion>(fx.Root, "RATE", fx.RateVersion.Id, ct);

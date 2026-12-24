@@ -210,7 +210,8 @@ public sealed partial class FormalQuoteOwnerV1(CP6Context db, OperationsOwnerV1 
         catch (Exception error) when (error is CryptographicException or JsonException or FormatException) { throw stale; }
     }
 
-    private async Task<Prepared> Prepare(OperationsAccessV1 access, QuoteStateV1 state, QuoteBodyV1 body, CancellationToken ct)
+    private async Task<Prepared> Prepare(OperationsAccessV1 access, QuoteStateV1 state, QuoteBodyV1 body, CancellationToken ct,
+        PartnerValidation? partnerValidation = null)
     {
         var request = new QuoteSourceRequestV1(db.CurrentTenantId, scope.EnvironmentId, access.ActorId, access.ReadScopeVersion,
             state.QuoteId, state.Revision, "QUOTE_READ", body, Digest(body));
@@ -219,13 +220,13 @@ public sealed partial class FormalQuoteOwnerV1(CP6Context db, OperationsOwnerV1 
         if (observed.Mode != Mode || observed.RequestDigest != frozen || !observed.HeldUntilTransactionEnd ||
             !Hash(observed.Watermark) || observed.State != "CURRENT") throw Invalid("QUOTE_SOURCE_STALE", 412);
         var snapshot = OperationsOwnerV1.Freeze(observed);
-        var totals = Calculate(body, snapshot.Sources, Now);
+        var totals = Calculate(body, snapshot.Sources, partnerValidation == null ? Now : await partnerValidation.DatabaseTime(ct));
         access.AtCommit(async last =>
         {
             var confirmed = await Commercial.ObserveAsync(db, Native, OperationsOwnerV1.Freeze(request), last);
             if (confirmed == null) throw Missing();
             if (Digest(confirmed) != Digest(snapshot)) throw Invalid("QUOTE_SOURCE_STALE", 412);
-            Calculate(body, snapshot.Sources, Now);
+            if (partnerValidation == null) Calculate(body, snapshot.Sources, Now);
         });
         if (Mode == "REAL" || partners != null)
         {
@@ -248,6 +249,7 @@ public sealed partial class FormalQuoteOwnerV1(CP6Context db, OperationsOwnerV1 
             var value = await rates.ReadRateInConsumerForAdmissionAsync(db, context, access.ActorId, fx.Root,
                 new(rate.Owner, rate.Id, rate.Version, rate.Digest, rate.Purpose), body.LegalEntityKey, Mode, access.AtCommit, ct);
             if (value != fx.Rate) throw Invalid("QUOTE_RATE_CHANGED", 412);
+            partnerValidation?.IncludeFinance(context);
         }
         return new(snapshot, totals, Subject(request, snapshot.Sources));
     }
@@ -260,17 +262,25 @@ public sealed partial class FormalQuoteOwnerV1(CP6Context db, OperationsOwnerV1 
     }
 
     private async Task<EngineeringQuoteDecisionV1> Technical(OperationsAccessV1 access, Prepared prepared,
-        QuoteEngineeringV1? references, string operation, CancellationToken ct)
+        QuoteEngineeringV1? references, string operation, CancellationToken ct, bool partnerUse = false)
     {
         if (references?.Finding == null || references.Policy == null) throw Invalid("QUOTE_ENGINEERING_REQUIRED");
         var query = new EngineeringQuoteQueryV1(prepared.Subject, access.ActorId, operation, access.ReadScopeVersion,
             references.Policy, references.Finding);
-        var observed = await engineering.QueryForAdmissionAsync(db, Native, query, ct) ?? throw Missing();
-        var final = await engineering.RecheckForAdmissionAsync(db, Native, query, observed, ct);
+        EngineeringQuoteDecisionV1 final;
+        if (partnerUse)
+            final = await (engineering as EngineeringQuoteOwnerV1 ?? throw Unavailable()).CheckQuotePartner(db, Native, query, ct);
+        else
+        {
+            var observed = await engineering.QueryForAdmissionAsync(db, Native, query, ct) ?? throw Missing();
+            final = await engineering.RecheckForAdmissionAsync(db, Native, query, observed, ct);
+        }
         if (!final.AllowedForQuote || final.Basis == null || final.Proof != references.Finding ||
             final.Policy != references.Policy || final.Basis.Reference != references.Finding ||
-            final.Basis.Product != prepared.Subject.Product || final.Basis.ValidUntil <= Now) throw Invalid("QUOTE_ENGINEERING_CHANGED", 412);
-        access.AtCommit(_ => final.Basis.ValidUntil > Now ? Task.CompletedTask : throw Invalid("QUOTE_ENGINEERING_CHANGED", 412));
+            final.Basis.Product != prepared.Subject.Product || !partnerUse && final.Basis.ValidUntil <= Now)
+            throw Invalid("QUOTE_ENGINEERING_CHANGED", 412);
+        if (!partnerUse)
+            access.AtCommit(_ => final.Basis.ValidUntil > Now ? Task.CompletedTask : throw Invalid("QUOTE_ENGINEERING_CHANGED", 412));
         return final;
     }
 }

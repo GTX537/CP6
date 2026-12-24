@@ -31,7 +31,7 @@ public sealed partial class BusinessPartnerWorkspaceV1
     }
 
     internal async Task ReadQuoteFinance(OperationsAccessV1 access, NpgsqlTransaction tx, QuotePartnerResultV1 result,
-        IQuoteFinanceContextV1? contexts, CancellationToken ct)
+        IQuoteFinanceContextV1? contexts, FormalQuoteOwnerV1.PartnerValidation validation, CancellationToken ct)
     {
         var guards = result.Receipt.DependencyRefs.Where(r => r.Purpose == "BP_FINANCE_GUARD").ToArray();
         if (guards.Length == 0) return;
@@ -45,6 +45,7 @@ public sealed partial class BusinessPartnerWorkspaceV1
         var scope = new ManufacturingFinanceScopeV1(db, result.Environment.ToString("D"));
         var ledger = await scope.RequireContextAsync(context, access.ActorId, ct);
         if (ledger.LegalEntityKey != legal) throw Missing();
+        validation.IncludeFinance(context);
         foreach (var guard in guards)
         {
             var id = Guid.ParseExact(guard.Id, "D");
@@ -68,7 +69,8 @@ public sealed partial class BusinessPartnerWorkspaceV1
     }
 
     internal async Task<BpUseSourceRef[]> QuoteDependencies(OperationsAccessV1 access, NpgsqlTransaction tx,
-        UsePartner partner, Guid customer, Guid environment, IQuoteFinanceContextV1? contexts, CancellationToken ct)
+        UsePartner partner, Guid customer, Guid environment, IQuoteFinanceContextV1? contexts,
+        FormalQuoteOwnerV1.PartnerValidation validation, CancellationToken ct)
     {
         var read = await access.SourceAsync(Resource, ct);
         var references = partner.Dependencies.ToList();
@@ -90,6 +92,7 @@ public sealed partial class BusinessPartnerWorkspaceV1
         var scope = new ManufacturingFinanceScopeV1(db, environment.ToString("D"));
         var ledger = await scope.RequireContextAsync(context, access.ActorId, ct);
         if (ledger.LegalEntityKey != partner.Legal) throw BpUseScopeGate.Unproven();
+        validation.IncludeFinance(context);
         foreach (var group in partner.FinanceGroups)
         {
             var proof = await financeReader.EnlistAsync(access, tx, group.BpId, context, identities[group.BpId], group.Links, ct);

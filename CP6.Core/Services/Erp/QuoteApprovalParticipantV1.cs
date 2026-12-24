@@ -107,15 +107,21 @@ public sealed class QuoteApprovalParticipantV1(CP6Context db, ScopeAuthorization
         QuoteCommandV1 command, DateTimeOffset now)
     {
         if (access.ActorId != review.SubmittedBy) throw Missing();
-        var reference = new ApprovalRefV2(Owner, command.OperationId.ToString("D"), "1");
-        var actor = new ApprovalWithdrawalActorV2("SUBMITTER_WITHDRAWAL", command.OperationId, access.ActorId,
-            access.ActorId, null, null, null, reference, new(Owner, Digest(access.ReadScopeVersion), "1"), now);
-        var fact = new ApprovalWithdrawalFactV2("oa.app.withdrawal-fact/1.0", Domain(state), Owner, reference,
-            command.OperationId, HashOf(new ApprovalUserWithdrawV2(command.OperationId, command.Reason)), review.SubmissionId,
-            review.Subject, review.Policy.Ref, RowVersion(state.Revision), RowVersion(state.Revision + 1), now, actor, command.Reason);
+        var fact = WithdrawalFact(state, review, command, access.ActorId, access.ReadScopeVersion, now);
         var withdrawal = new ApprovalWithdrawCommandV2("oa.app.withdraw/2.0", Domain(state), Owner, Guid.NewGuid(),
             Guid.NewGuid(), review.SubmissionId, fact, HashOf(fact));
         return review with { Withdrawal = ApprovalWithdrawalWireV2.Parse(ApprovalCanonicalV2.Bytes(withdrawal)).Value };
+    }
+
+    private static ApprovalWithdrawalFactV2 WithdrawalFact(QuoteStateV1 state, QuoteReviewV1 review,
+        QuoteCommandV1 command, Guid requester, string permission, DateTimeOffset now)
+    {
+        var reference = new ApprovalRefV2(Owner, command.OperationId.ToString("D"), "1");
+        var actor = new ApprovalWithdrawalActorV2("SUBMITTER_WITHDRAWAL", command.OperationId, requester,
+            requester, null, null, null, reference, new(Owner, Digest(permission), "1"), now);
+        return new ApprovalWithdrawalFactV2("oa.app.withdrawal-fact/1.0", Domain(state), Owner, reference,
+            command.OperationId, HashOf(new ApprovalUserWithdrawV2(command.OperationId, command.Reason)), review.SubmissionId,
+            review.Subject, review.Policy.Ref, RowVersion(state.Revision), RowVersion(state.Revision + 1), now, actor, command.Reason);
     }
 
     private async Task<QuoteStateV1> Frozen(ApprovalSubmitCommandV2 submission, CancellationToken ct)
@@ -299,6 +305,22 @@ public sealed class QuoteApprovalParticipantV1(CP6Context db, ScopeAuthorization
             approved.Review is not { Application: { Application: "APPLIED" } application, Decision: "APPROVED",
                 Envelope: { } decision } review || received.Review == null || state.Sources is not { } sources ||
             sealedState.Version is not { } version) throw Missing();
+        // 撤回登记可能晚于 OA 的最终决定。先复算同一轮的冻结事实，再与接收前的完整评审比较。
+        if (initial.Withdrawal != null) throw Invalid("QUOTE_WITHDRAWAL_MISMATCH");
+        var open = initial;
+        if (chain.Withdrawal is { } pending)
+        {
+            var frozen = pending.Receipt.State;
+            if (pending.Actor != submission.StarterId || pending.Command.Action != "WITHDRAW" ||
+                pending.Command.IfMatch != chain.Submission.Receipt.ETag || chain.Received.Command.IfMatch != pending.Receipt.ETag ||
+                frozen.Review?.Withdrawal is not { Fact: { } fact } request || request.SubmissionId != submission.SubmissionId ||
+                request.Scope != submission.Scope || request.ProducerOwner != Owner ||
+                request.FactDigest != HashOf(fact) || fact != WithdrawalFact(submitted, initial, pending.Command,
+                    pending.Actor, pending.Authority, fact.WithdrawnAt)) throw Invalid("QUOTE_WITHDRAWAL_MISMATCH");
+            open = initial with { Withdrawal = request };
+            if (Digest(frozen) != Digest(submitted with { Revision = submitted.Revision + 1, ParentDigest = Digest(submitted),
+                    Review = open, Phase = "WITHDRAW_PENDING" })) throw Invalid("QUOTE_WITHDRAWAL_MISMATCH");
+        }
         var editors = await store.Editors(state, chain.Submission.Actor, ct);
         var technical = initial.Engineering;
         var snapshot = ApprovalCanonicalV2.Bytes(new
@@ -319,7 +341,7 @@ public sealed class QuoteApprovalParticipantV1(CP6Context db, ScopeAuthorization
             submission.Scope != Domain(state) || initial.SubmissionId != submission.SubmissionId ||
             submission.Snapshot.CanonicalBytesBase64 != Convert.ToBase64String(snapshot) || submission.Snapshot.Digest != digest ||
             submission.BusinessSubmittedRowVersion != RowVersion(submitted.Revision) ||
-            Digest(initial) != Digest(received.Review with { Approvers = null, DecisionId = null, Decision = null,
+            Digest(open) != Digest(received.Review with { Approvers = null, DecisionId = null, Decision = null,
                 Envelope = null, EvidenceDigest = null }) ||
             Digest(received.Review) != Digest(review with { Application = null, ApplicationId = null }) ||
             Digest(review) != Digest(sealedState.Review) || Digest(review) != Digest(version.Content.Review) ||

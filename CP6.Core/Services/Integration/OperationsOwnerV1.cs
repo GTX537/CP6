@@ -202,7 +202,7 @@ public sealed partial class OperationsOwnerV1
         bool partnerExportSnapshot=false, bool retrySerialization=true, bool serializableFinanceWrite=false,
         bool serializablePurchaseReceipt=false, bool resourceFactSnapshot=false,
         Func<CancellationToken, Task<MesCompletionSessionV1>>? resourceFactSession=null, bool stockQualitySnapshot=false,
-        bool confirmReportAbort=false, bool quotePartner=false)
+        bool confirmReportAbort=false, FormalQuoteOwnerV1.PartnerValidation? quotePartner=null)
     {
         // 旧重试递归只传既有参数，在分派之前拒绝非法的事实入口组合。
         if (stockQualitySnapshot && (resource != Stock || action != "query" || write || delegation != null)
@@ -257,7 +257,7 @@ public sealed partial class OperationsOwnerV1
             else await AuthenticationCompletionGateV1.AcquireAsync(db,ct);
             if (prefetch is not null && await BpUseScopeGate.IsCutoverAsync(db, ct))
                 throw new OrderPriceCorrectionException("TECHNICAL_RETRY", 503);
-            if (!bpScopeGate && !quotePartner) await LockGraph(write,ct,resource);
+            if (!bpScopeGate && quotePartner == null) await LockGraph(write,ct,resource);
             if (resource == EngineeringBaseline)
                 await CP6.Core.Services.Plm.EngineeringBaselineSourceFenceV1.Begin(db, ct);
             if(delegation!=null && (!write || !ReferenceEquals(delegation.Context,db)
@@ -294,6 +294,8 @@ public sealed partial class OperationsOwnerV1
                     RequireUnchangedAuthority(initial, await AuthorityCoreAsync(initial.Resource, initial.Action, subject, true, ct));
                 await RequireResourceFactSessionAsync(session, ct);
             }
+            // 报价参加者及当前授权终检都可能等待。最后一次整体期限判断必须在这些等待之后。
+            if (quotePartner != null) await quotePartner.Validate(subject, ct);
             ct.ThrowIfCancellationRequested();
             committing = true;
             if (write && resource == BusinessPartner && tx.GetDbTransaction() is Npgsql.NpgsqlTransaction native)
