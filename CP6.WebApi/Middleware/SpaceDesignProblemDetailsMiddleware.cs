@@ -38,6 +38,17 @@ public sealed class SpaceDesignProblemDetailsMiddleware(
             return;
         }
 
+        var path = context.Request.Path.Value;
+        if (context.Request.Path.StartsWithSegments(DesignPath) && path != null &&
+            (path.Contains("/command-batches/", StringComparison.OrdinalIgnoreCase) ||
+             path.Contains("/location-codes:", StringComparison.OrdinalIgnoreCase) ||
+             path.Contains("/master-commands:", StringComparison.OrdinalIgnoreCase)))
+            context.Response.OnStarting(() =>
+            {
+                context.Response.Headers.CacheControl = "no-store";
+                return Task.CompletedTask;
+            });
+
         try
         {
             await next(context);

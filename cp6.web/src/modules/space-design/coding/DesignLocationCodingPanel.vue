@@ -20,13 +20,27 @@ const emit = defineEmits<{
   apply: []
 }>()
 
-const mode = ref('fill-empty')
-const scopeZoneLogicalId = ref('')
+const mode = ref(props.preview?.mode ?? 'fill-empty')
+const scopeZoneLogicalId = ref(props.preview?.scopeZoneLogicalId ?? '')
 const confirmed = ref(false)
-const visibleItems = computed(() => props.preview?.items.slice(0, 200) ?? [])
+const query = ref('')
+const page = ref(0)
+const pageSize = 200
+const all = computed(() => props.preview?.items ?? [])
+const filtered = computed(() => {
+  const text = query.value.trim().toLowerCase()
+  return all.value.filter(item => !text || [item.rackCode, item.currentCode, item.proposedCode,
+    decisionLabel(item.decision), reasonLabel(item.reason)].some(value => value?.toLowerCase().includes(text)))
+})
+const visibleItems = computed(() => filtered.value.slice(page.value * pageSize, (page.value + 1) * pageSize))
+const conflicts = computed(() => all.value.filter(x => x.decision === 'conflict').length)
+const visibleCount = (decision: string) => visibleItems.value.filter(item => item.decision === decision).length
+const inScope = computed(() => props.preview?.mode === mode.value &&
+  (props.preview.scopeZoneLogicalId ?? '').toLowerCase() === scopeZoneLogicalId.value.toLowerCase())
 const canApply = computed(
   () => Boolean(
     props.preview &&
+      inScope.value && conflicts.value === 0 &&
     props.preview.changedCount > 0 &&
     confirmed.value &&
     !props.busy &&
@@ -34,10 +48,8 @@ const canApply = computed(
   ),
 )
 
-watch(
-  () => props.preview?.proposalHash,
-  () => { confirmed.value = false },
-)
+watch([mode, scopeZoneLogicalId, () => props.preview], () => { confirmed.value = false })
+watch([query, () => props.preview], () => { page.value = 0 })
 
 function requestPreview() {
   confirmed.value = false
@@ -49,6 +61,7 @@ function requestPreview() {
 
 function decisionLabel(decision: string) {
   if (decision === 'modify') return '将修改'
+  if (decision === 'conflict') return '冲突'
   if (decision === 'protected') return '受保护'
   return '保持不变'
 }
@@ -56,9 +69,18 @@ function decisionLabel(decision: string) {
 function reasonLabel(reason: string) {
   return {
     'wms-bound': '已绑定 WMS',
-    adopted: '采纳编码',
-    imported: '导入编码',
-    manual: '手工编码',
+    'adopted-code': '采纳编码',
+    'imported-code': '导入编码',
+    'manual-code': '手工编码',
+    'reserved-code': '编码已被占用',
+    'duplicate-code': '本批编码重复',
+    'invalid-code': '编码为空或超过 100 字符',
+    'sequence-overflow': '编码序号超出范围',
+    'missing-rule': '找不到适用的编码规则',
+    'invalid-rule': '规则配置无效或未指定默认规则',
+    'mapping-reference': '已有映射引用',
+    'published-reference': '已有发布引用',
+    'source-reference': '已有来源引用',
     'already-coded': '已有编码',
     'matches-rule': '符合规则',
     'fill-empty': '填充空编码',
@@ -108,7 +130,15 @@ function reasonLabel(reason: string) {
         <span class="changed">将修改 {{ preview.changedCount }}</span>
         <span>保持 {{ preview.unchangedCount }}</span>
         <span class="protected">受保护 {{ preview.protectedCount }}</span>
+        <span class="decision-conflict">冲突 {{ conflicts }}</span>
       </div>
+      <p v-if="!inScope" role="alert">模式或范围已更改，请重新预览。</p>
+      <p v-if="conflicts" class="decision-conflict" role="alert">有冲突，整批无法写入。请修正规则或占码后重新预览。</p>
+      <p v-if="all.some(item => (item.proposedCode?.length ?? 0) > 30 || (item.currentCode?.length ?? 0) > 30)">
+        超过 30 字符的源编码将完整保留，正式库位需要另行批准映射。
+      </p>
+      <label>筛选明细 <input v-model="query" data-test="coding-filter" placeholder="货架、编码或原因" /></label>
+      <span>当前页 {{ visibleItems.length }} / 全部 {{ all.length }} · 隐藏冲突 {{ conflicts - visibleCount('conflict') }} · 隐藏受保护项 {{ preview.protectedCount - visibleCount('protected') }}</span>
       <p class="rule-summary">
         规则：{{ preview.rules.map((rule) => rule.ruleName).join('、') || '无' }}
       </p>
@@ -129,9 +159,11 @@ function reasonLabel(reason: string) {
           </tbody>
         </table>
       </div>
-      <p v-if="preview.items.length > visibleItems.length" class="truncated">
-        为保证检查器性能，仅展示前 {{ visibleItems.length }} 项；Apply 仍绑定完整 Proposal Hash。
-      </p>
+      <nav v-if="filtered.length > pageSize" aria-label="编码明细翻页">
+        <button type="button" :disabled="!page" @click="page--">上一页</button>
+        {{ page + 1 }} / {{ Math.ceil(filtered.length / pageSize) }}
+        <button type="button" data-test="coding-next" :disabled="(page + 1) * pageSize >= filtered.length" @click="page++">下一页</button>
+      </nav>
       <label class="confirm">
         <input v-model="confirmed" type="checkbox" data-test="confirm-location-codes" />
         我已复核预览，确认将 {{ preview.changedCount }} 个编码原子写入当前 Draft
@@ -144,13 +176,15 @@ function reasonLabel(reason: string) {
         :disabled="!canApply"
         @click="emit('apply')"
       >
-        确认 Apply
+        确认写入
       </button>
     </div>
   </section>
 </template>
 
 <style scoped>
+.decision-conflict{color:var(--space-studio-danger,#ff948a)}nav{display:flex;align-items:center;justify-content:space-between}
+.proposal input:not([type=checkbox]){min-width:0;flex:1;padding:8px;background:transparent;border:1px solid var(--space-studio-border,#cbd5e1);border-radius:6px;color:inherit}
 .coding-panel{display:flex;flex-direction:column;gap:12px;padding:16px;border-top:1px solid var(--space-studio-border,#cbd5e1);color:var(--space-studio-text,#f4f7fb)}
 header{display:flex;flex-direction:column;gap:4px} header span,.rule-summary,.truncated{font-size:13px;color:var(--space-studio-muted,#aebbd0)}
 fieldset{display:flex;flex-direction:column;gap:9px;margin:0;padding:12px;border:1px solid var(--space-studio-border,#cbd5e1);border-radius:8px} legend{padding:0 6px;font-size:13px}

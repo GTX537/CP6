@@ -46,6 +46,31 @@ function mountPanel(extra: Record<string, unknown> = {}) {
 }
 
 describe('DesignLocationCodingPanel', () => {
+  it('筛掉第 201 行冲突和受保护引用后仍禁止整笔确认', async () => {
+    const items = Array.from({ length: 200 }, (_, i) => ({
+      ...preview.items[0], locationLogicalId: String(i), rackCode: '可改',
+    }))
+    items.push({ ...preview.items[0]!, locationLogicalId: '201', decision: 'conflict', reason: 'reserved-code' },
+      preview.items[1]!)
+    const wrapper = mountPanel({ preview: { ...preview, items, changedCount: 200 } })
+    await wrapper.get('[data-test="coding-next"]').trigger('click')
+    expect(wrapper.text()).toContain('已被占用')
+    await wrapper.get('[data-test="coding-filter"]').setValue('可改')
+    expect(wrapper.text()).toContain('隐藏冲突 1')
+    expect(wrapper.text()).toContain('隐藏受保护项 1')
+    await wrapper.get('[data-test="confirm-location-codes"]').setValue(true)
+    expect(wrapper.get('[data-test="apply-location-codes"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('切换业务范围后旧提案不能确认，切回也须重新勾选', async () => {
+    const wrapper = mountPanel({ preview })
+    await wrapper.get('[data-test="confirm-location-codes"]').setValue(true)
+    await wrapper.get('input[value="rebuild"]').setValue(true)
+    expect(wrapper.get('[data-test="apply-location-codes"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('input[value="fill-empty"]').setValue(true)
+    expect(wrapper.get('[data-test="apply-location-codes"]').attributes('disabled')).toBeDefined()
+  })
+
   it('requests a zone-scoped rebuild preview', async () => {
     const wrapper = mountPanel()
     await wrapper.get('input[value="rebuild"]').setValue(true)

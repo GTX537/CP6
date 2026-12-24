@@ -199,6 +199,10 @@ public partial class CodeEngineService : ICodeEngineService
         if (candidates.Any(c => existingSet.Contains(c.Code)))
             throw new BizException("E-SPACE-304");
 
+        var changing = candidates.Where(x => x.Loc.LocationCode != x.Code).Select(x => x.Loc.Id).ToArray();
+        await SpaceSourceIdentityService.RequireUnreferencedAsync(_db, changing, false, token);
+        var edit = await SpaceSourceIdentityService.CaptureDraftAsync(_db, floorId, changing, token);
+
         // ── 8. 两阶段写回（ch03 §7.2）─────────────────────────────────
 
         if (mode == "rebuild")
@@ -206,7 +210,7 @@ public partial class CodeEngineService : ICodeEngineService
             // 阶段一：所有目标草稿 LocationCode 置 NULL。
             // 先保存 NULL，避免租户内非空 LocationCode 唯一索引在 A↔B 重排中冲突。
             // PostgreSQL 的两次保存由当前授权父事务一起提交。
-            foreach (var l in drafts)
+            foreach (var l in candidates.Where(x => x.Loc.LocationCode != x.Code).Select(x => x.Loc))
                 l.LocationCode = null;
             await _db.SaveChangesAsync(token);
         }
@@ -216,6 +220,8 @@ public partial class CodeEngineService : ICodeEngineService
             loc.LocationCode = code;
         await _db.SaveChangesAsync(token);
 
+        if (edit != null)
+            await SpaceSourceIdentityService.RecordDraftSuccessorsAsync(_db, edit, await _session!.CurrentActor(token), token);
         return candidates.Select(c => c.Code).ToList();
     }
 
@@ -360,8 +366,13 @@ public partial class CodeEngineService : ICodeEngineService
         var code = Assemble(segs, site, floor, zone, aisle, rack,
             loc.Col ?? 1, loc.Level ?? 1, loc.Depth ?? 1, zoneSeq, rackSeq);
 
+        if (loc.LocationCode == code) return code;
+        await SpaceSourceIdentityService.RequireUnreferencedAsync(_db, [loc.Id], false, token);
+        var edit = await SpaceSourceIdentityService.CaptureDraftAsync(_db, rack.FloorId, [loc.Id], token);
         loc.LocationCode = code;
         await _db.SaveChangesAsync(token);
+        if (edit != null)
+            await SpaceSourceIdentityService.RecordDraftSuccessorsAsync(_db, edit, await _session!.CurrentActor(token), token);
         return code;
     }
 
