@@ -144,6 +144,11 @@ public static class WmsPermissionSeed
         (403, "rsv-release-commit", "围栏与释放预留"),
         (403, "rsv-use-register", "登记下游预留使用"),
         (403, "rsv-use-close", "核查并关闭预留使用"),
+        (403, "rsv-channel-in", "维护入库渠道登记"),
+        (403, "rsv-channel-out", "维护出库渠道登记"),
+        (403, "rsv-channel-transfer", "维护调拨渠道登记"),
+        (403, "rsv-channel-mat", "维护领料渠道登记"),
+        (403, "rsv-roster-issue", "签发或撤销预留使用名册"),
         (403, "rsv-demand-control", "停止预留使用与登记到期事项")
     ];
     public static void EnsureSeeded(CP6Context db)

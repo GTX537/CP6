@@ -107,7 +107,8 @@ public class PurPermissionSeedTests
                 .Select(x => x.ActionCode).OrderBy(x => x).ToArray();
             var granted = db.Sys_RoleActions.IgnoreQueryFilters().Where(x => x.TenantId == tenant && x.MenuId == 703)
                 .Select(x => x.ActionCode).OrderBy(x => x).ToArray();
-            Assert.Equal(new[] { "add", "qc", "query", "scope.void" }, registered);
+            Assert.Equal(new[] { "acceptance.apply", "add", "ingest.physical", "ingest.quality", "inspection.read",
+                "qc", "query", "scope.void" }, registered);
             Assert.Equal(new[] { "add", "qc" }, granted);
         }
     }

@@ -87,10 +87,18 @@ internal sealed partial class ReservationSessionV1
         var protection=await store.Protection(use.UseId,ct)!=null;
         if(original!=null || protection)return UseView(use,original,protection);
         if(await store.Group(use.Input.Producer,use.Input.ExecutionIdentity.Id,ct)!=null)return UseView(use,null);
-        var f=await ReservationUseGateV1.Inspect(db,access,authority,r,use.Input.ReservationId,
-            use.Input.ClaimId,"useRead",null,[use.Input],false,ct);
-        var fact=ReservationUseGateV1.Fact(f,use.Input);
-        if(fact!=null && await Terminal(use,fact,ct))return UseView(use,fact);
+        try
+        {
+            var f=await ReservationUseGateV1.Inspect(db,access,authority,r,use.Input.ReservationId,
+                use.Input.ClaimId,"useRead",null,[use.Input],false,ct);
+            var fact=ReservationUseGateV1.Fact(f,use.Input);
+            if(fact!=null && await Terminal(use,fact,ct))return UseView(use,fact);
+        }
+        catch(CP6.Core.Services.Erp.OrderPriceCorrectionException ex) when(use.Roster!=null &&
+            ex.Message is "SOURCE_CURRENT_UNKNOWN" or "ROSTER_WRITERS_UNPROVEN" or "ROSTER_LEGACY_PICKING_OPEN" or "ROSTER_INCOMPLETE")
+        {
+            // 读门已通过。名册失效时仍可见原登记，不能推断已执行或已关闭。
+        }
         return Element(new {use.UseId,use.Reference,useRevision="1",use.Input.ClaimId,use.Input.ReservationId,
             use.Input.Producer,use.Input.UseRequestKey,use.Input.ExecutionIdentity,use.Input.Legs,state="EXECUTION_UNKNOWN",
             sourceOutcomeRef=(object?)null,stockReceipt=(object?)null,coverage=new {state="UNKNOWN",reasons=new[]{"USE_OUTCOME_UNKNOWN"}}});
@@ -105,10 +113,13 @@ internal sealed partial class ReservationSessionV1
             throw Invalid("sourceReceipt");
         var original=await store.Action(use.UseId,"outcome",ct);
         var id=original?.Id??Guid.NewGuid();
+        FulfilmentRefV1? roster=null;
         async Task<RsvUseFact> Resolve(CancellationToken t)
         {
             var current=await ReservationUseGateV1.Inspect(db,access,authority,r,use.Input.ReservationId,
                 use.Input.ClaimId,"outcome",null,[use.Input],true,t);
+            roster??=current.Participants.Reference;
+            if(roster!=current.Participants.Reference)throw Error("USE_FENCE_CHANGED",409);
             var fact=ReservationUseGateV1.Fact(current,use.Input);
             if(fact==null || current.Facts.Length!=1 || fact.SourceReceipt!=body.SourceReceipt ||
                 fact.StockReceipt!=body.StockReceipt || fact.State!=body.Outcome || !await Terminal(use,fact,t))

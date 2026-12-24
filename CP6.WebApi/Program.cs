@@ -599,6 +599,8 @@ builder.Services.AddScoped<ISpaceAuditWriter, SpaceAuditWriter>();
 builder.Services.AddScoped<
     ISpaceAccessEvaluator,
     CP6.WebApi.Services.AuditedSpaceAccessEvaluator>();
+builder.Services.AddScoped<CP6.Space.Infrastructure.ISpaceS5Authority, CP6.WebApi.Services.SpaceS5CurrentAuthority>();
+builder.Services.AddScoped<CP6.Space.Infrastructure.SpaceS5AuthorizationBindingService>();
 builder.Services.AddScoped<ISpaceRetryFinalizer, SpaceRetryFinalizer>();
 builder.Services.AddScoped<ISpaceAuditQueryService, SpaceAuditQueryService>();
 builder.Services.AddScoped<
@@ -659,6 +661,7 @@ builder.Services.AddScoped<CP6.Core.Services.Sys.IPermissionService, CP6.Core.Se
 builder.Services.AddScoped<CP6.Core.Services.Sys.IRolePermService, CP6.Core.Services.Sys.RolePermService>();
 builder.Services.AddScoped<CP6.Core.Services.Sys.IDataScopeFilter, CP6.Core.Services.Sys.DataScopeFilter>();
 builder.Services.AddScoped<CP6.Core.Services.Sys.IFieldPermService, CP6.Core.Services.Sys.FieldPermService>();
+CP6.Space.Infrastructure.SpaceS5FieldMap.Register();
 // 章03 数据权限资源注册（业务实体接 IDataScoped 后即生效；范围 1本人/2本部门/3及下级/4自定义/5全部）
 CP6.Core.Services.Sys.DataScopeRegistry.Register("order", "受注", new[] { 1, 2, 3, 4, 5 }, 2);
 CP6.Core.Services.Sys.DataScopeRegistry.Register(CP6.Core.Services.Oa.ApprovalBindingOwnerV2.Resource, "审批业务绑定", new[] { 1, 2, 3, 4, 5 }, 1);
@@ -1135,6 +1138,7 @@ builder.Services.AddScoped<CP6.Core.Services.Mes.ResourceFactOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Wms.InventoryIdentityOwnerV1>();
 builder.Services.Configure<CP6.Core.Services.Wms.Transfer.TransferEnvironmentOptionsV1>(builder.Configuration.GetSection("TransferEnvironment"));
 builder.Services.AddScoped<CP6.Core.Services.Wms.Transfer.TransferEnvironmentOwnerV1>();
+CP6.Core.Services.Wms.Reservations.ReservationRegistrationV1.AddReservationRosterV1(builder.Services);
 builder.Services.AddScoped<CP6.Core.Services.Wms.Transfer.TransferProductSourcesV1>();
 builder.Services.Configure<CP6.Core.Services.Wms.Transfer.TransferRequestOptionsV1>(builder.Configuration.GetSection("TransferRequests"));
 builder.Services.AddScoped<CP6.Core.Services.Wms.Transfer.TransferRequestOwnerV1>();
@@ -1402,6 +1406,8 @@ builder.Services.AddScoped<CP6.Core.Services.Wms.ISampleStockService, CP6.Core.S
 
 // 4.20 MSBBWM900 帳票センター
 builder.Services.AddScoped<CP6.Core.Services.Wms.IReportCenterService, CP6.Core.Services.Wms.ReportCenterService>();
+builder.Services.AddScoped<CP6.Core.Services.Wms.ReportAnalyticsOwnerV1>();
+builder.Services.Configure<CP6.Core.Services.Wms.AnalyticsCalendarsV1>(builder.Configuration.GetSection("WmsAnalyticsCalendars"));
 
 // 4.x Space 空间数字底座 P1（ch00）
 // ITenantContext / TenantMiddleware 已全局注册（S 类合规），Space 不再注册任何租户上下文。

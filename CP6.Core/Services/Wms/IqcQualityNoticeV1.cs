@@ -29,6 +29,10 @@ internal static class IqcQualityNoticeV1
     internal static FulfilmentRefV1 Wire(EngineeringSourceRefV1 reference) =>
         new(reference.Owner, reference.Id.ToString("D"), reference.Version, reference.Digest);
 
+    internal static FulfilmentRefV1 EffectiveScope(Guid receiptId, string scopeTag, GoodsReceiptLineScopeV1 scope,
+        FulfilmentRefV1 domain, string version) => GoodsReceiptWireV1.Original(scope.PartId, version,
+            new { receiptId, scopeTag, scope, domain });
+
     internal static Pair Create(Guid tenant, IqcFrozenTaskV1 task, IqcPurchaseSourceV1.Held source, IqcPacketV1 packet,
         IqcReviewV1 review, QualityFamilyHeadV1 head, IqcDecisionV1? prior, DateTimeOffset at)
     {
@@ -50,8 +54,7 @@ internal static class IqcQualityNoticeV1
         var decision = new EngineeringSourceRefV1(Owner, id, Number(seq),
             IqcEvidenceV1.Digest(new { id, stream, packet, review, replacesDecisionRef, at }));
         var decisionRef = Wire(decision);
-        var scope = GoodsReceiptWireV1.Original(leaf.Part.Id, original.Version,
-            new { leaf.ReceiptId, leaf.ScopeTag, leaf.Scope, leaf.Amount.Domain });
+        var scope = EffectiveScope(leaf.ReceiptId, leaf.ScopeTag, leaf.Scope, leaf.Amount.Domain, original.Version);
         var proof = new IqcScopeProofV1(new(Owner, id.ToString("D"), Number(seq), ""), decisionRef,
             inspectionSourceRef, decisionFamilyRef, scope, leaf.Amount.Domain, "FULL_SCOPE", replacesDecisionRef);
         proof = proof with { Ref = proof.Ref with { Digest = IqcEvidenceV1.Digest(new
@@ -63,11 +66,17 @@ internal static class IqcQualityNoticeV1
     }
 
     internal static void RequireStockOriginal(Guid tenant, IqcFrozenTaskV1 task, IqcDispositionEventV1 entry,
-        IqcDeliveryV1 delivery)
+        IqcDeliveryV1 delivery) => RequireOriginal(tenant, task, entry, delivery, "STOCK");
+
+    internal static void RequireGrOriginal(Guid tenant, IqcFrozenTaskV1 task, IqcDispositionEventV1 entry,
+        IqcDeliveryV1 delivery) => RequireOriginal(tenant, task, entry, delivery, "GR");
+
+    private static void RequireOriginal(Guid tenant, IqcFrozenTaskV1 task, IqcDispositionEventV1 entry,
+        IqcDeliveryV1 delivery, string leg)
     {
         if (entry.Decision is not { } decision || entry.Packet is not { } packet || entry.Review is not { } review ||
-            entry.State is not ("DECIDED" or "WITHDRAWN") || delivery.TaskId != task.Id || delivery.Leg != "STOCK" ||
-            delivery.DecisionId != decision.Reference.Id || delivery.Key != decision.StockKey ||
+            entry.State is not ("DECIDED" or "WITHDRAWN") || delivery.TaskId != task.Id || delivery.Leg != leg ||
+            delivery.DecisionId != decision.Reference.Id || delivery.Key != (leg == "GR" ? decision.GrKey : decision.StockKey) ||
             task.Context.Mapping.PartKey != task.Part.ToString("D") || entry.TaskId != task.Id || packet.TaskId != task.Id ||
             decision.Reference.Owner != Owner || decision.ScopeProof.DecisionRef != Wire(decision.Reference) ||
             decision.ScopeProof.InspectionSourceRef.Id != task.Part.ToString("D") || decision.ScopeProof.Coverage != "FULL_SCOPE" ||
@@ -84,7 +93,7 @@ internal static class IqcQualityNoticeV1
         var rebuilt = Build(task, packet, canonical, task.Part.ToString("D"), expected, decision.Previous, decision.Stream,
             decision.Epoch, decision.Sequence, decision.ScopeProof, decision.OccurredAt);
         if (IqcEvidenceV1.Digest(rebuilt.Decision) != IqcEvidenceV1.Digest(decision) ||
-            !rebuilt.Stock.AsSpan().SequenceEqual(delivery.Body))
+            !(leg == "GR" ? rebuilt.Gr : rebuilt.Stock).AsSpan().SequenceEqual(delivery.Body))
             throw Error("IQC_APPLICATION_MISMATCH", 409);
     }
 

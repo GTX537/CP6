@@ -158797,8 +158797,8 @@
         "gaps": [
           {
             "case_id": "DR-PE-SPACE-R2-S5-EXACT-CONSUMER-MAPPING::PE-SPACE-R2-S5-EXACT-CONSUMER-MAPPING-POS",
-            "owner_task_id": "WP13-04",
-            "gap": "实际 Space S5 成员 grant-clause 交集及 61 字段/78 DTO 映射须按原范围采用并验证；两条必需修订仍开放。"
+            "owner_task_id": "WP13-05",
+            "gap": "WP13-04 已在现有门户读取中验证成员与授权条款求交、61 字段与 78 路径映射、最严取值，以及拒绝外部写入、拼接授权和撤权后读取。WP13-05 继续验证旧游标拒绝、导出后下载前撤权拒绝，并覆盖分页、缓存、搜索、导出执行和下载出口。两条必需修订仍未关闭。"
           },
           {
             "case_id": "SYS-IAM-01::AC-IA04-06",
@@ -241465,20 +241465,151 @@
         "file:Main:CP6.Tests/WmsReportCenterServiceTests.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP10.md",
       "card_anchor": "wp10-44",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-4",
+        "branch": "codex/wp10-44x",
+        "worktree": "D:/CP6-worktrees/wave17-dispatch-20261018",
+        "claimed_at": "2026-12-23T09:29:58.267052Z",
+        "baseline_sha": "959771915de0ea41763aaa3f66a5eb843fab78ff",
+        "dispatch": {
+          "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-44x/CARD.md",
+          "sha256": "4049d1fb1934ab05cf3d145c7b3ef67f1be55537c0716b5ff839827e210447bd"
+        },
+        "precheck": {
+          "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-44x/PRECHECK.md",
+          "sha256": "9ba711aa62fcafcacc801fc91af32cc98e68e4b93a240281dce320df61f7871e"
+        },
+        "entry_evidence": "docs/development/evidence/WP10-44/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP10-44/DELIVERY.md",
+        "worker_start_received": true,
+        "dispatch_scope": "仓储固定报表、历史截点、权限及原编号恢复。完整月报和跨域指标由后继联验。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP10-44/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/LAND-20261223/20261224T000542Z/reports/summary.json",
+          "sha256": "232b612351fdb3667d6d422e96c69bb47075c74ecfe8e90bceaed2a5f02abc2b",
+          "source_sha": "3e6140b334e58ed184e17128a26ef008d99ce1f1",
+          "source_tree": "4b98ae477d57a0b17b5c6d77ada42f6be899b75d",
+          "command": "eng/development/run-cp6-tests.py --configuration Release --pg-bin \"C:/Program Files/PostgreSQL/18/bin\" --ports 55471-55479 --jobs 1 --no-build --timeout-seconds 900 --output D:\\CP6-test-artifacts\\LAND-20261223\\20261224T000542Z\\reports --filter \"FullyQualifiedName~WP1044_\"",
+          "environment": "Windows DEV-2，heavy-guard，隔离 PostgreSQL 18，55471–55479，Release，单组串行",
+          "observed_at": "2026-12-24T00:43:58.803240Z",
+          "scope": "reports 定向实测 22/22，无失败或跳过。仓储固定报表、历史截点、权限及原编号恢复。完整月报和跨域指标由后继联验。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP10-44/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/LAND-20261223/20261224T000542Z/legacy/summary.json",
+          "sha256": "a0eac3fb5c09762b3c124c0f5147323174437124bf70995f27e037f18f5b5c92",
+          "source_sha": "3e6140b334e58ed184e17128a26ef008d99ce1f1",
+          "source_tree": "4b98ae477d57a0b17b5c6d77ada42f6be899b75d",
+          "command": "eng/development/run-cp6-tests.py --configuration Release --pg-bin \"C:/Program Files/PostgreSQL/18/bin\" --ports 55471-55479 --jobs 1 --no-build --timeout-seconds 900 --output D:\\CP6-test-artifacts\\LAND-20261223\\20261224T000542Z\\legacy --filter \"FullyQualifiedName~Report_center_owner_actual_program_http_queries_and_all_csv_routes_enforce_current_authority|FullyQualifiedName~Report_center_owner_legacy_read_and_export_actions_are_independent_and_emit_no_data\"",
+          "environment": "Windows DEV-2，heavy-guard，隔离 PostgreSQL 18，55471–55479，Release，单组串行",
+          "observed_at": "2026-12-24T00:44:43.274914Z",
+          "scope": "legacy 定向实测 2/2，无失败或跳过。仓储固定报表、历史截点、权限及原编号恢复。完整月报和跨域指标由后继联验。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP10-44/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/LAND-20261223/20261224T000542Z/web-report.log",
+          "sha256": "370a7a1805b23bbba09e869ee1604c07b04bfdb5a1b93b1902e1c3a5ced2f6fe",
+          "source_sha": "3e6140b334e58ed184e17128a26ef008d99ce1f1",
+          "source_tree": "4b98ae477d57a0b17b5c6d77ada42f6be899b75d",
+          "command": "node node_modules/vitest/vitest.mjs run --no-cache --maxWorkers=1 --reporter=verbose ReportAnalyticsPanel.spec.ts ReportAnalyticsR3.spec.ts ReportCenterOwner.spec.ts",
+          "environment": "Windows DEV-2，heavy-guard，Vitest 单工作进程",
+          "observed_at": "2026-12-24T00:19:34.659244Z",
+          "scope": "web-report 定向实测 561/561，无失败或跳过。仓储固定报表、历史截点、权限及原编号恢复。完整月报和跨域指标由后继联验。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP10-44/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/LAND-20261223/20261224T000542Z/catalog/summary.json",
+          "sha256": "ba3690e402e47e1b8f4fef8a8c44d57c533c906579f31dcfdf1ed80060a0fb01",
+          "source_sha": "3e6140b334e58ed184e17128a26ef008d99ce1f1",
+          "source_tree": "4b98ae477d57a0b17b5c6d77ada42f6be899b75d",
+          "command": "eng/development/run-cp6-tests.py --configuration Release --pg-bin \"C:/Program Files/PostgreSQL/18/bin\" --ports 55471-55479 --jobs 1 --no-build --timeout-seconds 900 --output D:\\CP6-test-artifacts\\LAND-20261223\\20261224T000542Z\\catalog --filter \"FullyQualifiedName~IdentityDirectoryCoreCatalogPostgresTests.Reviewed_catalog_matches_packaged_migrations|FullyQualifiedName~IdentityDirectoryCoreCatalogPostgresTests.Identity_dependencies_match_the_reviewed_definitions\"",
+          "environment": "Windows DEV-2，heavy-guard，隔离 PostgreSQL 18，55471–55479，Release，单组串行",
+          "observed_at": "2026-12-24T00:21:21.602377Z",
+          "scope": "catalog 定向实测 2/2，无失败或跳过。仓储固定报表、历史截点、权限及原编号恢复。完整月报和跨域指标由后继联验。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP10-44/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/LAND-20261223/20261224T000542Z/orders/summary.json",
+          "sha256": "0f4c8eec61bfd46df90ea3aabcd82b3a9e3ef61535842d523011bd556edbb5c9",
+          "source_sha": "3e6140b334e58ed184e17128a26ef008d99ce1f1",
+          "source_tree": "4b98ae477d57a0b17b5c6d77ada42f6be899b75d",
+          "command": "eng/development/run-cp6-tests.py --configuration Release --pg-bin \"C:/Program Files/PostgreSQL/18/bin\" --ports 55471-55479 --jobs 1 --no-build --timeout-seconds 900 --output D:\\CP6-test-artifacts\\LAND-20261223\\20261224T000542Z\\orders --filter \"FullyQualifiedName~WarehouseSpaceFence_both_install_orders|FullyQualifiedName~WarehouseSpaceFence_forward_upgrade\"",
+          "environment": "Windows DEV-2，heavy-guard，隔离 PostgreSQL 18，55471–55479，Release，单组串行",
+          "observed_at": "2026-12-24T00:22:52.183520Z",
+          "scope": "orders 定向实测 3/3，无失败或跳过。仓储固定报表、历史截点、权限及原编号恢复。完整月报和跨域指标由后继联验。",
+          "result": "PASS"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP10-44/DELIVERY.md",
+        "source_sha": "3e6140b334e58ed184e17128a26ef008d99ce1f1",
+        "remote_main_sha": "3e6140b334e58ed184e17128a26ef008d99ce1f1",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1515",
+        "scope": "仓储固定报表、历史截点、权限及原编号恢复。完整月报和跨域指标由后继联验。产品独立复核首轮 FAIL，R1 FAIL，R2 FAIL，R3 PASS。LAND-20261223 接合与登记待独立复核。仅在主控推送、接合与登记独立复核 PASS、随本批受保护 PR 合入并回读远端主线后生效。原 PR 仅定位候选，两项 SHA 均指台账提交前的本地提交。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。",
         "WP11：权威库存估值/币种的历史cut读取；WP02：Integration业务桥健康来源",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
-      ]
+      ],
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP10-44/DELIVERY.md",
+        "started_at": "2026-12-23T09:29:58.267052Z",
+        "official_started_at": "2026-12-23T09:29:58.267052Z",
+        "technical_verified_at": "2026-12-24T00:55:54.142182Z",
+        "verified_at": "2026-12-24T00:55:54.142182Z",
+        "verification_time_evidence": "本机核对合批证据的时间。产品独立复核首轮 FAIL，R1 FAIL，R2 FAIL，R3 PASS。LAND-20261223 接合与登记待独立复核。仅在主控推送、接合与登记独立复核 PASS、随本批受保护 PR 合入并回读远端主线后生效。原 PR 仅定位候选，两项 SHA 均指台账提交前的本地提交。",
+        "effective_seconds": 9153,
+        "size": "L",
+        "budget_seconds": 28800,
+        "mandatory_split_seconds": 43200,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "S01-02",
+          "S01-05",
+          "S02-00",
+          "WP02-10",
+          "WP02-13",
+          "WP02-13b",
+          "WP02-23",
+          "WP10-05"
+        ],
+        "new_product_execution": true,
+        "accounting_evidence": {
+          "round_effective_seconds": [
+            3539.995,
+            1720.689,
+            1993.361,
+            1898.82
+          ],
+          "development_effective_seconds": 9152.865,
+          "as_of": "2026-12-24T00:55:54.142182Z",
+          "note": "按各轮执行回执累计，effective_seconds 向上取整，复核不计开发。合批接合和台账时间另列于 LAND-20261223/RECEIPT-C1.md，三卡不重复计时。R3 回执按 14400 秒从严核对，累计未超限。"
+        },
+        "validation_history": [
+          "首轮 FAIL，R1 FAIL，R2 FAIL，R3 PASS。",
+          "仓储固定报表、历史截点、权限及原编号恢复。完整月报和跨域指标由后继联验。",
+          "产品独立复核首轮 FAIL，R1 FAIL，R2 FAIL，R3 PASS。LAND-20261223 接合与登记待独立复核。仅在主控推送、接合与登记独立复核 PASS、随本批受保护 PR 合入并回读远端主线后生效。原 PR 仅定位候选，两项 SHA 均指台账提交前的本地提交。"
+        ],
+        "rework_rounds": 3,
+        "conclusion": "产品独立复核首轮 FAIL，R1 FAIL，R2 FAIL，R3 PASS。LAND-20261223 接合与登记待独立复核。仅在主控推送、接合与登记独立复核 PASS、随本批受保护 PR 合入并回读远端主线后生效。原 PR 仅定位候选，两项 SHA 均指台账提交前的本地提交。"
+      }
     },
     {
       "id": "WP10-45",
@@ -244148,19 +244279,141 @@
         "file:Main:CP6.Tests/Erp/ReservationRosterRacePostgreSqlTests.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP10.md",
       "card_anchor": "wp10-62",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-4",
+        "branch": "codex/wp10-62",
+        "worktree": "D:/CP6-worktrees/wave17-dispatch-20261018",
+        "claimed_at": "2026-12-23T19:22:20.803913Z",
+        "baseline_sha": "485022bec3a729a75aead2f0893a9e9739109e97",
+        "dispatch": {
+          "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-62/CARD.md",
+          "sha256": "9d9a8eaa5e01c5b11b39459a68179c5470cb803a379eb3d8585bfaed313dae4e"
+        },
+        "precheck": {
+          "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-62/PRECHECK.md",
+          "sha256": "5fc18f9f9f3eee86e2777913ef446c654b8b3b835bdb9a524ed1e1195cee8ea4"
+        },
+        "entry_evidence": "docs/development/evidence/WP10-62/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP10-62/DELIVERY.md",
+        "worker_start_received": true,
+        "dispatch_scope": "预留参加者名册、签发撤销、在途使用与旧写者排除。真实调拨及容量联验留给后继。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP10-62/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/LAND-20261223/20261224T000542Z/roster/summary.json",
+          "sha256": "976a02107ec4f79a0da7d8b363eb7e088bf290a59b82431fdf5bcc6a1cf7443d",
+          "source_sha": "3e6140b334e58ed184e17128a26ef008d99ce1f1",
+          "source_tree": "4b98ae477d57a0b17b5c6d77ada42f6be899b75d",
+          "command": "eng/development/run-cp6-tests.py --configuration Release --pg-bin \"C:/Program Files/PostgreSQL/18/bin\" --ports 55471-55479 --jobs 1 --no-build --timeout-seconds 900 --output D:\\CP6-test-artifacts\\LAND-20261223\\20261224T000542Z\\roster --filter \"FullyQualifiedName~WP1062_\"",
+          "environment": "Windows DEV-2，heavy-guard，隔离 PostgreSQL 18，55471–55479，Release，单组串行",
+          "observed_at": "2026-12-24T00:29:18.736720Z",
+          "scope": "roster 定向实测 15/15，无失败或跳过。预留参加者名册、签发撤销、在途使用与旧写者排除。真实调拨及容量联验留给后继。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP10-62/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/LAND-20261223/20261224T000542Z/usage/summary.json",
+          "sha256": "1ecabaa725f7b66a0c20342a59c5ba3d85444483de11388396d3d2586a1f50db",
+          "source_sha": "3e6140b334e58ed184e17128a26ef008d99ce1f1",
+          "source_tree": "4b98ae477d57a0b17b5c6d77ada42f6be899b75d",
+          "command": "eng/development/run-cp6-tests.py --configuration Release --pg-bin \"C:/Program Files/PostgreSQL/18/bin\" --ports 55471-55479 --jobs 1 --no-build --timeout-seconds 900 --output D:\\CP6-test-artifacts\\LAND-20261223\\20261224T000542Z\\usage --filter \"FullyQualifiedName~WP1056_\"",
+          "environment": "Windows DEV-2，heavy-guard，隔离 PostgreSQL 18，55471–55479，Release，单组串行",
+          "observed_at": "2026-12-24T00:36:14.503426Z",
+          "scope": "usage 定向实测 21/21，无失败或跳过。预留参加者名册、签发撤销、在途使用与旧写者排除。真实调拨及容量联验留给后继。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP10-62/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/LAND-20261223/20261224T000542Z/catalog/summary.json",
+          "sha256": "ba3690e402e47e1b8f4fef8a8c44d57c533c906579f31dcfdf1ed80060a0fb01",
+          "source_sha": "3e6140b334e58ed184e17128a26ef008d99ce1f1",
+          "source_tree": "4b98ae477d57a0b17b5c6d77ada42f6be899b75d",
+          "command": "eng/development/run-cp6-tests.py --configuration Release --pg-bin \"C:/Program Files/PostgreSQL/18/bin\" --ports 55471-55479 --jobs 1 --no-build --timeout-seconds 900 --output D:\\CP6-test-artifacts\\LAND-20261223\\20261224T000542Z\\catalog --filter \"FullyQualifiedName~IdentityDirectoryCoreCatalogPostgresTests.Reviewed_catalog_matches_packaged_migrations|FullyQualifiedName~IdentityDirectoryCoreCatalogPostgresTests.Identity_dependencies_match_the_reviewed_definitions\"",
+          "environment": "Windows DEV-2，heavy-guard，隔离 PostgreSQL 18，55471–55479，Release，单组串行",
+          "observed_at": "2026-12-24T00:21:21.602377Z",
+          "scope": "catalog 定向实测 2/2，无失败或跳过。预留参加者名册、签发撤销、在途使用与旧写者排除。真实调拨及容量联验留给后继。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP10-62/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/LAND-20261223/20261224T000542Z/orders/summary.json",
+          "sha256": "0f4c8eec61bfd46df90ea3aabcd82b3a9e3ef61535842d523011bd556edbb5c9",
+          "source_sha": "3e6140b334e58ed184e17128a26ef008d99ce1f1",
+          "source_tree": "4b98ae477d57a0b17b5c6d77ada42f6be899b75d",
+          "command": "eng/development/run-cp6-tests.py --configuration Release --pg-bin \"C:/Program Files/PostgreSQL/18/bin\" --ports 55471-55479 --jobs 1 --no-build --timeout-seconds 900 --output D:\\CP6-test-artifacts\\LAND-20261223\\20261224T000542Z\\orders --filter \"FullyQualifiedName~WarehouseSpaceFence_both_install_orders|FullyQualifiedName~WarehouseSpaceFence_forward_upgrade\"",
+          "environment": "Windows DEV-2，heavy-guard，隔离 PostgreSQL 18，55471–55479，Release，单组串行",
+          "observed_at": "2026-12-24T00:22:52.183520Z",
+          "scope": "orders 定向实测 3/3，无失败或跳过。预留参加者名册、签发撤销、在途使用与旧写者排除。真实调拨及容量联验留给后继。",
+          "result": "PASS"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP10-62/DELIVERY.md",
+        "source_sha": "3e6140b334e58ed184e17128a26ef008d99ce1f1",
+        "remote_main_sha": "3e6140b334e58ed184e17128a26ef008d99ce1f1",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1523",
+        "scope": "预留参加者名册、签发撤销、在途使用与旧写者排除。真实调拨及容量联验留给后继。产品独立复核首轮 PASS，续做 C1 不计返工。LAND-20261223 接合与登记待独立复核。仅在主控推送、接合与登记独立复核 PASS、随本批受保护 PR 合入并回读远端主线后生效。原 PR 仅定位候选，两项 SHA 均指台账提交前的本地提交。"
+      },
       "entry_conditions": [
         "派工前核对最新 Main、Handoff 决定、唯一来源可拨余额、直接前置及其全部余卡 DONE、实际采用版本、文件与互斥资源。保留未登记入口、原件和当前披露要求。",
         "核查同一事务内可读的原登记与旧路写门、专用 Owner 日志权限及装配边界。隔离联验由真实登记入口签发，逐渠道缺证时拒绝，不以模拟名册作交付。"
       ],
-      "split_parent": null
+      "split_parent": null,
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP10-62/DELIVERY.md",
+        "started_at": "2026-12-23T19:22:20.803913Z",
+        "official_started_at": "2026-12-23T19:22:20.803913Z",
+        "technical_verified_at": "2026-12-24T00:55:54.142182Z",
+        "verified_at": "2026-12-24T00:55:54.142182Z",
+        "verification_time_evidence": "本机核对合批证据的时间。产品独立复核首轮 PASS，续做 C1 不计返工。LAND-20261223 接合与登记待独立复核。仅在主控推送、接合与登记独立复核 PASS、随本批受保护 PR 合入并回读远端主线后生效。原 PR 仅定位候选，两项 SHA 均指台账提交前的本地提交。",
+        "effective_seconds": 3783,
+        "size": "M",
+        "budget_seconds": 14400,
+        "mandatory_split_seconds": 21600,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "S01-02",
+          "S01-07",
+          "S02-00",
+          "WP02-03",
+          "WP02-10",
+          "WP02-13",
+          "WP02-13b",
+          "WP10-03",
+          "WP10-04",
+          "WP10-07",
+          "WP10-08",
+          "WP10-25",
+          "WP10-56"
+        ],
+        "new_product_execution": true,
+        "accounting_evidence": {
+          "round_effective_seconds": [
+            953.804,
+            2828.951
+          ],
+          "development_effective_seconds": 3782.755,
+          "as_of": "2026-12-24T00:55:54.142182Z",
+          "note": "按各轮执行回执累计，effective_seconds 向上取整，复核不计开发。合批接合和台账时间另列于 LAND-20261223/RECEIPT-C1.md，三卡不重复计时。"
+        },
+        "validation_history": [
+          "首轮 PASS，续做 C1 不计返工。",
+          "预留参加者名册、签发撤销、在途使用与旧写者排除。真实调拨及容量联验留给后继。",
+          "产品独立复核首轮 PASS，续做 C1 不计返工。LAND-20261223 接合与登记待独立复核。仅在主控推送、接合与登记独立复核 PASS、随本批受保护 PR 合入并回读远端主线后生效。原 PR 仅定位候选，两项 SHA 均指台账提交前的本地提交。"
+        ],
+        "rework_rounds": 0,
+        "conclusion": "产品独立复核首轮 PASS，续做 C1 不计返工。LAND-20261223 接合与登记待独立复核。仅在主控推送、接合与登记独立复核 PASS、随本批受保护 PR 合入并回读远端主线后生效。原 PR 仅定位候选，两项 SHA 均指台账提交前的本地提交。"
+      }
     },
     {
       "id": "WP10-63",
@@ -255801,20 +256054,161 @@
         "file:Main:CP6.Space.Infrastructure/SpaceExternalPortalService.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP13.md",
       "card_anchor": "wp13-04",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-2",
+        "branch": "codex/wp13-04x",
+        "worktree": "D:/CP6-worktrees/dev-2",
+        "claimed_at": "2026-12-23T08:42:15.776233Z",
+        "baseline_sha": "959771915de0ea41763aaa3f66a5eb843fab78ff",
+        "dispatch": {
+          "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP13-04/CARD.md",
+          "sha256": "92bed25bc850de82e8af59eb61045b8e7239d4355bac4ee79a8ec312be39d536"
+        },
+        "precheck": {
+          "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP13-04/PRECHECK.md",
+          "sha256": "6f74af42c2bce4b33d7c0b24a937acb4c91c6135fce358adfad22bb6a4f65e91"
+        },
+        "entry_evidence": "docs/development/evidence/WP13-04/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP13-04/DELIVERY.md",
+        "worker_start_received": true,
+        "dispatch_scope": "门户成员与授权条款求交、字段披露、最终身份和审计。游标与下载等全出口由 WP13-05 继续。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP13-04/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/LAND-20261223/20261224T000542Z/portal/summary.json",
+          "sha256": "2c0d60ba7337bc23b9fc2ac8aa1cd3766bc7fb047c8df6f7e09b4ec5c0447a1c",
+          "source_sha": "3e6140b334e58ed184e17128a26ef008d99ce1f1",
+          "source_tree": "4b98ae477d57a0b17b5c6d77ada42f6be899b75d",
+          "command": "eng/development/run-cp6-tests.py --configuration Release --pg-bin \"C:/Program Files/PostgreSQL/18/bin\" --ports 55471-55479 --jobs 1 --no-build --timeout-seconds 900 --output D:\\CP6-test-artifacts\\LAND-20261223\\20261224T000542Z\\portal --filter \"FullyQualifiedName~OrderPriceCorrectionPostgreSqlTests.Review1304|FullyQualifiedName~OrderPriceCorrectionPostgreSqlTests.SpaceS5_\"",
+          "environment": "Windows DEV-2，heavy-guard，隔离 PostgreSQL 18，55471–55479，Release，单组串行",
+          "observed_at": "2026-12-24T00:40:15.698039Z",
+          "scope": "portal 定向实测 61/61，无失败或跳过。门户成员与授权条款求交、字段披露、最终身份和审计。游标与下载等全出口由 WP13-05 继续。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP13-04/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/LAND-20261223/20261224T000542Z/forward/result.trx",
+          "sha256": "8113914cc3def92d4f7779b3315d1f74f23776d436b54c2d7d792414f3804767",
+          "source_sha": "3e6140b334e58ed184e17128a26ef008d99ce1f1",
+          "source_tree": "4b98ae477d57a0b17b5c6d77ada42f6be899b75d",
+          "command": "spacepg.py forward Forward_only_preserves_each_original_and_grants_only_direct_business_roles --jobs 1，Release --no-build",
+          "environment": "Windows DEV-2，heavy-guard，隔离 PostgreSQL 18，55471–55479，Release，单组串行",
+          "observed_at": "2026-12-24T00:23:04.378517Z",
+          "scope": "forward 定向实测 1/1，无失败或跳过。门户成员与授权条款求交、字段披露、最终身份和审计。游标与下载等全出口由 WP13-05 继续。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP13-04/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/LAND-20261223/20261224T000542Z/spaceFirst/result.trx",
+          "sha256": "e5363048cab4cf19c1d373ca3ce1c2768ef81b5cf60f3d0f315558465cffaae6",
+          "source_sha": "3e6140b334e58ed184e17128a26ef008d99ce1f1",
+          "source_tree": "4b98ae477d57a0b17b5c6d77ada42f6be899b75d",
+          "command": "spacepg.py spaceFirst Space_first_then_Core_reuses_prerequisites --jobs 1，Release --no-build",
+          "environment": "Windows DEV-2，heavy-guard，隔离 PostgreSQL 18，55471–55479，Release，单组串行",
+          "observed_at": "2026-12-24T00:23:26.708541Z",
+          "scope": "spaceFirst 定向实测 1/1，无失败或跳过。门户成员与授权条款求交、字段披露、最终身份和审计。游标与下载等全出口由 WP13-05 继续。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP13-04/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/LAND-20261223/20261224T000542Z/coreFirst/result.trx",
+          "sha256": "2aace5b7993ae3594257fef746f726daef8747d09fe8056444125b6d111ab9e9",
+          "source_sha": "3e6140b334e58ed184e17128a26ef008d99ce1f1",
+          "source_tree": "4b98ae477d57a0b17b5c6d77ada42f6be899b75d",
+          "command": "spacepg.py coreFirst Core_first_then_Space_reuses_prerequisites --jobs 1，Release --no-build",
+          "environment": "Windows DEV-2，heavy-guard，隔离 PostgreSQL 18，55471–55479，Release，单组串行",
+          "observed_at": "2026-12-24T00:23:47.063121Z",
+          "scope": "coreFirst 定向实测 1/1，无失败或跳过。门户成员与授权条款求交、字段披露、最终身份和审计。游标与下载等全出口由 WP13-05 继续。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP13-04/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/LAND-20261223/20261224T000542Z/catalog/summary.json",
+          "sha256": "ba3690e402e47e1b8f4fef8a8c44d57c533c906579f31dcfdf1ed80060a0fb01",
+          "source_sha": "3e6140b334e58ed184e17128a26ef008d99ce1f1",
+          "source_tree": "4b98ae477d57a0b17b5c6d77ada42f6be899b75d",
+          "command": "eng/development/run-cp6-tests.py --configuration Release --pg-bin \"C:/Program Files/PostgreSQL/18/bin\" --ports 55471-55479 --jobs 1 --no-build --timeout-seconds 900 --output D:\\CP6-test-artifacts\\LAND-20261223\\20261224T000542Z\\catalog --filter \"FullyQualifiedName~IdentityDirectoryCoreCatalogPostgresTests.Reviewed_catalog_matches_packaged_migrations|FullyQualifiedName~IdentityDirectoryCoreCatalogPostgresTests.Identity_dependencies_match_the_reviewed_definitions\"",
+          "environment": "Windows DEV-2，heavy-guard，隔离 PostgreSQL 18，55471–55479，Release，单组串行",
+          "observed_at": "2026-12-24T00:21:21.602377Z",
+          "scope": "catalog 定向实测 2/2，无失败或跳过。门户成员与授权条款求交、字段披露、最终身份和审计。游标与下载等全出口由 WP13-05 继续。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP13-04/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/LAND-20261223/20261224T000542Z/orders/summary.json",
+          "sha256": "0f4c8eec61bfd46df90ea3aabcd82b3a9e3ef61535842d523011bd556edbb5c9",
+          "source_sha": "3e6140b334e58ed184e17128a26ef008d99ce1f1",
+          "source_tree": "4b98ae477d57a0b17b5c6d77ada42f6be899b75d",
+          "command": "eng/development/run-cp6-tests.py --configuration Release --pg-bin \"C:/Program Files/PostgreSQL/18/bin\" --ports 55471-55479 --jobs 1 --no-build --timeout-seconds 900 --output D:\\CP6-test-artifacts\\LAND-20261223\\20261224T000542Z\\orders --filter \"FullyQualifiedName~WarehouseSpaceFence_both_install_orders|FullyQualifiedName~WarehouseSpaceFence_forward_upgrade\"",
+          "environment": "Windows DEV-2，heavy-guard，隔离 PostgreSQL 18，55471–55479，Release，单组串行",
+          "observed_at": "2026-12-24T00:22:52.183520Z",
+          "scope": "orders 定向实测 3/3，无失败或跳过。门户成员与授权条款求交、字段披露、最终身份和审计。游标与下载等全出口由 WP13-05 继续。",
+          "result": "PASS"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP13-04/DELIVERY.md",
+        "source_sha": "3e6140b334e58ed184e17128a26ef008d99ce1f1",
+        "remote_main_sha": "3e6140b334e58ed184e17128a26ef008d99ce1f1",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1514",
+        "scope": "门户成员与授权条款求交、字段披露、最终身份和审计。游标与下载等全出口由 WP13-05 继续。产品独立复核首轮 FAIL，R1 FAIL，R2 PASS。LAND-20261223 接合与登记待独立复核。仅在主控推送、接合与登记独立复核 PASS、随本批受保护 PR 合入并回读远端主线后生效。原 PR 仅定位候选，两项 SHA 均指台账提交前的本地提交。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：S02-00采用后的PostgreSQL布局/上下文、IAM当前授权与所有写者最终fence、Main Owner事务/原键查询与审计。",
         "WP02：IAM/S5准确字段注册与健康当前权限、membership/grant撤权全写者及原RV/long无损合同。",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
-      ]
+      ],
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP13-04/DELIVERY.md",
+        "started_at": "2026-12-23T08:42:15.776233Z",
+        "official_started_at": "2026-12-23T08:42:15.776233Z",
+        "technical_verified_at": "2026-12-24T00:55:54.142182Z",
+        "verified_at": "2026-12-24T00:55:54.142182Z",
+        "verification_time_evidence": "本机核对合批证据的时间。产品独立复核首轮 FAIL，R1 FAIL，R2 PASS。LAND-20261223 接合与登记待独立复核。仅在主控推送、接合与登记独立复核 PASS、随本批受保护 PR 合入并回读远端主线后生效。原 PR 仅定位候选，两项 SHA 均指台账提交前的本地提交。",
+        "effective_seconds": 5912,
+        "size": "L",
+        "budget_seconds": 28800,
+        "mandatory_split_seconds": 43200,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "S01-02",
+          "S01-05",
+          "S01-07",
+          "S02-00",
+          "WP02-10",
+          "WP02-13",
+          "WP02-13b"
+        ],
+        "new_product_execution": true,
+        "accounting_evidence": {
+          "round_effective_seconds": [
+            2370,
+            1848,
+            1694
+          ],
+          "development_effective_seconds": 5912,
+          "as_of": "2026-12-24T00:55:54.142182Z",
+          "note": "按各轮执行回执累计，effective_seconds 向上取整，复核不计开发。合批接合和台账时间另列于 LAND-20261223/RECEIPT-C1.md，三卡不重复计时。首轮回执净有效 2370 秒，R1、R2 曾以首轮上界 2509 秒累计至 6051 秒。"
+        },
+        "validation_history": [
+          "首轮 FAIL，R1 FAIL，R2 PASS。",
+          "门户成员与授权条款求交、字段披露、最终身份和审计。游标与下载等全出口由 WP13-05 继续。",
+          "产品独立复核首轮 FAIL，R1 FAIL，R2 PASS。LAND-20261223 接合与登记待独立复核。仅在主控推送、接合与登记独立复核 PASS、随本批受保护 PR 合入并回读远端主线后生效。原 PR 仅定位候选，两项 SHA 均指台账提交前的本地提交。"
+        ],
+        "rework_rounds": 2,
+        "conclusion": "产品独立复核首轮 FAIL，R1 FAIL，R2 PASS。LAND-20261223 接合与登记待独立复核。仅在主控推送、接合与登记独立复核 PASS、随本批受保护 PR 合入并回读远端主线后生效。原 PR 仅定位候选，两项 SHA 均指台账提交前的本地提交。"
+      }
     },
     {
       "id": "WP13-05",

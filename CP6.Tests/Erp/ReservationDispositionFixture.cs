@@ -66,19 +66,26 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         public async Task<RsvInspection?> InspectAsync(CP6Context db,OperationsAccessV1 actor,RsvRequest r,
             Guid target,Guid subject,string op,FulfilmentRefV1? decision,RsvUseInput[] uses,bool write,CancellationToken ct)
         {
-            if(Observe!=null)await Observe(db,op);
-            var e=await origin.ResolveAsync(db,actor,r.Reference,op,null,write,ct);
-            if(e==null || e.Mode!="DEMO" || target!=reservation || subject!=claim)return null;
+            var facts=await Professional(db,actor,r,target,subject,op,decision,uses,write,ct);
+            if(facts==null)return null;
             var channels=new[]{"IN","OUT","TRANSFER","MAT","SIMULATED-STOCK-SOURCE"};
             var members=channels.Where(x=>!OmitTransfer || x!="TRANSFER")
                 .Select(x=>new RsvParticipant(x,x,Reference(x,"registration"),true)).ToArray();
             var participants=new RsvParticipants(Reference(Owner,"participants"),members,true,!LegacyOpen);
+            return facts.Combine(participants);
+        }
+        internal async Task<RsvObservation?> Professional(CP6Context db,OperationsAccessV1 actor,RsvRequest r,
+            Guid target,Guid subject,string op,FulfilmentRefV1? decision,RsvUseInput[] uses,bool write,CancellationToken ct)
+        {
+            if(Observe!=null)await Observe(db,op);
+            var e=await origin.ResolveAsync(db,actor,r.Reference,op,null,write,ct);
+            if(e==null || e.Mode!="DEMO" || target!=reservation || subject!=claim)return null;
             RsvPermit? permit=null;
             if(decision!=null && decisions.TryGetValue(decision,out var part))
                 permit=new(decision,part.Operation,r.Id,reservation,claim,r.Source.DemandRef,r.Scope,
                     r.Source.Dimensions.OriginPurposeRef,part.Selection,part.Demand,
                     new("FINITE",DateTimeOffset.UnixEpoch,DateTimeOffset.UnixEpoch.AddYears(150),decision),true);
-            return new(e,reservation,claim,participants,Reference("SIMULATED-SALES","gate/"+Control),permit,
+            return new(e,reservation,claim,Reference("SIMULATED-SALES","gate/"+Control),permit,
                 uses.Where(x=>Facts.ContainsKey(x.UseRequestKey)).Select(x=>Facts[x.UseRequestKey]).ToArray(),Authorized,
                 uses.Where(x=>Dispositions.ContainsKey(x.UseRequestKey)).Select(x=>Dispositions[x.UseRequestKey]).ToArray());
         }

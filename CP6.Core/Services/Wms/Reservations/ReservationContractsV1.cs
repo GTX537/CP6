@@ -49,7 +49,7 @@ internal sealed record RsvEvidence(CP6Context Db,IDbContextTransaction Transacti
     bool Readable,bool Active,bool Complete,bool KernelExclusive,bool ReleaseExempt,
     bool LogicalPolicy,bool PartialPolicy,RsvConversion? Conversion,RsvRoute? Route,
     string? ProductCode,FulfilmentRefV1? CodePolicy,RsvEligibility[] Eligibility,RsvApproved? Approval,
-    bool SimulationEligibilityChange=false,bool SimulationStockReceipt=false);
+    bool SimulationEligibilityChange=false,bool SimulationStockReceipt=false,RsvWriterDirectory? Directory=null);
 
 internal interface IReservationAuthorityV1 : IStockRestrictionSourceV1
 {
