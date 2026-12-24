@@ -1,4 +1,5 @@
 using CP6.Core.Services.Integration;
+using CP6.Core.Services.Sys;
 using CP6.Core.Services.Wms;
 using Microsoft.EntityFrameworkCore;
 using static CP6.Core.Services.Pur.GoodsReceiptStoreV1;
@@ -18,7 +19,11 @@ public sealed partial class GoodsReceiptProviderV1
         IInboundReceiptSourceV1 Inbound);
     private sealed record CorrectedGrant(PostedGrant Posted, GoodsReceiptRangeResolutionV1 Range, GoodsReceiptPolicyLeafV1 Basis);
 
-    // 只有已持采购、库存和入库根的重评读者可取得只读适配器。普通准入仍将所有事实交给整叶校验。
+    internal Task<ReceiptAdmission> ReadReceiptForReassessmentOptionsAsync(OperationsAccessV1 reader,
+        ScopeAuthorizationFenceV1 fence, ScopeAuthorizationLeaseV1 lease, Guid receiptId, CancellationToken ct) =>
+        ReceiptForAdmission(reader, fence, lease, receiptId, true, ct);
+
+    // 只用于重评的原件披露。普通准入仍将所有事实交给整叶校验。
     internal async Task<ReassessmentSource> HoldCorrectedGrant(ReceiptAdmission held, Guid part, CancellationToken ct)
     {
         var checks = new List<Func<CancellationToken, Task>>();

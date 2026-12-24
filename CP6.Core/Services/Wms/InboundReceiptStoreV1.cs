@@ -123,6 +123,16 @@ internal sealed class InboundReceiptStoreV1(CP6Context db)
     internal Task HoldRequest(Guid id, CancellationToken ct) => Hold("request/" + id.ToString("D"), () =>
         db.Database.ExecuteSqlInterpolatedAsync($"""SELECT cp6_inbound_receipt_v1.hold_request({Tenant},{id})""", ct), ct);
 
+    internal async Task<bool> HasSources(string[] keys, CancellationToken ct)
+    {
+        RequireNative();
+        var required = keys.Distinct(StringComparer.Ordinal).ToArray();
+        return required.Length > 0 && await db.Database.SqlQuery<bool>($"""
+            SELECT count(*) = {required.Length} AS "Value" FROM cp6_inbound_receipt_v1.source_roots
+            WHERE tenant_id={Tenant} AND source_key=ANY({required})
+            """).SingleAsync(ct);
+    }
+
     internal async Task HoldSources(string[] keys, CancellationToken ct)
     {
         foreach (var key in keys.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))

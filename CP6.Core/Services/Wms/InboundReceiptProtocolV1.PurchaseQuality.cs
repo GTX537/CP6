@@ -38,10 +38,19 @@ public sealed partial class InboundReceiptProtocolV1
             request.EnvironmentId != task.Environment || task.Receipt != held.Receipt) throw Hidden();
         var plan = Fact(await Facts(request, ct), StockPlan)?.Read<InboundFrozenPlanV1>() ?? throw Hidden();
         var address = await held.Provider.LocateStockForAdmissionAsync(held, reader, plan.StockPlanRef, ct) ?? throw Hidden();
-        await StockKernel.StockPostingSourceLedgerV1.Precollect(db, [address], ct);
-        await store.HoldSources(plan.Ranges.Select(r => InboundReceiptContractV1.SourceKey(
-            request.EnvironmentId, request.SourceKind, r)).ToArray(), ct);
-        await store.HoldRequest(request.Id, ct);
+        var keys = plan.Ranges.Select(r => InboundReceiptContractV1.SourceKey(
+            request.EnvironmentId, request.SourceKind, r)).ToArray();
+        if (held.ReassessmentOptionsOnly)
+        {
+            // 只读已登记的根。下方按原请求复查不可变的 POSTED 终态和库存原件，不登记别名。
+            if (!await store.HasSources(keys, ct)) throw Hidden();
+        }
+        else
+        {
+            await StockKernel.StockPostingSourceLedgerV1.Precollect(db, [address], ct);
+            await store.HoldSources(keys, ct);
+            await store.HoldRequest(request.Id, ct);
+        }
         var corrected = await held.Provider.HoldCorrectedGrant(held, task.Part, ct);
         var result = await QueryWithinOwnerAsync(reader, request.Id, corrected.Inbound, ct);
         var posted = IqcPurchaseSourceV1.Posted(result, task.Part) ?? throw Hidden();

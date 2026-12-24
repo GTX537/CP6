@@ -221,8 +221,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         {
             var reject = new AbortReassessmentJournal();
             var locks = new QapLockCommands();
+            var admission = new IqcDiscoverySql();
             await using var f = await SubmitMeasuredLeaf(await server.CreateIsolatedDatabaseAsync(), "100", true,
-                (h, owner) => new StockIqcResultSourceV1(h.Db, owner, ScopeFence(h)), 90, reject, locks);
+                (h, owner) => new StockIqcResultSourceV1(h.Db, owner, ScopeFence(h)), 90, reject, locks, admission);
             await Decide(f, await Approve(f, await Freeze(f, split:
                 [new("0","90","ACCEPTED"),new("90","100","REJECTED")])));
             await CorrectLeaf(f, "40", "100");
@@ -303,15 +304,29 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                     var root = $"cp6-iqc/{h.Tenant:D}/{ScopeEnvironment:D}/{f.Task.Part:D}";
                     var first = new IqcInspectionStoreV1(db, ScopeEnvironment);
                     var count = locks.Roots.GetValueOrDefault(root);
+                    admission.Active = true;
                     await first.HoldTask(f.Task.Part, default);
                     Assert.Equal(approved, (await Hold()).Receipt);
+                    await gr.HoldReceipt(f.Task.Receipt, default);
+                    var inbound = new InboundReceiptStoreV1(db);
+                    await inbound.HoldRequest((await inbound.ByPurchase(f.Task.Receipt, default))!.Id, default);
+                    AssertLocks(1);
                     Assert.Equal(count + 1, locks.Roots[root]);
                     await tx.RollbackToSavepointAsync("prior");
                     caller = await Read(h, f.Authority);
                     Assert.Equal(approved, (await Hold()).Receipt);
                     await first.HoldTask(f.Task.Part, default);
+                    AssertLocks(2);
+                    admission.Active = false;
                     Assert.Equal(count + 2, locks.Roots[root]);
                     await f.Authority.ValidateFinalAuthorityAsync(caller, h.User, default);
+
+                    void AssertLocks(int times)
+                    {
+                        foreach (var part in new[] { "cp6_pur_gr_v1.hold_arrival(", "cp6_pur_gr_v1.hold_receipt(",
+                            "cp6_inbound_receipt_v1.hold_source(", "cp6_inbound_receipt_v1.hold_request(" })
+                            Assert.Equal(times, admission.Commands.Count(s => s.Contains("SELECT " + part, StringComparison.Ordinal)));
+                    }
                 }
                 await tx.RollbackAsync();
 
@@ -809,6 +824,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var reused = approved.Input.Lines.Old.Where(l => l.Action == "REUSE").ToArray();
             Assert.Equal(80, reused.Length);
             Assert.Equal(71, reused.Count(l => l.Evaluation == "PASS"));
+            Assert.Equal(9, reused.Count(l => l.Evaluation == "FAIL"));
+            Assert.DoesNotContain(reused, l => l.Measurement == prior.Reference);
+            Assert.Equal(80, reused.Select(l => l.NewSlot).Distinct().Count());
+            Assert.All(reused, l => Assert.Equal(l.NewSlot, Assert.Single(approved.Input.Lines.New, n => n.OldSlot == l.OldSlot).Slot));
             Assert.Equal(70, reused.Count(l => l.ReuseEvaluation == "PASS"));
             Assert.Equal(10, reused.Count(l => l.ReuseEvaluation == "FAIL"));
             Assert.Equal(IqcEvidenceV1.Digest(options.Lines), IqcEvidenceV1.Digest(approved.Input.Lines));
@@ -900,13 +919,20 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                         Snapshot = snapshot, Context = basis.Context with { CanonicalRanges = [new("0", end)] },
                         Slots = basis.Slots.Where(s => s.MemberRange!.From == "0" || retain && s.MemberRange!.From == "1").ToArray()
                     };
-                    if (snapshot.Episodes.Length != 0)
+                    if (snapshot.Episodes.Length != 0 && (retain || result == null))
                     {
-                        Assert.Equal("IQC_RETEST_REUSE_UNSUPPORTED", Assert.Throws<OrderPriceCorrectionException>(() =>
+                        Assert.Equal(result == null ? "IQC_RETEST_INCOMPLETE" : "IQC_RETEST_REUSE_UNSUPPORTED",
+                            Assert.Throws<OrderPriceCorrectionException>(() =>
                             IqcInspectionOwnerV1.ReassessmentLines(task, selection)).Message);
                         continue;
                     }
                     var lines = IqcInspectionOwnerV1.ReassessmentLines(task, selection);
+                    if (snapshot.Episodes.Length > 0)
+                    {
+                        Assert.Equal(4, lines.Old.Length);
+                        Assert.Single(lines.New);
+                        Assert.Equal(3, lines.Old.Count(l => l is { Action: "EXCLUDE", Reason: "VOID", NewSlot: null }));
+                    }
                     var line = Assert.Single(lines.Old, l => l.OldSlot == secondId);
                     Assert.Equal(retain ? ("REUSE", result) : ("EXCLUDE", null), (line.Action, line.ReuseEvaluation));
                     var entry = snapshot.SlotEntries.Single(s => s.Slot.Id == secondId);
@@ -926,6 +952,418 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                             IqcInspectionOwnerV1.ReassessmentLines(task, selection with { RequireNew = [line.NewSlot!.Value] })).Message);
                 }
             }
+        }
+
+        private static async Task CorrectReassessmentReading(DecisionFixture f, string start, string value, string disposition = "VERIFIED")
+        {
+            var view = await f.Author.ReadAsync(f.Task.Id, default);
+            var entry = view.Snapshot.SlotEntries.Single(e => e.Slot.MemberRange!.From == start);
+            var head = entry.Head!;
+            await f.Author.MeasureAsync(Guid.NewGuid(), f.Task.Id, view.Etag, head.Original with {
+                ExpectedSlotRevision = entry.HeadRevision, Previous = head.Reference, MeasurementId = head.Reference.Id,
+                Value = value, Reason = "核对仪器原始记录后更正录入" }, default);
+            view = await f.Reviewer.ReadAsync(f.Task.Id, default);
+            var changed = view.Snapshot.SlotEntries.Single(e => e.Slot.Id == entry.Slot.Id).Head!;
+            await f.Reviewer.ReviewAsync(Guid.NewGuid(), f.Task.Id, view.Etag,
+                new(head.SlotId, changed.Reference, disposition, "核对实测单据和修订版本"), default);
+        }
+
+        private static async Task IssueReassessmentPredecessor(DecisionFixture f, string boundary = "90")
+        {
+            var view = await f.Author.ReadAsync(f.Task.Id, default);
+            await f.Author.SubmitAsync(Guid.NewGuid(), f.Task.Id, view.Etag, new(view.Snapshot.Digest), default);
+            await Decide(f, await Approve(f, await Freeze(f, split:
+                [new("0",boundary,"ACCEPTED"),new(boundary,"100","REJECTED")])));
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp0913_TwoFailedRevisionsThenPass_onePiece_twoExactReviews()
+        {
+            await using var f = await InspectedPurchase();
+            var id = f.Task.Id;
+            await CorrectReassessmentReading(f, "90", "MISMATCH");
+            await CorrectReassessmentReading(f, "90", "MATCH");
+            await IssueReassessmentPredecessor(f);
+            await CorrectLeaf(f, "40", "100");
+            var options = await f.Author.ReassessmentOptionsAsync(id, default);
+            var entry = options.Basis.Snapshot.SlotEntries.Single(e => e.Slot.MemberRange!.From == "90");
+            var line = options.Lines.Old.Single(l => l.OldSlot == entry.Slot.Id);
+            Assert.Equal(new[] { "FAIL", "FAIL", "PASS" }, entry.History.Select(m => m.Evaluation));
+            var refs = entry.History.Take(2).Select(m => new IqcPriorFailureV1(m.Reference,
+                entry.Reviews.Last(r => r.Measurement == m.Reference).Id)).ToArray();
+            Assert.NotEqual(refs[0].Review, refs[1].Review);
+            Assert.Equal(refs, line.PriorFailures);
+            Assert.Equal(("PASS","FAIL"), (line.Evaluation,line.ReuseEvaluation));
+            var input = new IqcReassessmentInputV1(0, options.BasisDigest, options.Lines with {
+                Old = options.Lines.Old.Select(l => l.OldSlot == line.OldSlot ? l with { PriorFailures = [refs[1]] } : l).ToArray()
+            }, "遗漏最初复核");
+            Assert.Equal("IQC_REASSESSMENT_INCOMPLETE", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                f.Author.DraftReassessmentAsync(Guid.NewGuid(), id, options.Etag, input, default))).Message);
+            var frozen = await FreezeList(f, options);
+            var receipt = await f.Reviewer.ApproveReassessmentAsync(Guid.NewGuid(), id, frozen.Etag, Approval(options, frozen), default);
+            var final = await f.Author.ReadReassessmentAsync(id, receipt.Revision, default);
+            Assert.Equal(10, final.Input.Lines.Old.Count(l => l.ReuseEvaluation == "FAIL"));
+            Assert.Equal(refs, final.Input.Lines.Old.Single(l => l.OldSlot == line.OldSlot).PriorFailures);
+            await HoldReassessment(f, receipt);
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp0913_CorrectedFailedUnitItselfVoided_keepsHistory_outOfDenominator()
+        {
+            await using var f = await InspectedPurchase();
+            var id = f.Task.Id;
+            await CorrectReassessmentReading(f, "90", "MATCH");
+            await IssueReassessmentPredecessor(f);
+            await ApplyLeafVoid(f, 1, [new("0","90"),new("91","100")], [new("90","91")]);
+            var options = await f.Author.ReassessmentOptionsAsync(id, default);
+            var frozen = await FreezeList(f, options);
+            var approved = await f.Reviewer.ApproveReassessmentAsync(Guid.NewGuid(), id, frozen.Etag, Approval(options, frozen), default);
+            await HoldReassessment(f, approved);
+            var version = await f.Author.ReadReassessmentAsync(id, approved.Revision, default);
+            var entry = version.Basis.Snapshot.SlotEntries.Single(e => e.Slot.MemberRange!.From == "90");
+            var line = Assert.Single(version.Input.Lines.Old, l => l.Action == "EXCLUDE");
+            Assert.Equal((entry.Slot.Id, "VOID", "PASS"), (line.OldSlot, line.Reason, line.Evaluation));
+            Assert.Null(line.NewSlot);
+            Assert.Null(line.ReuseEvaluation);
+            Assert.Equal(new[] { "FAIL","PASS" }, entry.History.Select(m => m.Evaluation));
+            Assert.Equal(99, version.Input.Lines.New.Length);
+            Assert.Equal(90, version.Input.Lines.Old.Count(l => l.ReuseEvaluation == "PASS"));
+            Assert.Equal(9, version.Input.Lines.Old.Count(l => l.ReuseEvaluation == "FAIL"));
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp0913_RetestRulingThenVoid_realOptionsAndExcludedEpisode()
+        {
+            await using var f = await SubmitMeasuredLeaf(await server.CreateIsolatedDatabaseAsync(), "100", true,
+                (h, owner) => new StockIqcResultSourceV1(h.Db, owner, ScopeFence(h)), 90);
+            var id = f.Task.Id;
+            var source = f.Professional.Document.Reference;
+            var view = await f.Author.ReadAsync(id, default);
+            var first = view.Snapshot.SlotEntries.Single(e => e.Slot.MemberRange!.From == "90").Head!;
+            await f.Reviewer.ActivateEpisodeAsync(Guid.NewGuid(), id, view.Etag, new(first.SlotId, view.Snapshot.Digest, source), default);
+            view = await f.Author.ReadAsync(id, default);
+            var episode = Assert.Single(view.Snapshot.Episodes);
+            var slots = view.Snapshot.SlotEntries.Where(e => e.Slot.EpisodeId == episode.Id).ToArray();
+            Assert.Equal(2, slots.Length);
+            await f.Author.MeasureBatchAsync(Guid.NewGuid(), id, view.Etag, new(slots.Select(e => first.Original with
+            {
+                SlotId = e.Slot.Id, SampleId = e.Sample!.Id, Value = "MATCH"
+            }).ToArray()), default);
+            foreach (var slot in slots)
+            {
+                view = await f.Reviewer.ReadAsync(id, default);
+                var measurement = view.Snapshot.SlotEntries.Single(e => e.Slot.Id == slot.Slot.Id).Head!;
+                await f.Reviewer.ReviewAsync(Guid.NewGuid(), id, view.Etag, new(slot.Slot.Id, measurement.Reference,
+                    "VERIFIED", "复测记录核对"), default);
+            }
+            view = await f.Reviewer.ReadAsync(id, default);
+            await f.Reviewer.RuleEpisodeAsync(Guid.NewGuid(), id, view.Etag, new(episode.Id, view.Snapshot.Digest, source, null), default);
+            view = await f.Author.ReadAsync(id, default);
+            Assert.Equal("ACCEPTABLE", Assert.Single(view.Snapshot.Rulings).Outcome);
+            Assert.Equal(102, view.Snapshot.TotalSlots);
+            await IssueReassessmentPredecessor(f, "91");
+            await CorrectLeaf(f, "40", "100");
+            await Rejected();
+            await ApplyLeafVoid(f, 2, [new("0","20"),new("40","90"),new("91","100")], [new("20","40"),new("90","91")]);
+            var options = await f.Author.ReassessmentOptionsAsync(id, default);
+            Assert.Equal(102, options.Lines.Old.Length);
+            Assert.Equal(23, options.Lines.Old.Count(l => l.Action == "EXCLUDE" && l.Reason == "VOID"));
+            Assert.Equal(79, options.Lines.New.Length);
+            Assert.Equal(79, options.Lines.Old.Count(l => l.Action == "REUSE"));
+            Assert.All(options.Lines.New, line => Assert.Equal(line.Slot,
+                Assert.Single(options.Lines.Old, old => old.OldSlot == line.OldSlot && old.Action == "REUSE").NewSlot));
+            Assert.Equal(70, options.Lines.Old.Count(l => l.ReuseEvaluation == "PASS"));
+            Assert.Equal(9, options.Lines.Old.Count(l => l.ReuseEvaluation == "FAIL"));
+            var snapshot = options.Basis.Snapshot;
+            Assert.Equal(view.Snapshot.Digest, snapshot.Digest);
+            foreach (var slot in episode.SlotIds.Append(first.SlotId))
+            {
+                var original = snapshot.SlotEntries.Single(e => e.Slot.Id == slot);
+                var line = Assert.Single(options.Lines.Old, l => l.OldSlot == slot);
+                Assert.Equal(("EXCLUDE", "VOID", original.Sample!.Id, original.Head!.Reference, original.CurrentReview!.Id),
+                    (line.Action, line.Reason, line.Sample, line.Measurement, line.Review));
+                Assert.Null(line.NewSlot);
+                Assert.Null(line.ReuseEvaluation);
+            }
+            // 真实复测槽与基础槽共用原坐标。在规则入口分别注入半件残留、一个复测槽错落到有效件和不完整归属。
+            void Refuse(IqcObservationSnapshotV1 altered)
+            {
+                Assert.Equal("IQC_RETEST_INCOMPLETE", Assert.Throws<OrderPriceCorrectionException>(() =>
+                    IqcInspectionOwnerV1.ReassessmentLines(f.Task, options.Basis with { Snapshot = altered })).Message);
+            }
+            var partial = options.Basis.Context with { CanonicalRanges = [new("0","20"), new("40","90.5"), new("91","100")] };
+            Assert.Equal("IQC_RETEST_REUSE_UNSUPPORTED", Assert.Throws<OrderPriceCorrectionException>(() =>
+                IqcInspectionOwnerV1.ReassessmentLines(f.Task, options.Basis with { Context = partial })).Message);
+            Refuse(snapshot with { SlotEntries = snapshot.SlotEntries.Select(e => e.Slot.Id == episode.SlotIds[0]
+                ? e with { Slot = e.Slot with { MemberRange = new("91", "92") } } : e).ToArray() });
+            Refuse(snapshot with { Episodes = [episode with { SlotIds = [episode.SlotIds[0], episode.SlotIds[0]] }] });
+            Refuse(snapshot with { Episodes = [episode with { BaseSlotId = Guid.NewGuid() }] });
+            Refuse(snapshot with { SlotEntries = snapshot.SlotEntries.Where(e => e.Slot.Id != episode.SlotIds[1]).ToArray() });
+            Refuse(snapshot with { Episodes = [] });
+            Refuse(snapshot with { Rulings = [] });
+            Refuse(snapshot with { Rulings = [snapshot.Rulings[0] with { Reviews = [] }] });
+            Refuse(snapshot with { Rulings = [..snapshot.Rulings, snapshot.Rulings[0] with { EpisodeId = Guid.NewGuid() }] });
+            var frozen = await FreezeList(f, options);
+            var receipt = await f.Reviewer.ApproveReassessmentAsync(Guid.NewGuid(), id, frozen.Etag, Approval(options, frozen), default);
+            var approved = await f.Author.ReadReassessmentAsync(id, 4, default);
+            Assert.Equal(receipt, approved.Receipt);
+            Assert.Equal(IqcEvidenceV1.Encode(snapshot), IqcEvidenceV1.Encode(approved.Basis.Snapshot));
+            Assert.True(options.Lines.Matches(approved.Input.Lines));
+            await HoldReassessment(f, receipt);
+
+            async Task Rejected()
+            {
+                var controller = new QcInspectionController(null!) { ControllerContext = new() { HttpContext = new DefaultHttpContext() } };
+                var result = Assert.IsType<ObjectResult>(await controller.ReassessmentOptions(f.Author, id, default));
+                Assert.Equal(422, result.StatusCode);
+                var body = JsonSerializer.SerializeToElement(result.Value);
+                Assert.Equal("IQC_RETEST_REUSE_UNSUPPORTED", body.GetProperty("code").GetString());
+                Assert.Equal(slots[0].Slot.MemberId, body.GetProperty("memberId").GetString());
+                Assert.Contains("有效", body.GetProperty("message").GetString());
+                Assert.Contains("原检验任务", body.GetProperty("message").GetString());
+                var absent = Assert.IsType<NotFoundObjectResult>(await controller.ReassessmentOptions(f.Author, Guid.NewGuid(), default));
+                f.Evidence.HideDisposition = true;
+                var hidden = Assert.IsType<NotFoundObjectResult>(await controller.ReassessmentOptions(f.Author, id, default));
+                f.Evidence.HideDisposition = false;
+                Assert.Equal(JsonSerializer.SerializeToUtf8Bytes(absent.Value), JsonSerializer.SerializeToUtf8Bytes(hidden.Value));
+                Assert.Equal("REOPEN", (await f.Author.DispositionAsync(id, default)).State);
+                Assert.Null(await new IqcReassessmentStoreV1(f.Purchase.H.Db, ScopeEnvironment).Read(id, null, default));
+            }
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp0913_LegacyEightFieldApproval_historyOnly_immutableBytes()
+        {
+            await using var f = await InspectedPurchase();
+            var id = f.Task.Id;
+            var h = f.Purchase.H;
+            await CorrectReassessmentReading(f, "90", "MATCH");
+            await IssueReassessmentPredecessor(f);
+            await CorrectLeaf(f, "40", "100");
+            var options = await f.Author.ReassessmentOptionsAsync(id, default);
+            var store = new IqcReassessmentStoreV1(h.Db, ScopeEnvironment);
+            var lines = options.Lines with { Old = options.Lines.Old.Select(l => l with {
+                ReuseEvaluation = null, PriorFailures = null }).ToArray() };
+            var wire = new { Old = lines.Old.Select(l => new {
+                l.OldSlot, l.Sample, l.Measurement, l.Review, l.Evaluation, l.Action, l.NewSlot, l.Reason }).ToArray(), lines.New };
+            Assert.Equal(IqcEvidenceV1.Encode(wire), IqcEvidenceV1.Encode(lines));
+            var author = h.User;
+            var source = f.Professional.Document.Reference;
+            var tag = options.Etag;
+            long revision = 0;
+            var originals = new List<byte[]>();
+            IqcReassessmentReceiptV1 receipt = null!;
+            // 按上轮八字段合同构造四份已提交原件和原键日志，保留真实的已签发前驱和当前范围。
+            foreach (var state in new[] { "DRAFT", "VALIDATED", "FROZEN", "APPROVED" })
+            {
+                var actor = state == "APPROVED" ? f.Professional.First : author;
+                var input = new IqcReassessmentInputV1(revision, options.BasisDigest, lines, "旧版原件读取核验");
+                var oldInput = new { input.ExpectedRevision, input.BasisDigest, Lines = wire, input.Reason };
+                var digest = IqcEvidenceV1.Digest(new { author, input.BasisDigest, Lines = wire, input.Reason });
+                revision++;
+                receipt = new(Guid.NewGuid(), id, revision, state, digest, IqcReassessmentStoreV1.Tag(id, revision, digest));
+                var body = IqcEvidenceV1.Encode(new { state, task = id, tag, input = oldInput });
+                var version = new IqcReassessmentVersionV1(receipt, input, options.Basis, author,
+                    state == "APPROVED" ? actor : null, source, IqcEvidenceV1.Digest(oldInput), "1", tag);
+                var original = IqcEvidenceV1.Encode(new { version.Receipt, Input = oldInput, version.Basis,
+                    version.Author, version.Approver, version.Authority, version.AuthorityDigest,
+                    version.PermissionVersion, version.PreviousTag });
+                Assert.Equal(original, IqcEvidenceV1.Encode(version));
+                originals.Add(original);
+                await using var tx = await h.Db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+                await store.Append(version, actor, body, default);
+                await tx.CommitAsync();
+                tag = receipt.Etag;
+            }
+            Task<byte[][]> Bytes() => h.Db.Database.SqlQuery<byte[]>($"""
+                SELECT body AS "Value" FROM cp6_wms_iqc_v1.reassessments WHERE task_id={id} ORDER BY revision
+                """).ToArrayAsync();
+            var before = await Bytes();
+            Assert.Equal(4, before.Length);
+            for (var n=0; n<4; n++)
+            {
+                Assert.Equal(originals[n], before[n]);
+                var found = await f.Author.ReadReassessmentAsync(id, n+1, default);
+                Assert.Equal(before[n], IqcEvidenceV1.Encode(found));
+                Assert.All(found.Input.Lines.Old, l => { Assert.Null(l.PriorFailures); Assert.Null(l.ReuseEvaluation); });
+                Assert.Equal(found.Receipt, await (n == 3 ? f.Reviewer : f.Author).QueryReassessmentAsync(found.Receipt.RequestKey, default));
+            }
+            var live = await f.Author.ReassessmentOptionsAsync(id, default);
+            Assert.Equal((receipt.Revision, receipt.Etag, options.BasisDigest), (live.Revision, live.Etag, live.BasisDigest));
+            Assert.False(live.Lines.Matches(lines));
+            Assert.Equal("IQC_REASSESSMENT_CHANGED", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                HoldReassessment(f, receipt))).Message);
+            var after = await Bytes();
+            Assert.Equal(4, after.Length);
+            for (var n=0; n<4; n++) Assert.Equal(before[n], after[n]);
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp0913_RolesBeforeEntry_realReadWriteAndCommit()
+        {
+            var database = await server.CreateIsolatedDatabaseAsync("20261223140000_ReportAnalyticsActionsV1");
+            var sql = new IqcDiscoverySql();
+            await using var f = await SubmitMeasuredLeaf(database, "100", true,
+                (h, owner) => new StockIqcResultSourceV1(h.Db, owner, ScopeFence(h)), 90, sql);
+            await Decide(f, await Approve(f, await Freeze(f, split: [new("0","90","ACCEPTED"),new("90","100","REJECTED")])));
+            await CorrectLeaf(f, "40", "100");
+            var db = f.Purchase.H.Db;
+            var id = f.Task.Id;
+            var suffix = Guid.NewGuid().ToString("N")[..12];
+            var read = "iqcr_read_" + suffix;
+            var write = "iqcr_write_" + suffix;
+            var member = "iqcr_member_" + suffix;
+            var reader = "iqcr_read_member_" + suffix;
+            await db.Database.OpenConnectionAsync();
+            var conn = (NpgsqlConnection)db.Database.GetDbConnection();
+            async Task Sql(string text)
+            {
+                await using var cmd = new NpgsqlCommand(text, conn);
+                await cmd.ExecuteNonQueryAsync();
+            }
+            await Sql($"""
+                CREATE ROLE {read} NOLOGIN NOSUPERUSER NOBYPASSRLS;
+                CREATE ROLE {write} NOLOGIN NOSUPERUSER NOBYPASSRLS;
+                CREATE ROLE {member} NOLOGIN NOSUPERUSER NOBYPASSRLS INHERIT;
+                GRANT {write} TO {member};
+                CREATE ROLE {reader} NOLOGIN NOSUPERUSER NOBYPASSRLS INHERIT;
+                GRANT {read} TO {reader};
+                GRANT USAGE ON SCHEMA cp6_wms_iqc_v1 TO {read},{write};
+                GRANT SELECT ON ALL TABLES IN SCHEMA cp6_wms_iqc_v1 TO {read},{write};
+                GRANT INSERT ON cp6_wms_iqc_v1.tasks,cp6_wms_iqc_v1.observation_events,cp6_wms_iqc_v1.dispositions TO {write};
+                """);
+            await db.GetService<IMigrator>().MigrateAsync();
+            Assert.Empty(await db.Database.GetPendingMigrationsAsync());
+            // 仅补齐既有跨模块入口依赖。重评表完全依赖候选迁移赋权，不在此授权。
+            await Sql($"""
+                DO $setup$
+                DECLARE s text;
+                BEGIN
+                  FOR s IN SELECT nspname FROM pg_namespace
+                      WHERE (nspname LIKE 'cp6_%' OR nspname='public') AND nspname<>'cp6_wms_iqc_v1'
+                  LOOP
+                    EXECUTE format('GRANT USAGE ON SCHEMA %I TO {read},{write}',s);
+                    EXECUTE format('GRANT SELECT ON ALL TABLES IN SCHEMA %I TO {read},{write}',s);
+                    EXECUTE format('GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA %I TO {read},{write}',s);
+                  END LOOP;
+                END $setup$;
+                REVOKE EXECUTE ON FUNCTION cp6_inbound_receipt_v1.hold_request(uuid,uuid),
+                    cp6_inbound_receipt_v1.hold_source(uuid,text),cp6_pur_gr_v1.hold_arrival(uuid,uuid),
+                    cp6_pur_gr_v1.hold_receipt(uuid,uuid) FROM {read};
+                GRANT UPDATE ON cp6_platform_admin_guard_v1.root,cp6_scope_authorization_v1.fences TO {read},{write};
+                GRANT UPDATE ON public."T_Stock" TO {write};
+                GRANT INSERT ON {string.Join(",",StockProfileRegistryV1.PostingTables)} TO {write};
+                GRANT INSERT ON cp6_main_owner_v1.operations,cp6_inbound_receipt_v1.source_roots TO {write};
+                """);
+            async Task AssertRole(string expected, bool writing)
+            {
+                Assert.Equal(expected, await db.Database.SqlQueryRaw<string>("SELECT current_user::text AS \"Value\"").SingleAsync());
+                Assert.True(await db.Database.SqlQueryRaw<bool>("""
+                    SELECT NOT rolsuper AND NOT rolbypassrls AND NOT rolcreaterole AND
+                        has_table_privilege('cp6_wms_iqc_v1.reassessments','SELECT') AND
+                        NOT has_table_privilege('cp6_wms_iqc_v1.reassessments','UPDATE,DELETE,TRUNCATE')
+                        AS "Value" FROM pg_roles WHERE rolname=current_user
+                    """).SingleAsync());
+                Assert.Equal(writing, await db.Database.SqlQueryRaw<bool>("""
+                    SELECT has_table_privilege('cp6_wms_iqc_v1.reassessments','INSERT') AS "Value"
+                    """).SingleAsync());
+                if (!writing)
+                    Assert.True(await db.Database.SqlQueryRaw<bool>("""
+                        SELECT NOT EXISTS (
+                            SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+                            WHERE c.relkind IN ('r','p') AND (n.nspname LIKE 'cp6_%' OR n.nspname='public')
+                              AND c.oid NOT IN ('cp6_platform_admin_guard_v1.root'::regclass,'cp6_scope_authorization_v1.fences'::regclass)
+                              AND has_table_privilege(c.oid,'INSERT,UPDATE,DELETE,TRUNCATE'))
+                          AND NOT has_function_privilege('cp6_inbound_receipt_v1.hold_source(uuid,text)','EXECUTE')
+                          AND NOT has_function_privilege('cp6_inbound_receipt_v1.hold_request(uuid,uuid)','EXECUTE') AS "Value"
+                        """).SingleAsync());
+            }
+            async Task Hidden(Func<Task> attempt)
+            {
+                var error = await Assert.ThrowsAsync<OrderPriceCorrectionException>(attempt);
+                Assert.Equal((404, "NOT_FOUND_OR_NOT_VISIBLE"), (error.Status, error.Message));
+            }
+            try
+            {
+                await Sql($"SET ROLE {reader}");
+                await AssertRole(reader, false);
+                sql.Active = true;
+                var options = await f.Author.ReassessmentOptionsAsync(id, default);
+                sql.Active = false;
+                Assert.Contains(sql.Commands, s => s.Contains("cp6_inbound_receipt_v1.source_roots"));
+                Assert.DoesNotContain(sql.Commands, s => s.Contains("cp6_inbound_receipt_v1.hold_") ||
+                    s.Contains("cp6_pur_gr_v1.hold_") || s.Contains("LOCK TABLE public.\"T_Stock\"") || s.Contains("INSERT INTO"));
+                var draft = new IqcReassessmentInputV1(0, options.BasisDigest, options.Lines, "逐件核对原检验依据");
+                await Hidden(() => f.Author.DraftReassessmentAsync(Guid.NewGuid(), id, options.Etag, draft, default));
+                await Hidden(() => f.Author.CheckReassessmentAsync("DRAFT", Guid.NewGuid(), id, options.Etag, draft, default));
+                await AssertRole(reader, false);
+                await Sql($"RESET ROLE; SET ROLE {member}");
+                await AssertRole(member, true);
+                var writable = await f.Author.ReassessmentOptionsAsync(id, default);
+                Assert.Equal(options.BasisDigest, writable.BasisDigest);
+                var saved = await f.Author.DraftReassessmentAsync(Guid.NewGuid(), id, writable.Etag, draft, default);
+                var validate = Approval(options, saved);
+                await Sql($"RESET ROLE; SET ROLE {reader}");
+                await Hidden(() => f.Author.ValidateReassessmentAsync(Guid.NewGuid(), id, saved.Etag, validate, default));
+                await Sql($"RESET ROLE; SET ROLE {member}");
+                var validated = await f.Author.ValidateReassessmentAsync(Guid.NewGuid(), id, saved.Etag, validate, default);
+                var freeze = Approval(options, validated);
+                await Sql($"RESET ROLE; SET ROLE {reader}");
+                await Hidden(() => f.Author.FreezeReassessmentAsync(Guid.NewGuid(), id, validated.Etag, freeze, default));
+                await Sql($"RESET ROLE; SET ROLE {member}");
+                var frozen = await f.Author.FreezeReassessmentAsync(Guid.NewGuid(), id, validated.Etag, freeze, default);
+                var approve = Approval(options, frozen);
+                await Sql($"RESET ROLE; SET ROLE {reader}");
+                await Hidden(() => f.Reviewer.ApproveReassessmentAsync(Guid.NewGuid(), id, frozen.Etag, approve, default));
+                await Sql($"RESET ROLE; SET ROLE {member}");
+                var approved = await f.Reviewer.ApproveReassessmentAsync(Guid.NewGuid(), id, frozen.Etag, approve, default);
+                Assert.Equal(4L, approved.Revision);
+                await HoldReassessment(f, approved);
+                Assert.Equal(approved, (await f.Author.ReadReassessmentAsync(id, 4, default)).Receipt);
+                Assert.Equal(approved, await f.Reviewer.QueryReassessmentAsync(approved.RequestKey, default));
+                await AssertRole(member, true);
+                await Sql($"RESET ROLE; SET ROLE {reader}");
+                Assert.Equal(approved, (await f.Author.ReadReassessmentAsync(id, 4, default)).Receipt);
+                Assert.Equal(approved, await f.Reviewer.QueryReassessmentAsync(approved.RequestKey, default));
+                Assert.Equal(4, (await f.Author.ReassessmentOptionsAsync(id, default)).Revision);
+                await Hidden(() => HoldReassessment(f, approved));
+                await AssertRole(reader, false);
+
+                // 隔离库用空表替代来源根，不删除原件。查询不得补登记或改变重评和操作原件。
+                await Sql($"""
+                    RESET ROLE;
+                    ALTER TABLE cp6_inbound_receipt_v1.source_roots RENAME TO saved_source_roots;
+                    CREATE TABLE cp6_inbound_receipt_v1.source_roots (LIKE cp6_inbound_receipt_v1.saved_source_roots INCLUDING ALL);
+                    GRANT SELECT ON cp6_inbound_receipt_v1.source_roots TO {read};
+                    SET ROLE {reader};
+                    """);
+                Task<string> Counts() => db.Database.SqlQueryRaw<string>("""
+                    SELECT concat_ws('/', (SELECT count(*) FROM cp6_inbound_receipt_v1.source_roots),
+                        (SELECT count(*) FROM cp6_wms_iqc_v1.reassessments),
+                        (SELECT count(*) FROM cp6_main_owner_v1.operations)) AS "Value"
+                    """).SingleAsync();
+                var before = await Counts();
+                Assert.StartsWith("0/4/", before);
+                sql.Active = true;
+                await Hidden(() => f.Author.ReassessmentOptionsAsync(id, default));
+                sql.Active = false;
+                Assert.DoesNotContain(sql.Commands, s => s.Contains("INSERT INTO"));
+                Assert.Equal(before, await Counts());
+                await Sql($"RESET ROLE; REVOKE {write} FROM {member}; REVOKE {read} FROM {reader}");
+                foreach (var revoked in new[] { member, reader })
+                {
+                    Assert.False(await db.Database.SqlQuery<bool>($"""
+                        SELECT has_table_privilege({revoked},'cp6_wms_iqc_v1.reassessments','SELECT,INSERT') AS "Value"
+                        """).SingleAsync());
+                    await Sql($"SET ROLE {revoked}");
+                    await Hidden(() => f.Author.ReassessmentOptionsAsync(id, default));
+                    await Hidden(() => f.Author.ReadReassessmentAsync(id, 4, default));
+                    await Hidden(() => f.Reviewer.QueryReassessmentAsync(approved.RequestKey, default));
+                    await Hidden(() => f.Author.DraftReassessmentAsync(Guid.NewGuid(), id, options.Etag, draft, default));
+                    await Sql("RESET ROLE");
+                }
+            }
+            finally { await Sql("RESET ROLE"); }
         }
     }
 }

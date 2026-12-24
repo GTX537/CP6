@@ -40,7 +40,17 @@ public sealed record IqcReassessmentReceiptV1(Guid RequestKey, Guid TaskId, long
 public sealed record IqcReassessmentVersionV1(IqcReassessmentReceiptV1 Receipt, IqcReassessmentInputV1 Input,
     IqcReassessmentBasisV1 Basis, Guid Author, Guid? Approver, EngineeringSourceRefV1 Authority,
     string AuthorityDigest, string PermissionVersion, string? PreviousTag);
-public sealed record IqcReassessmentCheckV1(string State, string? Reason, IqcReassessmentReceiptV1? Receipt);
+public sealed record IqcReassessmentCheckV1(string State, string? Reason, IqcReassessmentReceiptV1? Receipt,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IqcRetestIssueV1? Issue = null);
+
+public sealed record IqcRetestIssueV1(string? MemberId, string Message)
+{
+    public static IqcRetestIssueV1? From(OrderPriceCorrectionException error) =>
+        error.Data[nameof(IqcRetestIssueV1)] as IqcRetestIssueV1;
+
+    internal OrderPriceCorrectionException Reject(string code) =>
+        new(code, 422) { Data = { [nameof(IqcRetestIssueV1)] = this } };
+}
 
 // 专业来源只证明本次复用规则和需重测的选择。批准决定和逐槽清单始终由 IQC 维护。
 internal sealed record IqcReuseRequestV1(Guid Task, GoodsReceiptRangeResolutionV1 Range,
@@ -59,6 +69,22 @@ internal sealed class IqcReassessmentStoreV1(CP6Context db, Guid environment)
 {
     internal const string Contract = "Main.Wms.Iqc.Reassessment.v1";
     internal string JournalOwner(Guid actor) => $"{Contract}/{environment:D}/{actor:D}";
+
+    // 用当前连接的有效权限做准入，不向组成员补授。按 OID 查询，撤组后不必先解析已不可见的表。
+    internal Task<bool> CanRead(CancellationToken ct) => db.Database.SqlQueryRaw<bool>("""
+        SELECT EXISTS (SELECT FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+            WHERE n.nspname='cp6_wms_iqc_v1' AND c.relname='reassessments'
+              AND pg_catalog.has_schema_privilege(n.oid,'USAGE') AND pg_catalog.has_table_privilege(c.oid,'SELECT')) AS "Value"
+        """).SingleAsync(ct);
+
+    internal Task<bool> CanHold(bool verify, CancellationToken ct) => db.Database.SqlQuery<bool>($"""
+        SELECT ({verify} OR pg_catalog.has_table_privilege('cp6_wms_iqc_v1.reassessments','INSERT'))
+           AND pg_catalog.has_function_privilege('cp6_pur_gr_v1.hold_arrival(uuid,uuid)','EXECUTE')
+           AND pg_catalog.has_function_privilege('cp6_pur_gr_v1.hold_receipt(uuid,uuid)','EXECUTE')
+           AND pg_catalog.has_function_privilege('cp6_inbound_receipt_v1.hold_source(uuid,text)','EXECUTE')
+           AND pg_catalog.has_function_privilege('cp6_inbound_receipt_v1.hold_request(uuid,uuid)','EXECUTE')
+           AND pg_catalog.has_table_privilege('cp6_inbound_receipt_v1.source_roots','INSERT') AS "Value"
+        """).SingleAsync(ct);
 
     internal async Task<IqcReassessmentVersionV1?> Read(Guid task, long? revision, CancellationToken ct)
     {

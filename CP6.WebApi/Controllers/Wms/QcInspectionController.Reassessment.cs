@@ -1,4 +1,5 @@
 using System.Text.Json;
+using CP6.Core.Services.Erp;
 using CP6.Core.Services.Wms;
 using Microsoft.AspNetCore.Mvc;
 
@@ -69,6 +70,13 @@ public partial class QcInspectionController
     private Task<IActionResult> ReassessmentResult(Func<Task<IActionResult>> work)
     {
         Response.Headers.CacheControl = "no-store";
-        return PurchaseResult(work);
+        return PurchaseResult(async () =>
+        {
+            try { return await work(); }
+            catch (OrderPriceCorrectionException error) when (error.Status == 422 && IqcRetestIssueV1.From(error) is { } issue)
+            {
+                return StatusCode(422, new { code = error.Message, memberId = issue.MemberId, message = issue.Message });
+            }
+        });
     }
 }
