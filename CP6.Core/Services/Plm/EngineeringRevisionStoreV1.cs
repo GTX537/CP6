@@ -149,11 +149,12 @@ internal sealed class EngineeringRevisionStoreV1(CP6Context db, EngineeringSourc
           JOIN cp6_engineering_iteration_v1.heads h ON (h.tenant_id,h.object_id)=(s.tenant_id,s.iteration_id)
           JOIN cp6_engineering_iteration_v1.versions v ON (v.tenant_id,v.object_id,v.revision)=(h.tenant_id,h.object_id,h.revision)
           WHERE s.tenant_id={db.CurrentTenantId}
-            AND convert_from(v.body_bytes,'UTF8')::jsonb#>>ARRAY['body','iteration','stage']='IN_REVIEW'
-            AND convert_from(v.body_bytes,'UTF8')::jsonb#>>ARRAY['body','iteration','currentReview','submissionId']=s.id::text
-            AND EXISTS(SELECT FROM jsonb_array_elements(convert_from(s.package_bytes,'UTF8')::jsonb->'candidates') AS c(value)
-              WHERE c.value#>>ARRAY['original','definition','engineeringRevision','id']={id}::text
-                AND c.value#>>ARRAY['original','definition','engineeringRevision','version']={version})
+            AND CASE WHEN convert_from(v.body_bytes,'UTF8')::jsonb#>>ARRAY['body','iteration','stage']='IN_REVIEW'
+                      AND convert_from(v.body_bytes,'UTF8')::jsonb#>>ARRAY['body','iteration','currentReview','submissionId']=s.id::text
+                THEN EXISTS(SELECT FROM jsonb_array_elements(convert_from(s.package_bytes,'UTF8')::jsonb->'candidates') AS c(value)
+                  WHERE c.value#>>ARRAY['original','definition','engineeringRevision','id']={id}::text
+                    AND c.value#>>ARRAY['original','definition','engineeringRevision','version']={version})
+                ELSE false END
         ) AS "Value"
         """).SingleAsync(ct);
     internal async Task<EngineeringRevisionSnapshotV1> Append(Guid id, Guid actor, EngineeringWorkingDraftV1 draft, string reason,
