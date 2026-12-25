@@ -326,11 +326,12 @@ public sealed partial class GoodsReceiptProviderV1 : IInboundReceiptSourceV1
     }
 
     private async Task<(GoodsReceiptFrozenV1 Receipt, StoredGrant Grant, Fact[] Facts)> DisclosePostedFacts(
-        ReceiptAdmission held, Guid actor, Action<Func<CancellationToken, Task>> atCommit, CancellationToken ct)
+        ReceiptAdmission held, Guid actor, Action<Func<CancellationToken, Task>> atCommit, CancellationToken ct,
+        string? disclosedBatchCut = null)
     {
         await RequireReceiptAdmission(held, actor, ct);
         await RequireAction(actor, "query", ct);
-        var cut = await store.Capture(ct);
+        var cut = disclosedBatchCut ?? await store.Capture(ct);
         var row = await store.Receipt(held.Receipt, cut, ct) ?? throw Hidden();
         var receipt = Read<GoodsReceiptFrozenV1>(row.Body);
         var arrivalRow = await store.Arrival(held.Arrival, cut, ct) ?? throw Hidden();
@@ -338,7 +339,8 @@ public sealed partial class GoodsReceiptProviderV1 : IInboundReceiptSourceV1
         if (receipt.Id != held.Receipt || receipt.IntentHash != row.Digest || receipt.ArrivalId != arrival.Id ||
             receipt.PoId != held.Order.Order || arrival.PoId != receipt.PoId || arrivalRow.Digest != Hash(arrival) ||
             receipt.Environment != held.Lease.Snapshot.EnvironmentId || receipt.Environment != await store.Environment(ct)) throw Hidden();
-        await po.RequireReceiptDisclosureForAdmissionAsync(held.Order, actor, atCommit, ct);
+        if (disclosedBatchCut == null)
+            await po.RequireReceiptDisclosureForAdmissionAsync(held.Order, actor, atCommit, ct);
         var evidence = professional as IGoodsReceiptAdmissionProfessionalSourceV1 ?? throw Hidden();
         if (!await evidence.CanReadArrivalForAdmissionAsync(db, actor, arrival.Evidence, ct)) throw Hidden();
 
@@ -374,6 +376,11 @@ public sealed partial class GoodsReceiptProviderV1 : IInboundReceiptSourceV1
         if (!reader.OwnsContext(db)) return null;
         try
         {
+            if (held is MoveReceipt move)
+            {
+                await RequireReceiptAdmission(held, reader.ActorId, ct);
+                return move.Posted is { } posted && matches(posted) ? posted : null;
+            }
             var checks = new List<Func<CancellationToken, Task>>();
             var entry = await ReadPostedGrantForAdmission(held, reader.ActorId, checks.Add, ct);
             if (!matches(entry)) return null;

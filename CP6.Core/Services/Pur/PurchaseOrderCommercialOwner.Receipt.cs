@@ -120,6 +120,13 @@ public sealed partial class PurchaseOrderCommercialOwner
         if (order.Origin == "RFQ")
             return await rfq.HoldPoGroupForAdmissionAsync(id, order.CreationKey, actor, order.Mode, store, ct);
 
+        var grants = await DirectReceiptGrants(order, ct);
+        await pr.HoldRfqLeavesForAdmissionAsync(grants, actor, store, ct);
+        return new(id, new HashSet<Guid>(), grants);
+    }
+
+    private async Task<HashSet<PurchaseReceiptPrGrantV1>> DirectReceiptGrants(Header order, CancellationToken ct)
+    {
         var content = await ReceiptContentForAdmission(order, ct);
         var reference = content.Original.GetProperty("authorizedBundleRef").Deserialize<RfqRef>(RfqCommercialWire.Json)!;
         var bytes = await db.Database.SqlQuery<byte[]>($"""
@@ -128,14 +135,20 @@ public sealed partial class PurchaseOrderCommercialOwner
               AND kind={reference.Owner} AND source_key={reference.Id} AND version={reference.Version}
               AND cp6_pur_gr_v1.committed_tuple(xmin)
             """).SingleOrDefaultAsync(ct) ?? throw Missing();
-        var grants = Parse<PoAuthorizedBundle>(bytes).Lines.SelectMany(l => l.Grants)
+        return Parse<PoAuthorizedBundle>(bytes).Lines.SelectMany(l => l.Grants)
             .Select(g => new PurchaseReceiptPrGrantV1(g.PrId, g.GrantId, g.PrRevision)).ToHashSet();
-        await pr.HoldRfqLeavesForAdmissionAsync(grants, actor, store, ct);
-        return new(id, new HashSet<Guid>(), grants);
     }
 
     internal async Task RequireReceiptDisclosureForAdmissionAsync(PurchaseReceiptOrderLocksV1 locks, Guid actor,
         Action<Func<CancellationToken, Task>> atCommit, CancellationToken ct)
+    {
+        var (reads, finish) = await PrepareReceiptDisclosure(locks, actor, atCommit, ct);
+        await reads.CompleteAsync(ct);
+        await finish(ct);
+    }
+
+    private async Task<(PurchaseReceiptDisclosureV1 Reads, Func<CancellationToken, Task> Finish)> PrepareReceiptDisclosure(
+        PurchaseReceiptOrderLocksV1 locks, Guid actor, Action<Func<CancellationToken, Task>> atCommit, CancellationToken ct)
     {
         BpUseScopeGate.RequireTransaction(db, Transaction);
         if (Transaction.IsolationLevel != IsolationLevel.ReadCommitted) throw BpUseScopeGate.Unproven();
@@ -145,9 +158,11 @@ public sealed partial class PurchaseOrderCommercialOwner
         if (access.Actor.UserId != actor) throw Missing();
         var reads = new PurchaseReceiptDisclosureV1(locks, atCommit);
         await ReadOrder(access, locks.Order, ct, reads);
-        await reads.CompleteAsync(ct);
-        foreach (var check in access.FinalChecks) await check(ct);
-        if (access.Until <= clock.GetUtcNow() || await authority.CurrentSubjectAsync(ct) != actor) throw Missing();
+        return (reads, async t =>
+        {
+            foreach (var check in access.FinalChecks) await check(t);
+            if (access.Until <= clock.GetUtcNow() || await authority.CurrentSubjectAsync(t) != actor) throw Missing();
+        });
     }
 
     private async Task<PoCommercialContent> ReceiptContentForAdmission(Header order, CancellationToken ct) =>

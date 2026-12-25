@@ -133,16 +133,17 @@ internal sealed class InboundReceiptStoreV1(CP6Context db)
             """).SingleAsync(ct);
     }
 
-    internal async Task HoldSources(string[] keys, CancellationToken ct)
+    internal async Task HoldSources(string[] keys, CancellationToken ct, bool existingOnly = false)
     {
         foreach (var key in keys.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
         {
             await Hold("source/" + key, async () =>
             {
-                await db.Database.ExecuteSqlInterpolatedAsync($"""
-                    INSERT INTO cp6_inbound_receipt_v1.source_roots (tenant_id,source_key)
-                    VALUES ({Tenant},{key}) ON CONFLICT DO NOTHING
-                    """, ct);
+                if (!existingOnly)
+                    await db.Database.ExecuteSqlInterpolatedAsync($"""
+                        INSERT INTO cp6_inbound_receipt_v1.source_roots (tenant_id,source_key)
+                        VALUES ({Tenant},{key}) ON CONFLICT DO NOTHING
+                        """, ct);
                 await db.Database.ExecuteSqlInterpolatedAsync($"""
                     SELECT cp6_inbound_receipt_v1.hold_source({Tenant},{key})
                     """, ct);
