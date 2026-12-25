@@ -11,11 +11,26 @@
 - 来源读前、答复前分别取只读用途的 RepeatableRead 快照，拒绝外层事务的暂存输入。两次须为同主体、同范围、同一份本地原件。来源调用不持有本地事务。最后以数据库时点统一判断证明时效。未持锁至业务提交，没有执行许可。正式账户绑定、用途和 BankReconGuard 共同门归 WP11-11。
 - 生产登记和服务解析均只接受一个封闭的 UnavailableFundsSourceV1，常规启动检查拒绝混入或替换。隔离宿主在测试项目注入唯一的模拟来源。配置、查询串、REAL 账套模式均不能授权真源。HTTP 用例提供隔离身份，实际授权、银行服务和 PostgreSQL 读取均使用产品代码。
 
+### 数据库读权
+
+应用动作授权与数据库读权都必须具备。运行角色需能使用 `public`、`cp6_fin_mfg_v1` 和 `cp6_fin_gl_v1` 模式，读取既有用户、组织、角色、菜单、动作、范围和字段授权，以及下列业务原件。
+
+|模式|本次读取所需的原件|
+|---|---|
+|public|Fin_BankAccount、Fin_BankStatement、Fin_BankStatementLine、Fin_GlAccount。旧科目按整行和 xmin 核摘要|
+|cp6_fin_mfg_v1|contexts、members、ledgers|
+|cp6_fin_gl_v1|legacy_gl_decisions、roots、timelines、segments、versions，以及 legacy_gl_candidates 的 tenant_id、ledger_id、source_id、root_id、decision_id、row_digest 六列|
+
+`20261224090000_FundsEvidenceV1` 只前滚授权。迁移时，同一普通角色须直接持有 `cp6_fin_gl_v1` 的 USAGE 和 `legacy_gl_decisions` 的表级 SELECT，才会取得上述六列的 SELECT。排除所有者、迁移执行者、超级用户、预置角色和 PUBLIC。纯成员随读组继承，撤组后失去来自该组的读权。迁移后新设读组需要单独配置相同的读权。
+
+本迁移不授候选整表读权，不开放 original_cipher、initial_version_id、operation_id，不改变导入者原有 INSERT，不建表或函数。乙段目录和历史持久化另登记迁移号。数据库缺权属于运行配置问题，接口不将其转换成业务 404。
+
 ## 当前限制
 
 - 甲段只查启用账户。停用账户的历史流水也返回 404，历史切点归第二段（乙段）。
 - 核验字段权限只约束本次核验结论。旧对账页面及其读写入口仍沿用各自原有权限。
 - `Startup:SkipHostedServices` 会移除启动检查，只剩服务解析时的来源检查。正式运行不得使用该模式。
+- 本接口用隔离身份和 PostgreSQL 隔离库核对，普通成员通过 `SET ROLE` 在请求鉴权前切换。未验证本接口的真实登录、真实数据库或生产运行权限。
 
 ## 逐项核对
 
@@ -39,9 +54,9 @@ CP6.Platform.AspNetCore 0.11.0 从本机包元数据核实。公开入口为 Add
 |范围 1，正 1、正 3|封闭四法，含未兑付、现金交接、资格及签发控制|乙段核目录与在途，丙段核仅计一次与合法分腿，WP11-69 核真实原件与撤回|
 |范围 2，反 2|银行按对象读取，不合成 EMPTY，不据轮询释放|乙段核双向目录、历史、迟到、保留、别名、全写者、水位、永久关闭，WP11-69 核实源|
 |范围 3，正 2|独立退款，金额及原链绑定|丙段核跨版本、换别名、二占、三类目标、整笔回滚、锁序与守恒|
-|产出 1，正 4|真实银行读取链与 PostgreSQL|乙段前滚、ACL、原件持久化与切点，丙段同事务参加、40001、丢回包、原键恢复及审计|
+|产出 1，正 4|真实银行读取链与 PostgreSQL，旧科目映射六列读权前滚|乙段另登记目录迁移、ACL、原件持久化与切点，丙段同事务参加、40001、丢回包、原键恢复及审计|
 |产出 2，反 1、反 3|隔离正反例、生产缺源与误登记拒绝，批准及会计不合成资金事实|真实签发、部署、完整历史和持续保护均 NOT_RUN／UNPROVEN，归 WP11-69|
-|反 4|撤权同体、零范围、错账套、同缺、旧入口|乙段 ACL 和历史权限，丙段错目标、同键异体与同权恢复|
+|反 4|撤权同体、零范围、错账套、同缺、旧入口、旧科目映射直接授权与继承|乙段目录 ACL 和历史权限，丙段错目标、同键异体与同权恢复|
 
 按 task-definitions.json 的 dependencies 反查 14 条直接后继。下列各卡保留独立验收。
 
@@ -65,6 +80,20 @@ CP6.Platform.AspNetCore 0.11.0 从本机包元数据核实。公开入口为 Add
 另有间接采用 WP11-47、WP11-50、WP11-51，分别保留次期履行、单边事项及关账切点。甲段不登记台账、不启用生产资金效果。
 
 ## 本机验证
+
+### 甲段 R2
+
+开工头 `332d6f01f36da321532efe2d05741c46f6e4ceb7`。证据根 `D:/CP6-test-artifacts/WP11-64/a-r2-20261225T153455Z/`。两次经 heavy-guard 排队。十项目 Release 构建使用 `/m:2`，隔离 PostgreSQL 定向测试使用 `--no-build --jobs 1 --timeout-seconds 1800`。筛选式见各阶段的 `*-filter.txt`。
+
+|阶段|实测与原件|
+|---|---|
+|开工头加用例|仅跑两条新增用例，均按预期失败。`red/logs/p001.test.log` 第 4–12 行显示普通成员查有效流水预期 200、实际 500，第 16–32 行显示读取候选表被拒绝，SQLSTATE 为 42501|
+|迁移和目录|原生成器 `Reviewed_catalog_matches_packaged_migrations` 在输出模式运行 1 次。`catalog-check.txt` 核对迁移从 384 增至 385，仅增加本迁移。2,582 个触发器、802 个函数和身份依赖投影未变。新目录编入候选后另跑两项目录门禁|
+|候选|构建 0 错误、78 条警告，未见本卡文件警告。`candidate/results/p001.trx` 至 `p004.trx` 分别通过登记 5 项、身份目录 2 项、银行和资金 19 项、原财务授权 2 项。共 28 项，失败和跳过均为 0。原财务授权断言未改。清场见 `released.txt`|
+
+- `Ordinary_reader_inherits_mapping_for_both_sources_and_keeps_hidden_rows_identical` 从历史授权前建只读组，纯成员查有效流水在生产装配下得到 200 UNAVAILABLE，齐全模拟来源下得到 200 AVAILABLE。缺行、错账套、登记所指根停用、改绑至未登记旧科目均返回相同的 404 正文，并禁止缓存。
+- `Mapping_forward_grants_only_six_columns_to_direct_readers_and_follows_revocation` 从前一迁移带数据前滚，旧科目、决定、候选逐行摘要及候选表级 ACL 未变。两组各得六列，其他角色无直接授权。纯成员读取成功，整表、三列受限字段及增删改均被拒绝，原连接撤组后立即失权。无待应用迁移或模型快照差异。
+- `Old_bank_http_and_database_match_the_baseline` 在候选重跑，沿用首轮基线正文与数据库断言。下列历史记录中的迁移和验证范围分别以当轮为准。
 
 ### 甲段 R1
 
@@ -95,4 +124,4 @@ CP6.Platform.AspNetCore 0.11.0 从本机包元数据核实。公开入口为 Add
 |原 BankReconService|挂账、锁定、解锁、手工匹配、解配实写均成功，解配后无匹配组和链接、流水回到未匹配，单据开放|
 |PGT017 银行部分|会话和导入、自动匹配、单边制证、期间及提交失败等 25 项通过。未逐一做旧写动作获准后的双版本 HTTP 正文比较|
 
-未改 IBankReconService、旧构造、旧请求类型、页面、数据库和权限豁免。无全量、前端、迁移、真实资金、外部系统、部署或 Actions 验证。
+甲段首轮未改 IBankReconService、旧构造、旧请求类型、页面、数据库和权限豁免。首轮无全量、前端、迁移、真实资金、外部系统、部署或 Actions 验证。

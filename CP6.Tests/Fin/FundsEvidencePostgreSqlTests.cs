@@ -15,8 +15,11 @@ using CP6.WebApi.Controllers.Fin;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 using Xunit.Abstractions;
 
 namespace CP6.Tests.Fin;
@@ -68,13 +71,14 @@ public sealed class FundsEvidencePostgreSqlTests(TenantManagementPostgresFixture
         db.ChangeTracker.Clear();
     }
 
-    private async Task<WebApplication> Host(Action<IServiceCollection>? configure = null)
+    private async Task<WebApplication> Host(Action<IServiceCollection>? configure = null, string? readerDatabase = null)
     {
         var builder = WebApplication.CreateEmptyBuilder(new());
         builder.WebHost.UseKestrelCore().ConfigureKestrel(k => k.Listen(IPAddress.Loopback, CurrentPermissionPostgresFixture.Port + 1));
         builder.Logging.ClearProviders();
         var services = builder.Services;
-        services.AddScoped(_ => Open());
+        services.AddScoped(_ => readerDatabase == null ? Open() :
+            server.ContextForDatabase(readerDatabase, new TenantContext { CurrentTenantId = tenant }));
         services.AddHttpContextAccessor();
         services.AddDistributedMemoryCache();
         services.AddScoped<IPermissionAggregator, PermissionAggregator>();
@@ -93,6 +97,13 @@ public sealed class FundsEvidencePostgreSqlTests(TenantManagementPostgresFixture
         // 只提供隔离身份。菜单、动作、范围、字段与成员都由产品读取 PostgreSQL。
         app.Use(async (http, next) =>
         {
+            if (readerDatabase != null)
+            {
+                // 保持本请求的连接打开，鉴权和前后两次读门都以纯继承成员执行。
+                var db = http.RequestServices.GetRequiredService<CP6Context>();
+                await db.Database.OpenConnectionAsync();
+                await db.Database.ExecuteSqlRawAsync("SET ROLE funds_http_member");
+            }
             http.User = new ClaimsPrincipal(new ClaimsIdentity(new Claim[] {
                 new(ClaimTypes.NameIdentifier, actor.ToString()), new("tenant_id", tenant.ToString()) }, "Isolated"));
             await next();
@@ -245,11 +256,11 @@ public sealed class FundsEvidencePostgreSqlTests(TenantManagementPostgresFixture
             "CNY", incoming ? "IN" : "OUT", "98.00000000");
     }
 
-    private Task<WebApplication> Isolated(SimulatedFundsSourceV1 source) => Host(services =>
+    private Task<WebApplication> Isolated(SimulatedFundsSourceV1 source, string? readerDatabase = null) => Host(services =>
     {
         services.AddScoped<FundsEvidenceReadGateV1>();
         services.AddScoped(s => new BankFundsVerificationV1(s.GetRequiredService<FundsEvidenceReadGateV1>(), source));
-    });
+    }, readerDatabase);
 
     private static async Task<byte[]> Read(HttpClient client, string url, int code)
     {
@@ -315,6 +326,141 @@ public sealed class FundsEvidencePostgreSqlTests(TenantManagementPostgresFixture
         var missing = await Read(client, Url.Replace(line.ToString(), Guid.NewGuid().ToString()), 404);
         await db.Sys_RoleActions.Where(x => x.ActionCode == Verify).ExecuteDeleteAsync();
         Assert.Equal(missing, await Read(client, Url + "?source=SIMULATED", 404));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Ordinary_reader_inherits_mapping_for_both_sources_and_keeps_hidden_rows_identical()
+    {
+        var database = await server.CreateIsolatedDatabaseAsync("20261202030000_FxBusinessUseV1");
+        await using var db = server.ContextForDatabase(database, new TenantContext { CurrentTenantId = tenant });
+        // 由历史迁移识别旧科目读组，不手工授予决定或候选的读权。
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE ROLE funds_http_readers NOLOGIN NOSUPERUSER;
+            CREATE ROLE funds_http_member NOLOGIN NOSUPERUSER INHERIT;
+            GRANT funds_http_readers TO funds_http_member;
+            GRANT USAGE ON SCHEMA public, cp6_fin_gl_v1, cp6_fin_mfg_v1 TO funds_http_readers;
+            GRANT SELECT ON public."Fin_GlAccount", cp6_fin_gl_v1.versions, cp6_fin_gl_v1.roots,
+                cp6_fin_gl_v1.timelines, cp6_fin_gl_v1.segments, cp6_fin_mfg_v1.contexts,
+                cp6_fin_mfg_v1.members, cp6_fin_mfg_v1.ledgers TO funds_http_readers;
+            """);
+        await db.GetService<IMigrator>().MigrateAsync();
+        await db.Database.ExecuteSqlRawAsync("""
+            GRANT SELECT ON public."Fin_BankAccount", public."Fin_BankStatement", public."Fin_BankStatementLine",
+                public."Sys_Dept", public."Sys_Users", public."Sys_Roles", public."Sys_UserRole", public."Sys_Menus",
+                public."Sys_MenuAction", public."Sys_RoleMenus", public."Sys_RoleAction", public."Sys_RoleDataScope",
+                public."Sys_RoleFieldPerm" TO funds_http_readers;
+            """);
+        var subject = await Provision(db);
+        var missingUrl = Url.Replace(line.ToString(), Guid.NewGuid().ToString());
+        byte[] missing;
+        await using (var production = await Host(UnavailableFundsSourceV1.Register, database))
+        {
+            using var client = Client();
+            missing = await Read(client, missingUrl, 404);
+            Assert.Contains("RESOURCE_NOT_FOUND", Encoding.UTF8.GetString(missing));
+            await VerifyResult(client, "UNAVAILABLE", reason: "SOURCE_UNAVAILABLE", source: "UNAVAILABLE");
+        }
+
+        var source = new SimulatedFundsSourceV1 { Observation = SimulatedFundsSourceV1.Issue(subject, "TRANSFER") };
+        await using var simulated = await Isolated(source, database);
+        using var reader = Client();
+        await VerifyResult(reader, "AVAILABLE", "TRANSFER");
+        Assert.Equal(missing, await Read(reader, missingUrl, 404));
+        var wrong = await OtherLedgerContext(db);
+        Assert.Equal(missing, await Read(reader, Url.Replace(context.ToString(), wrong.ToString()), 404));
+        // 登记关系仍在，所指版本根已停用。随后再改绑到未登记的旧科目。
+        Assert.Equal(1, await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_fin_gl_v1.roots SET control_state='SUSPENDED', control_revision=control_revision+1
+            WHERE (tenant_id,ledger_id,id)=({tenant},{ledger},{subject.Gl.Id})
+            """));
+        Assert.Equal(missing, await Read(reader, Url, 404));
+        await db.BankAccounts.ExecuteUpdateAsync(s => s.SetProperty(x => x.GlAccountId, subject.Gl.Id));
+        Assert.Equal(missing, await Read(reader, Url, 404));
+        Assert.Equal(1, source.Calls);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Mapping_forward_grants_only_six_columns_to_direct_readers_and_follows_revocation()
+    {
+        var database = await server.CreateIsolatedDatabaseAsync("20261224080000_StockReservationPoolGateV1");
+        await using var db = server.ContextForDatabase(database, new TenantContext { CurrentTenantId = tenant });
+        var subject = await Provision(db);
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE ROLE funds_map_readers NOLOGIN;
+            CREATE ROLE funds_map_importers NOLOGIN;
+            CREATE ROLE funds_map_member NOLOGIN INHERIT;
+            CREATE ROLE funds_schema_only NOLOGIN;
+            CREATE ROLE funds_table_only NOLOGIN;
+            CREATE ROLE funds_column_only NOLOGIN;
+            CREATE ROLE funds_split_member NOLOGIN INHERIT;
+            GRANT USAGE ON SCHEMA cp6_fin_gl_v1 TO funds_map_readers, funds_map_importers, funds_schema_only, funds_column_only;
+            GRANT SELECT ON cp6_fin_gl_v1.legacy_gl_decisions TO funds_map_readers, funds_map_importers, funds_table_only;
+            GRANT SELECT (source_id) ON cp6_fin_gl_v1.legacy_gl_decisions TO funds_column_only;
+            GRANT INSERT ON cp6_fin_gl_v1.legacy_gl_candidates TO funds_map_importers;
+            GRANT funds_map_readers TO funds_map_member;
+            GRANT funds_schema_only, funds_table_only TO funds_split_member;
+            """);
+        Task<string[]> Originals() => db.Database.SqlQueryRaw<string>("""
+            SELECT encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex') AS "Value" FROM (
+                SELECT 'account' AS kind, to_jsonb(a) AS body, a.xmin::text AS revision FROM public."Fin_GlAccount" a
+                UNION ALL SELECT 'decision', to_jsonb(d), d.xmin::text FROM cp6_fin_gl_v1.legacy_gl_decisions d
+                UNION ALL SELECT 'candidate', to_jsonb(c), c.xmin::text FROM cp6_fin_gl_v1.legacy_gl_candidates c
+            ) t ORDER BY kind, "Value"
+            """).ToArrayAsync();
+        Task<string> TableAcl() => db.Database.SqlQueryRaw<string>("""
+            SELECT relacl::text AS "Value" FROM pg_class WHERE oid='cp6_fin_gl_v1.legacy_gl_candidates'::regclass
+            """).SingleAsync();
+        var before = await Originals();
+        Assert.True(before.Length >= 4);
+        var tableAcl = await TableAcl();
+        const string read = """
+            SELECT root_id FROM cp6_fin_gl_v1.legacy_gl_candidates
+            WHERE tenant_id IS NOT NULL AND ledger_id IS NOT NULL AND source_id IS NOT NULL
+              AND decision_id IS NOT NULL AND row_digest IS NOT NULL
+            """;
+        await using var member = await server.LocalCluster.OpenOwnerAsync(database);
+        async Task<object?> Query(string sql)
+        {
+            await using var command = new NpgsqlCommand(sql, member);
+            return await command.ExecuteScalarAsync();
+        }
+        async Task Denied(string sql) => Assert.Equal(PostgresErrorCodes.InsufficientPrivilege,
+            (await Assert.ThrowsAsync<PostgresException>(() => Query(sql))).SqlState);
+        await Query("SET ROLE funds_map_member");
+        await Denied(read);
+        await db.Database.MigrateAsync();
+        Assert.Equal(before, await Originals());
+        Assert.Equal(tableAcl, await TableAcl());
+        Assert.Equal(subject.Gl.Id, await Query(read));
+
+        // 逐列比对全部直接授权，排除 PUBLIC、纯成员、分散持权、仅列读权及额外列或转授权。
+        var grants = await db.Database.SqlQueryRaw<string>("""
+            SELECT concat(a.grantee::regrole, ':', col.attname, ':', a.privilege_type, ':', a.is_grantable) AS "Value"
+            FROM pg_attribute col CROSS JOIN LATERAL aclexplode(col.attacl) a
+            WHERE col.attrelid='cp6_fin_gl_v1.legacy_gl_candidates'::regclass
+            """).ToArrayAsync();
+        string[] columns = ["tenant_id", "ledger_id", "source_id", "root_id", "decision_id", "row_digest"];
+        var expected = from role in new[] { "funds_map_readers", "funds_map_importers" }
+                       from column in columns select $"{role}:{column}:SELECT:f";
+        Assert.Equal(expected.Order(StringComparer.Ordinal), grants.Order(StringComparer.Ordinal));
+        Assert.True(await db.Database.SqlQueryRaw<bool>("""
+            SELECT has_table_privilege('funds_map_importers','cp6_fin_gl_v1.legacy_gl_candidates','INSERT')
+                AND NOT has_table_privilege('funds_map_readers','cp6_fin_gl_v1.legacy_gl_candidates','SELECT,INSERT,UPDATE,DELETE')
+                AND NOT has_any_column_privilege('funds_split_member','cp6_fin_gl_v1.legacy_gl_candidates','SELECT') AS "Value"
+            """).SingleAsync());
+        foreach (var column in new[] { "*", "original_cipher", "initial_version_id", "operation_id" })
+            await Denied($"SELECT {column} FROM cp6_fin_gl_v1.legacy_gl_candidates");
+        await Denied("INSERT INTO cp6_fin_gl_v1.legacy_gl_candidates DEFAULT VALUES");
+        await Denied("UPDATE cp6_fin_gl_v1.legacy_gl_candidates SET root_id=gen_random_uuid() WHERE false");
+        await Denied("DELETE FROM cp6_fin_gl_v1.legacy_gl_candidates WHERE false");
+        await db.Database.ExecuteSqlRawAsync("REVOKE funds_map_readers FROM funds_map_member");
+        await Denied(read);
+        Assert.False(await db.Database.SqlQueryRaw<bool>("""
+            SELECT has_any_column_privilege('funds_map_member','cp6_fin_gl_v1.legacy_gl_candidates','SELECT') AS "Value"
+            """).SingleAsync());
+        Assert.Contains("20261224090000_FundsEvidenceV1", await db.Database.GetAppliedMigrationsAsync());
+        Assert.Empty(await db.Database.GetPendingMigrationsAsync());
+        Assert.False(db.Database.HasPendingModelChanges());
     }
 
     [CurrentPermissionPostgresFact]
@@ -590,13 +736,7 @@ public sealed class FundsEvidencePostgreSqlTests(TenantManagementPostgresFixture
         db.BankAccounts.Add(new() { Id = sibling, Code = "SIM-B", Name = "同科目另一账户", GlAccountId = gl, CurrencyCd = "CNY" });
         await db.SaveChangesAsync();
         Assert.Equal(missing, await Read(client, Url.Replace(account.ToString(), sibling.ToString()), 404));
-        var second = Guid.NewGuid();
-        await db.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO cp6_fin_mfg_v1.ledgers(tenant_id,id,environment_id,mode,legal_entity_key,ledger_key,currency,business_date)
-            VALUES ({tenant},{second},'BANK-TEST','REAL','SIM-LEGAL','OTHER','CNY',{DateOnly.FromDateTime(Day)});
-            INSERT INTO cp6_fin_mfg_v1.members(tenant_id,ledger_id,subject_id) VALUES ({tenant},{second},{actor});
-            """);
-        var wrong = await new ManufacturingFinanceScopeV1(db, "BANK-TEST").IssueContextAsync(second, actor, default);
+        var wrong = await OtherLedgerContext(db);
         Assert.Equal(missing, await Read(client, Url.Replace(context.ToString(), wrong.ToString()), 404));
         Assert.Equal(0, source.Calls);
         await db.BankStatementLines.ExecuteUpdateAsync(s => s.SetProperty(x => x.RefNo, "SIM-02"));
@@ -604,5 +744,16 @@ public sealed class FundsEvidencePostgreSqlTests(TenantManagementPostgresFixture
         await db.Sys_RoleMenus.ExecuteDeleteAsync();
         Assert.Equal(missing, await Read(client, Url, 404));
         Assert.Equal(1, source.Calls);
+    }
+
+    private async Task<Guid> OtherLedgerContext(CP6Context db)
+    {
+        var second = Guid.NewGuid();
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_fin_mfg_v1.ledgers(tenant_id,id,environment_id,mode,legal_entity_key,ledger_key,currency,business_date)
+            VALUES ({tenant},{second},'BANK-TEST','REAL','SIM-LEGAL','OTHER','CNY',{DateOnly.FromDateTime(Day)});
+            INSERT INTO cp6_fin_mfg_v1.members(tenant_id,ledger_id,subject_id) VALUES ({tenant},{second},{actor});
+            """);
+        return await new ManufacturingFinanceScopeV1(db, "BANK-TEST").IssueContextAsync(second, actor, default);
     }
 }
