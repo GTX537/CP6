@@ -30,6 +30,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private sealed class SimulatedSite : IProductionEvidenceSourceV1
     {
         internal ProductionEvidenceV1? Current;
+        internal ProductionScopeMappingV1? Mapping;
         internal bool RevokeAtCommit;
         internal bool Visible = true;
         internal Guid? RevokeCompletionAtCommit;
@@ -98,7 +99,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 actuals[index], "0", "100", context.Operations[index].Revision, action, action == "REPORT" ? mode : "NONE",
                 good, defect, FactTime(at), parts.ToArray(), limits.Select(l => new ProductionMeterV1(l.Limit,
                     l.Limit.Unit == "EA" ? "100" : "1")).ToArray(), [run], index == 0 ? materials : [])
-                { Transfers = transfer == null ? null : [transfer] };
+                { Transfers = transfer == null ? null : [transfer], ScopeMapping = site.Mapping };
             var candidate = await owner.ContextAsync(no);
             return new(Guid.NewGuid(), candidate.Operations[index].Intent!);
         }
