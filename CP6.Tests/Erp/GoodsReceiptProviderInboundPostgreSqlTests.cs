@@ -484,6 +484,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         internal Guid? EvidenceTenant { get; set; }
         internal GoodsReceiptArrivalV1? AdditionalArrival { get; set; }
         internal GoodsReceiptVoidOriginalV1? Correction { get; set; }
+        // 仅隔离测试登记多次签发的外部更正，按准确原件引用查回。
+        internal Dictionary<FulfilmentRefV1, GoodsReceiptVoidOriginalV1> VerifiedCorrections { get; } = new();
         public Task<GoodsReceiptArrivalOriginalV1?> HoldArrivalAsync(CP6Context db, Guid actor, FulfilmentRefV1 reference,
             CancellationToken ct) => Task.FromResult<GoodsReceiptArrivalOriginalV1?>(reference == arrival.Evidence || reference == AdditionalArrival?.Evidence
                 ? new(EvidenceTenant ?? db.CurrentTenantId, ScopeEnvironment, "REAL", db.Database.CurrentTransaction!,
@@ -491,7 +493,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         public Task<bool> CanReadArrivalAsync(CP6Context db, Guid actor, FulfilmentRefV1 reference, CancellationToken ct) =>
             Task.FromResult(Disclose && (reference == arrival.Evidence || reference == AdditionalArrival?.Evidence));
         public Task<bool> CanReadReceiptEvidenceAsync(CP6Context db, Guid actor, FulfilmentRefV1 reference, CancellationToken ct) =>
-            Task.FromResult(Disclose && (reference == proof || reference == Correction?.Correction));
+            Task.FromResult(Disclose && (reference == proof || reference == Correction?.Correction || VerifiedCorrections.ContainsKey(reference)));
 
         public Task<GoodsReceiptStockOriginalV1?> HoldStockAsync(CP6Context db, OperationsAccessV1 reader,
             GoodsReceiptFrozenV1 receipt, FulfilmentRefV1 reference, CancellationToken ct)
@@ -542,7 +544,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             return Task.FromResult<GoodsReceiptPolicyLeafV1?>(IqcEvidence?.Invoke(basis) ?? basis);
         }
         public Task<GoodsReceiptVoidOriginalV1?> HoldVoidAsync(CP6Context db, Guid actor, FulfilmentRefV1 reference,
-            CancellationToken ct) => Task.FromResult(reference == Correction?.Correction && Correction is { } original
+            CancellationToken ct) => Task.FromResult((reference == Correction?.Correction ? Correction :
+                VerifiedCorrections.GetValueOrDefault(reference)) is { } original
                 ? original with { Transaction = db.Database.CurrentTransaction! } : null);
     }
 
