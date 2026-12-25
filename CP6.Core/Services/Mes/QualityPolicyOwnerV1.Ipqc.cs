@@ -17,12 +17,23 @@ public sealed class IpqcOutputPolicyV1(CP6Context db, OperationsOwnerV1 owner, S
         CancellationToken ct)
     {
         if (!Owns(transaction, actor, binding)) return null;
-        var start = await new ProductionExecutionLedgerV1(db).ForWorkOrder(actor, binding.Root, binding.Generation, 1, ct);
+        var ledger = new ProductionExecutionLedgerV1(db);
+        var start = await ledger.ForWorkOrder(actor, binding.Root, binding.Generation, 1, ct);
         if (start?.Evidence.ScopeMapping == null) return null;
         var access = new OperationsAccessV1(db, owner, await owner.AuthorityAsync(OperationsOwnerV1.Quality, "query", ct));
         if (access.ActorId != actor) throw Hidden();
         await access.RequireWorkOrderIdentity(binding.Root, ct);
-        var result = await quality.HoldIpqcOutputPolicy(access, binding, ct);
+        // 产出声明可能晚于完工。取本代次已提交的完工原件，不能把声明时刻当作发生时刻。
+        var head = await ledger.Head(binding.Root, start.Evidence.Scope.OccurrenceId, ct);
+        if (head?.Evidence.Action != "COMPLETE" || head.Evidence.Generation != binding.Generation ||
+            !Version(head.Receipt.Revision)) return null;
+        var completed = await ledger.ForWorkOrder(actor, binding.Root, binding.Generation,
+            long.Parse(head.Receipt.Revision, CultureInfo.InvariantCulture), ct);
+        if (completed?.Evidence.Action != "COMPLETE" || completed.Evidence.Scope != start.Evidence.Scope ||
+            completed.Evidence.IdentityDomain != binding.IdentityDomain || completed.Evidence.StableOccurrenceId != binding.ActualId ||
+            completed.Receipt.Outputs is not [var output] || output.OutputId != binding.TechnicalOutput ||
+            output.Basis != binding.Candidate) return null;
+        var result = await quality.HoldIpqcOutputPolicy(access, binding, completed.Evidence.Time.Instant(), ct);
         await owner.ValidateFinalAuthorityAsync(access, actor, ct);
         return result;
     }
@@ -59,7 +70,7 @@ public sealed partial class QualityPolicyOwnerV1
     }
 
     internal async Task<OutputInspectionProofV1?> HoldIpqcOutputPolicy(OperationsAccessV1 access,
-        OutputInspectionBindingV1 binding, CancellationToken ct)
+        OutputInspectionBindingV1 binding, DateTimeOffset occurredAt, CancellationToken ct)
     {
         RequireParticipant(db, access);
         var store = Store();
@@ -70,8 +81,9 @@ public sealed partial class QualityPolicyOwnerV1
         var now = clock.GetUtcNow();
         var matches = (await store.Heads().Where(r => r.Kind == "POLICY" && r.State == "ACTIVE").ToListAsync(ct))
             .Select(r => QualityPolicyStoreV1.View(r, catalog))
-            .Where(v => v.Original.Input.Bindings.Any(b => OutputAxes(b, binding) && b.Scope.From <= now &&
-                now < b.Scope.Until)).ToArray();
+            .Where(v => v.Original.Input.Bindings.Any(b => OutputAxes(b, binding) &&
+                b.Scope.From <= occurredAt && occurredAt < b.Scope.Until &&
+                b.Scope.From <= now && now < b.Scope.Until)).ToArray();
         if (matches.Length != 1 || matches[0].Original.Input is not { Mode: "REQUIRED", Plan: { } plan }) return null;
         var policy = matches[0];
         var original = await Read(access, store, policy.Reference.Id, policy.Reference.Version, null, ct);

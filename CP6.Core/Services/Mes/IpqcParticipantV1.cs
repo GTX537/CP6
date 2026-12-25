@@ -72,11 +72,15 @@ public sealed class IpqcParticipantV1(CP6Context db) : IQualityMappedSourceV1, I
         return h.Admission;
     }
 
-    internal QualityFamilyChangeV1 AuthorizeRegistration(Guid request)
+    internal QualityFamilyChangeV1 AuthorizeRegistration(Guid request, QualityFamilyCutV1? previous)
     {
         var a = held is { Current: true } h ? h.Admission : throw Hidden();
-        return change = new(request, a.Family, a.Mapping.CanonicalUnit, 0, "REGISTER", a.Source.Head,
-            a.Cut.Population.MemberSet, [], "NOT_REQUIRED_PROVEN");
+        // 续登只记录本次来源覆盖。QAP 在下一笔事务独立追加待检义务，旧成员不做替换。
+        QualityFamilyHeadV1[] additions = previous == null ? [] :
+            [new(Digest(new { registration = a.Source.Head, a.Source.Mapping }), 1, null, "REGISTERED_NO_TASK",
+                a.Cut.Population.Ranges, a.Source.Head, null, [])];
+        return change = new(request, a.Family, a.Mapping.CanonicalUnit, previous?.Revision ?? 0, "REGISTER", a.Source.Head,
+            a.Cut.Population.MemberSet, additions, previous?.LegacyBackfill ?? "NOT_REQUIRED_PROVEN");
     }
 
     public Task<QualityAuthorizedFamilyChangeV1?> HoldAuthorizedChangeAsync(CP6Context transaction, Guid actor,
@@ -103,8 +107,10 @@ public sealed class IpqcParticipantV1(CP6Context db) : IQualityMappedSourceV1, I
         EngineeringSourceRefV1 reference, CancellationToken ct)
     {
         var a = Grant(transaction, actor, environment, mode, false);
-        return Task.FromResult(a != null && Exact(reference, Issuer) && (reference == a.Source.Head ||
-            reference == a.Source.Mapping || reference == a.Mapping.Domain || reference == a.Cut.Population.MemberSet));
+        if (a == null || !Exact(reference, Issuer)) return Task.FromResult(false);
+        if (reference == a.Source.Head || reference == a.Source.Mapping || reference == a.Mapping.Domain ||
+            reference == a.Cut.Population.MemberSet) return Task.FromResult(true);
+        return new IpqcStoreV1(db, environment, mode).EarlierEvidence(a, reference, ct);
     }
 
     internal void AuthorizeEffect(QualityEffectIdentityV1 identity, string digest)

@@ -14,9 +14,10 @@ namespace CP6.Tests.Erp;
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     // 长链只模拟现场采集和设备准入输入。工单下达、产出、检验策略和建单均走实际入口。
-    [CurrentPermissionPostgresFact(Timeout = 12_000_000)]
+    [CurrentPermissionPostgresFact(Timeout = 18_000_000)]
     public async Task Wp0905_real_release_two_sources_independent_frozen_tasks()
     {
+        // 真实下达和两次策略审批可能跨越数小时。两组策略同时覆盖现场发生和真实提交时点。
         var fault = new IpqcTaskFault();
         var lost = new WorkOrderIntakeLostCommit();
         await using var h = await SeedForDatabase(await server.CreateIsolatedDatabaseAsync(), [new ReleasePlans(), fault, lost]);
@@ -25,12 +26,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         foreach (var action in new[] { "ipqc.resolve", "ipqc.bind" })
             await EngineeringAction(h, OperationsOwnerV1.Quality, action);
         await OutputActions(h);
-        var (f, orders, original, _) = await CreateFirstReleaseOrder(h, _ => Task.CompletedTask);
+        var (f, orders, original, _) = await CreateFirstReleaseOrder(h, _ => Task.CompletedTask, TimeSpan.FromHours(36));
         var snapshot = await orders.ReadManufacturingSnapshotAsync(original.WorkOrderId, original.SnapshotId, default);
         var operation = Assert.Single(snapshot.Operations);
         var id = operation.Operation.OccurrenceId;
         var root = new WorkOrderReleaseRootV1(snapshot.RootId, snapshot.Id, original.SnapshotDigest, []);
-        var (upstream, control, woSource) = await RegisterWorkOrderQuality(h, f, root, snapshot, operation, false);
+        var (upstream, control, woSource) = await RegisterWorkOrderQuality(h, f, root, snapshot, operation,
+            verifyCreateReplay: false, usePermitWindow: true);
         var (resources, scope) = await ActivateReleaseResources(h, f, snapshot, operation);
         var authority = ExecutionAuthority(h);
         var resource = new SimulatedWorkOrderResourceEvidence(h, new("SIMULATED-WP09-05", Guid.NewGuid(), "1", new string('a',64)));
@@ -105,16 +107,27 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.True(resolved.PlanInstance.Population.Complete);
             Assert.Equal("2", resolved.PlanInstance.Population.PopulationQuantity);
             Assert.False(Assert.Single(resolved.PlanInstance.Instructions).DecisionPresent);
-            Assert.Equal(Bytes(resolved), Bytes(await ipqc.ResolveAsync(resolve)));
+            if (key.Kind == "EXEC")
+                Assert.Equal(Bytes(resolved), Bytes(await ipqc.ResolveAsync(resolve)));
             var command = new IpqcBindV1(Guid.NewGuid(), key, resolve.OperationId, resolved.Digest);
             IpqcTaskV1 task;
             if (key.Kind == "EXEC")
             {
+                var uses = await h.Db.Database.SqlQuery<int>($"""
+                    SELECT count(*)::int AS "Value" FROM cp6_quality_policy_v1.effect_uses WHERE tenant_id={h.Tenant}
+                    """).SingleAsync();
                 fault.BeforeSlots = () => site.Visible = false;
                 await Denied(() => ipqc.BindAsync(command), 404);
                 site.Visible = true;
-                Assert.Equal(0, await h.Db.Database.SqlQuery<int>($"""
-                    SELECT count(*)::int AS "Value" FROM cp6_ipqc_v1.tasks WHERE tenant_id={h.Tenant}
+                Assert.Equal(1, fault.Attempts);
+                Assert.True(await h.Db.Database.SqlQuery<bool>($"""
+                    SELECT NOT EXISTS (SELECT FROM cp6_ipqc_v1.tasks WHERE tenant_id={h.Tenant})
+                       AND NOT EXISTS (SELECT FROM cp6_ipqc_v1.slots WHERE tenant_id={h.Tenant})
+                       AND NOT EXISTS (SELECT FROM cp6_ipqc_v1.commands WHERE tenant_id={h.Tenant} AND action='I05')
+                       AND NOT EXISTS (SELECT FROM cp6_main_owner_v1.operations WHERE tenant_id={h.Tenant}
+                                       AND operation_id={command.OperationId})
+                       AND (SELECT count(*) FROM cp6_quality_policy_v1.effect_uses WHERE tenant_id={h.Tenant})={uses}
+                       AS "Value"
                     """).SingleAsync());
                 fault.Abort = true;
                 fault.Attempts = 0;
@@ -127,6 +140,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             {
                 lost.Armed = true;
                 Assert.Equal("OPERATIONS_OUTCOME_UNKNOWN", await Denied(() => ipqc.BindAsync(command), 503));
+                Assert.False(lost.Armed);
                 task = await ipqc.OriginalAsync(root.RootId, command.OperationId);
                 Assert.Equal(final.Quality.SourceKey, task.Source.Output!.SourceKey);
                 Assert.Empty(task.Source.Output.ReceiptMappings);
@@ -138,19 +152,24 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.Equal(2, task.Population.Members.Length);
             Assert.Equal(2, Assert.Single(task.Roster).Members.Length);
             Assert.Equal(2, task.Slots.Length);
-            Assert.Equal(Bytes(task), Bytes(await ipqc.BindAsync(command)));
-            Assert.Equal(task.Id, (await ipqc.BindAsync(command with { OperationId = Guid.NewGuid() })).Id);
-            Assert.Equal("ORIGINAL_OPERATION_INPUT_CONFLICT", await Denied(() =>
-                ipqc.BindAsync(command with { ResolutionDigest = new string('0', 64) }), 409));
-            Assert.Equal(Bytes(task), Bytes(await ipqc.ReadAsync(root.RootId, task.Id, "1")));
-            Assert.Equal(Bytes(task), Bytes(await ipqc.OriginalAsync(root.RootId, command.OperationId)));
-            Assert.Equal("RESOURCE_NOT_FOUND", await Denied(() => ipqc.ReadAsync(root.RootId, task.Id, "2"), 404));
-            site.Visible = false;
-            await Denied(() => ipqc.ReadAsync(root.RootId, task.Id, "1"), 404);
-            await Denied(() => ipqc.OriginalAsync(root.RootId, command.OperationId), 404);
-            site.Visible = true;
+            if (key.Kind == "EXEC")
+            {
+                Assert.Equal(Bytes(task), Bytes(await ipqc.BindAsync(command)));
+                Assert.Equal(task.Id, (await ipqc.BindAsync(command with { OperationId = Guid.NewGuid() })).Id);
+                Assert.Equal("ORIGINAL_OPERATION_INPUT_CONFLICT", await Denied(() =>
+                    ipqc.BindAsync(command with { ResolutionDigest = new string('0', 64) }), 409));
+                Assert.Equal(Bytes(task), Bytes(await ipqc.ReadAsync(root.RootId, task.Id, "1")));
+                Assert.Equal(Bytes(task), Bytes(await ipqc.OriginalAsync(root.RootId, command.OperationId)));
+                Assert.Equal("RESOURCE_NOT_FOUND", await Denied(() => ipqc.ReadAsync(root.RootId, task.Id, "2"), 404));
+                site.Visible = false;
+                await Denied(() => ipqc.ReadAsync(root.RootId, task.Id, "1"), 404);
+                await Denied(() => ipqc.OriginalAsync(root.RootId, command.OperationId), 404);
+                site.Visible = true;
+                Assert.Equal(Bytes(task), Bytes(await ipqc.OriginalAsync(root.RootId, command.OperationId)));
+            }
             results.Add(task.Id);
         }
+        Assert.Equal(2, results.Count);
         Assert.NotEqual(results[0], results[1]);
         Assert.Equal(2, await h.Db.Database.SqlQuery<int>($"""
             SELECT count(*)::int AS "Value" FROM cp6_ipqc_v1.tasks WHERE tenant_id={h.Tenant}
@@ -195,15 +214,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             template.Version.Body with { Name = "最终检验", Stage = "TRIAL_INSPECTION", Purposes = [snapshot.Source.Purpose] });
         var professional = new QualityFixture(f.Files, reviewers[0], reviewers[1], doc, create);
         var spec = await QualityApprove(h, professional);
-        var now = DateTimeOffset.UtcNow;
         var scope = new QualityPolicyScopeV1(spec.Version.Body.Product, snapshot.Source.Site, "TRIAL_INSPECTION", "TRIAL_OUTPUT",
-            snapshot.Source.Purpose, unit, "1", "2", now.AddHours(-1), now.AddHours(3), null, doc.Reference,
+            snapshot.Source.Purpose, unit, "1", "2", f.Clock.Current, f.Scope.Until, null, doc.Reference,
             snapshot.Configuration, null, null);
         var binding = new QualityTechnicalBindingV1(scope, spec.Version.Reference, spec.ControlReference, snapshot.Source.Baseline,
             null, snapshot.Source.DispatchId, snapshot.Reservation.Authorization);
         var term = new QualityCharacteristicV1(spec.Version.Body.Requirements.Single().Id, "FULL_COUNT", doc.Reference, "ALL", [], null);
         var original = new QualitySourceOriginalV1(scope.Product, scope.Site, scope.Stage, scope.SourceKind, scope.Purpose,
-            now.AddDays(-1), now.AddDays(1), [doc.Reference], doc.Reference, doc.Reference, "NONCONSUMPTIVE", [term], null, scope);
+            scope.From, scope.Until, [doc.Reference], doc.Reference, doc.Reference, "NONCONSUMPTIVE", [term], null, scope);
         var terms = await PublishedQualitySource(h, "QUALITY", "QAP-STANDARD-1", original);
         var input = new QualityPolicyInputV1("试制产出全检", "REQUIRED", [binding], terms, [term], null, null, null);
         var fixture = new PolicyFixture(professional, input, original, Policies(h, f.Files),

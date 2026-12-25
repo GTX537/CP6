@@ -124,7 +124,7 @@ public sealed partial class IpqcOwnerV1
             throw Error("UNSUPPORTED_MAPPING_REVISION");
     }
 
-    private async Task<IpqcAdmissionV1> PreparePopulation(OperationsAccessV1 access, IpqcSourceV1 source,
+    internal async Task<IpqcAdmissionV1> PreparePopulation(OperationsAccessV1 access, IpqcSourceV1 source,
         QualityTechnicalBindingV1 binding, QualityPolicyRefV1 policy, QualityPolicyRefV1? plan,
         QualityRangeV1[] ranges, Guid actual, QualityDeviationPathV1? deviation, CancellationToken ct)
     {

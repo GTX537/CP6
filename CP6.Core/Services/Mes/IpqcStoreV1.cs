@@ -35,6 +35,44 @@ internal sealed class IpqcStoreV1(CP6Context db, Guid environment, string mode)
         return true;
     }
 
+    // 当前工序链已逐版核过现场读权。历史引用还必须属于同一根、代次和目录的已提交登记。
+    private sealed record Registration(byte[] SourceBody, string SourceDigest, byte[] CutBody, string CutDigest);
+
+    internal async Task<bool> EarlierEvidence(IpqcAdmissionV1 a, EngineeringSourceRefV1 reference, CancellationToken ct)
+    {
+        var s = a.Source;
+        if (s.Execution == null || !Version(reference.Version) || Number(reference.Version) >= Number(s.Head.Version) ||
+            reference.Id != s.Head.Id && reference.Id != a.Cut.Population.MemberSet.Id) return false;
+        var row = await db.Database.SqlQuery<Registration>($"""
+            SELECT s.body AS "SourceBody",s.digest AS "SourceDigest",c.body AS "CutBody",c.digest AS "CutDigest"
+            FROM cp6_ipqc_v1.sources s JOIN cp6_quality_policy_v1.family_cuts c
+              USING(tenant_id,environment_id,mode,domain_owner,domain_id,stage)
+            WHERE s.tenant_id={Tenant} AND s.environment_id={environment} AND s.mode={mode}
+              AND s.root_id={s.Key.RootId} AND s.source_id={s.Head.Id} AND s.source_revision={reference.Version}
+              AND s.stage={a.Family.Stage} AND s.domain_owner={a.Family.Domain.Owner} AND s.domain_id={a.Family.Domain.Id}
+              AND s.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+              AND c.revision=s.directory_revision AND c.digest=s.directory_digest AND c.signer={IpqcParticipantV1.TaskOwner}
+            """).SingleOrDefaultAsync(ct);
+        if (row == null) return false;
+        var prior = Decode<IpqcSourceV1>(row.SourceBody);
+        var cut = QualityPolicyStoreV1.Decode<QualityFamilyCutV1>(row.CutBody, row.CutDigest);
+        if (Hash(row.SourceBody) != row.SourceDigest || prior.Key != (s.Key with { Revision = reference.Version }) ||
+            prior.Mapping != s.Mapping || cut.Key != a.Family || cut.Unit != a.Mapping.CanonicalUnit) throw Unavailable();
+        return reference == prior.Head || reference == cut.MembershipProof;
+    }
+
+    internal async Task<QualityFamilyCutV1?> Predecessor(IpqcAdmissionV1 a, CancellationToken ct)
+    {
+        if (a.Source.Execution == null) return null;
+        await ResourceGateStoreV1.RequireNoLocalWrites(db, ["cp6_ipqc_v1.sources", "cp6_quality_policy_v1.family_cuts"], ct);
+        var row = await new QualityCurrentStoreV1(db, environment, mode).Directory(a.Family, null, ct);
+        if (row == null) return null;
+        var cut = QualityPolicyStoreV1.Decode<QualityFamilyCutV1>(row.Body, row.Digest);
+        if (cut.Key != a.Family || cut.Unit != a.Mapping.CanonicalUnit ||
+            !await EarlierEvidence(a, cut.MembershipProof, ct)) throw Error("FAMILY_PROOF_INCOMPLETE");
+        return cut;
+    }
+
     internal async Task Register(OperationsAccessV1 access, IpqcAdmissionV1 a, QualityFamilyCutV1 cut, CancellationToken ct)
     {
         var s = a.Source;

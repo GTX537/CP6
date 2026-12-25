@@ -43,7 +43,7 @@ public sealed partial class IpqcOwnerV1(CP6Context db, OperationsOwnerV1 owner, 
     }
 
     // F04 必须先独立提交。没有已登记来源时，先核实完整覆盖及历史写者，再签发首次目录。
-    private async Task Register(OperationsAccessV1 a, IpqcAdmissionV1 source, CancellationToken ct)
+    internal async Task Register(OperationsAccessV1 a, IpqcAdmissionV1 source, CancellationToken ct)
     {
         if (await Store.Registered(source, ct)) return;
         var family = source.Family;
@@ -59,9 +59,11 @@ public sealed partial class IpqcOwnerV1(CP6Context db, OperationsOwnerV1 owner, 
                     AND environment_id={fence.EnvironmentId} AND mode={runtime.EvidenceMode}
                     AND source_id={source.Source.Head.Id} AND stage={family.Stage}) AS "Value"
                 """).SingleAsync(ct)) throw Error("FAMILY_PROOF_INCOMPLETE");
-        var change = participant.AuthorizeRegistration(Guid.NewGuid());
+        var previous = await Store.Predecessor(source, ct);
+        var change = participant.AuthorizeRegistration(Guid.NewGuid(), previous);
         var cut = await quality.CommitFamilyControlAsync(db, a, IpqcParticipantV1.TaskOwner, change, ct);
-        if (cut.Revision != 1 || cut.Heads.Length != 0 || cut.Key != family ||
+        if (cut.Revision != change.ExpectedDirectory + 1 || cut.Key != family ||
+            cut.Heads.Length != (previous?.Heads.Length ?? 0) + change.Replacements.Length ||
             cut.MembershipProof != population.MemberSet) throw Error("FAMILY_PROOF_INCOMPLETE");
         await Store.Register(a, source, cut, ct);
     }
@@ -89,27 +91,35 @@ public sealed partial class IpqcOwnerV1(CP6Context db, OperationsOwnerV1 owner, 
         return await Run(root, Resolve, true, async (a, t) =>
         {
             var source = await Source(a, command.Source, true, t);
-            if (!await Store.Registered(source, t)) throw Error("FAMILY_CURRENT_UNAVAILABLE");
-            var old = await Store.Original<IpqcResolutionV1>(root, command.OperationId, a.ActorId, "I03", t);
-            if (old != null)
-            {
-                await Store.Match(command.OperationId, input, t);
-                await VerifyOriginal(a, old, source, t);
-                return old;
-            }
-            var selected = await quality.ResolveMappedSourceAsync(db, a, source.Source.Head, source.Source.Mapping,
-                source.Mapping.PartKey, source.Local, null, true, t);
-            if (selected.Context is not { } context || selected.OriginalDigest == null ||
-                selected.Resolution.Policy != source.Policy || selected.Resolution.Plan != source.Plan)
-                throw Error(selected.Resolution.Reason ?? "EXPECTED_MISMATCH");
-            var instance = IpqcPlanBuilderV1.Freeze(command.OperationId, source, context, selected.Resolution, selected.OriginalDigest);
-            var original = new IpqcResolutionV1(command.OperationId, source.Source, context, selected.Resolution,
-                selected.OriginalDigest, instance, "");
-            var result = original with { Digest = Digest(original) };
-            await Store.Hold("command", command.OperationId.ToString("D"), t);
-            await Store.Save(a, command.OperationId, input, result, null, t);
-            return result;
+            return await ResolveRegistered(a, command, source, t);
         }, ct);
+    }
+
+    internal async Task<IpqcResolutionV1> ResolveRegistered(OperationsAccessV1 a, IpqcResolveV1 command,
+        IpqcAdmissionV1 source, CancellationToken t)
+    {
+        var root = command.Source.RootId;
+        var input = Bytes(command);
+        if (!await Store.Registered(source, t)) throw Error("FAMILY_CURRENT_UNAVAILABLE");
+        var old = await Store.Original<IpqcResolutionV1>(root, command.OperationId, a.ActorId, "I03", t);
+        if (old != null)
+        {
+            await Store.Match(command.OperationId, input, t);
+            await VerifyOriginal(a, old, source, t);
+            return old;
+        }
+        var selected = await quality.ResolveMappedSourceAsync(db, a, source.Source.Head, source.Source.Mapping,
+            source.Mapping.PartKey, source.Local, null, true, t);
+        if (selected.Context is not { } context || selected.OriginalDigest == null ||
+            selected.Resolution.Policy != source.Policy || selected.Resolution.Plan != source.Plan)
+            throw Error(selected.Resolution.Reason ?? "EXPECTED_MISMATCH");
+        var instance = IpqcPlanBuilderV1.Freeze(command.OperationId, source, context, selected.Resolution, selected.OriginalDigest);
+        var original = new IpqcResolutionV1(command.OperationId, source.Source, context, selected.Resolution,
+            selected.OriginalDigest, instance, "");
+        var result = original with { Digest = Digest(original) };
+        await Store.Hold("command", command.OperationId.ToString("D"), t);
+        await Store.Save(a, command.OperationId, input, result, null, t);
+        return result;
     }
 
     private async Task VerifyOriginal(OperationsAccessV1 a, IpqcResolutionV1 original, IpqcAdmissionV1 source, CancellationToken ct)
@@ -149,49 +159,56 @@ public sealed partial class IpqcOwnerV1(CP6Context db, OperationsOwnerV1 owner, 
                 await Store.Match(command.OperationId, input, t);
                 return old;
             }
-            var resolution = await Store.Original<IpqcResolutionV1>(root, command.ResolutionId, a.ActorId, "I03", t)
-                ?? throw Hidden();
-            var source = await Source(a, command.Source, true, t);
-            await VerifyOriginal(a, resolution, source, t);
-            if (resolution.Digest != command.ResolutionDigest) throw Error("EXPECTED_MISMATCH");
-            if (resolution.Resolution.Mode != "REQUIRED" || resolution.PlanInstance is not { } instance ||
-                resolution.Context.FamilyId is not { } family) throw Error("TASK_NOT_REQUIRED", 422);
-            var existing = await Store.Existing(source, t);
-            if (existing != null)
-            {
-                // 新运输别名仍须核全部当前门。复用既有任务，不另写策略使用事实。
-                var checkedSource = await quality.ResolveMappedSourceAsync(db, a, source.Source.Head, source.Source.Mapping,
-                    source.Mapping.PartKey, source.Local, QualityPolicyRules.Digest(resolution.Context), false, t);
-                if (!Equal(checkedSource.Context, resolution.Context) || !Equal(checkedSource.Resolution, resolution.Resolution))
-                    throw Error("EXPECTED_MISMATCH");
-                await VerifyUse(a, existing, t);
-                await Store.Hold("command", command.OperationId.ToString("D"), t);
-                var replay = await Store.Original<IpqcTaskV1>(root, command.OperationId, a.ActorId, "I05", t);
-                if (replay != null) await Store.Match(command.OperationId, input, t);
-                else await Store.Save(a, command.OperationId, input, existing.Resolution, existing, t);
-                return replay ?? existing;
-            }
-
-            var id = Guid.NewGuid();
-            var effect = Effect(id, source.Mapping);
-            var digest = Business(resolution);
-            participant.AuthorizeEffect(effect, digest);
-            var guard = await quality.PolicyFinalGuardAsync(db, a, source.Source.Head, source.Source.Mapping, effect,
-                source.Local, QualityPolicyRules.Digest(resolution.Context), source.Policy, resolution.Resolution.Catalog, digest, t);
-            if (guard.Decision.OriginalDigest != resolution.OriginalDigest || !Equal(guard.Decision.Resolution, resolution.Resolution))
-                throw Error("EXPECTED_MISMATCH");
-            await Store.Hold("task", family, t);
-            var roster = resolution.Resolution.Sampling ?? throw Error("UNSUPPORTED_PLAN", 422);
-            var slots = IpqcPlanBuilderV1.Slots(id, source.Cut.Population, resolution.Resolution);
-            var task = new IpqcTaskV1(id, "1", "OPEN", 1, family, source.Source, resolution, instance,
-                source.Cut.Population, source.Requirements, roster, slots, "");
-            task = task with { Digest = Digest(task) };
-            await Store.Append(a, command.OperationId, task, t);
-            await Store.Hold("command", command.OperationId.ToString("D"), t);
-            await Store.Save(a, command.OperationId, input, resolution, task, t);
-            await quality.RecordUseAsync(db, a, guard, t);
-            return task;
+            return await BindRegistered(a, command, () => Source(a, command.Source, true, t), t);
         }, ct);
+    }
+
+    internal async Task<IpqcTaskV1> BindRegistered(OperationsAccessV1 a, IpqcBindV1 command,
+        Func<Task<IpqcAdmissionV1>> loadSource, CancellationToken t)
+    {
+        var root = command.Source.RootId;
+        var input = Bytes(command);
+        var resolution = await Store.Original<IpqcResolutionV1>(root, command.ResolutionId, a.ActorId, "I03", t)
+            ?? throw Hidden();
+        var source = await loadSource();
+        await VerifyOriginal(a, resolution, source, t);
+        if (resolution.Digest != command.ResolutionDigest) throw Error("EXPECTED_MISMATCH");
+        if (resolution.Resolution.Mode != "REQUIRED" || resolution.PlanInstance is not { } instance ||
+            resolution.Context.FamilyId is not { } family) throw Error("TASK_NOT_REQUIRED", 422);
+        var existing = await Store.Existing(source, t);
+        if (existing != null)
+        {
+            // 新运输别名仍须核全部当前门。复用既有任务，不另写策略使用事实。
+            var checkedSource = await quality.ResolveMappedSourceAsync(db, a, source.Source.Head, source.Source.Mapping,
+                source.Mapping.PartKey, source.Local, QualityPolicyRules.Digest(resolution.Context), false, t);
+            if (!Equal(checkedSource.Context, resolution.Context) || !Equal(checkedSource.Resolution, resolution.Resolution))
+                throw Error("EXPECTED_MISMATCH");
+            await VerifyUse(a, existing, t);
+            await Store.Hold("command", command.OperationId.ToString("D"), t);
+            var replay = await Store.Original<IpqcTaskV1>(root, command.OperationId, a.ActorId, "I05", t);
+            if (replay != null) await Store.Match(command.OperationId, input, t);
+            else await Store.Save(a, command.OperationId, input, existing.Resolution, existing, t);
+            return replay ?? existing;
+        }
+        var id = Guid.NewGuid();
+        var effect = Effect(id, source.Mapping);
+        var digest = Business(resolution);
+        participant.AuthorizeEffect(effect, digest);
+        var guard = await quality.PolicyFinalGuardAsync(db, a, source.Source.Head, source.Source.Mapping, effect,
+            source.Local, QualityPolicyRules.Digest(resolution.Context), source.Policy, resolution.Resolution.Catalog, digest, t);
+        if (guard.Decision.OriginalDigest != resolution.OriginalDigest || !Equal(guard.Decision.Resolution, resolution.Resolution))
+            throw Error("EXPECTED_MISMATCH");
+        await Store.Hold("task", family, t);
+        var roster = resolution.Resolution.Sampling ?? throw Error("UNSUPPORTED_PLAN", 422);
+        var slots = IpqcPlanBuilderV1.Slots(id, source.Cut.Population, resolution.Resolution);
+        var task = new IpqcTaskV1(id, "1", "OPEN", 1, family, source.Source, resolution, instance,
+            source.Cut.Population, source.Requirements, roster, slots, "");
+        task = task with { Digest = Digest(task) };
+        await Store.Append(a, command.OperationId, task, t);
+        await Store.Hold("command", command.OperationId.ToString("D"), t);
+        await Store.Save(a, command.OperationId, input, resolution, task, t);
+        await quality.RecordUseAsync(db, a, guard, t);
+        return task;
     }
 
     private async Task VerifyUse(OperationsAccessV1 a, IpqcTaskV1 task, CancellationToken ct)

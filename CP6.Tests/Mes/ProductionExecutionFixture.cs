@@ -121,14 +121,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private Task<ExecutionFixture> PrepareExecution(Harness h) => PrepareExecutionTargets(h, [Guid.NewGuid()]);
 
     private async Task<ExecutionFixture> PrepareExecutionTargets(Harness h, Guid[] basisDomains, bool sameCode = false,
-        bool repeatUnitStart = false)
+        bool repeatUnitStart = false, bool scopeRegistered = false)
     {
         var facts = await PrepareFacts(h);
         var machine = Assert.Single(await new ResourceSourceOwnerV1(h.Db, facts.Authority).ListAsync("MACHINE")).Reference;
         var site = (await facts.Gate.ReadAsync("MACHINE", machine.Id)).EffectPlan!.Site;
         foreach (var action in new[] { "query", "add", "start", "release", ViewPermission }) await EngineeringAction(h, OperationsOwnerV1.Mes, action);
         foreach (var action in new[] { "query", "start", "report", "complete" }) await EngineeringAction(h, OperationsOwnerV1.Production, action);
-        await RegisterScope(h);
+        if (!scopeRegistered) await RegisterScope(h);
         var a = ExecutionAuthority(h);
         var fence = ScopeFence(h);
         EngineeringSourceRefV1 RefFor(string name) => new(name, Guid.NewGuid(), "1", MaterialValuesV1.Digest(name));
