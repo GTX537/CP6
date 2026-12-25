@@ -93,3 +93,84 @@
 - 本提交只供本机总控复核甲段。独立复核、版本采用、登记、分支处置与席位释放由总控执行。
 - 补充银行并发实测见 finish-N2more/results/p001.trx。阻塞进程 44096，等待进程 43152，首等位置为 Fin_BankAccount 上的 relation RowExclusiveLock。
 - 交付前本地 origin/main 前进至 `9e416f90a6df1b1dfbb5dc6957bb8206a014a0d6`，相对派工基线仅新增 WP10-59 的合入，24 个变化路径与本卡 18 个路径无交集，含仓储迁移及身份目录变更。按派工保留既定基线。未接合该提交，未对接合结果运行测试。
+
+## 甲段 R1 修订和接合
+
+本轮只修四处，整卡状态及原验收剩余出口不变。甲段起始提交 `cd7742a05c1e4e6257eda10a975603399b629567`，产品单独提交 `608d41c5141cbf6356874e3b65bf6d4e70f42c1c`，正式用例提交 `43dcf99ecbbf0e22dcbaab4ef16c6940cf59db5a`。核对目标变动的测试分部类，未发现重名。使用本地已有的 `7962ee0ea5d321781086e1a2e4b7c5cfd331e7cc` 普通合并，无冲突，接合提交 `8341d0ee07940066b55ba385a98854cf8e7def26`。相对目标的 20 个路径与甲段 18 个原路径加 R1 点名的两个文件一致。所有产品和测试的 Git 对象在接合前后相同。未访问远端。下列证据取代上文甲段首次交付中对应的验证和未接合说明，其他边界沿用。
+
+证据根为 `D:/CP6-test-artifacts/WP04-40/r1-20261224T184419Z/`。用例来自本轮新增、甲段候选及独立复核的三份隔离探针。专业输入仍只在测试内模拟。真实业务调用从创建、送审、审批、应用和封存进入，未用模拟决定替代真实 OA，未新增生产注册。
+
+### 报价状态路径
+
+这里的签发和接受仅指甲段的伙伴资格消费。正常批准链为 SUBMIT → RECEIVE(APPROVED) → APPLY → SEAL。新用途还须命中当前封存版、准确手工来源、全部资格及期限。表中 T、X 指 CP6.Tests/Erp 下的 QuotePartnerUsePostgreSqlTests.cs 和 QuotePartnerUseRacePostgreSqlTests.cs，测试名省略 WP0440_ 前缀。路径在改动前列入证据根 paths.md。
+
+|实际路径|何时能签发或接受|用例|
+|---|---|---|
+|CREATE → 一次或多次 SAVE → 正常批准链|准确手工直报可以。旧号导入、无创建原件、受理来源均不能走直报，旧版可按原读权查回。|T:40、88、540、769，Core_two_real、Gates_Legacy、Gates_consistent_intake|
+|COPY → 重新选源和工程复核 → SAVE → 正常批准链|复制不继承原根来源。新根无独立创建来源时两用途都拒绝。|T:714 Gates_Copy|
+|RECEIVE(APPROVED) 或正向 APPLY 后 REVISE → SAVE → 正常批准链|前一决定已放弃，重审后才可用。重复 SEAL 的 NO_CHANGE 不增加修订。|X:756 Approval_rejected，Decided、Revised|
+|SEAL → REVISE → SAVE → 正常批准链|旧事实保留，新用途只认后继当前版并重核投票资格。|T:241 Approval_new_sealed_number|
+|OA 退回发起人 → WITHDRAW → RECEIVE(WITHDRAWN) → APPLY → SAVE → 正常批准链|工作流为 RETURNED 时，报价仍为 REVIEW，不能改稿。正式撤回后才可改稿重送。|X:756 Returned，T:332–352、410–423|
+|SUBMIT → 可选 WITHDRAW → RECEIVE(REJECTED) → APPLY → SAVE → 正常批准链|拒绝轮不能封存。改稿重审后可用。|X:756 Rejected、PendingRejected|
+|SUBMIT → WITHDRAW → RECEIVE(WITHDRAWN) → APPLY → SAVE → 正常批准链|撤回生效后旧轮不可用，重新批准并封存后可用。|X:756 Withdrawn|
+|OA 已经批准，报价依次 SUBMIT → WITHDRAW → RECEIVE(APPROVED) → APPLY → SEAL|待撤回请求没有改变已生效的 OA 决定。两用途都可提交并恢复。|T:503 Approval_Pending|
+|未知跳转、前驱错绑、撤回人或版本替换、错轮、错应用、审批人员错绑|拒绝。真实原件在隔离库产生，负例在内存中替换已解封的链节点。|X:110、938 Approval_wrong、Approval_pending_rejects|
+
+原实现按固定位置取 SUBMIT，导致 WITHDRAW_PENDING 后收到既有批准时误报原件损坏。FormalQuoteStoreV1.cs:97–156 校验逐条相位、父摘要、强标签和修订，RECEIVE 前只允许同轮出现一次 WITHDRAW。QuoteApprovalParticipantV1.cs:106–127、297–361 用登记时的主体、权限版本、命令、事由、提交标识和冻结前后行版本复算撤回事实和完整待撤回状态，再按真正的 SUBMIT 前驱重算评审快照、投票人分离、决定及应用。最终决定以同一轮的 OA 原件为准。
+
+### 期限核对
+
+旧路径用多个应用时点，ValidatedAt 还早于运营图。报价专用事务现在按每次重试重新收集受保护的输入。下表中的共同时间为本连接 pg_catalog.clock_timestamp()，不采用事务开始时间。初步选源与 I07 读取也从当前连接取时。锁后第一次整体核对用于生成消费原件与伙伴回执。两侧暂写、所有回调、最终主体和权限复查之后，再读适用账套期限和员工版本，重新取时整体判断。第二次失败由外层整笔回滚。
+
+|输入|共同时间的判定和依据|
+|---|---|
+|直报创建来源|当前持门原件等于创建时绑定的完整来源，且时间严格早于 Origin.ValidUntil。FormalQuoteOwnerV1.PartnerUse.cs:235–242、260–261、272–278、294–299。|
+|封存报价及商业来源|FormalQuoteRulesV1.Calculate:111–124 复算准确正文及来源，时间严格早于 ValidUntilUtc 与 Sources.ValidUntil。十分钟选源票是草稿至封存的条件，未新增封存后的选源票限制。|
+|价格|同一 Calculate:148–157 逐行复核，价格起点包含，非空截止排除。手工价及估算价继续按原来源规则。|
+|工程|EngineeringQuoteStoreV1.cs:12–30 让真实 I07 在本连接数据库时点核政策起点、负载测量起点及期限。最终时间不早于该观察点，且小于政策、裁定及适用负载最早截止 Basis.ValidUntil。原工程入口保留原时钟。|
+|财务及汇率|BusinessPartnerWorkspaceV1.Use.cs:33–68、71–119 及 FormalQuoteOwnerV1.cs:244–252 登记实际上下文。PartnerValidation:136–166 逐个按租户、主体和准确标识读回期限，缺任一行或到期均拒绝。历史查回只判当前披露要求。汇率仍按封存 BusinessDate、币对、用途和版本核对 [ValidFrom, ToExclusive)，不以墙钟替换业务日。|
+
+FormalQuoteOwnerV1.PartnerUse.cs:283–318、Integration/OperationsOwnerV1.cs:287–304 是两个判断位置。写入时 RecordedAt 与 ValidatedAt 来自同一点，后者按原合同输出毫秒。最后一次数据库时间返回后，仍有本地期限比较、金额复算、取消检查、提交调用、网络往返、数据库提交及持久化的间隔。未将检查时点等同于实际 COMMIT 时刻。T:647 使用真实报价根等待及慢三秒的应用时钟，X:782 使用超前应用时钟，X:900、920 仅在两侧暂写后将最后一次数据库取时固定在创建来源或账套上下文的截止值。
+
+### 自写判断与连接复用
+
+同一 PostgreSQL 后端尚未上报的表计数可跨提交保留。复现时异连接已读到前一笔原件，本连接 pg_stat_xact_all_tables 仍显示插入 1，本事务没有该关系的 RowExclusiveLock。仅凭计数误拒原键恢复和估算切点。EngineeringQuoteStoreV1.cs:45–64 与 EstimateCalculationSourcesV2.cs:115–120 共用同一条快照查询，要求 track_counts 开启，除 IAM 协调根外，将实际写计数与当前后端仍持有的同一关系 RowExclusiveLock 配对。保存点释放后父事务继承写锁。保留两个原错误码和估算快照语义。用途账的显式插入锁移到最后一次自写检查之后，避免将手工预锁与旧统计配对。产品不延时、不强制刷新统计。今后若另有调用者在检查前对上笔写过的表显式预取同模式锁，仍可能保守拒绝，应在预锁前完成检查。X:393、689、742 核子事务、释放保存点、自写、异连接可见、同后端立即查回和新用途。测试中刷新统计只用于建立可复现的前笔计数起点。
+
+### 九张表的写者和保护
+
+以迁移 20261120052000_BusinessPartnerUseV1.cs:50–87、125–139 的七表写入及禁截断守卫为准。切换租户的同法人目录写入必须持有排他咨询锁，消费取共享咨询锁并在准备、完成和提交前验守卫。读取原伙伴根与身份表的既有保护未取消。表中 Store 指 BusinessPartnerWorkspaceV1.Store.cs。没有新增产品表、迁移、函数或授权。
+
+|表|需防的写入|现有保护或替代办法|
+|---|---|---|
+|main_bp.use_writer_scopes|切换主写者、改为只读|法人共享锁与切换写者排他锁互斥，另对主写者行 FOR SHARE 并校验 WORKSPACE。|
+|main_bp.scopes|启停法人、变更覆盖范围或配置修订|同法人锁加范围行 FOR SHARE，要求启用且覆盖完整。|
+|main_bp.bases|改基地归属、停用或替换来源版本|同法人锁，Store:119–138 同时锁定基地、授权、M_Base，核真实启用状态。|
+|main_bp.base_grants|角色撤销基地可读权、增删角色行|同法人锁加可读授权行 FOR SHARE。X:799 真实撤权双序。|
+|main_bp.option_values|代码值失效、替换、插入或删除|同法人锁覆盖增删，Store:204–210 对已读目录行 FOR SHARE。|
+|main_bp.heads|新建、登记、冻结、退休、恢复和档案更新推进头|法人锁互斥，Store:214–234 准确联接头与档案，核伙伴行版本。X:42 冻结双序。|
+|main_bp.relations|档案写者增删或替换客户依赖关系|同法人锁保护关系集合，按槽位闭包核角色及每个目标版本。Store:248、290–305。|
+|main_bp.profile_revisions|档案写者追加新修订或试图替换历史|修订表本身不属于上述七表。20261120023000_BusinessPartnerWorkspaceV1.cs:62–66、134–143 的唯一键和历史不可变、禁截断触发器保护旧行，追加行不能替换被法人锁保护的当前头。|
+|public."M_Staff"|主数据写者通过更新、软删除、换基地或替换员工影响有效性|不受 BP 法人锁约束。报价角色只有 SELECT。按租户、员工和基地读取有效行，首次记录主键和八字节 RowVersion，写前和最终授权后用新快照重核。最后读到的已提交版本是判定边界，未阻塞其后的独立写者。X:852 验停用先后两序。|
+
+X:615 用独立连接配置隔离角色和数据，业务连接切换角色并验证非超级、无 BYPASSRLS。九张表逐张尝试原 SHARE 均须返回 42501。原权限下走 SEAL、读取、ISSUE、ACCEPT 和两次原键恢复。外围模块给予夹具所需权限，不能据此推断线上角色的最小授权。
+
+### 复现、验证与复用
+
+- 初次构建在新增测试的数组表达式处缺一处右花括号，纠正后复现版十项目 Release 构建为 0 错误、241 警告。产品改动前以 cd7742a05 为底，red-Red 的 5 项全部失败。快钟误拒、慢钟跨期限仍写两侧、同后端已提交写入误拒、两个用途误报原件损坏均已重现。普通角色在业务连接逐表得到 42501，随后准备数据的另一连接在估算切点误拒，未据该次失败推断产品首个报错表。权限首错的独立证据为 WP04-40-VERIFY-A/role3/results/p001.trx:10–41，分别涉及主写者目录、伙伴头和员工表。red-Paths 的复制和六种重送分支 2/2。红态详情见 red-verified.json 及各组日志。
+- 接合后只做一次十项目定稿构建，命令为 `dotnet build AllProjects.slnx -c Release /m:2 --no-restore -v:minimal`，0 错误、318 警告，没有处理本卡外依赖警告。每次重步骤均设 HEAVY_WAIT=14400，使用 heavy-guard.ps1 WP0440-R1-步骤。测试由 eng/development/run-cp6-tests.py 以 Release、--no-build、--jobs 1、55952–55999 和单组至多 900 秒执行。首轮筛选见 groups.json、groups.ps1，复核见 final-verified.json、partition-comparison.txt、expected-wp0440.txt、final-names.txt 及各 results/*.trx。按 17 组的发现数、执行数、退出码、跳过数、TRX 摘要和方法分区核对。首轮 166 个方法、184 项用例，无跨组重复，183 通过，1 失败，0 跳过。甲段的 43 个 WP0440 方法与执行集合完全相等。
+- 各次日志、SHA 和检查点均保留。复现时同连接跨提交统计残留、两侧跨过截止仍写入的原件见 red-Red/logs/p001.test.log:19–32、63–80。定稿 final-N6/results/p001.trx:18–20 在计数仍为 1 时完成三次核验。final-N5/results/p001.trx:33–34 从 20:21:50.721022 UTC 等待至 20:21:54.716822 UTC，截止 20:21:54.6817878 UTC，放锁后 QUOTE_SOURCE_UNAVAILABLE，两侧均零行。基地授权两序首等为法人咨询锁，冻结两序首等为事务号，银行停用后手在 Fin_BankAccount 的 RowExclusiveLock 上等待。
+
+|接合版本分组|首轮通过 / 执行|覆盖|
+|---|---:|---|
+|N1、N2、N4、N5、N6、N7|43 / 43|分别 3、17、5、10、6、2，包含原 23 项和新增 20 项|
+|R1、R5|52 / 52|正式报价旧入口、规则与迁移 34，真实审批 18|
+|R4、Calc、Estimate|27 / 27|工程报价 9，估算切点及计算 10，估算版本 8|
+|R2、R3、R9|23 / 23|伙伴旧用途和 C03 共 12，历史与映射 6，信用 5|
+|R7、R10|34 / 34|适用财务与汇率 10，权限目录、属性、种子互锁与运营 24|
+|R8|4 / 5|采购旧消费者，单项处置如下|
+
+旧采购 `WP07_03_selected_quotes_freeze_exact_basis_successor_preserves_selection_and_submission_protects_all_grants` 在 RfqCommercialFlowPostgreSqlTests.cs:466 观察到首项原因为空数组。与甲段 verify-R8 首轮现象相同。第 459–467 行按输入行撤回却按候选位置断言，RfqRevisionOwner.Inquiry.cs:87 随机生成行标识，RfqCommercialWire.cs:203 按业务键排序。rfq-inputs.txt 核实相关六个文件在最初主线、接合目标和定稿均为同一对象。X:586 的固定正反序均通过，证明按业务键读取的撤回原因不丢失。首次失败没有保留随机行号，具体排列是推断。本卡没有修改采购代码和旧断言。
+
+单项复跑限定上述完整方法名，使用同一构建和测试参数，超时上限 360 秒。retry-R8.log 显示守卫等待 14,400 秒后以 75 退出。第二次排队开始于 2026-12-25T01:17:17.0997734Z，到 01:34:06.3389259Z 仍未取得锁，在七小时墙钟上限前只结束本任务的等待进程。retry2-R8.pending-limit、没有测试启动标记和没有 TRX 共同证明两次均未启动测试。没有重跑已成功用例，也没有把旧版本单项通过计入本轮。R8 首轮仍为 4/5，整轮保留 BLOCKED。恢复时由本机主总控在确认后续时间安排后，仅重验这一失败项，保留首轮证据。旧断言若需改为按业务键核对，由相应责任方处理。
+
+本轮复用甲段的受影响组筛选清单、十项目清单和未变更的原验收依赖分析，核实脚本、项目路径、目标变更、方法分区及输入。没有把此前任何成功运行重复计入接合结果。同输入的原通过项不单独复跑。复现后产品、用例及主线夹具均变化，按本轮派工重验受影响组。除原件权限归因与采购历史对照外，实测结论均来自本轮。N3、R6、准确 LINKED、真实受理及纠错、四格联验留乙段。未覆盖真实外部来源、部署角色全集、全部旧写者的双连接阻塞轨迹、HTTP 时延分布、全仓回归、对客签发和客户决定、H06、H07 或远端采用。没有运行普通 Actions、部署、发包或真实库迁移。
