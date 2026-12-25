@@ -3,6 +3,7 @@ using System.Data.Common;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Common;
 using CP6.Core.Services.Erp;
+using CP6.Core.Services.ErpIntegration;
 using CP6.Core.Services.Fin;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Oa;
@@ -19,7 +20,8 @@ namespace CP6.Tests.Erp;
 
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
-    private static FormalQuoteOwnerV1 DirectOwner(Harness h, DirectQuote f, IQuoteFinanceContextV1? finance = null)
+    private static FormalQuoteOwnerV1 DirectOwner(Harness h, DirectQuote f, IQuoteFinanceContextV1? finance = null,
+        QuoteIntake? source = null)
     {
         var q = f.Quote;
         var authority = new OperationsOwnerV1(h.Db, new OperationsHttp { HttpContext = h.Http },
@@ -29,7 +31,346 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             new QuoteDecisionSourceV1(new(h.Db, scope)), q.Host);
         var est = new EstimateSheetPriceOwnerV2(h.Db, f.Estimate.SourceFixture.Owner(h.Db), q.Protection, TimeProvider.System);
         return new(h.Db, authority, scope, new("REAL"), RealEngineering(h, q.Clock), approval, q.Protection, q.Clock,
-            q.Host, est, partners: UseWorkspace(h, h.Db, q.Protection, ScopeEnvironment.ToString("D")), financeContext: finance);
+            q.Host, est, partners: source == null ? UseWorkspace(h, h.Db, q.Protection, ScopeEnvironment.ToString("D"))
+                : MappingService(h, h.Db, q.Protection, source.Mapping), financeContext: finance, intake: source?.Service);
+    }
+
+    private static async Task<BusinessPartnerWorkspaceV1.HttpResult> PrepareCorrection(Harness h, DirectQuote f,
+        QuoteIntake source, MappingOwnerFixture bridge, BusinessPartnerWorkspaceV1 ws)
+    {
+        var account = source.Account;
+        const string wrong = "BAD440";
+        void ConflictingProjection() => bridge.ProjectionResponses.Enqueue(_ => Task.FromResult<object?>(
+            MappingOwnerFixture.Projection(account, "1", wrong, true, legal: DirectLegal)));
+        ConflictingProjection();
+        await ws.ReconcileMapping(UseElement(new { legalEntityKey = DirectLegal, accountId = account,
+            expectedMappingRevision = "1", mode = "QUERY_PROJECTION", eventId = (Guid?)null, reason = "核实冲突原件" }),
+            null, Guid.NewGuid().ToString("D"), default);
+        await ws.RunMappingProjectionOnce(default);
+        var original = Assert.Single(await StoredEvents(h, account));
+        var incoming = BusinessPartnerWorkspaceV1.Canonical(new { eventId = Guid.NewGuid(), accountId = account,
+            legalEntityKey = DirectLegal, mappingRevision = "1", state = "LINKED", businessPartnerKey = wrong, sourceAsOf = MappingInstant() });
+        var conflictId = Guid.NewGuid();
+        var reference = new { conflictId, recordVersion = "7", originalBodyHash = original.Hash, incomingBodyHash = MappingSha(incoming) };
+        var crm = bridge.Binding("CRM_PROJECTION");
+        var trust = TestEvidence(crm.Authority, conflictId.ToString("D"), "BP_MAPPING_CONFLICT_RECEIVED_TRUST", new
+        {
+            tenantId = h.Tenant, organizationId = crm.OrganizationId, legalEntityKey = DirectLegal, accountId = account,
+            mappingRevision = "1", conflictId, reference.originalBodyHash, reference.incomingBodyHash,
+            producer = BusinessPartnerWorkspaceV1.DirectoryOwner, contract = "AccountErpMappingEvent", authorizationEpoch = crm.Epoch
+        });
+        var record = new { reference, accountId = account, legalEntityKey = DirectLegal, mappingRevision = "1",
+            originalBodyBase64 = Convert.ToBase64String(original.Body), incomingBodyBase64 = Convert.ToBase64String(incoming),
+            receivedTrustRef = trust.Reference };
+        var journal = TestEvidence("Main.ApprovedEvidence", conflictId.ToString("D"), "BP_MAPPING_DECISION",
+            new { originalEvent = original.Id, reference, keep = f.Estimate.SourceFixture.Customer, review = "模拟纠错签发机构" });
+        var coverage = new MappingTestRef(crm.Authority, "cover-" + account.ToString("D"), "1", MappingHash(new
+        {
+            accountId = account, legalEntityKey = DirectLegal, mappingRevision = "1", conflicts = new[] { reference }, complete = true
+        }), "BP_MAPPING_CONFLICT_COVERAGE");
+        bridge.Conflicts(account, new { availability = "FOUND", records = new[] { record }, coverageRef = coverage,
+            asOf = MappingInstant() }, journal, trust);
+        await SetEvidenceGuard(h, bridge, account, "CRM_PROJECTION", coverage.Id, coverage.Version);
+        await SetEvidenceGuard(h, bridge, account, "BP_MAPPING_DECISION", MappingOwnerFixture.JournalGuard(account), "1");
+        ConflictingProjection();
+        var correction = UseElement((await ws.PrepareMappingCorrection(UseElement(new { legalEntityKey = DirectLegal,
+            accountId = account, expectedMainRevision = "1" }), default)).Body);
+        Assert.Equal("CORRECTABLE", correction.GetProperty("resolution").GetString());
+        return await source.Preview(h, ws, "CORRECT_CURRENT", f.Quote.Body.Customer!.Id, null,
+            correction.GetProperty("correctionContextId").GetGuid(), journal);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public Task WP0440_Source_replace_both_orders() => MappingWriterRace("REPLACE");
+
+    [CurrentPermissionPostgresFact]
+    public Task WP0440_Source_unlink_both_orders() => MappingWriterRace("UNLINK");
+
+    [CurrentPermissionPostgresFact]
+    public Task WP0440_Source_correct_current_both_orders() => MappingWriterRace("CORRECT_CURRENT");
+
+    [CurrentPermissionPostgresFact]
+    public Task WP0440_Source_same_version_confirm_both_orders() => MappingWriterRace("CONFIRM");
+
+    private async Task MappingWriterRace(string action)
+    {
+        foreach (var writerFirst in new[] { true, false })
+        {
+            var hold = new HoldUseCommit();
+            await using var h = await Seed(hold);
+            await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+            using var http = new HttpClient();
+            var source = new QuoteIntake(bridge, http) { NeedReplacement = action == "REPLACE" };
+            var f = await DirectSeal(h, intake: source);
+            await using var other = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+            await using var observer = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+            await h.Db.Database.OpenConnectionAsync();
+            await other.Database.OpenConnectionAsync();
+            var writer = writerFirst ? h : h with { Db = other };
+            var owner = writerFirst ? DirectOwner(h with { Db = other }, f, source: source) : f.Quote.Owner;
+            var ws = MappingService(writer, writer.Db, f.Quote.Protection, source.Mapping);
+            var cmd = DirectCommand(f);
+            var prepared = action switch
+            {
+                "UNLINK" => await source.Preview(writer, ws, action, null, null),
+                "CONFIRM" => await source.Preview(writer, ws, action, f.Quote.Body.Customer!.Id, null),
+                "CORRECT_CURRENT" when writerFirst => await PrepareCorrection(writer, f, source, bridge, ws),
+                "REPLACE" => await source.Preview(writer, ws, action, source.Replacement.Id, source.Replacement.Code),
+                _ => null
+            };
+            async Task Change()
+            {
+                // 纠错须先出现真实冲突。报价先持门时，第一处等待在对账入口，不能预造一笔无冲突的纠错。
+                var preview = prepared ?? await PrepareCorrection(writer, f, source, bridge, ws);
+                var receipt = (await QuoteIntake.Apply(ws, preview)).GetProperty("receipt").GetProperty("mapping");
+                Assert.Equal(action == "CONFIRM" ? "1" : "2", receipt.GetProperty("mappingRevision").GetString());
+                Assert.Equal(action == "UNLINK" ? "UNLINKED" : "LINKED", receipt.GetProperty("state").GetString());
+            }
+            var pid = ((NpgsqlConnection)h.Db.Database.GetDbConnection()).ProcessID;
+            var second = ((NpgsqlConnection)other.Database.GetDbConnection()).ProcessID;
+            hold.Enabled = true;
+            Task first = writerFirst ? Change() : Consume(owner, cmd);
+            if (await Task.WhenAny(hold.Staged.Task, first) == first) await first;
+            Task later = writerFirst ? Consume(owner, cmd) : Change();
+            try
+            {
+                await WaitForQuoteWriter(observer, pid, second, "transactionid");
+                Assert.Empty(await QuoteEffects(observer, cmd.UseKey));
+            }
+            finally { hold.Release.TrySetResult(); }
+            await first;
+            if (writerFirst && action != "CONFIRM")
+            {
+                Assert.Equal("OWNER_PARTICIPANT_UNPROVEN", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => later)).Message);
+                Assert.Empty(await QuoteEffects(observer, cmd.UseKey));
+            }
+            else
+            {
+                await later;
+                var prior = await owner.RecoverPartnerAsync(cmd.CommandKey);
+                Assert.Equal("1", prior.Receipt.Mapping!.MappingRevision);
+                Assert.Equal(source.Semantic, prior.Receipt.Mapping.SemanticHash);
+                Assert.Equal(2, (await QuoteEffects(observer, cmd.UseKey)).Length);
+                var next = DirectCommand(f, "ACCEPT");
+                if (action == "CONFIRM") Assert.Equal("1", (await Consume(owner, next)).Receipt.Mapping!.MappingRevision);
+                else
+                {
+                    await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Consume(owner, next));
+                    Assert.Empty(await QuoteEffects(observer, next.UseKey));
+                }
+            }
+        }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public Task WP0440_Source_Savepoint_lease_renewal_with_unchanged_grants() => CheckSourceRenewal("lease");
+
+    [CurrentPermissionPostgresFact]
+    public Task WP0440_Source_Savepoint_mapping_requires_current_proof() => CheckSourceRenewal("mapping");
+
+    [CurrentPermissionPostgresFact]
+    public Task WP0440_Source_Savepoint_failed_or_missing_renewal_cannot_commit() => CheckSourceRenewal("rollback");
+
+    private async Task CheckSourceRenewal(string scenario)
+    {
+        await using var h = await Seed();
+        await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+        using var http = new HttpClient();
+        var source = new QuoteIntake(bridge, http);
+        var f = await DirectSeal(h, intake: source);
+        var q = f.Quote;
+        var store = new FormalQuoteStoreV1(h.Db, ScopeEnvironment, "REAL", q.Protection);
+        var workspace = MappingService(h, h.Db, q.Protection, source.Mapping);
+        await using var tx = await h.Db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+        var native = (NpgsqlTransaction)tx.GetDbTransaction();
+        await BpUseScopeGate.HoldIamAsync(h.Db, default);
+        var access = new OperationsAccessV1(h.Db, q.Authority,
+            await q.Authority.AuthorityAsync(FormalQuoteOwnerV1.Resource, "issue", default)) { HoldsWriteFence = true };
+        var creation = (await store.Operation(q.Created.OperationId, default))!;
+        var validation = new FormalQuoteOwnerV1.PartnerValidation(h.Db);
+        var otherChecks = 0;
+        validation.SourceTerms += _ => otherChecks++;
+        async Task<CommercialIntakeService.QuoteSource> Hold() =>
+            (await source.Service.HoldQuoteAsync(h.Db, native, access, creation.Origin!, creation, validation, default))!;
+        async Task<DateTimeOffset> Final()
+        {
+            await access.ValidateFinalAsync(default);
+            return await validation.Validate(h.User, default);
+        }
+        async Task<BusinessPartnerWorkspaceV1.QuoteMapping> Map(CommercialIntakeService.QuoteSource proof)
+        {
+            await BpUseScopeGate.LockAsync(h.Db, DirectLegal, false, default);
+            return await workspace.HoldQuoteMapping(access, native, proof, f.Estimate.SourceFixture.Customer, validation, default);
+        }
+
+        await tx.CreateSavepointAsync("lease");
+        var firstEnd = (await validation.DatabaseTime(default)).AddSeconds(3);
+        if (scenario == "lease") source.RegistrationUntil = firstEnd;
+        var first = await Hold();
+        await first.Recheck(default);
+        var prior = scenario == "mapping" ? await Map(first) : null;
+        var checks = validation.SourceTerms!.GetInvocationList().Length;
+        if (scenario == "lease")
+        {
+            // 未回退时，重复观察不能替换仍受保护的短租约。
+            source.RegistrationUntil = null;
+            await (await Hold()).Recheck(default);
+            Assert.Throws<OrderPriceCorrectionException>(() => validation.SourceTerms(firstEnd));
+        }
+        if (prior != null) Assert.Same(prior, await Map(first));
+        await tx.RollbackToSavepointAsync("lease");
+        if (scenario == "rollback")
+        {
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(Final);
+            var other = creation.Origin! with { Id = Guid.NewGuid() };
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => source.Service.HoldQuoteAsync(
+                h.Db, native, access, other, creation with { Origin = other }, validation, default));
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(Final);
+            var bad = creation.Origin! with { IntakeId = "UNKNOWN" };
+            await Assert.ThrowsAsync<CommercialProtocolException>(() => source.Service.HoldQuoteAsync(
+                h.Db, native, access, bad, creation with { Origin = bad }, validation, default));
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(Final);
+            await tx.RollbackToSavepointAsync("lease");
+        }
+        source.RegistrationUntil = null;
+        if (scenario == "mapping") source.Sections = source.Sections.Where(s => s != "requestedBy").ToArray();
+        var fresh = await Hold();
+        await fresh.Recheck(default);
+        await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => first.Recheck(default));
+        if (prior != null)
+        {
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(Final);
+            await tx.CreateSavepointAsync("mapping");
+            var renewed = await Map(fresh);
+            await renewed.Verify(default);
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => prior.Verify(default));
+            await Final();
+            await tx.RollbackToSavepointAsync("mapping");
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(Final);
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                workspace.HoldQuoteMapping(access, native, fresh, "UNKNOWN", validation, default));
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(Final);
+            await (await Map(fresh)).Verify(default);
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => renewed.Verify(default));
+        }
+        if (scenario == "lease")
+            while (await validation.DatabaseTime(default) <= firstEnd) await Task.Delay(40);
+        var now = await Final();
+        Assert.True(otherChecks > 0);
+        Assert.Equal(checks, validation.SourceTerms.GetInvocationList().Length);
+        if (scenario == "rollback")
+        {
+            await tx.RollbackToSavepointAsync("lease");
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(Final);
+            await tx.RollbackAsync();
+        }
+        else if (scenario == "mapping")
+        {
+            var history = new OperationsAccessV1(h.Db, q.Authority,
+                await q.Authority.AuthorityAsync(FormalQuoteOwnerV1.Resource, "issue", default));
+            var terms = new FormalQuoteOwnerV1.PartnerValidation(h.Db);
+            var end = (await terms.DatabaseTime(default)).AddMinutes(1);
+            source.RegistrationUntil = end;
+            Assert.Null(await source.Service.HoldQuoteAsync(h.Db, native, history, creation.Origin!, null, terms, default));
+            await history.ValidateFinalAsync(default);
+            Assert.Throws<OrderPriceCorrectionException>(() => terms.SourceTerms!(end));
+            source.Sections = ["forecast"];
+            Assert.Equal("FORBIDDEN", (await Assert.ThrowsAsync<CommercialProtocolException>(
+                () => history.ValidateFinalAsync(default))).Code);
+            Assert.Equal("FORBIDDEN", (await Assert.ThrowsAsync<CommercialProtocolException>(Final)).Code);
+            await tx.RollbackAsync();
+        }
+        else
+        {
+            Assert.True(firstEnd < now && now < fresh.Origin.ValidUntil);
+            await tx.ReleaseSavepointAsync("lease");
+            await tx.CommitAsync();
+        }
+        Assert.Equal(0, await UseReceiptCount(h));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0440_Source_fences_proof_requires_same_native_transaction_and_survives_only_held_savepoints()
+    {
+        var counter = new QuoteRootCounter();
+        await using var h = await Seed(counter);
+        await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+        using var http = new HttpClient();
+        var source = new QuoteIntake(bridge, http);
+        var f = await DirectSeal(h, intake: source);
+        var q = f.Quote;
+        var store = new FormalQuoteStoreV1(h.Db, ScopeEnvironment, "REAL", q.Protection);
+        await using var tx = await h.Db.Database.BeginTransactionAsync();
+        var native = (NpgsqlTransaction)tx.GetDbTransaction();
+        await BpUseScopeGate.HoldIamAsync(h.Db, default);
+        var access = new OperationsAccessV1(h.Db, q.Authority,
+            await q.Authority.AuthorityAsync(FormalQuoteOwnerV1.Resource, "issue", default)) { HoldsWriteFence = true };
+        var creation = (await store.Operation(q.Created.OperationId, default))!;
+        var validation = new FormalQuoteOwnerV1.PartnerValidation(h.Db);
+        async Task<CommercialIntakeService.QuoteSource> Hold() =>
+            (await source.Service.HoldQuoteAsync(h.Db, native, access, creation.Origin!, creation, validation, default))!;
+        await tx.CreateSavepointAsync("intake");
+        var initial = await Hold();
+        await initial.Recheck(default);
+        await (await Hold()).Recheck(default);
+        var firstCount = counter.IntakeRegistrations;
+        await tx.RollbackToSavepointAsync("intake");
+        var expired = await Record.ExceptionAsync(() => initial.Recheck(default));
+        var fresh = await Hold();
+        await fresh.Recheck(default);
+        await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => initial.Recheck(default));
+        await using var other = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+        await using var foreign = await other.Database.BeginTransactionAsync();
+        await BpUseScopeGate.LockAsync(other, DirectLegal, false, default);
+        var map = new ErpOrderAuthoritativePartnerUseSource(source.Mapping, TimeProvider.System);
+        var wrong = await Record.ExceptionAsync(() => map.ReadQuoteAsync(other, (NpgsqlTransaction)foreign.GetDbTransaction(),
+            fresh, h.User, f.Estimate.SourceFixture.Customer, new(other), default));
+        await foreign.RollbackAsync();
+        await tx.RollbackAsync();
+        output.WriteLine($"保存点回滚后旧受理拒绝 {expired != null}，异连接拒绝 {wrong != null}，两次触达后登记 {firstCount}，重取后 {counter.IntakeRegistrations}");
+        Assert.Equal("LOCK_PLAN_UNPROVEN", Assert.IsType<OrderPriceCorrectionException>(expired).Message);
+        Assert.Equal("LOCK_PLAN_UNPROVEN", Assert.IsType<OrderPriceCorrectionException>(wrong).Message);
+        Assert.Equal((1, 2), (firstCount, counter.IntakeRegistrations));
+        Assert.Equal(0, await UseReceiptCount(h));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0440_Source_supplement_waits_on_handoff_then_recovers_after_result_read_revocation()
+    {
+        await using var h = await Seed();
+        await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+        using var http = new HttpClient();
+        var source = new QuoteIntake(bridge, http) { Supplement = true };
+        var f = await DirectSeal(h, intake: source);
+        var owner = f.Quote.Owner;
+        var cmd = DirectCommand(f);
+        await using var writer = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+        await using var observer = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+        await h.Db.Database.OpenConnectionAsync();
+        await using var tx = await writer.Database.BeginTransactionAsync();
+        var native = (NpgsqlTransaction)tx.GetDbTransaction();
+        await CommercialProtectionStoreV1.LockKeyAsync(native.Connection!, native, "ic-handoff", h.Tenant,
+            "CRM_HO/" + source.Handoff.ToString("D"), default);
+        var pending = Consume(owner, cmd);
+        try
+        {
+            await WaitForQuoteWriter(observer, native.Connection!.ProcessID, ((NpgsqlConnection)h.Db.Database.GetDbConnection()).ProcessID,
+                "advisory ExclusiveLock");
+            Assert.Empty(await QuoteEffects(observer, cmd.UseKey));
+        }
+        finally { await tx.CommitAsync(); }
+        var result = await pending;
+        Assert.Equal(2, result.Origin.Version);
+        Assert.Equal("2", Assert.Single(result.Receipt.DependencyRefs, x => x.Purpose == "OPP-INTAKE/1").Version);
+        Assert.Equal(source.Handoff, Guid.Parse(Assert.Single(result.Receipt.DependencyRefs, x => x.Purpose == "CRM-HO-OPP/1").Id));
+        var menu = await h.Db.Sys_Menus.SingleAsync(m => m.MenuKey == "commercial-intake");
+        await h.Db.Sys_RoleActions.Where(a => a.MenuId == menu.MenuId && a.ActionCode == "result" && a.RoleId == 72).ExecuteDeleteAsync();
+        await HiddenQuote(() => owner.RecoverPartnerAsync(cmd.CommandKey));
+        await HiddenQuote(() => owner.RecoverPartnerAsync(Guid.NewGuid()));
+        await HiddenQuote(() => owner.CheckPartnerAsync(cmd with { EffectId = Guid.NewGuid() }, null));
+        await EngineeringAction(h, "commercial-intake", "result");
+        Assert.Equal(Digest(result), Digest(await owner.RecoverPartnerAsync(cmd.CommandKey)));
+        Assert.Equal(1, await UseReceiptCount(h));
     }
 
     private static async Task HiddenQuote(Func<Task> attempt)
@@ -111,11 +452,43 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         await using var h = await Seed();
         var f = await DirectSeal(h);
+        await CheckFrozenReview(h, f);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0440_Source_both_seals_verify_actual_draft_editors_and_voters()
+    {
+        await using var h = await Seed();
+        await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+        using var http = new HttpClient();
+        var source = new QuoteIntake(bridge, http);
+        var f = await DirectSeal(h, intake: source);
+        await CheckFrozenReview(h, f);
+        var q = f.Quote;
+        var draft = await q.Owner.ExecuteAsync(q.Command(f.Seal, "REVISE"));
+        var selection = await q.Owner.SelectAsync(q.Root, draft.ETag, q.Body);
+        var saved = await q.Owner.ExecuteAsync(q.Command(draft, "SAVE") with { Body = q.Body, Context = selection.Context });
+        var next = await f.Approve(await q.Owner.ExecuteAsync(q.Command(saved, "SUBMIT") with { Engineering = q.Technical }));
+        Assert.Equal(2, next.State.VersionNo);
+        var successor = f with { Seal = next };
+        await CheckFrozenReview(h, successor);
+        await Consume(q.Owner, DirectCommand(successor));
+        await h.Db.Sys_Users.Where(x => x.Id == q.Reviewer).ExecuteUpdateAsync(s => s.SetProperty(x => x.Enable, false));
+        var accept = DirectCommand(successor, "ACCEPT");
+        await HiddenQuote(() => Consume(q.Owner, accept));
+        Assert.Empty(await QuoteEffects(h.Db, accept.UseKey));
+    }
+
+    private static async Task CheckFrozenReview(Harness h, DirectQuote f)
+    {
         var q = f.Quote;
         await using var tx = await h.Db.Database.BeginTransactionAsync();
         var store = new FormalQuoteStoreV1(h.Db, ScopeEnvironment, "REAL", q.Protection);
-        var original = (await store.Version(q.Root, 1, default))!;
+        var original = (await store.Version(q.Root, f.Seal.State.VersionNo, default))!;
         var chain = await store.Trace(original, default);
+        var editors = await store.Editors(chain.Draft.Receipt.State, chain.Submission.Actor, default);
+        Assert.Contains(h.User, editors);
+        Assert.DoesNotContain(q.Reviewer, editors);
         var access = new OperationsAccessV1(h.Db, q.Authority, await q.Authority.AuthorityAsync(
             FormalQuoteOwnerV1.Resource, "issue", default)) { HoldsWriteFence = true };
         await q.Approval.RecheckSealed(access, store, chain, f.Seal.State, default);
@@ -128,6 +501,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         foreach (var mutation in new[]
         {
             chain with { Draft = chain.Submission },
+            chain with { Draft = chain.Draft with { Receipt = f.Seal } },
             chain with { Submission = chain.Submission with { Actor = q.Reviewer } },
             chain with { Applied = Replace(review with { Application = null }) },
             chain with { Applied = Replace(review with { Approvers = [h.User] }) },
@@ -883,9 +1257,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 hold.Enabled = true;
                 var consuming = Consume(q.Owner, cmd);
                 if (await Task.WhenAny(consuming, hold.Staged.Task) == consuming) await consuming;
-                var disabling = Disable();
-                hold.Release.TrySetResult();
-                await disabling;
+                try
+                {
+                    await Disable();
+                    Assert.False(consuming.IsCompleted);
+                }
+                finally { hold.Release.TrySetResult(); }
                 Assert.Equal(cmd, (await consuming).Command);
                 Assert.Equal(2, (await QuoteEffects(writer, cmd.UseKey)).Length);
                 var next = DirectCommand(f, "ACCEPT");
