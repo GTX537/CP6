@@ -13,23 +13,47 @@ namespace CP6.Core.Services.ErpIntegration;
 
 public sealed partial class CommercialIntakeService
 {
+    private sealed class QuotePermission(Access initial, Func<CancellationToken, Task<Access>> readScope)
+    {
+        internal Access Initial { get; } = initial;
+        private DateTimeOffset until = initial.Scope.ValidUntil;
+
+        internal void Include(Access current)
+        {
+            if (current.Stamp != Initial.Stamp) throw Failure("FORBIDDEN");
+            until = Minimum(until, current.Scope.ValidUntil);
+        }
+
+        internal async Task Recheck(CancellationToken ct) => Include(await readScope(ct));
+
+        internal void CheckTerms(DateTimeOffset at)
+        {
+            if (at >= until) throw FormalQuoteRulesV1.Missing();
+        }
+    }
+
     internal sealed class QuoteSource
     {
         private readonly CP6Context context;
         private readonly NpgsqlTransaction transaction;
+        private readonly OperationsAccessV1 access;
         private readonly Guid actor;
+        private readonly QuotePermission permission;
         private readonly string generation;
         private readonly Func<CancellationToken, Task> readOriginal;
         internal QuotePartnerOriginV1 Origin { get; }
         internal BpUseSourceRef Request { get; }
         internal BpUseSourceRef Result { get; }
 
-        private QuoteSource(CP6Context context, NpgsqlTransaction transaction, Guid actor, string generation,
+        private QuoteSource(CP6Context context, NpgsqlTransaction transaction, OperationsAccessV1 access,
+            QuotePermission permission, string generation,
             QuotePartnerOriginV1 origin, BpUseSourceRef request, BpUseSourceRef result, Func<CancellationToken, Task> readOriginal)
         {
             this.context = context;
             this.transaction = transaction;
-            this.actor = actor;
+            this.access = access;
+            actor = access.ActorId;
+            this.permission = permission;
             this.generation = generation;
             this.readOriginal = readOriginal;
             Origin = origin;
@@ -42,14 +66,25 @@ public sealed partial class CommercialIntakeService
             OperationsAccessV1 access, QuotePartnerOriginV1 origin, FormalQuoteStoreV1.Original? creation,
             FormalQuoteOwnerV1.PartnerValidation validation, CancellationToken ct)
         {
-            var read = await owner.QuoteAccess(context, tx, access, origin, creation, validation, ct);
-            if (creation == null) return null;
+            var permission = await owner.QuoteAccess(context, tx, access, origin, creation, ct);
+            if (creation == null)
+            {
+                access.AtCommit(permission.Recheck);
+                validation.SourceTerms += permission.CheckTerms;
+                return null;
+            }
+            var previous = validation.Intake;
+            if (previous != null && (!ReferenceEquals(previous.access, access) || !ReferenceEquals(previous.transaction, tx) ||
+                previous.actor != access.ActorId ||
+                previous.Origin.Tenant != origin.Tenant || previous.Origin.Id != origin.Id))
+                throw BpUseScopeGate.LockUnproven();
             await EngineeringQuoteStoreV1.RequireCommitted(context, ct);
             await BpUseScopeGate.RequireBeforeEstimateAndQuoteAsync(context, ct);
             var db = tx.Connection!;
             var address = $"ic-handoff/{origin.Tenant:D}/CRM_HO/{origin.Id:D}";
             await OwnerAdmissionLocksV1.Hold(context, address, async () =>
             {
+                if (await GenerationOf(context, ct) != "") throw BpUseScopeGate.LockUnproven();
                 await LockRoot(db, tx, origin.Tenant, origin.Id, ct);
                 var mark = Guid.NewGuid().ToString("D");
                 await context.Database.ExecuteSqlInterpolatedAsync(
@@ -57,13 +92,31 @@ public sealed partial class CommercialIntakeService
             }, ct);
             var generation = await GenerationOf(context, ct);
             if (!Guid.TryParseExact(generation, "D", out _)) throw BpUseScopeGate.LockUnproven();
-            var initial = await owner.AcceptedQuote(db, tx, read, origin, creation, ct);
+            var initial = await owner.AcceptedQuote(db, tx, permission.Initial, origin, creation, ct);
             async Task ReadOriginal(CancellationToken token)
             {
-                if (await owner.AcceptedQuote(db, tx, read, origin, creation, token) != initial)
+                if (await owner.AcceptedQuote(db, tx, permission.Initial, origin, creation, token) != initial)
                     throw Failure("ORIGINAL_UNPROVEN");
             }
-            return new(context, tx, access.ActorId, generation, origin, initial.Request, initial.Result, ReadOriginal);
+            var proof = new QuoteSource(context, tx, access, permission, generation, origin, initial.Request, initial.Result, ReadOriginal);
+            if (previous == null)
+            {
+                access.AtCommit(last => validation.Intake!.CheckAccess(last));
+                validation.SourceTerms += at => validation.Intake!.permission.CheckTerms(at);
+            }
+            else
+            {
+                if (previous.Origin != origin) throw BpUseScopeGate.LockUnproven();
+                // 同代重读仅可收紧期限。新代次只能由回退后重新取得交接锁产生。
+                if (previous.generation == generation)
+                {
+                    previous.permission.Include(permission.Initial);
+                    return previous;
+                }
+                await proof.Recheck(ct);
+                await proof.CheckAccess(ct);
+            }
+            return validation.Intake = proof;
         }
 
         private static Task<string> GenerationOf(CP6Context db, CancellationToken ct) =>
@@ -79,6 +132,12 @@ public sealed partial class CommercialIntakeService
                 throw BpUseScopeGate.LockUnproven();
         }
 
+        private async Task CheckAccess(CancellationToken ct)
+        {
+            await RequireHeld(context, transaction, access.ActorId, ct);
+            await permission.Recheck(ct);
+        }
+
         internal async Task Recheck(CancellationToken ct)
         {
             await RequireHeld(context, transaction, actor, ct);
@@ -91,9 +150,8 @@ public sealed partial class CommercialIntakeService
         CancellationToken ct) => QuoteSource.Hold(this, context, tx, access, origin, creation, validation, ct);
 
     // 运营外层已持 IAM 根。只借原连接和原事务，历史查回只检查当前披露范围，不再判断交易资格。
-    private async Task<Access> QuoteAccess(CP6Context context, NpgsqlTransaction tx, OperationsAccessV1 access,
-        QuotePartnerOriginV1 origin, FormalQuoteStoreV1.Original? creation, FormalQuoteOwnerV1.PartnerValidation validation,
-        CancellationToken ct)
+    private async Task<QuotePermission> QuoteAccess(CP6Context context, NpgsqlTransaction tx, OperationsAccessV1 access,
+        QuotePartnerOriginV1 origin, FormalQuoteStoreV1.Original? creation, CancellationToken ct)
     {
         BpUseScopeGate.RequireTransaction(context, tx);
         if (tx.IsolationLevel != IsolationLevel.ReadCommitted || !access.OwnsContext(context) ||
@@ -115,19 +173,7 @@ public sealed partial class CommercialIntakeService
         }
 
         await store.RequireNativeAsync(db, tx, ct);
-        var read = await ReadScope(ct);
-        var until = read.Scope.ValidUntil;
-        access.AtCommit(async last =>
-        {
-            var current = await ReadScope(last);
-            if (current.Stamp != read.Stamp) throw Failure("FORBIDDEN");
-            until = Minimum(until, current.Scope.ValidUntil);
-        });
-        validation.SourceTerms += at =>
-        {
-            if (at >= until) throw FormalQuoteRulesV1.Missing();
-        };
-        return read;
+        return new(await ReadScope(ct), ReadScope);
     }
 
     // 在已持交接根下读出唯一已决版本。单有投影、回执或当前槽均不足以证明受理。

@@ -16,6 +16,24 @@
 |伙伴映射|ErpOrderAuthoritativePartnerUseSource.ReadQuoteAsync 和旧入口共享选取核心。先核法人共享门、主写者与触发器，锁准确槽、反向认领、使用守卫以及两项启用的权威登记。BusinessPartnerWorkspaceV1.HoldQuoteMapping 复算语义摘要，核规范事件、同组织、原账户响应及签认、ACTIVE、唯一 LINKED 候选和当前决定。映射修订对应映射事件，决定位置对应签认，账户业务版对应观察与守卫。均按准确值核查，不借用投影、不按浮点比较。缺项、冲突、失效或出现更晚决定均拒绝。|
 |共同期限与提交|沿用 PartnerValidation 的数据库取时。取得所有门后、两侧暂写及最终权限复查后，分别在同一时点核对受理登记、来源、账户观察、签认、报价、工程及财务期限，截止时刻不再放行。BpUseParticipant.Quote 只用已持门完成一次登记。用途表账户及映射修订与原件逐项相等，回执保留交接、受理、账户、决定和规范事件引用。回执摘要与报价证据、业务效果和审计互相绑定。|
 
+### 乙段 R1 受理号与保存点
+
+报价仅在识别受理号时复用 `CommercialWireV1.RequireKey`。上限是 128 个 Unicode 标量。空值、空串、全空白和控制字符无效，非全空白原值可含首尾空格。创建来源、受理表的 `text` 键、保护体、OPP-INTAKE/1 和用途依赖都按原值传递和比较。旧 UUID 字符串仍作为文本业务键。通用报价 Code 与受理入库规则保持原样。
+
+每次外层尝试的 `PartnerValidation` 只保存一份当前受理证明和一份当前映射证明。受理按原交接锁代次判断，映射另有随事务回退的标记，因为保存点可能在两次取锁之间。同代重复读取不能延长受理租约。回退后旧登记继续阻止提交，直到同一交接根完整重取并复核对应原件。映射曾经参加时，单独重取受理不足以提交。旧句柄仍核自身代次。历史查回没有交接锁，保留独立的权限和期限复核。
+
+开工头 `112089f0a8e7e1635395389f6d102461dd96f806` 的四条新增用例均复现失败。修订后 `green-Source/results/p001.trx` 的 12 项全部通过。第 19 行覆盖 126 个扩展汉字加首尾各一空格，从真实受理到 ISSUE、ACCEPT 和两次原键恢复，另核 129 标量、旧 UUID 和空值。第 16、18、20 行覆盖租约更新、未重取、换根、失败、再次回退、仅回退映射、旧句柄、历史读和撤权。第 9、23 行分别验证映射到期整笔回滚和交接锁计数。证据根为 `D:/CP6-test-artifacts/WP04-40/b-r1-20261225T193024Z/`，下方乙段初次交付的行号和计数保留原口径。
+
+修订版按影响实跑 19 项，全部通过，无跳过。除主组外，拒绝组 1 项、双连接竞争 4 项、兼容组 2 项。四种映射操作的两种先后共 8 次均观察到 transactionid ShareLock。见 `run-counts.json`、`green-Race/results/p001.trx` 和 `run-methods.txt`。另按方法去重保留历史覆盖 215 项，见 `reuse-counts.json`，不计入本轮实跑。
+
+### 有来源报价的部署前提与有效期
+
+新用途在同一连接读取受理原件。数据库角色需要 `erp_integration` 的 USAGE 及以下九表的 SELECT。交接定位涉及 `ic_inbox_v1`、`ic_slot_v1`、`ic_handoff_v1`、`ic_request_v1`，决定及原结果涉及 `ic_decision_v1`、`ic_intake_v1`、`ic_result_v1`、`ic_command_v1`、`ic_execution_v1`。还须具备既有映射读取权限，并能在 `main_bp` 的 `mapping_slots`、`mapping_reverse_claims`、`mapping_use_guards`、`mapping_authorities` 取得共享行锁。
+
+乙段独立复核的 `VB40_Role_staged_read_and_lock_permissions` 证明，仅有直报夹具权限会在受理读取处得到 42501，补读权后四张映射表只给 SELECT 仍不能取锁。隔离库逐表补单列 UPDATE 只用于定位缺口，不可照搬为生产授权。部署前须核实实际角色、最小授权和隔离边界。本轮不加授权或迁移，也未核验线上角色。
+
+映射资格仍取原映射修订引用的账户观察，有效期 10 分钟，截止时刻起拒绝新用途。同版 CONFIRM 即使带来更新的观察也不会续期。独立复核的 `VB40_Confirm_with_fresh_account_does_not_renew_original_observation` 已在原观察截止时验证拒绝。WP04-41、WP04-11 接入长周期报价前须先确定如何更新资格证明。既有提交的查回仍按当前披露权办理。
+
 ### 乙段锁序与写者
 
 |写者|先后及等待位置|

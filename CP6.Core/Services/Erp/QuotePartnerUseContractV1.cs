@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using CP6.Core.EFDbContext;
+using CP6.Core.Services.ErpIntegration;
 using Npgsql;
 
 namespace CP6.Core.Services.Erp;
@@ -29,7 +30,13 @@ internal sealed record QuotePartnerOriginV1(string Owner, Guid Id, long Version,
     // 沿用创建原件的 JSON 字段。受理号是 OPP-INTAKE/1 文本业务键，交接根和账户才是 UUID。
     internal bool IsManual => Kind == "MANUAL" && Owner == "Main.QTN" && IntakeId == null && AccountId == null;
     internal bool IsIntake => Kind == "INTAKE" && Owner == "MAIN_INTAKE" && Id != Guid.Empty && Version > 0 &&
-        AccountId is { } account && account != Guid.Empty && FormalQuoteRulesV1.Code(IntakeId) && FormalQuoteRulesV1.Hash(Digest);
+        AccountId is { } account && account != Guid.Empty && ValidIntakeNumber(IntakeId) && FormalQuoteRulesV1.Hash(Digest);
+
+    private static bool ValidIntakeNumber(string? number)
+    {
+        try { return CommercialWireV1.RequireKey(number) == number; }
+        catch (CommercialProtocolException error) when (error.Code == "DOMAIN_TYPE_MISMATCH") { return false; }
+    }
 
     internal static string IntakeDigest(string creation, string request, string result) =>
         FormalQuoteRulesV1.Digest(new { creation, request, result });

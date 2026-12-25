@@ -158,6 +158,9 @@ public sealed partial class FormalQuoteOwnerV1
         internal Func<CancellationToken, Task>? CheckStaff { get; set; }
         internal Action<DateTimeOffset>? CheckTerms { get; set; }
         internal Action<DateTimeOffset>? SourceTerms { get; set; }
+        // 每次外层尝试独有。保存点回退后，终检仍须看到旧证明失效，直至同根重取成功。
+        internal CommercialIntakeService.QuoteSource? Intake { get; set; }
+        internal BusinessPartnerWorkspaceV1.QuoteMapping? Mapping { get; set; }
 
         internal Task<DateTimeOffset> DatabaseTime(CancellationToken ct) =>
             context.Database.SqlQueryRaw<DateTimeOffset>("""SELECT pg_catalog.clock_timestamp() AS "Value" """).SingleAsync(ct);

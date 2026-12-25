@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using CP6.Core.Services.ErpIntegration;
@@ -113,7 +114,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private sealed class QuoteIntake(MappingOwnerFixture bridge, HttpClient transport) : ICommercialIntakeAuthorityV1
     {
         private readonly CommercialProtectionScenario.OwnerDirectory originals = new();
-        private const string IntakeNumber = "INTAKE-QTN-40";
+        internal string IntakeNumber = "INTAKE-QTN-40";
+        internal DateTimeOffset? RegistrationUntil;
         private readonly DateTimeOffset until = DateTimeOffset.UtcNow.AddHours(1);
         private CommercialOriginalV1 request = null!;
         private string result = "";
@@ -290,7 +292,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         {
             Assert.Same(db, tx.Connection);
             Assert.Equal(request.Route.TenantId, tenant);
-            return Task.FromResult(new IcRegistrationV1([DirectLegal], "scope-1", "field-1", Sections, until,
+            return Task.FromResult(new IcRegistrationV1([DirectLegal], "scope-1", "field-1", Sections, RegistrationUntil ?? until,
                 new("MAIN_INTAKE", "registration", "1", "fixture-registration"), true, "fixture-writers-v1", ["FIXTURE_OWNER"]));
         }
         public Task<IcTransportV1> VerifyAsync(NpgsqlConnection db, NpgsqlTransaction tx, EngineeringIntakeCallerV1 caller,
@@ -328,6 +330,43 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.True(DateTimeOffset.UtcNow < until);
             return Task.CompletedTask;
         }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0440_Source_scalar_intake_number_is_exact_through_both_uses_and_recovery()
+    {
+        await using var h = await Seed();
+        await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+        using var http = new HttpClient();
+        var number = " " + string.Concat(Enumerable.Repeat("\U00020000", 126)) + " ";
+        Assert.Equal(128, number.EnumerateRunes().Count());
+        Assert.Equal(number, CommercialWireV1.RequireKey(number));
+        var source = new QuoteIntake(bridge, http) { IntakeNumber = number };
+        var f = await DirectSeal(h, intake: source);
+        var origin = f.Quote.Host.Origin!;
+        Assert.Equal(number, origin.IntakeId);
+        Assert.Equal(number, await h.Db.Database.SqlQuery<string>($"""
+            SELECT intake_id AS "Value" FROM erp_integration.ic_intake_v1 WHERE tenant_id={h.Tenant} AND h={source.Handoff}
+            """).SingleAsync());
+        foreach (var invalid in new[] { null, "", "   ", "a\tb", number + "A" })
+        {
+            Assert.Throws<CommercialProtocolException>(() => CommercialWireV1.RequireKey(invalid));
+            Assert.False((origin with { IntakeId = invalid }).IsIntake);
+        }
+        Assert.True((origin with { IntakeId = Guid.NewGuid().ToString("D").ToUpperInvariant() }).IsIntake);
+        Assert.False((origin with { Owner = "CRM_HO" }).IsIntake);
+        foreach (var action in new[] { "ISSUE", "ACCEPT" })
+        {
+            var cmd = DirectCommand(f, action);
+            var saved = await Consume(f.Quote.Owner, cmd);
+            var recovered = await f.Quote.Owner.RecoverPartnerAsync(cmd.CommandKey);
+            Assert.Equal(Digest(saved), Digest(recovered));
+            Assert.Equal(number, recovered.Origin.IntakeId);
+            var reference = Assert.Single(recovered.Receipt.DependencyRefs, r => r.Purpose == "OPP-INTAKE/1");
+            Assert.Equal(("MAIN_INTAKE", number, "1"), (reference.Owner, reference.Id, reference.Version));
+            Assert.True(Hash(reference.Digest));
+        }
+        Assert.Equal(2, await UseReceiptCount(h));
     }
 
     [CurrentPermissionPostgresFact]

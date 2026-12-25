@@ -163,6 +163,133 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     [CurrentPermissionPostgresFact]
+    public Task WP0440_Source_Savepoint_lease_renewal_with_unchanged_grants() => CheckSourceRenewal("lease");
+
+    [CurrentPermissionPostgresFact]
+    public Task WP0440_Source_Savepoint_mapping_requires_current_proof() => CheckSourceRenewal("mapping");
+
+    [CurrentPermissionPostgresFact]
+    public Task WP0440_Source_Savepoint_failed_or_missing_renewal_cannot_commit() => CheckSourceRenewal("rollback");
+
+    private async Task CheckSourceRenewal(string scenario)
+    {
+        await using var h = await Seed();
+        await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+        using var http = new HttpClient();
+        var source = new QuoteIntake(bridge, http);
+        var f = await DirectSeal(h, intake: source);
+        var q = f.Quote;
+        var store = new FormalQuoteStoreV1(h.Db, ScopeEnvironment, "REAL", q.Protection);
+        var workspace = MappingService(h, h.Db, q.Protection, source.Mapping);
+        await using var tx = await h.Db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+        var native = (NpgsqlTransaction)tx.GetDbTransaction();
+        await BpUseScopeGate.HoldIamAsync(h.Db, default);
+        var access = new OperationsAccessV1(h.Db, q.Authority,
+            await q.Authority.AuthorityAsync(FormalQuoteOwnerV1.Resource, "issue", default)) { HoldsWriteFence = true };
+        var creation = (await store.Operation(q.Created.OperationId, default))!;
+        var validation = new FormalQuoteOwnerV1.PartnerValidation(h.Db);
+        var otherChecks = 0;
+        validation.SourceTerms += _ => otherChecks++;
+        async Task<CommercialIntakeService.QuoteSource> Hold() =>
+            (await source.Service.HoldQuoteAsync(h.Db, native, access, creation.Origin!, creation, validation, default))!;
+        async Task<DateTimeOffset> Final()
+        {
+            await access.ValidateFinalAsync(default);
+            return await validation.Validate(h.User, default);
+        }
+        async Task<BusinessPartnerWorkspaceV1.QuoteMapping> Map(CommercialIntakeService.QuoteSource proof)
+        {
+            await BpUseScopeGate.LockAsync(h.Db, DirectLegal, false, default);
+            return await workspace.HoldQuoteMapping(access, native, proof, f.Estimate.SourceFixture.Customer, validation, default);
+        }
+
+        await tx.CreateSavepointAsync("lease");
+        var firstEnd = (await validation.DatabaseTime(default)).AddSeconds(3);
+        if (scenario == "lease") source.RegistrationUntil = firstEnd;
+        var first = await Hold();
+        await first.Recheck(default);
+        var prior = scenario == "mapping" ? await Map(first) : null;
+        var checks = validation.SourceTerms!.GetInvocationList().Length;
+        if (scenario == "lease")
+        {
+            // 未回退时，重复观察不能替换仍受保护的短租约。
+            source.RegistrationUntil = null;
+            await (await Hold()).Recheck(default);
+            Assert.Throws<OrderPriceCorrectionException>(() => validation.SourceTerms(firstEnd));
+        }
+        if (prior != null) Assert.Same(prior, await Map(first));
+        await tx.RollbackToSavepointAsync("lease");
+        if (scenario == "rollback")
+        {
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(Final);
+            var other = creation.Origin! with { Id = Guid.NewGuid() };
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => source.Service.HoldQuoteAsync(
+                h.Db, native, access, other, creation with { Origin = other }, validation, default));
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(Final);
+            var bad = creation.Origin! with { IntakeId = "UNKNOWN" };
+            await Assert.ThrowsAsync<CommercialProtocolException>(() => source.Service.HoldQuoteAsync(
+                h.Db, native, access, bad, creation with { Origin = bad }, validation, default));
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(Final);
+            await tx.RollbackToSavepointAsync("lease");
+        }
+        source.RegistrationUntil = null;
+        if (scenario == "mapping") source.Sections = source.Sections.Where(s => s != "requestedBy").ToArray();
+        var fresh = await Hold();
+        await fresh.Recheck(default);
+        await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => first.Recheck(default));
+        if (prior != null)
+        {
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(Final);
+            await tx.CreateSavepointAsync("mapping");
+            var renewed = await Map(fresh);
+            await renewed.Verify(default);
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => prior.Verify(default));
+            await Final();
+            await tx.RollbackToSavepointAsync("mapping");
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(Final);
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                workspace.HoldQuoteMapping(access, native, fresh, "UNKNOWN", validation, default));
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(Final);
+            await (await Map(fresh)).Verify(default);
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => renewed.Verify(default));
+        }
+        if (scenario == "lease")
+            while (await validation.DatabaseTime(default) <= firstEnd) await Task.Delay(40);
+        var now = await Final();
+        Assert.True(otherChecks > 0);
+        Assert.Equal(checks, validation.SourceTerms.GetInvocationList().Length);
+        if (scenario == "rollback")
+        {
+            await tx.RollbackToSavepointAsync("lease");
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(Final);
+            await tx.RollbackAsync();
+        }
+        else if (scenario == "mapping")
+        {
+            var history = new OperationsAccessV1(h.Db, q.Authority,
+                await q.Authority.AuthorityAsync(FormalQuoteOwnerV1.Resource, "issue", default));
+            var terms = new FormalQuoteOwnerV1.PartnerValidation(h.Db);
+            var end = (await terms.DatabaseTime(default)).AddMinutes(1);
+            source.RegistrationUntil = end;
+            Assert.Null(await source.Service.HoldQuoteAsync(h.Db, native, history, creation.Origin!, null, terms, default));
+            await history.ValidateFinalAsync(default);
+            Assert.Throws<OrderPriceCorrectionException>(() => terms.SourceTerms!(end));
+            source.Sections = ["forecast"];
+            Assert.Equal("FORBIDDEN", (await Assert.ThrowsAsync<CommercialProtocolException>(
+                () => history.ValidateFinalAsync(default))).Code);
+            Assert.Equal("FORBIDDEN", (await Assert.ThrowsAsync<CommercialProtocolException>(Final)).Code);
+            await tx.RollbackAsync();
+        }
+        else
+        {
+            Assert.True(firstEnd < now && now < fresh.Origin.ValidUntil);
+            await tx.ReleaseSavepointAsync("lease");
+            await tx.CommitAsync();
+        }
+        Assert.Equal(0, await UseReceiptCount(h));
+    }
+
+    [CurrentPermissionPostgresFact]
     public async Task WP0440_Source_fences_proof_requires_same_native_transaction_and_survives_only_held_savepoints()
     {
         var counter = new QuoteRootCounter();

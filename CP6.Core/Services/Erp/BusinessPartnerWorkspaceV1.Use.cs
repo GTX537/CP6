@@ -21,15 +21,33 @@ public sealed partial class BusinessPartnerWorkspaceV1
     }
 
     internal sealed record QuoteMapping(BpUseMappingProof Proof, BpUseSourceRef[] References,
-        Func<CancellationToken, Task> Verify);
+        Func<CancellationToken, Task> Verify, string Generation, Func<CancellationToken, Task> RequireHeld,
+        Action<DateTimeOffset> CheckTerms);
+
+    private Task<string> QuoteMappingGeneration(CancellationToken ct) =>
+        db.Database.SqlQueryRaw<string>("""
+            SELECT coalesce(pg_catalog.current_setting('cp6.quote_mapping_generation',true),'') AS "Value"
+            """).SingleAsync(ct);
 
     internal async Task<QuoteMapping> HoldQuoteMapping(OperationsAccessV1 access, NpgsqlTransaction tx,
         CommercialIntakeService.QuoteSource source, string code, FormalQuoteOwnerV1.PartnerValidation validation, CancellationToken ct)
     {
         var legal = source.Origin.Legal;
-        if (mappingAuthority == null || !access.OwnsContext(db) || !access.HoldsWriteFence ||
+        if (mappingAuthority == null || !access.OwnsContext(db) || !access.HoldsWriteFence || validation.Intake != source ||
             source.Origin.AccountId is not { } account || account == Guid.Empty) throw BpUseScopeGate.Unproven();
+        await source.RequireHeld(db, tx, access.ActorId, ct);
         var read = await access.ActionAsync(Resource, MappingRead, ct);
+        // 保存点可能在受理锁之后、映射锁之前。只有映射自己的事务标记消失才允许重取。
+        var previous = validation.Mapping;
+        var held = await QuoteMappingGeneration(ct);
+        if (held != "")
+        {
+            if (previous == null || previous.Generation != held || previous.Proof.Current.BusinessPartnerKey != code)
+                throw BpUseScopeGate.LockUnproven();
+            await MappingAccess(read, legal, false, ct);
+            await previous.Verify(ct);
+            return previous;
+        }
         var selected = await new ErpOrderAuthoritativePartnerUseSource(mappingAuthority, clock)
             .ReadQuoteAsync(db, tx, source, access.ActorId, code, validation, ct);
         var proof = selected.Proof;
@@ -49,10 +67,22 @@ public sealed partial class BusinessPartnerWorkspaceV1
         if (original == null || RequireMappingEvent(original).BpKey != code) throw BpUseScopeGate.Unproven();
         await MappingAccess(read, legal, false, ct);
 
+        var generation = Guid.NewGuid().ToString("D");
+        async Task RequireHeld(CancellationToken token)
+        {
+            await source.RequireHeld(db, tx, access.ActorId, token);
+            if (await QuoteMappingGeneration(token) != generation) throw BpUseScopeGate.LockUnproven();
+        }
+
         // 当前头、反向认领和使用守卫已经持有行锁。复核时只读已有坐标，绝不在报价根后补锁。
         async Task Verify(CancellationToken token)
         {
-            BpUseScopeGate.RequireTransaction(db, tx);
+            await RequireHeld(token);
+            await VerifyRows(token);
+        }
+
+        async Task VerifyRows(CancellationToken token)
+        {
             await ErpOrderAuthoritativePartnerUseSource.RequireMappingGuards(db, token);
             if (!await db.Database.SqlQuery<bool>($"""
                 SELECT EXISTS(SELECT FROM main_bp.mapping_slots s
@@ -71,16 +101,30 @@ public sealed partial class BusinessPartnerWorkspaceV1
                 """).SingleAsync(token)) throw BpUseScopeGate.Unproven();
         }
 
-        validation.SourceTerms += at =>
+        void CheckTerms(DateTimeOffset at)
         {
             if (at < observation.SourceAsOf || at >= observation.Expires ||
                 !VerifyCurrentOwnerSelection(signed, selected.Decision, mappingAuthority, account, selected.Scope, revision,
                     code, observation.IdentityVersion, at)) throw BpUseScopeGate.Unproven();
-        };
-        return new(proof, [source.Request, source.Result,
+        }
+        var mapping = new QuoteMapping(proof, [source.Request, source.Result,
             new(selected.Account.Authority, account.ToString("D"), observation.IdentityVersion, observation.BodyHash, AccountIdentityPurpose),
             new(selected.Decision.Authority, signed.DecisionId.ToString("D"), Revision(signed.Position), signed.Digest, DecisionAuthorityPurpose),
-            new(DirectoryOwner, original.EventId.ToString("D"), Revision(revision), original.BodyHash, "ACCOUNT_BUSINESS_PARTNER")], Verify);
+            new(DirectoryOwner, original.EventId.ToString("D"), Revision(revision), original.BodyHash, "ACCOUNT_BUSINESS_PARTNER")],
+            Verify, generation, RequireHeld, CheckTerms);
+        if (previous != null)
+        {
+            await VerifyRows(ct);
+            CheckTerms(await validation.DatabaseTime(ct));
+        }
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT pg_catalog.set_config('cp6.quote_mapping_generation',{generation},true)", ct);
+        if (previous == null)
+        {
+            access.AtCommit(last => validation.Mapping!.RequireHeld(last));
+            validation.SourceTerms += at => validation.Mapping!.CheckTerms(at);
+        }
+        return validation.Mapping = mapping;
     }
 
     private sealed record QuoteAccountTrust(Guid TenantId, Guid OrganizationId, string LegalEntityKey, string Purpose,
