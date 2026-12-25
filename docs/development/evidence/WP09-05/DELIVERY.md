@@ -130,3 +130,9 @@ R3B 原件在 `D:/CP6-test-artifacts/WP09-05/a-r3-20261225T091626Z/`。按组使
 专项结束后，移除仓外编译替换参数，以正式源码增量构建 Release 测试项目，239 个警告、0 错误。编译和运行目录的程序集摘要一致，包含正式长例，不含诊断入口。见 `test-build-final.log`、`formal.tsv` 和 `formal-source.tsv`。
 
 R2 的旧执行 12、工单采纳 8、产出 4、旧质检 20、采购与来料 6、QAP 规则 3 及本卡未变路径沿用原件。适用边界和逐项摘要见 R3B 的 `reuse.md` 和 `r2-check.tsv`。R2 的前滚、普通成员 ACL、撤组失权、旧原件摘要、权限和安装结果仅对应当时的输入。安装目录生成与安装门禁分列，缺前驱触发外键拒绝不能证明普通成员完整建单。未执行本卡范围之外的全量回归或远端采用。
+
+### 甲段接合 b47bd988b
+
+原生成器在 PostgreSQL 18 上重出身份目录。资金迁移之后仅增加本卡迁移和四张表的不可变触发器，函数及依赖投影未变。两侧服务和种子登记均保留。Release 构建通过，PostgreSQL 模型无待生成变更。身份目录与安装 7 项、权限与种子 20 项、无登记对照 2 项、前滚与显式空值 2 项、资金列权 1 项全部通过，无跳过。原件见 `D:/CP6-test-artifacts/WP09-05/join-20261225T195203Z/` 的 `catalog-check.txt`、`model-pg.log`、`cases.tsv` 和 `impact.md`。
+
+长链分段、普通角色和旧质检 7 项沿用原业务证据。另 1 项 `QualityFinal_mapped_MES_original_HTTP_scope_restore_lost_commit_and_legacy_QC_fence` 启动真实 WebApi，涉及本次 `Program.cs` 变更，交主控决定是否复跑。早期采购来料及旧 HTTP 回归仅作历史对照。本次未重跑长链，原验收与剩余出口不变。

@@ -490,6 +490,8 @@ builder.Services.AddScoped<CP6.Core.Services.Fin.IAssetDisposalService, CP6.Core
 builder.Services.AddScoped<CP6.Core.Services.Fin.IBankStatementImporter, CP6.Core.Services.Fin.BankStatementImporter>(); // A4 §3.6 CSV/Excel 导入解析器
 builder.Services.AddScoped<CP6.Core.Services.Fin.IBankStatementService, CP6.Core.Services.Fin.BankStatementService>(); // A4 §2.5/§3.6 对账会话+导入+Profile CRUD
 builder.Services.AddScoped<CP6.Core.Services.Fin.IBankReconService, CP6.Core.Services.Fin.BankReconService>(); // A4 §4.2/§4.6 候选来源+撮合引擎
+CP6.Core.Services.Fin.FundsEvidenceAdapters.BankFundsVerificationV1.Register(builder.Services);
+CP6.WebApi.Seed.FundsEvidencePermissionSeed.RegisterCatalog();
 builder.Services.AddScoped<CP6.Core.Services.Fin.IPeriodCloseService, CP6.Core.Services.Fin.PeriodCloseService>(); // 章02 §3 月结/锁期/反结账（结账前调用汇兑重估）
 builder.Services.AddScoped<CP6.Core.Services.Fin.IAutoVoucherEngine, CP6.Core.Services.Fin.AutoVoucherEngine>(); // 章05 自动凭证引擎（规则即数据→AutoPost）
 builder.Services.AddScoped<CP6.Core.Services.Fin.IApInvoiceService, CP6.Core.Services.Fin.ApInvoiceService>(); // 章03 §3① 应付发票录入+过账
@@ -2517,6 +2519,7 @@ using (var scope = app.Services.CreateScope())
     // 上方 D-2 finActions 块仅默认租户（.Any 受行级过滤）；本块照 M-WMS T3b 逐租户显式 TenantId + IgnoreQueryFilters，
     // 覆盖全部租户 admin（否则非默认租户 admin 年结 403）。须置于 Fin 权限块之后（MenuKey 604 已回填、菜单行已在）。幂等。
     CP6.WebApi.Seed.FinPeriodPermissionSeed.EnsureSeeded(db);
+    CP6.WebApi.Seed.FundsEvidencePermissionSeed.EnsureSeeded(db);
     if (db.Database.IsNpgsql())
     {
         CP6.WebApi.Seed.FinCostViewSeed.EnsureSeeded(db);
