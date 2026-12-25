@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "baseline_id": "CP6-DEV-ROADMAP-20261011/R1",
-  "as_of": "2026-12-24",
+  "as_of": "2026-12-25",
   "scope": "125已接受设计目标的全量大任务计划与进度登记。247仅为修订运行场景；原模块验收需继续盘点。不是125目标实现已完成的证明。",
   "main_baseline_sha": "90ea752e9029d171e6a0307fcda06c66c3e04a69",
   "sources": [
@@ -185165,6 +185165,11 @@
       "at": "2026-12-24T10:11:05.232212+00:00",
       "evidence": "https://github.com/GTX537/CP6.AI-Handoff/pull/452",
       "change": "按 Handoff #452 登记三张独立 M 补卡。WP04-40 交付报价伙伴用途，WP04-41 依赖 WP04-40 并交付来源、签发和 H06。WP04-11 直接采用两卡，保留全部原验收、客户决定、更正、F08 与最终联验。WP11-64 保留原号、工时和验收，实测产品合同、目录、最终参加、恢复及生产缺源拒绝。仅隔离测试可模拟外部资金来源。WP11-69 阻塞待真实接入，承接四目标的真实证据、目录与最终控制，和 WP11-11 联验自有账户与交易身份。原 13 张直接下游均保留 WP11-64，除 WP11-11 外另 12 张同时等待 WP11-69。WP11-28 仍验实际认领，各消费者保留本域采用责任。生产无真源返回 UNAVAILABLE，不能当作 EMPTY 或凭模拟关闭目标。依次从 WP04-08、WP11-07、WP10-44 已完成结余各划拨 14400 秒，共 43200 秒。原 375 卡、2052 小时卡池与 2503.55 小时总额不变。已交付 223/419 变为 223/422，获批补正完整交付 18/29 变为 18/32。ERP-BP-01 增加未交付主体 WP04-40，部分完成从 30 变为 29。正式完成 11/125、修订运行通过 15/247 不变。"
+    },
+    {
+      "at": "2026-12-25T19:40:18.984610+00:00",
+      "evidence": "https://github.com/GTX537/CP6.AI-Handoff/pull/453",
+      "change": "按 Handoff #453 登记独立 M 补卡 WP05-63，限工程修订普通在审查询等价提速与可见性回归。由 WP05-18 已完成结余划拨 14400 秒，余 2829 秒。原 375 卡、2052 小时卡池与 2503.55 小时总额不变。已交付 226/422 变为 226/423，获批补正完整交付 21/32 变为 21/33。ENG-REV-01 增加未交付主体 WP05-63，部分完成从 29 变为 28。目标保持开放，原验收及必需修订归属不变。正式完成 11/125、修订运行通过 15/247 不变。"
     }
   ],
   "implementation_assessment": {
@@ -226697,6 +226702,51 @@
       }
     },
     {
+      "id": "WP05-63",
+      "package_id": "WP05",
+      "title": "工程修订在审查询等价提速与可见性回归",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "ENG-REV-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "S01-02",
+        "S01-07",
+        "S02-00",
+        "WP02-10",
+        "WP02-13",
+        "WP05-03",
+        "WP05-11",
+        "WP05-12",
+        "WP05-19",
+        "WP05-20",
+        "WP05-39"
+      ],
+      "exclusive_resources": [
+        "Main:engineering-baseline",
+        "Main:engineering-iteration",
+        "file:Main:CP6.Core/Services/Plm/EngineeringRevisionStoreV1.cs",
+        "file:Main:CP6.Tests/Erp/EngineeringRevisionInReviewPostgreSqlTests.cs",
+        "file:Main:docs/development/evidence/WP05-63/DELIVERY.md"
+      ],
+      "coverage_role": "IMPLEMENTATION",
+      "state": "PLANNED",
+      "plan_path": "docs/development/task-plans/WP05.md",
+      "card_anchor": "wp05-63",
+      "entry_gate": "NOT_CHECKED",
+      "assignment": null,
+      "blockers": [],
+      "validation_evidence": [],
+      "delivery_evidence": null,
+      "entry_conditions": [
+        "复核最新 Main、独立补正决定、足额调剂、前置与全部拆分余项 DONE 及实际采用。",
+        "确认写集无冲突、主总控分配本机开发席位和隔离重任务窗口。先取旧计划再改 SQL。"
+      ],
+      "split_parent": null
+    },
+    {
       "id": "WP06-01",
       "package_id": "WP06",
       "title": "版本化计划策略与正式解析",
@@ -259770,7 +259820,8 @@
       "implementation_task_ids": [
         "WP05-03",
         "WP05-11",
-        "WP05-12"
+        "WP05-12",
+        "WP05-63"
       ]
     },
     {
@@ -333760,6 +333811,16 @@
             "commit": "2a5d3c6b8beb497dc34b20d2b59a99138fd4fb98",
             "path": "handoffs/CP6-DEV-20261012/tasks/WP11-69/replies/20261224T062728Z-coord-supplement-authorization/MESSAGE.md",
             "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/452"
+          }
+        },
+        {
+          "source_task_id": "WP05-18",
+          "target_task_id": "WP05-63",
+          "seconds": 14400,
+          "decision": {
+            "commit": "bf3b1f21af96239b46e544ab125c24577f67c557",
+            "path": "handoffs/CP6-DEV-20261012/tasks/WP05-63/replies/20261225T193332Z-coord-supplement-authorization/MESSAGE.md",
+            "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/453"
           }
         }
       ],

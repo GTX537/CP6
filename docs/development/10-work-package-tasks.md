@@ -8,7 +8,7 @@
 | WP02 公共平台与系统基础 | 53 | 20 | [查看卡片](../../docs/development/task-plans/WP02.md) |
 | WP03 CRM客户经营 | 33 | 7 | [查看卡片](../../docs/development/task-plans/WP03.md) |
 | WP04 商业交易与订单 | 41 | 8 | [查看卡片](../../docs/development/task-plans/WP04.md) |
-| WP05 工程与产品生命周期 | 45 | 14 | [查看卡片](../../docs/development/task-plans/WP05.md) |
+| WP05 工程与产品生命周期 | 46 | 14 | [查看卡片](../../docs/development/task-plans/WP05.md) |
 | WP06 计划计算与决策 | 13 | 7 | [查看卡片](../../docs/development/task-plans/WP06.md) |
 | WP07 采购执行 | 16 | 7 | [查看卡片](../../docs/development/task-plans/WP07.md) |
 | WP08 制造执行 | 22 | 7 | [查看卡片](../../docs/development/task-plans/WP08.md) |
@@ -37,7 +37,7 @@
 | ERP-QTN-01 | WP04-10, WP04-11, WP04-12, WP04-41 |
 | INT-COM-01 | WP02-22 |
 | ENG-PROD-01 | WP05-02, WP05-10 |
-| ENG-REV-01 | WP05-03, WP05-11, WP05-12 |
+| ENG-REV-01 | WP05-03, WP05-11, WP05-12, WP05-63 |
 | ENG-BOM-01 | WP05-09, WP05-10 |
 | ENG-ROU-01 | WP05-08, WP05-10 |
 | PLM-REQ-01 | WP05-13, WP05-14, WP05-15, WP05-60, WP05-61 |

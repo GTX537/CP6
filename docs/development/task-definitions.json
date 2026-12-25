@@ -12861,6 +12861,133 @@
       }
     },
     {
+      "id": "WP05-63",
+      "package_id": "WP05",
+      "title": "工程修订在审查询等价提速与可见性回归",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "ENG-REV-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "S01-02",
+        "S01-07",
+        "S02-00",
+        "WP02-10",
+        "WP02-13",
+        "WP05-03",
+        "WP05-11",
+        "WP05-12",
+        "WP05-19",
+        "WP05-20",
+        "WP05-39"
+      ],
+      "external_prerequisites": [
+        "本卡独立补正决定及足额调剂已登记。由主总控确认隔离 PostgreSQL、端口、重任务窗口及最新基线。"
+      ],
+      "scope": [
+        "只改 EngineeringRevisionStoreV1.InReview 普通读，按原租户、迭代头版、阶段和当前提交过滤后，再展开评审包。先用计划证实成本，保持单语句和参数化。",
+        "保留冻结优先、同候选的修订 ID 与版本文本配对、同事务自写、保存点恢复、固定切点与最终复核。InReviewAtCut 只作回归。",
+        "只增隔离 PostgreSQL 差分、可见性与限时对照用例。不改 API、权限、锁序、调用链、迁移、索引、缓存或测试基础设施。"
+      ],
+      "outputs": [
+        "普通读最小 SQL 变更和新旧结果逐行差分用例。",
+        "同数据前后计划及计时、事务和并发证据、定向回归与未覆盖出口，汇入 docs/development/evidence/WP05-63/DELIVERY.md。"
+      ],
+      "code_paths": [
+        "CP6.Core/Services/Plm/EngineeringRevisionStoreV1.cs"
+      ],
+      "new_paths": [
+        "CP6.Tests/Erp/EngineeringRevisionInReviewPostgreSqlTests.cs",
+        "docs/development/evidence/WP05-63/DELIVERY.md"
+      ],
+      "acceptance_positive": [
+        "同数据逐行及完整响应零差异。当前轮精确命中为 IN_REVIEW，冻结短路，普通读可见本事务写入，切点只见约定版本。",
+        "隔离库双连接与保存点验证通过，授权、原件、来源指纹和最终复核保留。",
+        "30 分钟内完成同夹具交替对照，列计划、样本、调用数、数据库耗时和客户端分位数。新旧结果逐行一致，已结束组中位耗时至少降低 25%，在审组退化不超过 5%。任一条件未达标，不得合并。"
+      ],
+      "acceptance_negative": [
+        "撤回、结束、迟到旧轮、错版、跨候选拼接、跨租户均不得误命中。不得从切点后的提交、本事务写者或回滚数据推断切点状态。",
+        "禁止跳过提交点重读、替换为缓存或更改授权与对外错误。差分不为零、缺证、超时或无稳定收益不计通过，不以速度换语义。"
+      ],
+      "exclusive_resources": [
+        "Main:engineering-baseline",
+        "Main:engineering-iteration",
+        "file:Main:CP6.Core/Services/Plm/EngineeringRevisionStoreV1.cs",
+        "file:Main:CP6.Tests/Erp/EngineeringRevisionInReviewPostgreSqlTests.cs",
+        "file:Main:docs/development/evidence/WP05-63/DELIVERY.md"
+      ],
+      "notes": "独立补正，非拆分。仅承担查询等价与性能证据，原 AC、必需修订、内部制造大原件联验和正式质量长流程均保留原归属。",
+      "prerequisite_bindings": [
+        {
+          "requirement": "结构、引用与 PostgreSQL 租户布局",
+          "task_ids": [
+            "S01-02",
+            "S01-07",
+            "S02-00"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "保持包内原生引用、文本路径、租户约束与可见性。"
+        },
+        {
+          "requirement": "共同事务、授权与审计",
+          "task_ids": [
+            "WP02-10",
+            "WP02-13"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "连同 WP02-13b 复核采用，保留最终决定点、保存点和回滚语义。"
+        },
+        {
+          "requirement": "修订快照、来源复核与冻结",
+          "task_ids": [
+            "WP05-03",
+            "WP05-11",
+            "WP05-12"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "沿用精确版本、原件校验、最终指纹复核和冻结优先。"
+        },
+        {
+          "requirement": "评审包和决定轮次",
+          "task_ids": [
+            "WP05-19",
+            "WP05-20"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "按当前阶段和提交匹配，核实撤回、结束及再次送审。"
+        },
+        {
+          "requirement": "固定切点",
+          "task_ids": [
+            "WP05-39"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "保留原快照与写者判定，覆盖旧行、本事务及切点后提交。"
+        }
+      ],
+      "source_refs": [
+        "docs/design-handbook/modules/ENG-REV-01.md",
+        "docs/design-handbook/modules/PLM-ITER-01.md",
+        "docs/development/08-postgresql-baseline.md",
+        "docs/development/verification-by-impact.md",
+        "docs/development/assessments/20261011/catalogs/engineering-oa.json",
+        "docs/development/evidence/WP05-03/DELIVERY.md",
+        "docs/development/evidence/WP05-11/DELIVERY.md",
+        "docs/development/evidence/WP05-12/DELIVERY.md",
+        "docs/development/evidence/WP05-19/DELIVERY.md",
+        "docs/development/evidence/WP05-20/DELIVERY.md",
+        "docs/development/evidence/WP05-39/DELIVERY.md"
+      ],
+      "split_parent": null,
+      "supplemental_authorization": {
+        "commit": "bf3b1f21af96239b46e544ab125c24577f67c557",
+        "path": "handoffs/CP6-DEV-20261012/tasks/WP05-63/replies/20261225T193332Z-coord-supplement-authorization/MESSAGE.md",
+        "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/453"
+      }
+    },
+    {
       "id": "WP06-01",
       "package_id": "WP06",
       "title": "版本化计划策略与正式解析",
