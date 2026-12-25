@@ -2,6 +2,7 @@ using System.Data;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
+using CP6.Core.Services.ErpIntegration;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Plm;
 using Microsoft.EntityFrameworkCore;
@@ -47,7 +48,8 @@ internal sealed partial class BpUseParticipant
 
     internal async Task<QuotePreparation> PrepareQuote(NpgsqlTransaction tx, OperationsAccessV1 access,
         BusinessPartnerWorkspaceV1 workspace, FormalQuoteStoreV1.Original seal, QuotePartnerCommandV1 command,
-        IQuoteFinanceContextV1? contexts, FormalQuoteOwnerV1.PartnerValidation validation, CancellationToken ct)
+        IQuoteFinanceContextV1? contexts, FormalQuoteOwnerV1.PartnerValidation validation, CancellationToken ct,
+        CommercialIntakeService.QuoteSource? source = null)
     {
         BpUseScopeGate.RequireTransaction(db, tx);
         var state = seal.Receipt.State;
@@ -80,6 +82,15 @@ internal sealed partial class BpUseParticipant
             """).SingleOrDefaultAsync(ct)) throw BpUseScopeGate.Unproven();
 
         var id = identity.Id;
+        BusinessPartnerWorkspaceV1.QuoteMapping? mapping = null;
+        if (source != null)
+        {
+            var origin = source.Origin;
+            if (origin.Quote != state.QuoteId || origin.Tenant != tenant || origin.Environment != state.EnvironmentId ||
+                origin.Legal != legal || origin.Customer != id || origin.Offer != state.Body.OfferKey ||
+                state.Sources?.CustomerKey is not { Length: > 0 } code) throw BpUseScopeGate.Unproven();
+            mapping = await workspace.HoldQuoteMapping(access, tx, source, code, validation, ct);
+        }
         var profile = await workspace.QuoteProfile(access, id, legal, state.Body.BaseCd, null, ct);
         BusinessPartnerWorkspaceV1.UsePartner partner;
         try
@@ -89,6 +100,7 @@ internal sealed partial class BpUseParticipant
         catch (Exception error) when (error is CryptographicException or JsonException) { throw BpUseScopeGate.Unproven(); }
         if (partner.Hash != profile.Digest || partner.Code != state.Sources?.CustomerKey) throw BpUseScopeGate.Unproven();
         var sources = await workspace.QuoteDependencies(access, tx, partner, id, state.EnvironmentId, contexts, validation, ct);
+        if (mapping != null) sources = [.. sources, .. mapping.References];
         if (!sources.Any(r => r.Purpose == "BP_IDENTITY" && r.Owner == BusinessPartnerIdentityOwnerV1.Owner &&
             r.Id == id.ToString("D") && r.Version == identity.Version && r.Digest == identity.Digest))
             throw BpUseScopeGate.Unproven();
@@ -102,7 +114,8 @@ internal sealed partial class BpUseParticipant
 
         // 先固定参与者及来源，报价取得全部门后才用共同数据库时点形成回执。
         var basis = new BpUseReceipt(command.UseKey, new(id, partner.Code, legal, Text(profile.Revision), partner.Hash),
-            null, null, command.Purpose, consumer, partner.Roles, partner.Currency, sources, "", command.EffectId.ToString("D"), "");
+            source?.Origin.AccountId, mapping?.Proof.Current, command.Purpose, consumer, partner.Roles, partner.Currency,
+            sources, "", command.EffectId.ToString("D"), "");
         var basisDigest = ReceiptDigest(basis);
         BpUseReceipt At(DateTimeOffset at)
         {
@@ -121,6 +134,11 @@ internal sealed partial class BpUseParticipant
                     SELECT coalesce(current_setting('cp6.quote_bp_prepared',true)={generation},false) AS "Value"
                     """).SingleAsync(token)) throw BpUseScopeGate.LockUnproven();
             await QuoteGuards(tenant, legal, token);
+            if (source != null)
+            {
+                await source.Recheck(token);
+                await mapping!.Verify(token);
+            }
         }
         async Task Complete(QuotePartnerResultV1 effect, CancellationToken token)
         {
@@ -128,6 +146,7 @@ internal sealed partial class BpUseParticipant
             var now = effect.RecordedAt;
             var receipt = At(now);
             if (used || effect.Actor != actor || effect.Tenant != tenant || effect.Command != command ||
+                (source == null ? !effect.Origin.IsManual : effect.Origin != source.Origin) ||
                 effect.Environment != state.EnvironmentId || effect.Mode != state.EvidenceMode ||
                 effect.Receipt.ReceiptHash != receipt.ReceiptHash || ReceiptDigest(effect.Receipt) != receipt.ReceiptHash ||
                 !await FormalQuoteOwnerV1.HasQuoteEffect(db, protection, effect, token)) throw BpUseScopeGate.Unproven();
@@ -136,8 +155,9 @@ internal sealed partial class BpUseParticipant
             var raw = JsonSerializer.Serialize(receipt, Json);
             if (await db.Database.ExecuteSqlInterpolatedAsync($"""
                 INSERT INTO main_bp.use_receipts (tenant_id,consumer_owner,use_key,legal_entity_key,bp_id,bp_revision,
-                    purpose,consumer_id,consumer_version,business_effect_key,actor_display,recorded_at,fingerprint,receipt)
-                VALUES ({tenant},{QuoteOwner},{receipt.UseKey},{legal},{id},{partner.Revision},{receipt.Purpose},
+                    account_id,mapping_revision,purpose,consumer_id,consumer_version,business_effect_key,actor_display,recorded_at,fingerprint,receipt)
+                VALUES ({tenant},{QuoteOwner},{receipt.UseKey},{legal},{id},{partner.Revision},{receipt.AccountId},
+                    {mapping?.Proof.ExpectedRevision},{receipt.Purpose},
                     {consumer.Id},{consumer.Version},{receipt.BusinessEffectKey},{actor.ToString("D")},{now},{fingerprint},{raw})
                 ON CONFLICT DO NOTHING
                 """, token) != 1) throw Conflict();
@@ -159,7 +179,9 @@ internal sealed partial class BpUseParticipant
             WHERE tenant_id={db.CurrentTenantId} AND consumer_owner={QuoteOwner} AND use_key={r.UseKey}
               AND bp_id={r.Bp.BpId} AND legal_entity_key={r.Bp.LegalEntityKey} AND bp_revision::text={r.Bp.Revision}
               AND consumer_id={r.Consumer.Id} AND consumer_version={r.Consumer.Version} AND purpose={r.Purpose}
-              AND account_id IS NULL AND mapping_revision IS NULL AND actor_display={effect.Actor.ToString("D")}
+              AND account_id IS NOT DISTINCT FROM {r.AccountId}::uuid
+              AND mapping_revision::text IS NOT DISTINCT FROM {r.Mapping?.MappingRevision}::text
+              AND actor_display={effect.Actor.ToString("D")}
               AND business_effect_key={r.BusinessEffectKey}
             """).SingleOrDefaultAsync(ct);
         if (stored == null || !CryptographicOperations.FixedTimeEquals(stored.Fingerprint, QuoteFingerprint(effect)) ||
