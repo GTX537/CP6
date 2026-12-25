@@ -7,11 +7,13 @@ import DashboardView from './DashboardView.vue'
 import { usePlatformStore } from '@/stores/platform'
 import { usePermissionStore } from '@/stores/permission'
 
-const api = vi.hoisted(() => ({ summary: vi.fn(), unshipped: vi.fn(), dwell: vi.fn(), start: vi.fn(), on: vi.fn(), off: vi.fn() }))
+const api = vi.hoisted(() => ({ summary: vi.fn(), unshipped: vi.fn(), dwell: vi.fn(), start: vi.fn(), on: vi.fn(), off: vi.fn(), refresh: vi.fn(), renew: vi.fn(), insights: vi.fn() }))
 vi.mock('@/api/sys/dashboard', () => ({ dashboardApi: { getSummary: api.summary } }))
 vi.mock('@/api/erp/order', () => ({ orderApi: { searchUnshipped: api.unshipped } }))
 vi.mock('@/api/wms/stockDwell', () => ({ stockDwellApi: { summary: api.dwell } }))
 vi.mock('@/api/sys/rolePerm', () => ({ rolePermApi: { myActions: vi.fn() } }))
+vi.mock('./WorkspaceMetricsPanel.vue', () => ({ __esModule: true, default: { setup: (_: unknown, ctx: { expose: (x: object) => void }) => { ctx.expose({ refresh: api.refresh, renew: api.renew }); return () => null } } }))
+vi.mock('./WorkspaceInsightsPanel.vue', () => ({ __esModule: true, default: { setup: (_: unknown, ctx: { expose: (x: object) => void }) => { ctx.expose({ refresh: api.insights }); return () => null } } }))
 vi.mock('@/utils/signalr', () => ({ startConnection: api.start, getConnection: () => ({ on: api.on, off: api.off }) }))
 vi.mock('@/utils/format', () => ({ formatQty: (n: number) => String(n) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key, locale: ref('zh-CN') }) }))
@@ -32,10 +34,10 @@ const dwell = () => ({ code: 0, data: { asOfDate: '2026-10-16', groupBy: 'produc
   totalQty: '0', referenceValue: null, over90Qty: '0', over90ReferenceValue: null,
   version: 'INVENTORY-OBSERVATION-OWNER/1', referenceReadable: false, customerNameReadable: false, missingPriceCount: null, valuationStatus: 'UNKNOWN', currency: null, rows: [] } })
 let wrapper: ReturnType<typeof mount> | undefined
-function render() {
+function render(scoped = false) {
   const pinia = createPinia()
   usePermissionStore(pinia).loaded = true
-  wrapper = mount(DashboardView, { global: { plugins: [pinia], stubs: {
+  wrapper = mount(DashboardView, { props: { scoped }, global: { plugins: [pinia], stubs: {
     ElButton: { props: ['loading'], template: '<button :disabled="loading"><slot /></button>' },
     ElEmpty: { props: ['description'], template: '<div class="empty">{{ description }}</div>' },
     ElIcon: { template: '<span><slot /></span>' }, ElSwitch: true, ElTag: true,
@@ -144,6 +146,40 @@ describe('Dashboard visible states and lifecycle', () => {
     await flushPromises()
     expect(view.find('.kpis').text()).toContain('7')
     expect(view.find('.kpis').text()).not.toContain('请求失败')
+  })
+
+  it('授权模式：操作日志不触发重读，业务通知只续读指标，手动刷新才重读图表', async () => {
+    const { view } = render(true)
+    await vi.dynamicImportSettled(); await flushPromises()
+    event('NewOperLog')(); event('NewOperLog')()
+    await flushPromises()
+    expect(api.refresh).not.toHaveBeenCalled()
+    expect(api.renew).not.toHaveBeenCalled()
+    event('BusinessNotification')({ title: 'new notice' })
+    await flushPromises()
+    expect(api.renew).toHaveBeenCalledOnce()
+    expect(api.insights).not.toHaveBeenCalled()
+    await view.findAll('button[aria-label="刷新"]')[0]!.trigger('click')
+    expect(api.refresh).toHaveBeenCalledOnce()
+    expect(api.insights).toHaveBeenCalledOnce()
+    expect(api.summary).not.toHaveBeenCalled()
+  })
+
+  it('授权模式：登录后菜单写入使旧读取失效时，按当前身份重读列表', async () => {
+    const old = deferred()
+    api.unshipped.mockReturnValueOnce(old.promise)
+    const { view } = render(true)
+    localStorage.setItem('menus', '[{"id":1}]')
+    window.dispatchEvent(new Event('cp6-menu-updated'))
+    await flushPromises()
+    old.reject(new Error('late'))
+    await flushPromises()
+    expect(api.unshipped).toHaveBeenCalledTimes(2)
+    expect(view.text()).not.toContain('请求失败')
+    localStorage.removeItem('cp6_authed')
+    window.dispatchEvent(new Event(AUTH_EVENT))
+    await flushPromises()
+    expect(api.unshipped).toHaveBeenCalledTimes(2)
   })
 
   it('shows failures per widget and never presents incomplete payloads as no data', async () => {
