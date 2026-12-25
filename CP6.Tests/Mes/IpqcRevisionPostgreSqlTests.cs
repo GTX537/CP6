@@ -192,7 +192,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.Equal((previous?.Context.DirectoryRevision ?? initial.Revision) + 1, updated.Revision);
             if (previous != null)
             {
-                var prior = Assert.Single(updated.Heads.Where(x => x.FamilyId == previous.Context.FamilyId));
+                var prior = Assert.Single(updated.Heads, x => x.FamilyId == previous.Context.FamilyId);
                 Assert.Equal("OPEN", Assert.Single(prior.Obligations).State);
                 Assert.Equal("40", Assert.Single(prior.Ranges).To);
             }
