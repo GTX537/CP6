@@ -1,6 +1,7 @@
 using System.Data.Common;
 using CP6.Core.Auth;
 using CP6.Core.Services.Fin;
+using CP6.Core.Services.Fin.FundsEvidenceAdapters;
 using CP6.Core.Services.Sys;
 using CP6.Entity.DomainModels.Fin;
 using CP6.WebApi.Filters;
@@ -25,6 +26,21 @@ public class BankReconciliationController : ControllerBase
     public record GenVoucherReq(List<Guid> LineIds, Guid CounterAccountId, string? CounterRole, string? PartnerId);
     public record MarkPendingReq(List<Guid> LineIds, BankLineCategory Category, byte[]? RowVersion);
     public record UnlockReq(string Reason);
+
+    [HttpGet("{statementId}/accounts/{accountId}/lines/{lineId}/funds/{context}")]
+    [RequirePermission(FundsEvidenceReadGateV1.Menu, FundsEvidenceReadGateV1.Action, HideDeniedResource = true)]
+    public async Task<IActionResult> VerifyFunds(string statementId, string accountId, string lineId, string context,
+        [FromServices] BankFundsVerificationV1 verification, CancellationToken ct)
+    {
+        Response.Headers.CacheControl = "no-store";
+        static bool Id(string text, out Guid id) =>
+            Guid.TryParseExact(text, "D", out id) && id != Guid.Empty && id.ToString("D") == text;
+        if (Id(context, out var ledger) && Id(accountId, out var account) &&
+            Id(statementId, out var statement) && Id(lineId, out var line) &&
+            await verification.VerifyAsync(ledger, account, statement, line, ct) is { } result)
+            return Ok2(result);
+        return NotFound(new { code = 404, message = "RESOURCE_NOT_FOUND" });
+    }
 
     [HttpGet("{statementId}/candidates")]
     [RequirePermission("fin-bank-reconciliation", "match")]
