@@ -368,7 +368,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             }
         }
 
-        private sealed class SimulatedIqcObservations(Harness h, EngineeringSourceRefV1 source) : IIqcProfessionalSourceV1
+        private sealed partial class SimulatedIqcObservations(Harness h, EngineeringSourceRefV1 source) : IIqcProfessionalSourceV1
         {
             internal bool ChangeFinalOnce;
             internal bool ChangedReviewAuthority;
@@ -403,7 +403,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 Assert.Same(h.Db, db);
                 Assert.Equal(ScopeEnvironment, environment);
                 Assert.Equal(source, request.Program);
-                if (request.Action is "REVIEW_PACKET" or "DECIDE" or "FINAL_CURRENT")
+                if (request.Action is "REVIEW_PACKET" or "DECIDE" or "FINAL_CURRENT" or "REASSESS_APPROVED" or "REASSESS_VERIFY")
                     return Task.FromResult<IqcProfessionalCutV1?>(new(h.Tenant, environment, actor, db.Database.CurrentTransaction!,
                         request.InputDigest, source, h.User, AdditionalReader, !ChangedDecisionAuthority, null, null));
                 if (request.Action is "ASSIGN" or "START")

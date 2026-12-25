@@ -1,0 +1,107 @@
+using System.Numerics;
+using CP6.Core.Services.Integration;
+using CP6.Core.Services.Plm;
+using CP6.Core.Services.Pur;
+using CP6.Core.Services.Wms;
+using static CP6.Core.Services.Mes.QualityEffectCoordinatesV1;
+using static CP6.Core.Services.Mes.QualityPolicyRules;
+
+namespace CP6.Core.Services.Mes;
+
+public sealed partial class QualityPolicyOwnerV1
+{
+    internal sealed record ReassessmentPlan(QualityPopulationV1 Population, QualityMembershipV1 OriginalMembership,
+        QualityTaskContextV1 Context, QualityPolicyResolutionV1 Policy, QualityFamilyHeadV1 Head, string SourceDigest);
+
+    internal async Task<ReassessmentPlan> HoldReassessmentPlan(OperationsAccessV1 caller,
+        GoodsReceiptProviderV1.ReceiptAdmission held, GoodsReceiptProviderV1.ReassessmentSource corrected,
+        IqcFrozenTaskV1 task, long directory, Func<ReassessmentPlan, CancellationToken, Task> qualify, CancellationToken ct)
+    {
+        RequireParticipant(db, caller);
+        CurrentStore().RequireSourcePrefix();
+        await fence.ValidateAsync(held.Lease, ct);
+        var basis = corrected.Basis;
+        if (task.Context.Mapping.Origin is not { } origin || task.Environment != fence.EnvironmentId ||
+            runtime.EvidenceMode != "REAL" || task.Part != basis.Part || task.Receipt != corrected.Range.Receipt ||
+            corrected.Range.Part != task.Part || !ReferenceEquals(held.Provider,
+                PurchaseAdapter(origin.Source, origin.Control, task.Part, held.Actor, caller))) throw Hidden();
+        var reader = await caller.SourceAsync(OperationsOwnerV1.Quality, ct);
+        var commercial = RequireCommercial(basis.Commercial, origin.Source, origin.Control);
+        var evidence = PurchaseEvidence(commercial, new(basis.Population, basis.Mapping, commercial.Transaction),
+            basis.Population, origin.Source, origin.Control, task.Part.ToString("D"));
+        var map = PurchaseMapping(evidence, origin.Source, origin.Control, task.Part);
+        if (Digest(map) != Digest(task.Context.Mapping)) throw Error("QAP_SOURCE_MISMATCH", 409);
+        await ReadEvidence(reader, Store(), [commercial.CommercialPolicy], ct);
+        await ReadMapEvidence(reader, map, ct);
+        var convert = await Converter(reader, map, ct);
+        var original = evidence.Population.Population;
+        var full = Population(original, map, convert);
+        if (original.UnitKind != "DISCRETE" || !CompleteMembers(original)) throw Error("INCOMPLETE_POPULATION");
+        if (original.Members.DistinctBy(m => m.MemberId).Count() != original.Members.Length ||
+            original.Members.DistinctBy(m => m.Range).Count() != original.Members.Length)
+            throw Error("MEMBER_SET_CONFLICT", 409);
+        if (PopulationMembers(original).Length != original.Members.Length ||
+            !Normalize(full.Ranges).SequenceEqual(task.Context.CanonicalRanges) ||
+            Digest(original.Binding) != Digest(task.Context.Binding) || task.Policy.Plan == null ||
+            Digest(Sample(full, task.Policy.Plan, task.Policy.Instructions)) != Digest(task.Policy.Sampling))
+            throw Error("QAP_SOURCE_MISMATCH", 409);
+
+        // GR 记录的是原许可的基准数量。按同一行输入与实收的精确比例反投影，不能按净量重编号。
+        var local = LocalEffective(corrected.Range, task);
+        var canonical = Image(map, local, convert, true);
+        if (!Covers(full.Ranges, canonical)) throw Error("SCOPE_NOT_COVERED");
+        if (map.Deviation is { } deviation)
+            await HoldQualityDeviationAsync(db, reader, deviation, original.Binding.UseAuthorization, canonical, ct);
+        var population = full with { Ranges = canonical, PopulationQuantity = Text(Ranges(canonical).Sum(r => r.To - r.From)) };
+        var members = PopulationMembers(population);
+        var cut = await ReadDirectory(reader, new(map.Domain, map.Stage), null, ct);
+        var head = cut.Heads.SingleOrDefault(h => h.FamilyId == task.Context.FamilyId);
+        if (cut.Key.Domain != map.Domain || cut.Unit != map.CanonicalUnit || cut.Revision != directory ||
+            head is not { State: "OPEN", Disposition: null } || head.Cause != map.SourceMapping ||
+            !head.Obligations.Any(o => o is { State: "OPEN", Kind: "SOURCE_REASSESS" } && Covers(o.Ranges, canonical)) ||
+            head.Obligations.Any(o => o.State == "TRANSFERRED" && Intersects(o.Ranges, canonical)))
+            throw Error("STALE_FAMILY_PROOF", 409);
+
+        // Q48 先验证签发方全集，再按有效坐标选取实际成员。两份证明随重评原件保留。
+        var policy = await ResolveCurrent(reader, Store(), population, ct, planned: true);
+        if (policy.Mode != "REQUIRED" || policy.Plan == null || policy.Policy == null)
+            throw Error(policy.Reason ?? "IQC_INSPECTION_NOT_REQUIRED");
+        var context = task.Context with { PopulationQuantity = population.PopulationQuantity, PopulationRanges = canonical,
+            LocalRanges = local, CanonicalRanges = canonical, DirectoryRevision = directory, DirectoryDigest = Digest(cut) };
+        var plan = new ReassessmentPlan(population with { Members = members, Membership = Membership(members) },
+            original.Membership!, context, policy, head, AdmissionDigest(evidence));
+        await qualify(plan, ct);
+        await CurrentStore().HoldDirectory(cut.Key, false, ct);
+        await HoldCatalog(reader, Store(), policy.Catalog, ct);
+        await Check(ct);
+        caller.AtCommit(Check);
+        return plan;
+
+        async Task Check(CancellationToken t)
+        {
+            if ((await CurrentStore().Directory(cut.Key, null, t))?.Digest != context.DirectoryDigest)
+                throw Error("STALE_FAMILY_PROOF", 409);
+        }
+    }
+
+    internal static QualityRangeV1[] LocalEffective(GoodsReceiptRangeResolutionV1 range, IqcFrozenTaskV1 task)
+    {
+        var physical = range.Physical;
+        if (physical.PartId != task.Part || range.Current.PartId != task.Part || range.Current.Effective.Length == 0 ||
+            physical.OriginalPhysicalQuantity == null || physical.PhysicalRoot != task.StockRoot)
+            throw Error("SCOPE_NOT_COVERED");
+        var original = InboundReceiptContractV1.Quantity(physical.OriginalPhysicalQuantity);
+        var extent = Quantity(task.Context.Mapping.LocalExtent);
+        if (original <= 0 || extent != InboundReceiptContractV1.Quantity(task.Quantity) ||
+            physical.CoordinateUnit == task.Unit && original != extent) throw Error("UNIT_NOT_EXACT");
+        string Local(string value)
+        {
+            const decimal scale = 100000000m;
+            var units = BigInteger.DivRem(new BigInteger(InboundReceiptContractV1.Quantity(value) * scale) *
+                new BigInteger(extent * scale), new BigInteger(original * scale), out var remainder);
+            if (!remainder.IsZero || units % 100000000 != 0) throw Error("UNIT_NOT_EXACT");
+            return Text((decimal)units / scale);
+        }
+        return Normalize(range.Current.Effective.Select(r => new QualityRangeV1(Local(r.From), Local(r.To))).ToArray());
+    }
+}

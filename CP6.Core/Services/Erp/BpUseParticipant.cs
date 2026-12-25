@@ -31,7 +31,7 @@ internal sealed record BpUseReceipt(Guid UseKey, BpUseReference Bp, Guid? Accoun
 internal sealed record BpUseResult(BpUseReceipt Receipt, bool Replayed);
 
 /// <summary>I02 在真实下游事务内检查并保存一次用途凭证。协调者持有最终提交责任。</summary>
-internal sealed class BpUseParticipant(CP6Context db, IDataProtectionProvider protection, TimeProvider clock)
+internal sealed partial class BpUseParticipant(CP6Context db, IDataProtectionProvider protection, TimeProvider clock)
 {
     internal const string SalesOwner = "Main.Sales", PurchaseOwner = "Main.Pur";
 
