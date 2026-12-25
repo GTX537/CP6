@@ -1,4 +1,7 @@
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using CP6.Core.Services.ErpIntegration;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Common;
@@ -96,7 +99,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             new(cmd.QuoteId, cmd.VersionNo, cmd.SealDigest, cmd.Action, Guid.Empty)));
         var origin = f.Quote.Host.Origin!;
         foreach (var bad in new QuotePartnerOriginV1?[] { null, origin with { Kind = "INTAKE" },
-            origin with { AccountId = Guid.NewGuid() }, origin with { IntakeId = Guid.NewGuid() },
+            origin with { AccountId = Guid.NewGuid() }, origin with { IntakeId = Guid.NewGuid().ToString("D") },
             origin with { Owner = "Main.Sales" }, origin with { Id = Guid.Empty }, origin with { Version = 0 },
             origin with { Digest = "" }, origin with { Digest = null! }, origin with { Tenant = Guid.NewGuid() },
             origin with { Environment = Guid.NewGuid() }, origin with { Legal = "OTHER" }, origin with { Mode = "DEMO" } })
@@ -105,6 +108,481 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Consume(owner, cmd));
             Assert.Empty(await QuoteEffects(h.Db, cmd.UseKey));
         }
+    }
+
+    // 只模拟隔离部署的 CRM 传输、资格及发号机构。入站、保护准备、决定、原件与投票均由产品写入。
+    private sealed class QuoteIntake(MappingOwnerFixture bridge, HttpClient transport) : ICommercialIntakeAuthorityV1
+    {
+        private readonly CommercialProtectionScenario.OwnerDirectory originals = new();
+        internal string IntakeNumber = "INTAKE-QTN-40";
+        internal DateTimeOffset? RegistrationUntil;
+        private readonly DateTimeOffset until = DateTimeOffset.UtcNow.AddHours(1);
+        private CommercialOriginalV1 request = null!;
+        private string result = "";
+        internal string Reason = "";
+        internal Guid Account => request.Coordinates.Source.AccountId;
+        internal Guid Handoff => request.Coordinates.Source.HandoffId;
+        internal string[] Sections = ["requirement", "forecast", "stakeholders", "evidenceRefs", "requestedBy", "requestReason"];
+        internal CommercialIntakeService Service = null!;
+        internal BusinessPartnerMappingAuthorityV1 Mapping { get; } = bridge.Adapter(transport);
+        internal Guid Observation;
+        internal string Semantic = "";
+        internal bool Reject;
+        internal bool Supplement;
+        internal bool DelayLink;
+        internal bool NeedReplacement;
+        internal (Guid Id, string Code) Replacement;
+        internal string AccountStatus = "ACTIVE";
+        internal Func<QuotePartnerOriginV1, QuotePartnerOriginV1>? ChangeCreation;
+
+        internal QuotePartnerOriginV1 Bind(QuotePartnerOriginV1 creation)
+        {
+            var bound = creation with
+            {
+                Owner = "MAIN_INTAKE", Kind = "INTAKE", Id = Handoff, Version = Supplement ? 2 : 1,
+                Digest = QuotePartnerOriginV1.IntakeDigest(creation.Digest, request.BodyHash, result),
+                IntakeId = IntakeNumber, AccountId = Account, ValidUntil = until
+            };
+            return ChangeCreation?.Invoke(bound) ?? bound;
+        }
+
+        internal async Task Prepare(Harness h, EstimateSheetPriceFixture estimate)
+        {
+            var queue = await PrepareC03Queue(h);
+            var protection = estimate.SourceFixture.Protection;
+            originals.Owner = new(queue, protection, this, originals);
+            Service = new(queue, protection, this);
+            var caller = new EngineeringIntakeCallerV1(h.Tenant, "fixture", "crm", Guid.NewGuid(), until);
+            await StageMenuActions(h, "commercial-intake", "query", "result", "decide");
+            h.Db.Sys_RoleDataScopes.Add(new() { RoleId = 72, ResourceKey = "commercial-intake", ScopeType = 5 });
+            h.Db.CrmServiceTokenRecords.Add(new()
+            {
+                TenantId = h.Tenant, Issuer = caller.Issuer, ClientId = caller.ClientId,
+                Jti = caller.TokenId.ToString("D"), ExpiresAtUtc = caller.ExpiresAt
+            });
+            await h.Db.SaveChangesAsync();
+            h.Db.ChangeTracker.Clear();
+            var route = CommercialOriginalWireTests.FixtureRoute("handoff") with { TenantId = h.Tenant, LegalEntityKey = DirectLegal };
+            var actor = new IcOperatorV1(h.Tenant, h.User);
+            if (Supplement) await Decide("handoff", true);
+            await Decide(Supplement ? "handoff-supplement" : "handoff", false);
+
+            async Task Decide(string name, bool needs)
+            {
+                var envelope = JsonNode.Parse(CommercialOriginalWireTests.FixtureBytes(name))!;
+                var intent = envelope["intent"]!;
+                envelope["tenantId"] = h.Tenant;
+                intent["tenantId"] = h.Tenant;
+                intent["targetLegalEntityKey"] = DirectLegal;
+                Reason = intent["requestReason"]!.GetValue<string>();
+                envelope["intentDigest"] = CommercialCanonicalV1.Digest("OPP-INTENT-CANON-1", JsonSerializer.SerializeToElement(intent));
+                if (envelope["supersession"] is { } next)
+                {
+                    next["tenantId"] = h.Tenant;
+                    next["priorIntentDigest"] = request.Coordinates.Source.IntentDigest;
+                    next["newIntentDigest"] = envelope["intentDigest"]!.DeepClone();
+                    next["priorMainReceiptId"] = "IR-NEEDS";
+                    next["priorIntakeBusinessDigest"] = await h.Db.Database.SqlQuery<string>($"""
+                        SELECT business_digest AS "Value" FROM erp_integration.ic_decision_v1
+                        WHERE tenant_id={h.Tenant} AND h={Handoff} AND v=1 AND outcome='NEEDS_INFO'
+                        """).SingleAsync();
+                    next["needsInfoEvidence"] = JsonSerializer.SerializeToNode(new IcEvidenceRefV1(
+                        "MAIN_INTAKE", "needs-v1", "1", "fixture-signature-needs-v1"), CommercialCanonicalV1.Json);
+                    next["recordedAt"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture);
+                }
+                var bytes = JsonSerializer.SerializeToUtf8Bytes(envelope);
+                request = CommercialOriginalV1.Capture(route, CommercialOriginalV1.Hash(bytes), bytes);
+                await using (var tx = await h.Db.Database.BeginTransactionAsync())
+                {
+                    await originals.Owner.PublishWithinAsync((NpgsqlConnection)h.Db.Database.GetDbConnection(),
+                        (NpgsqlTransaction)tx.GetDbTransaction(), request, new("CRM_HO", "1", "fixture-writers-v1",
+                            "subject-1", "purpose-" + CommercialProtectionV1.MainIntakeNewEffect, "policy-1", null));
+                    await tx.CommitAsync();
+                }
+                Assert.Equal("RECEIVED", await Service.ReceiveAsync(caller, bytes));
+                var version = request.Coordinates.Source.RequestVersion;
+                var detail = await Service.DetailAsync(actor, new(Handoff, version, request.BodyHash));
+                var context = await Service.ContextAsync(actor, new(Handoff, version, detail.Reference));
+                var decision = new IcDecisionV1(context.ContextId, context.ContextHash, context.SlotVersion,
+                    needs ? "NEEDS_INFO" : Reject ? "REJECTED_FINAL" : "ACCEPTED",
+                    needs ? ["DECISION_PATH_DETAIL"] : [], Reject ? "REFUSED" : null, "核实客户要求",
+                    [new("MAIN_INTAKE", "decision", "1", "fixture")]);
+                var receipt = await Service.DecideAsync(actor, Guid.NewGuid(), context.EditEtag, CommercialCanonicalV1.Data(decision));
+                Assert.Equal(Reject || needs ? null : IntakeNumber, receipt.IntakeId);
+                result = await h.Db.Database.SqlQuery<string>($"""
+                    SELECT body_hash AS "Value" FROM erp_integration.ic_result_v1
+                    WHERE tenant_id={h.Tenant} AND h={Handoff} AND v::text={version} AND contract='OPP-INTAKE/1'
+                    """).SingleAsync();
+            }
+
+            await GrantPartnerActions(h, "mapping", "mapping.read", "mapping.correct", "mapping.reconcile");
+            foreach (var purpose in new[] { "ACCOUNT_IDENTITY", "BP_MAPPING_DECISION", "CRM_PROJECTION", "ACC_MAPPING_AUTHORITY" })
+                await InstallMappingBinding(h, bridge.Binding(purpose));
+            var workspace = MappingService(h, h.Db, protection, Mapping);
+            if (NeedReplacement) Replacement = await CreateUsePartner(h, protection, legal: DirectLegal);
+            bridge.Account(Account, "00004103", AccountStatus);
+            var observed = await workspace.ProbeMappingAccount(UseElement(new { legalEntityKey = DirectLegal, accountId = Account }), default);
+            Observation = UseElement(observed.Body).GetProperty("observation").GetProperty("observationId").GetGuid();
+            if (DelayLink) return;
+            await Link(h, workspace, estimate);
+            await Guard(h, true);
+        }
+
+        internal async Task Link(Harness h, BusinessPartnerWorkspaceV1 workspace, EstimateSheetPriceFixture estimate)
+        {
+            var link = await Preview(h, workspace, "LINK", estimate.Versions[0].Customer.Id, estimate.SourceFixture.Customer);
+            var linked = await Apply(workspace, link);
+            Semantic = linked.GetProperty("receipt").GetProperty("mapping").GetProperty("semanticHash").GetString()!;
+        }
+
+        internal async Task Guard(Harness h, bool active, long revision = 1)
+        {
+            // 独立模拟账户签发方的使用守卫，持同一法人排他门，不能在用途事务写入。
+            await using var tx = await h.Db.Database.BeginTransactionAsync();
+            await BpUseScopeGate.LockAsync(h.Db, DirectLegal, true, default);
+            var authority = BusinessPartnerWorkspaceV1.MappingAuthorityHash(bridge.Binding("ACCOUNT_IDENTITY"));
+            await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO main_bp.mapping_use_guards(tenant_id,legal_entity_key,account_id,revision,semantic_hash,account_business_version,authority_hash,active)
+                VALUES({h.Tenant},{DirectLegal},{Account},{revision},{Semantic},{"9007199254740993"},{authority},{active})
+                ON CONFLICT (tenant_id,legal_entity_key,account_id) DO UPDATE SET revision=EXCLUDED.revision,
+                  semantic_hash=EXCLUDED.semantic_hash,active=EXCLUDED.active
+                """);
+            await tx.CommitAsync();
+        }
+
+        internal async Task<BusinessPartnerWorkspaceV1.HttpResult> Preview(Harness h, BusinessPartnerWorkspaceV1 ws,
+            string action, Guid? target, string? code, Guid? correction = null, MappingTestRecord? journal = null)
+        {
+            var input = UseElement(new { legalEntityKey = DirectLegal, accountId = Account, observationId = Observation,
+                candidateCriteria = code == null ? null : MappingCriteria(code, "模拟用途伙伴" + code) });
+            var context = UseElement((await ws.PrepareMappingContext(input, default)).Body);
+            var version = context.GetProperty("head").GetProperty("mappingRevision").GetString();
+            var reason = "核实报价客户关系";
+            Guid? binding = null;
+            MappingTestRef[] evidence = [];
+            if (action is "REPLACE" or "UNLINK" or "CORRECT_CURRENT")
+            {
+                var subject = new { legalEntityKey = DirectLegal, accountId = Account, action, expectedMappingRevision = version,
+                    targetBpId = target, correctionContextId = correction, reason };
+                var record = journal ?? TestEvidence("Main.ApprovedEvidence", Guid.NewGuid().ToString("D"), "BP_MAPPING_DECISION",
+                    new { sourceType = "模拟本次已批准的原决定", subject, originalRef = Guid.NewGuid() });
+                bridge.Evidence(record, subject);
+                await SetEvidenceGuard(h, bridge, Account, "BP_MAPPING_DECISION", MappingOwnerFixture.EvidenceGuard(Account), "1");
+                evidence = [record.Reference];
+                var bound = await ws.BindMappingDecision(UseElement(new { subject, evidence }), default);
+                binding = UseElement(bound.Body).GetProperty("bindingId").GetGuid();
+            }
+            var preview = await ws.PrepareMappingPreview(UseElement(new
+            {
+                context = context.GetProperty("reference"), legalEntityKey = DirectLegal, accountId = Account,
+                observationId = Observation, expectedMappingRevision = version, action, targetBpId = target, newPartner = (object?)null,
+                correctionContextId = correction, decisionBindingId = binding, candidateSetHash = context.GetProperty("candidates").GetProperty("setHash").GetString(),
+                decisionEvidence = evidence, reason
+            }), null, default);
+            Assert.True(UseElement(preview.Body).GetProperty("canApply").GetBoolean(), UseElement(preview.Body).GetProperty("issues").GetRawText());
+            return preview;
+        }
+
+        internal static async Task<JsonElement> Apply(BusinessPartnerWorkspaceV1 ws, BusinessPartnerWorkspaceV1.HttpResult preview) =>
+            UseElement((await ws.ApplyMapping(UseElement(new { preview = UseElement(preview.Body).GetProperty("reference") }),
+                preview.ETag, Guid.NewGuid().ToString("D"), null, default)).Body);
+
+        public Task<IcRegistrationV1> HoldAsync(NpgsqlConnection db, NpgsqlTransaction tx, Guid tenant, Guid? actor,
+            EngineeringIntakeCallerV1? service, string action, CancellationToken ct)
+        {
+            Assert.Same(db, tx.Connection);
+            Assert.Equal(request.Route.TenantId, tenant);
+            return Task.FromResult(new IcRegistrationV1([DirectLegal], "scope-1", "field-1", Sections, RegistrationUntil ?? until,
+                new("MAIN_INTAKE", "registration", "1", "fixture-registration"), true, "fixture-writers-v1", ["FIXTURE_OWNER"]));
+        }
+        public Task<IcTransportV1> VerifyAsync(NpgsqlConnection db, NpgsqlTransaction tx, EngineeringIntakeCallerV1 caller,
+            ReadOnlyMemory<byte> original, CancellationToken ct) => Task.FromResult(new IcTransportV1(request.Route,
+                CommercialOriginalV1.Hash(original.Span), new("CRM_HO", caller.TenantId, "CRM_HO", request.Route.Contract,
+                    request.Route.Epoch, caller.ClientId, "fixture", DateTimeOffset.UtcNow.AddMilliseconds(-5))));
+        public Task<IcQualificationV1> ObserveAsync(CommercialOriginalV1 original, CancellationToken ct)
+        {
+            var subject = (IcHandoffSubjectV1)CommercialProtectionV1.Subject(original);
+            return Task.FromResult(new IcQualificationV1(new(subject.Locator, "KNOWN_ALLOW", subject.Source, "subject-1",
+                "COMMERCIAL_HANDOFF", false, true, DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()),
+                new("CRM_HO", "source", "1", "fixture"), []),
+                Supplement && subject.Source.RequestVersion == "1" ? ["DECISION_PATH_DETAIL"] : [], ["REFUSED"], until));
+        }
+        public Task<IcProtectionReadV1> PrepareAsync(IcProtectionPrepareV1 input, CancellationToken ct) =>
+            originals.Owner.PrepareAsync(input, ct);
+        public Task<IcIssuanceV1> HoldDecisionAsync(NpgsqlConnection db, NpgsqlTransaction tx, IcOperatorV1 actor,
+            CommercialOriginalV1 original, IcDecisionV1 decision, DateTimeOffset now, CancellationToken ct) =>
+            Task.FromResult(new IcIssuanceV1(CommercialOriginalWireTests.FixtureRoute("intake") with
+                { TenantId = actor.TenantId, LegalEntityKey = DirectLegal },
+                decision.Outcome == "NEEDS_INFO" ? "fixture-needs" : "fixture-accept",
+                decision.Outcome == "NEEDS_INFO" ? "IR-NEEDS" : "IR-1",
+                decision.Outcome == "ACCEPTED" ? IntakeNumber : null,
+                new("MAIN_INTAKE", decision.Outcome == "NEEDS_INFO" ? "needs-v1" : "accept-v1", "1", "")));
+        public IcEvidenceRefV1 Sign(string domain, ReadOnlyMemory<byte> content, IcEvidenceRefV1 evidence) =>
+            evidence with { ProofRef = "fixture-signature-" + evidence.Key };
+        public Task<IcProtectionReadV1?> ReadGrantAsync(IcParticipantV1 p, string key, IcExecutionRefV1 e, CancellationToken ct) =>
+            originals.ReadGrantAsync(p, key, e, ct);
+        public Task<IcExecutionTerminalV1?> ReadTerminalAsync(IcExecutionRefV1 e, CancellationToken ct) =>
+            originals.ReadTerminalAsync(e, ct);
+        public Task HoldCurrentAsync(NpgsqlConnection db, NpgsqlTransaction tx, IcAuthorityRequestV1 r, CancellationToken ct)
+        {
+            Assert.Same(db, tx.Connection);
+            Assert.Equal(request.Route.TenantId, r.TenantId);
+            Assert.True(DateTimeOffset.UtcNow < until);
+            return Task.CompletedTask;
+        }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0440_Source_scalar_intake_number_is_exact_through_both_uses_and_recovery()
+    {
+        await using var h = await Seed();
+        await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+        using var http = new HttpClient();
+        var number = " " + string.Concat(Enumerable.Repeat("\U00020000", 126)) + " ";
+        Assert.Equal(128, number.EnumerateRunes().Count());
+        Assert.Equal(number, CommercialWireV1.RequireKey(number));
+        var source = new QuoteIntake(bridge, http) { IntakeNumber = number };
+        var f = await DirectSeal(h, intake: source);
+        var origin = f.Quote.Host.Origin!;
+        Assert.Equal(number, origin.IntakeId);
+        Assert.Equal(number, await h.Db.Database.SqlQuery<string>($"""
+            SELECT intake_id AS "Value" FROM erp_integration.ic_intake_v1 WHERE tenant_id={h.Tenant} AND h={source.Handoff}
+            """).SingleAsync());
+        foreach (var invalid in new[] { null, "", "   ", "a\tb", number + "A" })
+        {
+            Assert.Throws<CommercialProtocolException>(() => CommercialWireV1.RequireKey(invalid));
+            Assert.False((origin with { IntakeId = invalid }).IsIntake);
+        }
+        Assert.True((origin with { IntakeId = Guid.NewGuid().ToString("D").ToUpperInvariant() }).IsIntake);
+        Assert.False((origin with { Owner = "CRM_HO" }).IsIntake);
+        foreach (var action in new[] { "ISSUE", "ACCEPT" })
+        {
+            var cmd = DirectCommand(f, action);
+            var saved = await Consume(f.Quote.Owner, cmd);
+            var recovered = await f.Quote.Owner.RecoverPartnerAsync(cmd.CommandKey);
+            Assert.Equal(Digest(saved), Digest(recovered));
+            Assert.Equal(number, recovered.Origin.IntakeId);
+            var reference = Assert.Single(recovered.Receipt.DependencyRefs, r => r.Purpose == "OPP-INTAKE/1");
+            Assert.Equal(("MAIN_INTAKE", number, "1"), (reference.Owner, reference.Id, reference.Version));
+            Assert.True(Hash(reference.Digest));
+        }
+        Assert.Equal(2, await UseReceiptCount(h));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0440_Source_accepted_mapping_both_uses_commit_and_restore_after_freeze()
+    {
+        await using var h = await Seed();
+        await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+        using var http = new HttpClient();
+        var source = new QuoteIntake(bridge, http);
+        var f = await DirectSeal(h, intake: source);
+        var q = f.Quote;
+        await using var observer = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+        await observer.Database.ExecuteSqlRawAsync("CREATE EXTENSION IF NOT EXISTS pg_walinspect SCHEMA public");
+        Task<string[]> SourceFacts() => observer.Database.SqlQuery<string>($"""
+            SELECT '受理/'||xmin::text||'/'||body_hash AS "Value" FROM erp_integration.ic_result_v1 WHERE tenant_id={h.Tenant}
+            UNION ALL SELECT '投递/'||xmin::text||'/'||event_id FROM erp_integration.ic_outbox_v1 WHERE tenant_id={h.Tenant}
+            UNION ALL SELECT '映射/'||xmin::text||'/'||semantic_hash FROM main_bp.mapping_revisions WHERE tenant_id={h.Tenant}
+            UNION ALL SELECT '签认/'||xmin::text||'/'||digest FROM main_bp.mapping_owner_decisions WHERE tenant_id={h.Tenant}
+            ORDER BY 1
+            """).ToArrayAsync();
+        var initial = await SourceFacts();
+        Assert.Equal(4, initial.Length);
+        var results = new List<QuotePartnerResultV1>();
+        foreach (var action in new[] { "ISSUE", "ACCEPT" })
+        {
+            var cmd = DirectCommand(f, action);
+            var check = await q.Owner.CheckPartnerAsync(cmd, new(cmd.QuoteId, cmd.VersionNo, cmd.SealDigest, action, cmd.EffectId));
+            Assert.Equal("NOT_OBSERVED", check.State);
+            Assert.Empty(await QuoteEffects(observer, cmd.UseKey));
+            var before = await observer.Database.SqlQueryRaw<string>("""SELECT pg_current_wal_insert_lsn()::text AS "Value" """).SingleAsync();
+            var result = await Consume(q.Owner, cmd);
+            Assert.Equal(q.Host.Origin, result.Origin);
+            Assert.Equal(source.Account, result.Receipt.AccountId);
+            Assert.Equal(new BpUseMapping(source.Account, DirectLegal, "1", "LINKED", f.Estimate.SourceFixture.Customer, source.Semantic),
+                result.Receipt.Mapping);
+            Assert.False(result.Receipt.IsReusablePermit);
+            Assert.Equal(cmd.Purpose, result.Receipt.Purpose);
+            var rows = await QuoteEffects(observer, cmd.UseKey);
+            Assert.Equal(2, rows.Length);
+            Assert.NotEmpty(await UseOuterCommit(observer, before, rows));
+            results.Add(result);
+        }
+        var ws = UseWorkspace(h, h.Db, q.Protection);
+        await ApplyUseStatus(ws, await PrepareUseStatus(ws, q.Body.Customer!.Id, "FROZEN"), Guid.NewGuid());
+        foreach (var saved in results)
+        {
+            Assert.Equal(Digest(saved), Digest(await q.Owner.RecoverPartnerAsync(saved.Command.CommandKey)));
+            Assert.Equal(Digest(saved), Digest(await Consume(q.Owner, saved.Command)));
+        }
+        Assert.Equal(initial, await SourceFacts());
+        Assert.Equal(2, results.Select(x => x.Receipt.ReceiptHash).Distinct().Count());
+        Assert.Equal(2, await UseReceiptCount(h));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0440_Source_rejected_wrong_or_unbound_intake_never_becomes_manual()
+    {
+        foreach (var scenario in new[] { "REJECTED_FINAL", "ACCOUNT", "EMPTY", "VERSION", "DIGEST", "EXPIRED", "INACTIVE" })
+        {
+            await using var h = await Seed();
+            await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+            using var http = new HttpClient();
+            var source = new QuoteIntake(bridge, http)
+            {
+                Reject = scenario == "REJECTED_FINAL", AccountStatus = scenario == "INACTIVE" ? "INACTIVE" : "ACTIVE",
+                ChangeCreation = o => scenario switch
+                {
+                    "ACCOUNT" => o with { AccountId = Guid.NewGuid() },
+                    "EMPTY" => o with { AccountId = null },
+                    "VERSION" => o with { Version = 9007199254740993 },
+                    "DIGEST" => o with { Digest = new string('b', 64) },
+                    "EXPIRED" => o with { ValidUntil = DateTimeOffset.UtcNow.AddMinutes(-1) },
+                    _ => o
+                }
+            };
+            var f = await DirectSeal(h, intake: source);
+            var cmd = DirectCommand(f);
+            var error = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Consume(f.Quote.Owner, cmd));
+            Assert.Equal(503, error.Status);
+            Assert.Empty(await QuoteEffects(h.Db, cmd.UseKey));
+        }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0440_Source_missing_slot_and_guard_reject_even_after_late_link()
+    {
+        await using var h = await Seed();
+        await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+        using var http = new HttpClient();
+        var source = new QuoteIntake(bridge, http) { DelayLink = true };
+        var f = await DirectSeal(h, intake: source);
+        var cmd = DirectCommand(f);
+        async Task Denied()
+        {
+            var error = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Consume(f.Quote.Owner, cmd));
+            Assert.Equal("OWNER_PARTICIPANT_UNPROVEN", error.Message);
+            Assert.Empty(await QuoteEffects(h.Db, cmd.UseKey));
+        }
+        await Denied();
+        var ws = MappingService(h, h.Db, f.Quote.Protection, source.Mapping);
+        await source.Link(h, ws, f.Estimate);
+        await Denied();
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0440_Source_wrong_authority_conflict_missing_decision_and_exact_account_version()
+    {
+        await using var h = await Seed();
+        await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+        using var http = new HttpClient();
+        var source = new QuoteIntake(bridge, http);
+        var f = await DirectSeal(h, intake: source);
+        var cmd = DirectCommand(f);
+        async Task Denied()
+        {
+            var error = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Consume(f.Quote.Owner, cmd));
+            Assert.Equal("OWNER_PARTICIPANT_UNPROVEN", error.Message);
+            Assert.Empty(await QuoteEffects(h.Db, cmd.UseKey));
+        }
+        await source.Guard(h, false);
+        await Denied();
+        await source.Guard(h, true);
+        var binding = bridge.Binding("ACC_MAPPING_AUTHORITY");
+        await InstallMappingBinding(h, binding with { OrganizationId = Guid.NewGuid() });
+        await Denied();
+        await InstallMappingBinding(h, binding);
+        async Task Change(string accountVersion, bool conflict, long? position)
+        {
+            await using var tx = await h.Db.Database.BeginTransactionAsync();
+            await BpUseScopeGate.LockAsync(h.Db, DirectLegal, true, default);
+            await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE main_bp.mapping_use_guards SET account_business_version={accountVersion}
+                 WHERE tenant_id={h.Tenant} AND account_id={source.Account};
+                UPDATE main_bp.mapping_slots SET owner_conflict={conflict},decision_position={position}
+                 WHERE tenant_id={h.Tenant} AND account_id={source.Account}
+                """);
+            await tx.CommitAsync();
+        }
+        await Change("9007199254740992", false, 1);
+        await Denied();
+        await Change("9007199254740993", true, 1);
+        await Denied();
+        await Change("9007199254740993", false, null);
+        await Denied();
+        await Change("9007199254740993", false, 1);
+        var prior = await Consume(f.Quote.Owner, cmd);
+        Assert.Contains(prior.Receipt.DependencyRefs, x => x.Purpose == "ACCOUNT_IDENTITY" &&
+            x.Version == "9007199254740993" && Guid.Parse(x.Id) == source.Account);
+        Assert.Contains(prior.Receipt.DependencyRefs, x => x.Purpose == "ACC_MAPPING_AUTHORITY" && x.Version == "1");
+        Assert.Contains(prior.Receipt.DependencyRefs, x => x.Purpose == "OPP-INTAKE/1" && x.Version == "1");
+        await source.Guard(h, false);
+        Assert.Equal(Digest(prior), Digest(await f.Quote.Owner.RecoverPartnerAsync(cmd.CommandKey)));
+        cmd = DirectCommand(f, "ACCEPT");
+        await Denied();
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0440_Source_later_result_blocks_new_use_preserves_old_and_hides_without_read_rights()
+    {
+        await using var h = await Seed();
+        await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+        using var http = new HttpClient();
+        var source = new QuoteIntake(bridge, http);
+        var f = await DirectSeal(h, intake: source);
+        var owner = f.Quote.Owner;
+        var issue = DirectCommand(f);
+        var accept = DirectCommand(f, "ACCEPT");
+        var prior = await Consume(owner, issue);
+        var visible = source.Sections;
+        source.Sections = ["forecast"];
+        await HiddenQuote(() => owner.RecoverPartnerAsync(issue.CommandKey));
+        await HiddenQuote(() => owner.CheckPartnerAsync(issue with { EffectId = Guid.NewGuid() }, null));
+        await HiddenQuote(() => owner.RecoverPartnerAsync(Guid.NewGuid()));
+        await HiddenQuote(() => Consume(owner, accept));
+        source.Sections = visible;
+        // 在同根下模拟外部目录出现无法证实的后续结果，不把它当作新的受理决定。
+        await using var observer = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+        await using (var tx = await observer.Database.BeginTransactionAsync())
+        {
+            var native = (NpgsqlTransaction)tx.GetDbTransaction();
+            await CommercialProtectionStoreV1.LockKeyAsync(native.Connection!, native, "ic-handoff",
+                h.Tenant, "CRM_HO/" + source.Handoff.ToString("D"), default);
+            Assert.Equal(1, await observer.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO erp_integration.ic_result_v1
+                SELECT tenant_id,h,v,contract,producer,epoch,business_key,2,'correction-2',body_hash,business_digest,original_cipher
+                FROM erp_integration.ic_result_v1 WHERE tenant_id={h.Tenant} AND h={source.Handoff} AND ordinal=1
+                """));
+            await tx.CommitAsync();
+        }
+        await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Consume(owner, accept));
+        Assert.Empty(await QuoteEffects(observer, accept.UseKey));
+        Assert.Equal(Digest(prior), Digest(await owner.RecoverPartnerAsync(issue.CommandKey)));
+        await h.Db.Sys_RoleActions.Where(a => a.MenuId == 212 && a.ActionCode == "mapping.read").ExecuteDeleteAsync();
+        await HiddenQuote(() => owner.RecoverPartnerAsync(issue.CommandKey));
+        await HiddenQuote(() => owner.CheckPartnerAsync(issue with { Action = "ACCEPT" }, null));
+        Assert.Equal(1, await UseReceiptCount(h));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0440_Source_account_deadline_at_final_check_rolls_back_both_sides()
+    {
+        var probe = new QuoteWriteProbe();
+        await using var h = await Seed(probe);
+        await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+        using var http = new HttpClient();
+        var source = new QuoteIntake(bridge, http);
+        var f = await DirectSeal(h, intake: source);
+        var cmd = DirectCommand(f);
+        probe.FinalClock = await h.Db.Database.SqlQuery<DateTimeOffset>($"""
+            SELECT expires_at AS "Value" FROM main_bp.mapping_account_observations
+             WHERE tenant_id={h.Tenant} AND observation_id={source.Observation}
+            """).SingleAsync();
+        var error = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Consume(f.Quote.Owner, cmd));
+        Assert.Equal("OWNER_PARTICIPANT_UNPROVEN", error.Message);
+        Assert.Equal(1, probe.ClockReads);
+        Assert.Empty(await QuoteEffects(h.Db, cmd.UseKey));
     }
 
     private sealed record DirectCustomer(Guid Id, string Code, BusinessPartnerIdentityRefV1 Identity, LocalLedger? Finance);
@@ -353,14 +831,21 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
     // 仅模拟商业目录、组织输入和部署登记。审批走绑定、入站、工作流、实际任务投票及原件应用。
     private async Task<DirectQuote> DirectSeal(Harness h, Func<EstimateSheetPriceFixture, Task<DirectCustomer>>? customer = null,
-        DirectFx? fx = null, DirectPath path = DirectPath.Standard, CP6Context? restricted = null)
+        DirectFx? fx = null, DirectPath path = DirectPath.Standard, CP6Context? restricted = null,
+        QuoteIntake? intake = null)
     {
         var (binding, flows, initial) = await PrepareBinding(h);
         var estimate = await PrepareEstimateSheetPrices(h, materialCount: 1);
         var selected = customer == null ? null : await customer(estimate);
+        // 映射会推进法人修订，工程选版必须看到已经提交的关系。
+        if (intake != null)
+        {
+            await EnablePartnerUse(h.Db, h.Tenant, DirectLegal);
+            await intake.Prepare(h, estimate);
+        }
         var policy = await QuoteWithEstimatePolicy(h, realWithRegisteredScope: true, allowsNoEstimate: customer != null);
-        await EnablePartnerUse(h.Db, h.Tenant, DirectLegal);
-        var q = await FormalService(h, estimate, policy, real: true, direct: selected, fx: fx, path: path);
+        if (intake == null) await EnablePartnerUse(h.Db, h.Tenant, DirectLegal);
+        var q = await FormalService(h, estimate, policy, real: true, direct: selected, fx: fx, path: path, intake: intake);
         foreach (var action in new[] { "issue", "customer.decide", "command.read", "price.read", "source.read", "costbasis.read" })
             await EngineeringAction(h, FormalQuoteOwnerV1.Resource, action);
         h.Db.Sys_Roles.Add(new() { RoleId = 73, RoleName = "独立报价审批" });
@@ -387,7 +872,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             { BizType = profile.BizType, SubjectKind = profile.SubjectKind, DetailRoute = "/erp/quotations" }));
         var fence = ScopeFence(h);
         var tool = ToolApproval(h);
-        var intake = new ApprovalIntakeOwnerV2(h.Db, fence,
+        var approvalIntake = new ApprovalIntakeOwnerV2(h.Db, fence,
             new IntakeAuthority(new(ScopeEnvironment, h.Tenant, submitter, "SIM-QTN", "CP6.Services", "1", true, "REAL")),
             tool, flows, new(tool, quotes: q.Approval)) { ReceiveClock = () => at.AddSeconds(1) };
         var reviewer = DecisionActor(h, q.Reviewer);
@@ -403,7 +888,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var step = first ? path : DirectPath.Standard;
             first = false;
             var submission = review.State.Review!.Submission!;
-            var accepted = await intake.SubmitAsync(ApprovalCanonicalV2.Bytes(submission));
+            var accepted = await approvalIntake.SubmitAsync(ApprovalCanonicalV2.Bytes(submission));
             Assert.Equal(submission.SubmissionId, accepted.Ack.SubmissionId);
             Assert.Equal("RUNNING", (await Starter(h).RunAsync(h.Tenant)).State);
             Guid decisionId;
