@@ -17,6 +17,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
@@ -461,6 +462,66 @@ public sealed class FundsEvidencePostgreSqlTests(TenantManagementPostgresFixture
         Assert.Contains("20261224090000_FundsEvidenceV1", await db.Database.GetAppliedMigrationsAsync());
         Assert.Empty(await db.Database.GetPendingMigrationsAsync());
         Assert.False(db.Database.HasPendingModelChanges());
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Mapping_excludes_quoted_executor_and_repeats_only_six_grants_to_quoted_reader()
+    {
+        var database = await server.CreateIsolatedDatabaseAsync("20261224080000_StockReservationPoolGateV1");
+        await using var db = server.ContextForDatabase(database, new TenantContext { CurrentTenantId = tenant });
+        var assembly = db.GetService<IMigrationsAssembly>();
+        var migration = assembly.CreateMigration(assembly.Migrations["20261224090000_FundsEvidenceV1"],
+            db.Database.ProviderName!);
+        var sql = Assert.IsType<SqlOperation>(Assert.Single(migration.UpOperations)).Sql;
+        Assert.Throws<NotSupportedException>(() => { _ = migration.DownOperations; });
+
+        Task<string[]> Grants() => db.Database.SqlQueryRaw<string>("""
+            SELECT concat(coalesce(r.rolname::text, 'PUBLIC'), ':', c.attname, ':',
+                          a.privilege_type, ':', a.is_grantable) AS "Value"
+            FROM pg_attribute c CROSS JOIN LATERAL aclexplode(c.attacl) a
+            LEFT JOIN pg_roles r ON r.oid=a.grantee
+            WHERE c.attrelid='cp6_fin_gl_v1.legacy_gl_candidates'::regclass
+            """).ToArrayAsync();
+        Assert.Empty(await Grants());
+        await db.Database.MigrateAsync();
+        Assert.Empty(await Grants());
+
+        await using var tx = await db.Database.BeginTransactionAsync();
+        // 三个所有者彼此独立，执行者仅通过成员身份取得候选表的授权能力。
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE ROLE funds_schema_owner NOLOGIN;
+            CREATE ROLE funds_decision_owner NOLOGIN;
+            CREATE ROLE funds_candidate_owner NOLOGIN;
+            CREATE ROLE funds_super NOLOGIN SUPERUSER;
+            CREATE ROLE "Funds Exec-A" NOLOGIN INHERIT;
+            GRANT funds_candidate_owner TO "Funds Exec-A";
+            ALTER SCHEMA cp6_fin_gl_v1 OWNER TO funds_schema_owner;
+            ALTER TABLE cp6_fin_gl_v1.legacy_gl_decisions OWNER TO funds_decision_owner;
+            ALTER TABLE cp6_fin_gl_v1.legacy_gl_candidates OWNER TO funds_candidate_owner;
+            GRANT USAGE ON SCHEMA cp6_fin_gl_v1 TO PUBLIC, pg_monitor, funds_super,
+                funds_schema_owner, funds_decision_owner, funds_candidate_owner, "Funds Exec-A";
+            GRANT SELECT ON cp6_fin_gl_v1.legacy_gl_decisions TO PUBLIC, pg_monitor, funds_super,
+                funds_schema_owner, funds_decision_owner, funds_candidate_owner, "Funds Exec-A";
+            SET LOCAL ROLE "Funds Exec-A";
+            """);
+        await db.Database.ExecuteSqlRawAsync(sql);
+        Assert.Empty(await Grants());
+
+        await db.Database.ExecuteSqlRawAsync(""""
+            RESET ROLE;
+            CREATE ROLE "Funds ""Read-组""" NOLOGIN;
+            GRANT USAGE ON SCHEMA cp6_fin_gl_v1 TO "Funds ""Read-组""";
+            GRANT SELECT ON cp6_fin_gl_v1.legacy_gl_decisions TO "Funds ""Read-组""";
+            SET LOCAL ROLE "Funds Exec-A";
+            """");
+        string[] columns = ["tenant_id", "ledger_id", "source_id", "root_id", "decision_id", "row_digest"];
+        var expected = columns.Select(column => $"Funds \"Read-组\":{column}:SELECT:f");
+        for (var i = 0; i < 2; i++)
+        {
+            await db.Database.ExecuteSqlRawAsync(sql);
+            Assert.Equal(expected.Order(StringComparer.Ordinal), (await Grants()).Order(StringComparer.Ordinal));
+        }
+        await tx.RollbackAsync();
     }
 
     [CurrentPermissionPostgresFact]

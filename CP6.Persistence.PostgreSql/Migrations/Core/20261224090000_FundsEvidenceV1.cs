@@ -23,7 +23,8 @@ public sealed class FundsEvidenceV1 : Migration
                 WHERE d.oid='cp6_fin_gl_v1.legacy_gl_decisions'::regclass
                   AND t.privilege_type='SELECT' AND s.privilege_type='USAGE'
                   AND NOT r.rolsuper AND r.rolname NOT LIKE 'pg\_%'
-                  AND r.oid NOT IN (d.relowner,c.relowner,n.nspowner,current_user::regrole)
+                  AND r.oid NOT IN (d.relowner,c.relowner,n.nspowner)
+                  AND r.rolname <> current_user
             LOOP
                 EXECUTE pg_catalog.format(
                     'GRANT SELECT (tenant_id,ledger_id,source_id,root_id,decision_id,row_digest)
