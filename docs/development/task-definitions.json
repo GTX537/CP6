@@ -5827,7 +5827,8 @@
         "WP02-13",
         "WP04-10",
         "WP04-40",
-        "WP04-41"
+        "WP04-41",
+        "WP04-42"
       ],
       "external_prerequisites": [
         "WP02：Main当前授权、可信scope、共享Owner事务/最终fence、原结果账和持久消息"
@@ -5864,7 +5865,7 @@
         "CP6.Tests/Erp/CommercialIntakePostgreSqlTests.Recovery.cs"
       ],
       "new_paths": [
-        "CP6.Persistence.PostgreSql/Migrations/Core/20261224100000_QuoteAcceptanceFactV1.cs",
+        "CP6.Persistence.PostgreSql/Migrations/Core/20261225130000_QuoteAcceptanceFactV1.cs",
         "CP6.Core/Services/Erp/FormalQuoteOwnerV1.Acceptance.cs",
         "CP6.Core/Services/Erp/QuoteAcceptanceContractV1.cs",
         "CP6.Core/Services/Erp/QuoteAcceptanceStoreV1.cs",
@@ -5911,7 +5912,7 @@
         "file:Main:cp6.web/src/views/erp/quote/formalQuoteContract.ts",
         "file:Main:CP6.Tests/Erp/FormalQuotePostgreSqlTests.cs",
         "file:Main:CP6.Tests/Erp/CommercialIntakePostgreSqlTests.Recovery.cs",
-        "file:Main:CP6.Persistence.PostgreSql/Migrations/Core/20261224100000_QuoteAcceptanceFactV1.cs",
+        "file:Main:CP6.Persistence.PostgreSql/Migrations/Core/20261225130000_QuoteAcceptanceFactV1.cs",
         "file:Main:CP6.Core/Services/Erp/FormalQuoteOwnerV1.Acceptance.cs",
         "file:Main:CP6.Core/Services/Erp/QuoteAcceptanceContractV1.cs",
         "file:Main:CP6.Core/Services/Erp/QuoteAcceptanceStoreV1.cs",
@@ -5929,7 +5930,7 @@
         "file:Main:CP6.Core/Services/Erp/FormalQuoteOwnerV1.Issue.cs",
         "file:Main:cp6.web/src/views/erp/quote/QuoteIssuePanel.vue"
       ],
-      "notes": "Main规划基线312cde1577e073fa7ce0d317431edabf5d8dd18b，源码差异复用已固定评估。原设计SQLServer写法不照搬；S02-00只决定布局，不授权迁移。旧账/原键/Owner身份及TenantId保留。 设计入口：docs/design-handbook/modules/ERP-QTN-01.md。 本任务负责所改入口的旧writer适配/共同门、schema约束与本地迁移验证；真实数据迁移、环境切换和PrimaryWriter启用由WP14独立任务授权执行。 保留全部原范围与原验收。按同一产品现有 Vue 工作区交付。WP04-40 负责两用途真实参加，WP04-41 负责来源、签发、文档和 H06 共用入口，本卡复核完整签发链、实接接受和停止、更正及恢复并牵头 F08，真实 H07 由 WP04-12 续接。 原范围中的 React 为历史表述。WP04-41 的 QuoteIssueStoreV1.cs、QuoteResultPublisherV1.cs、FormalQuoteOwnerV1.Issue.cs、QuoteIssuePanel.vue 先保留文件互斥，待实际采用后再列入已有入口。F08 固定原选率并复核真实版本，引用读不能代替 F09 交易冻结。",
+      "notes": "Main规划基线312cde1577e073fa7ce0d317431edabf5d8dd18b，源码差异复用已固定评估。原设计SQLServer写法不照搬；S02-00只决定布局，不授权迁移。旧账/原键/Owner身份及TenantId保留。 设计入口：docs/design-handbook/modules/ERP-QTN-01.md。 本任务负责所改入口的旧writer适配/共同门、schema约束与本地迁移验证；真实数据迁移、环境切换和PrimaryWriter启用由WP14独立任务授权执行。 保留全部原范围与原验收。按同一产品现有 Vue 工作区交付。WP04-40 负责两用途真实参加，WP04-41 负责来源、签发、文档和 H06 共用入口，本卡复核完整签发链、实接接受和停止、更正及恢复并牵头 F08，真实 H07 由 WP04-12 续接。 原范围中的 React 为历史表述。WP04-41 的 QuoteIssueStoreV1.cs、QuoteResultPublisherV1.cs、FormalQuoteOwnerV1.Issue.cs、QuoteIssuePanel.vue 先保留文件互斥，待实际采用后再列入已有入口。F08 固定原选率并复核真实版本，引用读不能代替 F09 交易冻结。 WP04-42 提供同一关系的独立续证。由本卡牵头复验签发数日后客户接受的完整流程，分别核签发、接受的准确用途与回执，原证失效、关系改变、冲突、停用、签认无效或报价到期不得凭旧证接受。保留原范围、正反验收、停止、更正、恢复及 F08。迁移晚于 WP04-41、WP04-42 实际采用版本。",
       "prerequisite_bindings": [
         {
           "requirement": "所属仓库的可信租户、当前授权、同事务原结果及审计基础",
@@ -5955,6 +5956,14 @@
           ],
           "mode": "TASK_DELIVERY",
           "condition": "复验 Q17 和原件下载。Q20、Q21、Q44 实接相同的当前版控制与 H06 参加者，保留首版、后继、原链、直报零事件和全部原验收。"
+        },
+        {
+          "requirement": "客户对应关系续证与接受时持锁复验",
+          "task_ids": [
+            "WP04-42"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "在 WP04-41 真实签发后跨日办理 Q20 ACCEPT。原观察过期且只有 CONFIRM 时拒绝，重新取得同一关系的有效证明后，在报价仍有效且客户证据和所有当前门满足时持锁复验，独立登记 SALES_CONFIRM。核验决定位置、账户业务版本、权威、失效与并发，保留历史、原键、全部原验收及 F08。"
         }
       ],
       "source_refs": [
@@ -8606,7 +8615,7 @@
       ],
       "outputs": [
         "交付受限来源与签发 API、Vue 工作区、报价自有文档登记、原件下载、控制及 H06 Outbox、I13 原链读取和同事务结果登记。",
-        "仅前滚 20261224070000_QuoteIssueAndSourceV1 并同步 Core 身份目录。交付旧原件保真、访问隔离、双连接竞争、真实签发和消息重放的隔离证据。"
+        "仅前滚 20261225110000_QuoteIssueAndSourceV1 并同步 Core 身份目录。交付旧原件保真、访问隔离、双连接竞争、真实签发和消息重放的隔离证据。"
       ],
       "code_paths": [
         "CP6.Core/Services/Erp/FormalQuoteOwnerV1.Commands.cs",
@@ -8632,10 +8641,14 @@
         "cp6.web/src/views/erp/quote/formalQuote.ts",
         "cp6.web/src/views/erp/quote/formalQuoteChecks.ts",
         "CP6.Tests/Erp/FormalQuotePostgreSqlTests.cs",
-        "CP6.Tests/Erp/CommercialIntakePostgreSqlTests.Recovery.cs"
+        "CP6.Tests/Erp/CommercialIntakePostgreSqlTests.Recovery.cs",
+        "CP6.Core/Services/Erp/FormalQuoteOwnerV1.PartnerUse.cs",
+        "CP6.Core/Services/Integration/OperationsOwnerV1.Quote.cs",
+        "CP6.Core/Services/ErpIntegration/CommercialIntakeService.QuoteSource.cs",
+        "CP6.Core/Services/Erp/QuotePartnerUseContractV1.cs"
       ],
       "new_paths": [
-        "CP6.Persistence.PostgreSql/Migrations/Core/20261224070000_QuoteIssueAndSourceV1.cs",
+        "CP6.Persistence.PostgreSql/Migrations/Core/20261225110000_QuoteIssueAndSourceV1.cs",
         "CP6.Core/Services/Erp/FormalQuoteOwnerV1.Issue.cs",
         "CP6.Core/Services/Erp/QuoteIssueContractV1.cs",
         "CP6.Core/Services/Erp/QuoteIssueStoreV1.cs",
@@ -8686,7 +8699,7 @@
         "file:Main:cp6.web/src/views/erp/quote/formalQuoteChecks.ts",
         "file:Main:CP6.Tests/Erp/FormalQuotePostgreSqlTests.cs",
         "file:Main:CP6.Tests/Erp/CommercialIntakePostgreSqlTests.Recovery.cs",
-        "file:Main:CP6.Persistence.PostgreSql/Migrations/Core/20261224070000_QuoteIssueAndSourceV1.cs",
+        "file:Main:CP6.Persistence.PostgreSql/Migrations/Core/20261225110000_QuoteIssueAndSourceV1.cs",
         "file:Main:CP6.Core/Services/Erp/FormalQuoteOwnerV1.Issue.cs",
         "file:Main:CP6.Core/Services/Erp/QuoteIssueContractV1.cs",
         "file:Main:CP6.Core/Services/Erp/QuoteIssueStoreV1.cs",
@@ -8698,9 +8711,13 @@
         "file:Main:cp6.web/src/views/erp/quote/QuoteIssuePanel.spec.ts",
         "file:Main:CP6.Tests/Erp/QuoteIssuePostgreSqlTests.cs",
         "file:Main:CP6.Tests/Erp/QuoteIssueMigrationPostgreSqlTests.cs",
-        "file:Main:CP6.Tests/Erp/QuoteIssuePublicationPostgreSqlTests.cs"
+        "file:Main:CP6.Tests/Erp/QuoteIssuePublicationPostgreSqlTests.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteOwnerV1.PartnerUse.cs",
+        "file:Main:CP6.Core/Services/Integration/OperationsOwnerV1.Quote.cs",
+        "file:Main:CP6.Core/Services/ErpIntegration/CommercialIntakeService.QuoteSource.cs",
+        "file:Main:CP6.Core/Services/Erp/QuotePartnerUseContractV1.cs"
       ],
-      "notes": "按 Handoff #452 独立补正。只补签发链和可复用共同门。保留 WP04-11 的全部原定义和最终联验，后续客户行为与更正由该卡负责，H07 归 WP04-12。",
+      "notes": "按 Handoff #452 独立补正。只补签发链和可复用共同门。保留 WP04-11 的全部原定义和最终联验，后续客户行为与更正由该卡负责，H07 归 WP04-12。 新流程在首次核实真实受理来源时原子绑定，已有可靠证据的 COPY 另占要约号，旧单保持原行为，历史缺证不补认。报价模块在同一 PostgreSQL 库保管正式 PDF，沿用 Vue 工作区。模板目录、受理签发机构等外部来源只在隔离库按合同模拟，生产缺适用来源拒绝。真实 CRM 来源仅按受理时冻结的报价路由发布 H06，缺路由拒签，直报零 H06。WP04-41 不依赖 WP04-42，原映射证明到期即拒签，不宣称跨日接受已解决。甲段来源、封存与首次发布，乙段模板、PDF、暂存与清理，丙段签发、下载与恢复。整卡累计有效上限 21600 秒，达到即按强制拆分线停，甲段交回后重估，预计超过先提拆分。保持 M 档原额 14400 秒和原划拨，超原额部分按单卡规则计缓冲，分段不重置工时与返工轮次。",
       "prerequisite_bindings": [
         {
           "requirement": "授权、同提交原结果及审计",
@@ -36997,6 +37014,153 @@
         "commit": "00bb4df91e59f2b57c991219e35219768f0ba2d8",
         "path": "handoffs/CP6-DEV-20261012/tasks/WP14-11/replies/20261223T073034Z-coord-supplement-authorization/MESSAGE.md",
         "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/449"
+      }
+    },
+    {
+      "id": "WP04-42",
+      "package_id": "WP04",
+      "title": "伙伴模块同一客户对应关系的账户续证与持锁复验",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "ERP-BP-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "WP02-03",
+        "WP02-10",
+        "WP02-13",
+        "WP03-05",
+        "WP04-01",
+        "WP04-02",
+        "WP04-03",
+        "WP04-40"
+      ],
+      "exclusive_resources": [
+        "Main:erp-bp-owner",
+        "Main:erp-qtn-owner",
+        "Main:owner-unit-of-work",
+        "Main:commercial-contract",
+        "file:Main:CP6.Core/Services/Erp/BusinessPartnerWorkspaceV1.MappingPrepare.cs",
+        "file:Main:CP6.Core/Services/Erp/BusinessPartnerWorkspaceV1.MappingStore.cs",
+        "file:Main:CP6.Core/Services/Erp/BusinessPartnerWorkspaceV1.MappingDecision.cs",
+        "file:Main:CP6.Core/Services/Erp/BusinessPartnerWorkspaceV1.Use.cs",
+        "file:Main:CP6.Core/Services/Erp/BpUseParticipant.Quote.cs",
+        "file:Main:CP6.Core/Services/Erp/BpUseScopeGate.cs",
+        "file:Main:CP6.Core/Services/ErpIntegration/ErpOrderAuthoritativePartnerUseSource.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteOwnerV1.PartnerUse.cs",
+        "file:Main:CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json",
+        "file:Main:CP6.Tests/Erp/QuotePartnerUsePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/QuotePartnerUseRacePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/BusinessPartnerMappingC03PostgreSqlTests.cs",
+        "file:Main:CP6.Persistence.PostgreSql/Migrations/Core/20261225120000_BusinessPartnerMappingRenewalV1.cs",
+        "file:Main:CP6.Core/Services/Erp/BusinessPartnerWorkspaceV1.MappingRenewal.cs",
+        "file:Main:CP6.Core/Services/Erp/BpMappingRenewalContractV1.cs",
+        "file:Main:CP6.Tests/Erp/BusinessPartnerMappingRenewalPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/BusinessPartnerMappingRenewalRacePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/BusinessPartnerMappingRenewalMigrationPostgreSqlTests.cs",
+        "file:Main:docs/development/evidence/WP04-42/DELIVERY.md"
+      ],
+      "external_prerequisites": [
+        "独立补正决定与单笔 14400 秒调剂已登记。主总控核定迁移窗口、实际采用、互斥资源和本机隔离验证条件。"
+      ],
+      "scope": [
+        "由 Main BP 提供独立内部续证操作。在锁外向已登记账户来源重新取得不可变原件和有效签认，锁内核对同一当前 LINKED 关系、ACTIVE 账户、业务版本、有效决定和适用伙伴资格。仅追加受保护的证明、命令结果与审计。",
+        "绑定租户、法人、账户、伙伴、映射作用域与修订、语义摘要、账户身份与业务版本、当前决定位置及摘要、权威代次、原件、签认和期限。沿用已有原件及验证合同，不推进关系、决定、事件或投影，不改变 CONFIRM 和纠错。",
+        "在 WP04-40 的真实报价参加路径显式选用已提交证明，持锁复验并把准确证据引用写入新用途，保留未选用路径和回放。仅接内部消费，不交付完整 Q17、Q20、前端、跨仓协议或生产接线。"
+      ],
+      "outputs": [
+        "交付 BP 内部续证、按原键查回、已持门复验及真实报价用途消费。原证明与新证明可分别追溯，不对外发通用许可。",
+        "仅前滚 20261225120000_BusinessPartnerMappingRenewalV1，更新 Core 身份目录并核最小权限。交付隔离 PostgreSQL 原件、迁移、竞争、撤权、恢复与兼容证据及 docs/development/evidence/WP04-42/DELIVERY.md。"
+      ],
+      "code_paths": [
+        "CP6.Core/Services/Erp/BusinessPartnerWorkspaceV1.MappingPrepare.cs",
+        "CP6.Core/Services/Erp/BusinessPartnerWorkspaceV1.MappingStore.cs",
+        "CP6.Core/Services/Erp/BusinessPartnerWorkspaceV1.MappingDecision.cs",
+        "CP6.Core/Services/Erp/BusinessPartnerWorkspaceV1.Use.cs",
+        "CP6.Core/Services/Erp/BpUseParticipant.Quote.cs",
+        "CP6.Core/Services/Erp/BpUseScopeGate.cs",
+        "CP6.Core/Services/ErpIntegration/ErpOrderAuthoritativePartnerUseSource.cs",
+        "CP6.Core/Services/Erp/FormalQuoteOwnerV1.PartnerUse.cs",
+        "CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json",
+        "CP6.Tests/Erp/QuotePartnerUsePostgreSqlTests.cs",
+        "CP6.Tests/Erp/QuotePartnerUseRacePostgreSqlTests.cs",
+        "CP6.Tests/Erp/BusinessPartnerMappingC03PostgreSqlTests.cs"
+      ],
+      "new_paths": [
+        "CP6.Persistence.PostgreSql/Migrations/Core/20261225120000_BusinessPartnerMappingRenewalV1.cs",
+        "CP6.Core/Services/Erp/BusinessPartnerWorkspaceV1.MappingRenewal.cs",
+        "CP6.Core/Services/Erp/BpMappingRenewalContractV1.cs",
+        "CP6.Tests/Erp/BusinessPartnerMappingRenewalPostgreSqlTests.cs",
+        "CP6.Tests/Erp/BusinessPartnerMappingRenewalRacePostgreSqlTests.cs",
+        "CP6.Tests/Erp/BusinessPartnerMappingRenewalMigrationPostgreSqlTests.cs",
+        "docs/development/evidence/WP04-42/DELIVERY.md"
+      ],
+      "acceptance_positive": [
+        "同一关系的原账户观察到期，重新取得同一身份、同一业务版的有效原件和签认，追加证明。原修订、决定位置、事件序列及字节、原用途回执不变。原键同体返回原证明，不延长时限或多写。",
+        "真实有源封存版经 WP04-40 的 ACCEPT 参加入口选用已提交新证，在共同门和最终数据库时点通过，一次提交一份 SALES_CONFIRM 与对应消费原件。可追溯到新证，旧 ISSUE 仍按原证查回。直报不取映射证明。",
+        "双连接验证先后胜负、同键并发、同根去重和保存点回退重取。确认回滚后整笔重试，提交回包丢失按原键恢复。普通角色合法继承可用，撤组失权，迁移前后旧原件逐份摘要一致。"
+      ],
+      "acceptance_negative": [
+        "仅刷新观察、同版 CONFIRM、客户端摘要、旧回执、解绑重绑或假纠错均不能续期。缺新原件、签认不符或失效、非 ACTIVE、身份或业务版不符、换绑、修订或决定位置变化、冲突、守卫失效、权威变更均拒绝，不清冲突、不改旧证。",
+        "未提交或同事务自写、跨租户法人、错伙伴、错原件、已撤权、未生效、到期或等待后失效均不得产生新用途。拒绝后不回退到旧证。缺门、反序、错连接、外层回滚和审计失败不得留下部分效果。",
+        "同键异体不覆盖，换键不得重复消耗同一业务意图。无读权与未命中同形，查回不续证。旧 C03、信用、采购、未选用续证的签发、历史及未登记路径保持原合同。不得据续证推定客户同意、报价延期或已下单。"
+      ],
+      "notes": "ERP-BP-01 独立补正。复用 WP04-40 验证实际消费，WP04-41 不依赖本卡，到期拒签。WP04-11 直接依赖本卡并完成跨日签发至接受联验，WP04-12 经其续接 H07。既有验收及缺口责任不变。",
+      "prerequisite_bindings": [
+        {
+          "requirement": "Main 当前授权、原结果与审计",
+          "task_ids": [
+            "WP02-03",
+            "WP02-10",
+            "WP02-13"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "含 WP02-13b。按可信身份、法人和范围核对当前读写、终检、同事务原结果与审计，参加者不独立提交。"
+        },
+        {
+          "requirement": "账户身份原件与业务版本",
+          "task_ids": [
+            "WP03-05"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "逐项核已有账户来源合同、身份业务修订、状态和不可变原件。外部签认只在隔离库按合同模拟，不改变 CRM。"
+        },
+        {
+          "requirement": "伙伴身份、资格和关系决定",
+          "task_ids": [
+            "WP04-01",
+            "WP04-02",
+            "WP04-03"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "沿用法人门、角色闭包、映射槽、反向认领、守卫、七字段事件和当前决定。保留 B15–B18、原凭证和旧写者语义。"
+        },
+        {
+          "requirement": "正式报价的伙伴用途参加",
+          "task_ids": [
+            "WP04-40"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "实接已采用的 Main.QTN 受理和伙伴预锁、持锁复验及一次登记，验证真实封存版消费和原键恢复，不等待完整签发或客户决定。"
+        }
+      ],
+      "source_refs": [
+        "docs/design-handbook/modules/ERP-BP-01.md",
+        "docs/design-handbook/modules/ERP-QTN-01.md",
+        "docs/development/assessments/20261011/catalogs/commercial-finance.json",
+        "docs/development/08-postgresql-baseline.md",
+        "docs/development/decisions/DECISION-20261210-cross-owner-rc-admission.md",
+        "docs/development/verification-by-impact.md",
+        "docs/development/evidence/WP04-02/DELIVERY.md",
+        "docs/development/evidence/WP04-03/DELIVERY.md",
+        "docs/development/evidence/WP04-40/DELIVERY.md"
+      ],
+      "split_parent": null,
+      "supplemental_authorization": {
+        "commit": "ca1a9fd1c6bacbe697041cf0286c75a54c34a75e",
+        "path": "handoffs/CP6-DEV-20261012/tasks/WP04-42/replies/20261225T212300Z-coord-supplement-authorization/MESSAGE.md",
+        "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/454"
       }
     }
   ]
