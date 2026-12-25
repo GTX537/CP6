@@ -20,7 +20,8 @@ internal sealed partial class OperationsAccessV1
         await scope.RequireStockSnapshot(ct);
         var reader = new OperationsAccessV1(db, owner, authority, Authorities)
         {
-            qualitySnapshot = (scope.EnvironmentId, db.Database.CurrentTransaction!.TransactionId)
+            qualitySnapshot = (scope.EnvironmentId, db.Database.CurrentTransaction!.TransactionId),
+            KindWindow = KindWindow
         };
         AtCommit(reader.ValidateFinalAsync);
         return reader;
@@ -41,13 +42,14 @@ internal sealed partial class OperationsAccessV1
         var access = new OperationsAccessV1(db, owner, source, Authorities, storedSubjectSource)
         {
             IntakeCaller = IntakeCaller, HoldsWriteFence = HoldsWriteFence, engineeringRead = engineeringRead,
-            qualitySnapshot = qualitySnapshot
+            qualitySnapshot = qualitySnapshot, KindWindow = KindWindow
         };
         // Final object checks belong to the root transaction too. Register once per
         // cached source; its checks (and deeper sources) are populated by the caller.
         AtCommit(access.ValidateFinalAsync);
         return sources[key]=access;
     }
+    // 调用方自行核对或复读，本访问器的回调不接入根终检，因此不共用类型有效期。
     internal OperationsAccessV1 ForStockRead(CP6Context storage) => new(storage, owner, authority, Authorities);
 
     internal bool CustomerNameReadable=>authority.Fields.Fields.TryGetValue("CustomerName",out var field) && field.CanRead;

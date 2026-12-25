@@ -105,12 +105,11 @@ internal sealed class StockPostingSourceLedgerV1
     private sealed record Head(string Producer,string Execution,string Kind,string Scope,string Business,string Owner,Guid Id,string Digest);
     private sealed record Spend(string Allowance,string Unit,decimal Ceiling,decimal Total);
 
-    internal static Task Precollect(CP6Context db,IReadOnlyCollection<StockPostingSourceCutV1> batch,CancellationToken ct)
-    {
-        if (batch.Count is 0 or >500) throw Error("SOURCE_BINDING_MISMATCH",400);
-        return StockProfileExecutorV1.HoldPostingSources(db,batch.SelectMany(c=>
-            new StockPostingSourceLedgerV1(db,c).RequiredLocks()).ToArray(),ct);
-    }
+    internal static IEnumerable<long> RequiredLocks(CP6Context db,StockPostingSourceCutV1 address) =>
+        new StockPostingSourceLedgerV1(db,address).RequiredLocks();
+
+    internal static Task Precollect(CP6Context db,IReadOnlyCollection<StockPostingSourceCutV1> batch,CancellationToken ct) =>
+        StockMoveLockPlanV1.Precollect(db,batch,ct);
 
     internal static async Task<StockPostingSourceLedgerV1[]> Hold(CP6Context db, StockPostingSourceCutV1[] cuts,
         Func<StockPostingOriginalV1,CancellationToken,Task<bool>> canReadOriginal,CancellationToken ct,bool sealing=false)
@@ -118,7 +117,7 @@ internal sealed class StockPostingSourceLedgerV1
         if (cuts.Length is 0 or >500) throw Error("SOURCE_BINDING_MISMATCH",400);
         var all=cuts.Select(c=>new StockPostingSourceLedgerV1(db,c)).ToArray();
         // 按实际锁键合并；同一次 MOVE 的两个腿共用一个 leaf，同一批内的多行共用一个额度锁。
-        await StockProfileExecutorV1.HoldPostingSources(db,all.SelectMany(p=>p.RequiredLocks()).ToArray(),ct);
+        await Precollect(db,cuts,ct);
         foreach(var participant in all) await participant.Find(canReadOriginal,ct);
         if (all.SelectMany(p=>new[] { (p.cut.Transport,p.cut.Canonical),(p.cut.Canonical,p.cut.Canonical) })
             .GroupBy(pair=>pair.Item1).Any(group=>group.Select(pair=>pair.Item2).Distinct().Skip(1).Any()))

@@ -146,6 +146,7 @@ internal sealed class LocationKindOwnerV1(CP6Context db, OperationsOwnerV1 owner
     internal async Task<LocationKindViewV1[]> ResolveOwnedAsync(OperationsAccessV1 access,
         ImmutableArray<LocationKindAddressV1> addresses, CancellationToken ct)
     {
+        access.RequireLocationKindRoot();
         var targets = new Dictionary<LocationKindAddressV1, Native>();
         foreach (var a in addresses.Distinct().OrderBy(x => x.LocationId))
             targets[a] = await Guard(access, a, ct);
@@ -246,6 +247,7 @@ internal sealed class LocationKindOwnerV1(CP6Context db, OperationsOwnerV1 owner
             throw Invalid();
         var changes = command.Changes.Select(c => c.Previous == null ? c :
             c with { Previous = SlottingValuesV1.Normalize(c.Previous) }).ToImmutableArray();
+        access.RequireLocationKindRoot();
         var sorted = changes.OrderBy(c => c.Address.LocationId).ToArray();
         foreach (var c in sorted) RequireScope(access, c.Address);
         var lease = await scope.AcquireAsync(ct);

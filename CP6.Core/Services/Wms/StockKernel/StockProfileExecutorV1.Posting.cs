@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Runtime.CompilerServices;
 using CP6.Core.EFDbContext;
 using Microsoft.EntityFrameworkCore;
@@ -75,6 +74,8 @@ internal sealed partial class StockProfileExecutorV1
     private sealed class PostingBatch
     {
         internal HashSet<long>? CollectedKeys { get; set; }
+        internal long[]? MoveUnion { get; set; }
+        internal int Generation { get; set; }
     }
 
     private sealed record PostingLock(string? RelationName,string Mode,long? SourceKey);
@@ -94,7 +95,7 @@ internal sealed partial class StockProfileExecutorV1
         catch (PostingConflict error) { throw new CP6.Core.Services.Erp.OrderPriceCorrectionException("TECHNICAL_RETRY",503,error); }
     }
 
-    internal static async Task HoldPostingSources(CP6Context db,long[] keys,CancellationToken ct)
+    internal static async Task<int> HoldPostingSources(CP6Context db,long[] keys,CancellationToken ct,bool move=false)
     {
         var outer=db.Database.CurrentTransaction ?? throw StockProfileRegistryV1.NativeRequired();
         var batch=PostingBatches.GetValue(outer,_=>new PostingBatch());
@@ -123,11 +124,19 @@ internal sealed partial class StockProfileExecutorV1
         var missingPostingTables=postingTables.Where(table=>!heldPostingTables.Contains(table)).ToArray();
         var heldSourceKeys=heldLocks.Where(l=>l.SourceKey.HasValue).Select(l=>l.SourceKey.GetValueOrDefault()).ToHashSet();
 
+        // 移动预收集后，旧参加者只会交自己的子集。保存点失锁时仍按整组重取，不能缩成该子集。
+        if (batch.MoveUnion is { } union)
+        {
+            if (move ? !union.SequenceEqual(keys) : !keys.All(union.ToHashSet().Contains))
+                throw StockProfileRegistryV1.Unproven();
+            keys=union;
+        }
         if (holdsStockWriteGate && missingPostingTables.Length==0 &&
             batch.CollectedKeys is { } collected && collected.IsSubsetOf(heldSourceKeys))
         {
             if (!keys.All(collected.Contains)) throw StockProfileRegistryV1.Unproven();
-            return;
+            if (move) batch.MoveUnion=keys;
+            return batch.Generation;
         }
 
         batch.CollectedKeys=null;
@@ -144,21 +153,16 @@ internal sealed partial class StockProfileExecutorV1
             await db.Database.ExecuteSqlRawAsync(sql,ct);
         }
         await StockProfileSourceV1.RequirePostingWriters(db,ct);
-        var uses=keys.Select((key,index)=>
+        var ordered=StockMoveLockPlanV1.Order(keys);
+        if ((move || batch.MoveUnion!=null) && ordered.SkipWhile(heldSourceKeys.Contains).Any(heldSourceKeys.Contains))
+            throw StockProfileRegistryV1.Unproven();
+        foreach(var key in ordered)
         {
-            var address=key.ToString(CultureInfo.InvariantCulture);
-            var order=unchecked((ulong)(key-long.MinValue)).ToString("X16",CultureInfo.InvariantCulture);
-            return new StockResourceUse("source/"+index.ToString(CultureInfo.InvariantCulture),
-                new("pg_advisory_xact_lock",address),new(StockResourceStage.Canonical,0,StockPlanContractV1.Owner,order),
-                StockResourceMode.Exclusive);
-        }).ToArray();
-        var resources=StockResourceRegistrationV1.Collect(uses.Select(u=>u.Alias).ToArray(),uses,[]);
-        foreach(var resource in resources)
-        {
-            var key=long.Parse(resource.Physical.RowKey,CultureInfo.InvariantCulture);
             if (!heldSourceKeys.Contains(key))
                 await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock({key})",ct);
         }
-        batch.CollectedKeys=keys.ToHashSet();
+        batch.CollectedKeys=ordered.ToHashSet();
+        if (move) batch.MoveUnion=ordered;
+        return ++batch.Generation;
     }
 }
