@@ -2,13 +2,13 @@
 
 台账日期：2026-12-25。由 roadmap.json 生成；S01 已交付：12/12。S02-00 多租户设计前置保留。
 
-全部已登记任务 423 项，已交付 226 项。任务大小和类型不同，这不是总工时百分比。设计任务完成不代表业务代码或运行验收通过。
+全部已登记任务 423 项，已交付 227 项。任务大小和类型不同，这不是总工时百分比。设计任务完成不代表业务代码或运行验收通过。
 
 任务卡和目标主体责任见[工作包任务索引](10-work-package-tasks.md)。Main／CRM 双线并行，每线一次一卡。仅在 CRM 线无可开工卡时，总控才可经 `bind` 将 DEV-2 借给 Main 并记日志。借位后 Main 最多 4 卡并行（等于开发席位数）。一卡只占一个开发席位，并行各卡的互斥资源（`exclusive_resources`）不得重叠。核对完整前置后选择下一卡。[两机席位决定](decisions/DECISION-20261216-two-host.md)
 
 原 375 卡及其全部出口保留；已登记 15 次拆卡。拆后原卡 DONE 仅表示已验证部分，完整前置和目标仍等待全部余卡 DONE。
 
-原号 DONE 193/375；完整 DONE 190/375。完整 DONE 要求原号及其全部余卡 DONE；余卡不重复计作原号。获批补正完整 DONE 21/33，沿用原卡池内划拨。
+原号 DONE 193/375；完整 DONE 190/375。完整 DONE 要求原号及其全部余卡 DONE；余卡不重复计作原号。获批补正完整 DONE 22/33，沿用原卡池内划拨。
 
 ## WP01 现有实现与设计对照
 
@@ -156,7 +156,7 @@
 | [WP04-37 销售Release正式用途许可采用与完整需求贯通](../../docs/development/task-plans/WP04.md#wp04-37) | Main | 待安排 | WP02-10, WP02-13, WP04-17, WP05-42, WP06-02 | CODE / L | 未领取 |
 | [WP04-38 正式伙伴导出与未归属原验收补正](../../docs/development/task-plans/WP04.md#wp04-38) | Main | 已交付 | WP04-03, WP02-23 | CODE / M | EXEC-WP02-14B |
 | [WP04-39 Main.C03 伙伴成功结果兼容版本](../../docs/development/task-plans/WP04.md#wp04-39) | Main | 已交付 | WP02-09b, WP04-03 | CODE / M | EXEC-WP02-14B |
-| [WP04-40 正式报价签发与接受的伙伴用途预锁、同事务登记及真实消费](../../docs/development/task-plans/WP04.md#wp04-40) | Main | 待安排 | 共15项，详见任务卡 | CODE / M | 未领取 |
+| [WP04-40 正式报价签发与接受的伙伴用途预锁、同事务登记及真实消费](../../docs/development/task-plans/WP04.md#wp04-40) | Main | 已交付 | 共15项，详见任务卡 | CODE / M | CP6-EXEC |
 | [WP04-41 正式报价来源认领、文档签发与 H06 原件发布](../../docs/development/task-plans/WP04.md#wp04-41) | Main | 待安排 | WP02-03, WP02-10, WP02-13, WP02-14, WP02-22, WP04-13, WP04-10, WP04-40 | CODE / M | 未领取 |
 
 ## WP05 工程与产品生命周期
