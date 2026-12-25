@@ -225,7 +225,18 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         [TenantManagementPostgresTheory]
         [InlineData(false)]
         [InlineData(true)]
-        public async Task Purchase_history_uses_the_original_pr_leaf_after_the_share_is_executed(bool authorized)
+        public Task Purchase_history_uses_the_original_pr_leaf_after_the_share_is_executed(bool authorized) =>
+            PurchaseHistory(authorized, null);
+
+        [TenantManagementPostgresTheory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public Task WP1060B_purchase_prefix_and_single_reader_share_pr_locks(bool authorized, bool moveFirst) =>
+            PurchaseHistory(authorized, moveFirst);
+
+        private async Task PurchaseHistory(bool authorized, bool? moveFirst)
         {
             var counts = new AdmissionLockCounts();
             await using var h = await fixtures.Seed(counts);
@@ -361,8 +372,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 Assert.Equal((503, "OWNER_PARTICIPANT_UNPROVEN"), (rfqLegacy.Status, rfqLegacy.Message));
             }
             counts.Active = true;
+            if (moveFirst == true) await MovePrefix();
             var locks = await order.HoldReceiptOrderForAdmissionAsync(orderId, h.User, new(db), default);
             await order.HoldReceiptOrderForAdmissionAsync(orderId, h.User, new(db), default);
+            if (moveFirst == false) await MovePrefix();
             Assert.Equal(1, counts.PurchaseLocks.Item1);
             Assert.Equal((1, 1, 1), counts.PrLocks);
             var originalGrant = Assert.Single(locks.PrGrants);
@@ -384,6 +397,17 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.Equal(expected, (await pr.Owner.RfqLeafForAdmissionAsync(transaction, originalGrant, default)).Share);
             foreach (var check in finals) await check(default);
             await tx.CommitAsync();
+
+            async Task MovePrefix()
+            {
+                var held = await order.HoldMoveOrdersAsync([orderId, orderId], h.User, new(db), default);
+                var current = Assert.Single(held).Value;
+                Assert.Equal(leaf.Grant, Assert.Single(current.PrGrants).Grant);
+                var checks = new List<Func<CancellationToken, Task>>();
+                await order.DiscloseMoveOrdersAsync([current, current], h.User, checks.Add, default);
+                foreach (var check in checks) await check(default);
+                Assert.Equal((1, 1, 1), counts.PrLocks);
+            }
         }
 
         [TenantManagementPostgresTheory]
@@ -667,7 +691,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var ct = deadline.Token;
 
             // 写者仍按主线执行。准备场景让第一个事务自然完成，并截停第二个事务。
-            writerProbe.Arm($"cp6-po/{writer.H.Tenant:D}/order/{receipt.PoId:D}", readerFirst ? post ? 1 : 2 : null);
+            writerProbe.Arm($"cp6-po/{writer.H.Tenant:D}/order/{receipt.PoId:D}", readerFirst ? post ? 1 : 2 : null, post);
             var write = post
                 ? writer.Inbound.PostPurchaseAsync(receipt.Id, writer.Permit, ct)
                 : writer.Inbound.PreparePurchaseAsync(receipt.Id, writer.Permit, receipt.ScopeTag, ct);
@@ -690,16 +714,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                     await HoldFx(ct);
                     await readerFence.ValidateAsync(lease, ct);
                     await tx.CommitAsync(ct);
-                    var observed = await AwaitStage(writerProbe.BeforeOrder.Task, write, ct);
+                    var observed = await AwaitStage(writerProbe.AfterStock.Task, write, ct);
                     Assert.Equal(stockLocks, observed.Order());
                     output.WriteLine($"PO/Arrival/GR={string.Join(',', purchaseLocks)}；同一 Stock Canonical/叶={string.Join(',', stockLocks)}");
                 }
                 else
                 {
-                    var stockLocks = await AwaitStage(writerProbe.BeforeOrder.Task, write, ct);
+                    var stockLocks = await AwaitStage(writerProbe.AfterStock.Task, write, ct);
                     Assert.NotEmpty(stockLocks);
                     var additional = (await AdvisoryLocks(observer, writerPid, ct)).Except(stockLocks).ToArray();
-                    Assert.Equal(foreign ? 1 : 0, additional.Length);
+                    Assert.Equal((foreign ? 1 : 0) + (post ? 0 : 1), additional.Length);
                     await AssertCommittedCall(observer, writer.H.Tenant, receipt.Id, ct);
                     await using var tx = await readerDb.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
                     var waiting = readerFence.AcquireAsync(ct);
@@ -708,10 +732,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                     var lease = await waiting;
                     await HoldPurchaseRoots(ct);
                     var purchaseLocks = await AdvisoryLocks(observer, readerPid, ct);
+                    if (!post) Assert.Contains(Assert.Single(purchaseLocks), additional);
                     await StockPostingSourceLedgerV1.Precollect(readerDb, [writer.StockCut], ct);
                     Assert.Equal(stockLocks.Order(), (await AdvisoryLocks(observer, readerPid, ct)).Except(purchaseLocks));
                     await HoldFx(ct);
-                    Assert.Equal(additional, (await AdvisoryLocks(observer, readerPid, ct)).Except(purchaseLocks).Except(stockLocks));
+                    Assert.Equal(additional.Except(purchaseLocks),
+                        (await AdvisoryLocks(observer, readerPid, ct)).Except(purchaseLocks).Except(stockLocks));
                     await readerFence.ValidateAsync(lease, ct);
                     await tx.CommitAsync(ct);
                     output.WriteLine($"同一 Stock Canonical/叶={string.Join(',', stockLocks)}；PO/Arrival/GR={string.Join(',', purchaseLocks)}");
@@ -774,7 +800,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await observer.OpenAsync();
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
             var ct = timeout.Token;
-            probe.Arm($"cp6-po/{writer.H.Tenant:D}/order/{receipt.PoId:D}", 2);
+            probe.Arm($"cp6-po/{writer.H.Tenant:D}/order/{receipt.PoId:D}", 2, post: false);
             var write = writer.Inbound.PreparePurchaseAsync(receipt.Id, writer.Permit, receipt.ScopeTag, ct);
             try
             {
@@ -791,7 +817,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 var wait = await WaitForFence(observer, blocker, "%cp6_authentication_v1.acquire()%", null, write);
                 Assert.Empty(await AdvisoryLocks(observer, wait.Backend, ct));
                 await tx.CommitAsync(ct);
-                var writerStock = await AwaitStage(probe.BeforeOrder.Task, write, ct);
+                var writerStock = await AwaitStage(probe.AfterStock.Task, write, ct);
                 Assert.Empty(writerStock.Intersect(readerLocks));
                 Assert.Equal("READY", (await write).Status);
                 output.WriteLine($"异采购根和异 Stock 来源地址，写者 {wait.Backend} 仍等待读者 {blocker} 的 IAM 根。");
@@ -843,7 +869,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         private sealed class PurchaseLockProbe : DbCommandInterceptor
         {
             internal TaskCompletionSource<bool> BeforeAuthority { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            internal TaskCompletionSource<long[]> BeforeOrder { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            internal TaskCompletionSource<long[]> AfterStock { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
             internal TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
             internal int SerializationFailures { get; private set; }
             internal bool FxBeforeCanonical { get; private set; }
@@ -852,7 +878,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             private int authorities;
             private readonly HashSet<long> stockLocks = [];
 
-            internal void Arm(string physicalOrder, int? authorityNumber) => (order, pauseBeforeAuthority) = (physicalOrder, authorityNumber);
+            private bool posting;
+            private DbTransaction? purchaseTransaction;
+            private DbTransaction? observedTransaction;
+
+            internal void Arm(string physicalOrder, int? authorityNumber, bool post) =>
+                (order, pauseBeforeAuthority, posting) = (physicalOrder, authorityNumber, post);
 
             public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
                 CommandEventData data, InterceptionResult<DbDataReader> result, CancellationToken ct = default)
@@ -869,15 +900,35 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command,
                 CommandEventData data, InterceptionResult<int> result, CancellationToken ct = default)
             {
+                // 只统计本次原生事务，不能把已确认回滚的尝试或登记事务算作当前持锁。
+                if (!ReferenceEquals(observedTransaction, command.Transaction))
+                {
+                    observedTransaction = command.Transaction;
+                    stockLocks.Clear();
+                }
                 if (order != null && stockLocks.Count == 0 && command.CommandText.Contains("cp6_fin_fx_v1.gate(", StringComparison.Ordinal))
                     FxBeforeCanonical = true;
-                if (order == null || !command.CommandText.StartsWith("SELECT pg_advisory_xact_lock(", StringComparison.Ordinal))
-                    return result;
+                if (order == null) return result;
+                // WP07-05 起准备的第二事务已在预算复核时持有 PO。过账仍在 Stock 后才首次持 PO。
+                if (!posting && command.CommandText.Contains("cp6_inbound_receipt_v1.hold_source(", StringComparison.Ordinal))
+                {
+                    Assert.NotNull(purchaseTransaction);
+                    Assert.Same(purchaseTransaction, command.Transaction);
+                    Assert.NotEmpty(stockLocks);
+                    if (AfterStock.TrySetResult([.. stockLocks]) && pauseBeforeAuthority == null)
+                        await Resume.Task.WaitAsync(ct);
+                }
+                if (!command.CommandText.StartsWith("SELECT pg_advisory_xact_lock(", StringComparison.Ordinal)) return result;
                 foreach (DbParameter parameter in command.Parameters)
                 {
                     if (parameter.Value is long address) stockLocks.Add(address);
-                    if (parameter.Value is string value && value == order && stockLocks.Count != 0 &&
-                        BeforeOrder.TrySetResult([.. stockLocks]) && pauseBeforeAuthority == null)
+                    if (parameter.Value is not string value || value != order) continue;
+                    if (!posting)
+                    {
+                        Assert.Empty(stockLocks);
+                        purchaseTransaction = command.Transaction;
+                    }
+                    else if (stockLocks.Count != 0 && AfterStock.TrySetResult([.. stockLocks]) && pauseBeforeAuthority == null)
                         await Resume.Task.WaitAsync(ct);
                 }
                 return result;

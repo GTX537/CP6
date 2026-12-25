@@ -214,7 +214,7 @@ public sealed partial class GoodsReceiptProviderV1
         await store.HoldReceipt(receipt.Id, ct);
     }
 
-    internal sealed record ReceiptAdmission(GoodsReceiptProviderV1 Provider, ScopeAuthorizationFenceV1 Fence,
+    internal record ReceiptAdmission(GoodsReceiptProviderV1 Provider, ScopeAuthorizationFenceV1 Fence,
         ScopeAuthorizationLeaseV1 Lease, OperationsAccessV1 Reader, Guid Receipt, Guid Arrival, PurchaseReceiptOrderLocksV1 Order)
     {
         internal Guid Actor => Reader.ActorId;
@@ -234,10 +234,7 @@ public sealed partial class GoodsReceiptProviderV1
         await fence.ValidateAsync(lease, ct);
         try
         {
-            var row = await store.Receipt(receiptId, await store.Capture(ct), ct) ?? throw Hidden();
-            var original = Read<GoodsReceiptFrozenV1>(row.Body);
-            if (original.Environment != lease.Snapshot.EnvironmentId || original.Id != receiptId || original.IntentHash != row.Digest)
-                throw Hidden();
+            var original = await LocateReceipt(lease, receiptId, await store.Capture(ct), ct);
             var order = await po.HoldReceiptOrderForAdmissionAsync(original.PoId, reader.ActorId, store, ct);
             // 选项只读已提交原件。ApplyVoidAsync 必先取得上面的同一订单锁，返回前再复核更正事实。
             if (!optionsOnly)
@@ -255,6 +252,16 @@ public sealed partial class GoodsReceiptProviderV1
 
     private static string AdmissionAddress(ReceiptAdmission held) => held.ReassessmentOptionsOnly
         ? $"receipt-options/{held.Receipt:D}/{held.Actor:D}" : $"receipt-admission/{held.Receipt:D}/{held.Actor:D}";
+
+    private async Task<GoodsReceiptFrozenV1> LocateReceipt(ScopeAuthorizationLeaseV1 lease, Guid receiptId,
+        string cut, CancellationToken ct)
+    {
+        var row = await store.Receipt(receiptId, cut, ct) ?? throw Hidden();
+        var original = Read<GoodsReceiptFrozenV1>(row.Body);
+        if (original.Environment != lease.Snapshot.EnvironmentId || original.Id != receiptId || original.IntentHash != row.Digest)
+            throw Hidden();
+        return original;
+    }
 
     private async Task RequireReceiptAdmission(ReceiptAdmission held, Guid actor, CancellationToken ct)
     {
