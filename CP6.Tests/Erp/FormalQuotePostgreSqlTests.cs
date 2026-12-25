@@ -24,8 +24,19 @@ namespace CP6.Tests.Erp;
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     private sealed class DemoQuoteHost(Guid tenant, Guid actor, Guid voter, Guid environment, Guid quote,
-        QuoteBodyV1 intended, QuoteSourcesV1 starting) : IQuoteCommercialSourceV1, IQuoteDecisionSourceV1
+        QuoteBodyV1 intended, QuoteSourcesV1 starting, string evidence = "DEMO") :
+        IQuoteCommercialSourceV1, IQuoteDecisionSourceV1, IQuotePartnerOriginV1
     {
+        internal QuotePartnerOriginV1? Origin;
+        public QuotePartnerOriginV1? AtCreation(Guid operation) => Origin?.Creation == operation ? Origin : null;
+        public async Task<QuotePartnerOriginV1?> HoldOriginAsync(CP6Context db, NpgsqlTransaction transaction,
+            Guid root, Guid creation, CancellationToken ct)
+        {
+            if (root != quote || !Enabled || tenant != db.CurrentTenantId ||
+                transaction != db.Database.CurrentTransaction?.GetDbTransaction()) return null;
+            await Lock(db, ct);
+            return AtCreation(creation);
+        }
         internal QuoteSourcesV1 Sources = starting;
         internal bool Enabled = true;
         internal bool IsCurrent = true;
@@ -49,7 +60,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         public Task<bool> HoldScopeAsync(CP6Context context, NpgsqlTransaction transaction, Guid environmentId, Guid actorId,
             string legalEntityKey, string baseCd, string staffCd, string mode, CancellationToken ct) =>
             Task.FromResult(Enabled && (actorId == actor || actorId == voter) && environmentId == environment &&
-                mode == "DEMO" && context.CurrentTenantId == tenant && legalEntityKey == intended.LegalEntityKey &&
+                mode == evidence && context.CurrentTenantId == tenant && legalEntityKey == intended.LegalEntityKey &&
                 baseCd == intended.BaseCd && staffCd == intended.StaffCd &&
                 ReferenceEquals(transaction, context.Database.CurrentTransaction?.GetDbTransaction()));
 
@@ -58,14 +69,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         {
             var observed = await ObserveAsync(context, transaction, request, ct);
             if (observed is not { State: "CURRENT" } || request.Body.Lines.Length != 1)
-                return new("DEMO", Digest(request), "UNPROVEN", []);
+                return new(evidence, Digest(request), "UNPROVEN", []);
             var source = observed.Sources.Lines.Single();
             var selected = request.Body.Lines.Single() with
             {
                 Product = source.Product, ProductType = source.ProductType, Unit = source.Unit.UnitKey,
                 UnitPrice = source.Price!.UnitPrice, PriceSource = "OWNER_PRICE", PriceRef = source.Price.Reference
             };
-            return new("DEMO", Digest(request), "COMPLETE", [new("模拟服务价", request.Body with
+            return new(evidence, Digest(request), "COMPLETE", [new("模拟服务价", request.Body with
             {
                 Customer = Sources.Customer, Currency = Sources.CurrencyCode, Lines = [selected]
             })]);
@@ -75,13 +86,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             QuoteSourceRequestV1 request, CancellationToken ct)
         {
             if (!await HoldScopeAsync(context, transaction, request.EnvironmentId, request.ActorId, request.Body.LegalEntityKey,
-                request.Body.BaseCd, request.Body.StaffCd, "DEMO", ct) || request.QuoteId != quote ||
+                request.Body.BaseCd, request.Body.StaffCd, evidence, ct) || request.QuoteId != quote ||
                 request.TenantId != tenant || request.Purpose != "QUOTE_READ" || request.BodyDigest != Digest(request.Body))
                 return null;
             await Lock(context, ct);
             Reads++;
             if (AtObservation != null) await AtObservation();
-            return new("DEMO", IsCurrent ? "CURRENT" : "WITHDRAWN", Digest(request), Digest(Sources), Sources, true);
+            return new(evidence, IsCurrent ? "CURRENT" : "WITHDRAWN", Digest(request), Digest(Sources), Sources, true);
         }
 
         public async Task<QuoteWorkflowOriginalV1?> HoldAsync(CP6Context context, NpgsqlTransaction transaction,
@@ -161,7 +172,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     private static async Task<DemoQuote> FormalService(Harness harness, EstimateSheetPriceFixture? estimate = null,
-        QuoteFixture? registered = null)
+        QuoteFixture? registered = null, bool real = false, DirectCustomer? direct = null, DirectFx? fx = null,
+        DirectPath path = DirectPath.Standard)
     {
         var fixture = registered ?? (estimate == null ? await ServiceQuote(harness) : await QuoteWithEstimatePolicy(harness));
         var original = fixture.Query.Subject;
@@ -191,10 +203,21 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var authority = new OperationsOwnerV1(harness.Db, new OperationsHttp { HttpContext = harness.Http },
             _ => Task.FromResult(harness.User), catalog.Capture);
         var (body, sources) = FormalQuoteRulesTests.Service(original.Product, fixture.Clock.Now);
-        if (estimate != null)
+        if (direct != null)
+        {
+            var customer = new QuoteRefV1("Main.BP", direct.Id, direct.Identity.Version, direct.Identity.Digest, "QUOTE_READ");
+            var selection = sources.Lines.Single();
+            body = body with { LegalEntityKey = DirectLegal, BaseCd = "BPA", StaffCd = "PRICE", Customer = customer };
+            sources = sources with { Customer = customer, CustomerKey = direct.Code,
+                Lines = [selection with { Price = selection.Price! with { BpId = direct.Id } }] };
+        }
+        else if (estimate != null)
             (body, sources) = await BindQuoteEstimate(estimate, body, sources);
-        var host = new DemoQuoteHost(harness.Tenant, harness.User, voter.Id, ScopeEnvironment, original.QuoteId, body, sources);
-        var protection = new EphemeralDataProtectionProvider();
+        if (real && direct == null) sources = sources with { CustomerKey = estimate!.SourceFixture.Customer };
+        if (fx != null) sources = sources with { Fx = fx.Basis };
+        var mode = real ? "REAL" : "DEMO";
+        var host = new DemoQuoteHost(harness.Tenant, harness.User, voter.Id, ScopeEnvironment, original.QuoteId, body, sources, mode);
+        var protection = real ? estimate!.SourceFixture.Protection : new EphemeralDataProtectionProvider();
         var fence = ScopeFence(harness);
         var services = new ServiceCollection();
         services.AddSingleton(harness.Db);
@@ -202,10 +225,21 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         services.AddSingleton(authority);
         services.AddSingleton<IDataProtectionProvider>(protection);
         services.AddSingleton<TimeProvider>(fixture.Clock);
-        services.AddSingleton(new CP6.Core.Services.Mes.QualitySpecificationRuntimeV1("DEMO"));
+        services.AddSingleton(new CP6.Core.Services.Mes.QualitySpecificationRuntimeV1(mode));
         services.AddSingleton<IEngineeringQuoteOwnerV1>(fixture.Owner);
         services.AddSingleton<IQuoteCommercialSourceV1>(host);
-        services.AddSingleton<IQuoteDecisionSourceV1>(host);
+        if (real)
+        {
+            services.AddSingleton<IQuoteDecisionSourceV1>(new QuoteDecisionSourceV1(new(harness.Db, fence)));
+            services.AddSingleton(UseWorkspace(harness, harness.Db, protection, ScopeEnvironment.ToString("D")));
+            if (direct?.Finance != null) services.AddSingleton<IQuoteFinanceContextV1>(direct.Finance);
+            if (fx != null)
+            {
+                services.AddSingleton<IQuoteFinanceContextV1>(fx.Ledger);
+                services.AddSingleton(fx.Owner);
+            }
+        }
+        else services.AddSingleton<IQuoteDecisionSourceV1>(host);
         services.AddSingleton<IQuotationService>(new QuotationService(harness.Db));
         if (estimate != null) services.AddSingleton(estimate.Estimate);
         services.AddScoped<QuoteApprovalParticipantV1>();
@@ -215,7 +249,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var owner = request.ServiceProvider.GetRequiredService<FormalQuoteOwnerV1>();
         var approval = request.ServiceProvider.GetRequiredService<QuoteApprovalParticipantV1>();
         var incomplete = body with { Customer = null, Currency = null, Lines = [], EngineeringLineId = null };
-        var created = await owner.ExecuteAsync(new(Guid.NewGuid(), original.QuoteId, "CREATE", null, "直接服务报价", incomplete));
+        var operation = Guid.NewGuid();
+        if (real && path != DirectPath.Legacy)
+            host.Origin = new("Main.QTN", Guid.NewGuid(), 9007199254740993, Digest(incomplete), "MANUAL",
+                harness.Tenant, ScopeEnvironment, mode, body.LegalEntityKey, original.QuoteId, body.OfferKey, operation,
+                harness.User, Digest(body.ManualOriginReason), body.Customer!.Id,
+                path == DirectPath.Deadline ? DateTimeOffset.UtcNow.AddSeconds(16) :
+                    DateTimeOffset.FromUnixTimeMilliseconds(fixture.Clock.Now.AddHours(1).ToUnixTimeMilliseconds()));
+        if (path == DirectPath.Intake)
+            host.Origin = host.Origin! with { Kind = "INTAKE", IntakeId = Guid.NewGuid(), AccountId = Guid.NewGuid() };
+        var created = await owner.ExecuteAsync(new(operation, original.QuoteId, "CREATE", null, "直接服务报价", incomplete));
         var selected = await owner.SelectAsync(original.QuoteId, created.ETag, body);
         var finding = fixture.Command.Finding! with { Subject = selected.Subject };
         var proof = await fixture.Owner.SubmitAsync(new(Guid.NewGuid(), estimate == null ? fixture.Query.Decision : null,
@@ -224,9 +267,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             authority, catalog, voter.Id);
     }
 
-    private static async Task<QuoteFixture> QuoteWithEstimatePolicy(Harness harness)
+    private static async Task<QuoteFixture> QuoteWithEstimatePolicy(Harness harness, bool realWithRegisteredScope = false,
+        bool allowsNoEstimate = false)
     {
-        await RegisterScope(harness);
+        if (!realWithRegisteredScope) await RegisterScope(harness);
         await GrantEngineering(harness);
         await EngineeringAction(harness, "space-site", "query");
         await EngineeringAction(harness, "erp-product", "confirm-engineering");
@@ -246,10 +290,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var draft = await mappings.CommandAsync(MappingDraft(candidate with { LegalEntity = legal }));
         var mapping = await ConfirmReviewedMapping(mappings, await mappings.ReadAsync(draft.ObjectId, draft.Version));
         var clock = new QuoteClock();
-        var owner = QuoteOwner(harness, clock);
+        var owner = realWithRegisteredScope ? RealEngineering(harness, clock) : QuoteOwner(harness, clock);
         var product = mapping.Candidate.BusinessRef!;
         var policy = new EngineeringQuotePolicyV1("PRICE-L", "SERVICE", product, mapping.Candidate.EngineeringRef,
-            mapping.Reference, clock.Now.AddDays(-1), clock.Now.AddDays(1), false, null, null);
+            mapping.Reference, clock.Now.AddDays(-1), clock.Now.AddDays(1), allowsNoEstimate, null, null);
         var published = await owner.SubmitAsync(new(Guid.NewGuid(), null, "必须引用估算的模拟服务", Policy: policy));
         var subject = new EngineeringQuoteSubjectV1(harness.Tenant, ScopeEnvironment, "PRICE-L", Guid.NewGuid(),
             "EST-OFFER", "CUSTOMER", Guid.NewGuid(), 1m, "EA", new(2027, 5, 1), new string('a', 64), product,

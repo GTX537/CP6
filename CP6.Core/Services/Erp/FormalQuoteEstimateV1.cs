@@ -1,5 +1,8 @@
 using System.Globalization;
 using CP6.Core.Services.Integration;
+using CP6.Core.Services.ErpIntegration;
+using Microsoft.EntityFrameworkCore;
+using static CP6.Core.Services.Erp.EstimateVersionRulesV2;
 using static CP6.Core.Services.Erp.EstimateSheetPriceValuesV2;
 using static CP6.Core.Services.Erp.SheetPriceOriginalReadV1;
 
@@ -12,6 +15,70 @@ public sealed partial class EstimateSheetPriceOwnerV2
 {
     private const string QuotePurpose = "QUOTE_BASIS";
     internal const string QuoteOwner = "Main.QTN";
+
+    internal async Task ReadQuoteUses(OperationsAccessV1 access, QuoteSealedV1 version, CancellationToken ct)
+    {
+        if (!access.OwnsContext(db) || db.Database.CurrentTransaction == null) throw Missing();
+        var read = await RequireEstimateRead(access, ct);
+        foreach (var use in version.Usages.OrderBy(u => u.Version.EstimateId).ThenBy(u => u.Version.VersionNo))
+        {
+            var (original, _, _) = await OpenVersion(access, read, use.Version.EstimateId, use.Version.VersionNo, ct);
+            if (original.Version.Reference != use.Version || use.Consumer.Owner != QuoteOwner ||
+                use.Consumer.Digest != version.Digest || use.Purpose != QuotePurpose ||
+                FormalQuoteRulesV1.Digest(await OriginalUse(use.ReferenceId, ct)) != FormalQuoteRulesV1.Digest(use))
+                throw Missing();
+        }
+    }
+
+    // 消费的是已经封存的采用关系。只复算和读原件，绝不再次登记 EST 用途。
+    internal async Task RecheckQuoteUse(OperationsAccessV1 access, FormalQuoteStoreV1.Original seal,
+        CancellationToken ct)
+    {
+        var state = seal.Receipt.State;
+        var version = state.Version ?? throw Missing();
+        var number = state.VersionNo;
+        var held = await HoldQuoteBasis(access, state, number, ct);
+        var targets = held.Disclosures.Select(item => item.Version).Distinct().ToArray();
+        var consumer = new EstimatePriceSourceRefV2(QuoteOwner, state.QuoteId.ToString("D"),
+            number.ToString(CultureInfo.InvariantCulture), version.Digest, QuotePurpose);
+        var command = seal.Command;
+        var decision = new EstimatePriceEvidenceRefV2(QuoteOwner, command.OperationId.ToString("D"),
+            FormalQuoteRulesV1.Digest(new { consumer, command, version.Content.Review, ReadScopeVersion = seal.Authority }));
+        if (FormalQuoteRulesV1.Digest(held.Disclosures) != FormalQuoteRulesV1.Digest(version.Content.Disclosures) ||
+            targets.Length != version.Usages.Length || version.Corrections.Length != (command.Corrections?.Length ?? 0))
+            throw Failure("QUOTE_ESTIMATE_MISMATCH", 412);
+        foreach (var target in targets)
+        {
+            var usage = version.Usages.SingleOrDefault(u => u.Version == target) ?? throw Missing();
+            var intent = state.Body.Lines.First(l => l.Estimate?.Version == target).Estimate!;
+            var original = await OriginalUse(usage.ReferenceId, ct);
+            if (usage.Consumer != consumer || usage.Purpose != QuotePurpose || usage.IsReusablePermit ||
+                usage.Decision != decision || usage.ControlRevision != intent.ControlRevision ||
+                usage.ConsumerIntentDigest != FormalQuoteRulesV1.Digest(new { command, consumer, target }) ||
+                FormalQuoteRulesV1.Digest(original) != FormalQuoteRulesV1.Digest(usage) ||
+                !intent.AcceptedAssumptions.OrderBy(x => x.BindingId).SequenceEqual(usage.AcceptedAssumptions) ||
+                await db.Database.SqlQuery<bool>($"""
+                    SELECT EXISTS(SELECT FROM cp6_estimate_price_v2.usage_corrections
+                     WHERE tenant_id={db.CurrentTenantId} AND reference_id={usage.ReferenceId}) AS "Value"
+                    """).SingleAsync(ct)) throw Failure("QUOTE_ESTIMATE_MISMATCH", 412);
+        }
+        foreach (var correction in version.Corrections)
+        {
+            var raw = await db.Database.SqlQuery<byte[]>($"""
+                SELECT body AS "Value" FROM cp6_estimate_price_v2.usage_corrections
+                WHERE tenant_id={db.CurrentTenantId} AND consumer_owner={QuoteOwner}
+                  AND reference_id={correction.OriginalReferenceId} AND correction_key={correction.CorrectionKey}
+                """).SingleOrDefaultAsync(ct) ?? throw Missing();
+            var original = versions.Open<EstimateCorrectionOriginalV2>(raw);
+            var prior = await OriginalUse(correction.OriginalReferenceId, ct);
+            if (original.Receipt != correction || original.Input.OriginalConsumer != prior.Consumer ||
+                prior.Digest != correction.OriginalReceiptDigest || original.Input.Decision != decision ||
+                original.Input.SuccessorConsumer != consumer || correction.SuccessorConsumer != consumer ||
+                original.Digest != CommercialCanonicalV1.Digest("EST-USE-CORRECTION-1", original.Input) ||
+                correction.Digest != HashWithout("EST-USE-CORRECTION-RECEIPT-1", correction, "digest"))
+                throw Failure("EST_CORRECTION_MISMATCH", 412);
+        }
+    }
 
     private static bool AdoptionConsumer(EstimatePriceSourceRefV2 consumer) =>
         consumer is { Owner: ProductReferenceOwner, Purpose: ProductPurpose } or { Owner: QuoteOwner, Purpose: QuotePurpose };
