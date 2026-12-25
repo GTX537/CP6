@@ -173,7 +173,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
     private static async Task<DemoQuote> FormalService(Harness harness, EstimateSheetPriceFixture? estimate = null,
         QuoteFixture? registered = null, bool real = false, DirectCustomer? direct = null, DirectFx? fx = null,
-        DirectPath path = DirectPath.Standard)
+        DirectPath path = DirectPath.Standard, QuoteIntake? intake = null)
     {
         var fixture = registered ?? (estimate == null ? await ServiceQuote(harness) : await QuoteWithEstimatePolicy(harness));
         var original = fixture.Query.Subject;
@@ -215,6 +215,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             (body, sources) = await BindQuoteEstimate(estimate, body, sources);
         if (real && direct == null) sources = sources with { CustomerKey = estimate!.SourceFixture.Customer };
         if (fx != null) sources = sources with { Fx = fx.Basis };
+        if (intake != null) body = body with { ManualOriginReason = intake.Reason };
         var mode = real ? "REAL" : "DEMO";
         var host = new DemoQuoteHost(harness.Tenant, harness.User, voter.Id, ScopeEnvironment, original.QuoteId, body, sources, mode);
         var protection = real ? estimate!.SourceFixture.Protection : new EphemeralDataProtectionProvider();
@@ -231,7 +232,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         if (real)
         {
             services.AddSingleton<IQuoteDecisionSourceV1>(new QuoteDecisionSourceV1(new(harness.Db, fence)));
-            services.AddSingleton(UseWorkspace(harness, harness.Db, protection, ScopeEnvironment.ToString("D")));
+            services.AddSingleton(intake == null ? UseWorkspace(harness, harness.Db, protection, ScopeEnvironment.ToString("D"))
+                : MappingService(harness, harness.Db, protection, intake.Mapping));
+            if (intake != null) services.AddSingleton<CP6.Core.Services.ErpIntegration.ICommercialIntakeV1>(intake.Service);
             if (direct?.Finance != null) services.AddSingleton<IQuoteFinanceContextV1>(direct.Finance);
             if (fx != null)
             {
@@ -257,8 +260,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 path == DirectPath.Deadline ? DateTimeOffset.UtcNow.AddSeconds(16) :
                     DateTimeOffset.FromUnixTimeMilliseconds(fixture.Clock.Now.AddHours(1).ToUnixTimeMilliseconds()));
         if (path == DirectPath.Intake)
-            host.Origin = host.Origin! with { Kind = "INTAKE", IntakeId = Guid.NewGuid(), AccountId = Guid.NewGuid() };
-        var created = await owner.ExecuteAsync(new(operation, original.QuoteId, "CREATE", null, "直接服务报价", incomplete));
+            host.Origin = host.Origin! with { Kind = "INTAKE", IntakeId = Guid.NewGuid().ToString("D"), AccountId = Guid.NewGuid() };
+        if (intake != null) host.Origin = intake.Bind(host.Origin!);
+        var created = await owner.ExecuteAsync(new(operation, original.QuoteId, "CREATE", null,
+            intake?.Reason ?? "直接服务报价", incomplete));
         var selected = await owner.SelectAsync(original.QuoteId, created.ETag, body);
         var finding = fixture.Command.Finding! with { Subject = selected.Subject };
         var proof = await fixture.Owner.SubmitAsync(new(Guid.NewGuid(), estimate == null ? fixture.Query.Decision : null,
@@ -808,6 +813,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private sealed class QuoteRootCounter : DbCommandInterceptor
     {
         internal int Count;
+        internal int IntakeRegistrations;
         internal readonly List<string> Order = [];
         internal Action? AfterAppend;
         public override ValueTask<int> NonQueryExecutedAsync(DbCommand command, CommandExecutedEventData eventData,
@@ -816,6 +822,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             foreach (var value in command.Parameters.Cast<DbParameter>().Select(p => p.Value).OfType<string>())
             {
                 if (value.StartsWith("formal-quote/") && value.Contains("/root/")) Order.Add("quote");
+                if (command.CommandText.Contains("set_config('cp6.owner_admission_locks_v1'") &&
+                    value.Contains("ic-handoff/", StringComparison.Ordinal)) IntakeRegistrations++;
                 if (value.StartsWith("DEMO-quote-price/")) Order.Add("price");
                 if (value == "estimate-draft" || value.Contains("estimate-draft/") || value.StartsWith("est-draft/"))
                     Order.Add("estimate");

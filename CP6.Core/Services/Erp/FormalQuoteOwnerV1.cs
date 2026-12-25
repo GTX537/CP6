@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using CP6.Core.EFDbContext;
+using CP6.Core.Services.ErpIntegration;
 using CP6.Core.Services.Fin;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Mes;
@@ -19,7 +20,7 @@ public sealed partial class FormalQuoteOwnerV1(CP6Context db, OperationsOwnerV1 
     IDataProtectionProvider protection, TimeProvider time, IQuoteCommercialSourceV1? commercial = null,
     EstimateSheetPriceOwnerV2? estimates = null, IQuotationService? legacy = null,
     BusinessPartnerWorkspaceV1? partners = null, FxPublicationOwnerV1? rates = null,
-    IQuoteFinanceContextV1? financeContext = null)
+    IQuoteFinanceContextV1? financeContext = null, ICommercialIntakeV1? intake = null)
 {
     public const string Resource = "erp-quotation";
     private sealed record Ticket(Guid Tenant, Guid Environment, Guid Actor, Guid Root, long Revision, string Mode,

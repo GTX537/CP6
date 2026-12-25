@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using CP6.Core.EFDbContext;
+using CP6.Core.Services.ErpIntegration;
 using CP6.Core.Services.Fin;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Plm;
@@ -44,6 +45,10 @@ public sealed partial class FormalQuoteOwnerV1
             error.Message == "OWNER_SCOPE_MAPPING_UNAVAILABLE") { throw Missing(); }
         catch (ScopeAuthorizationExceptionV1 error) when (error.Message is "SCOPE_MAPPING_REQUIRED" or
             "SCOPE_MAPPING_DISABLED" or "SCOPE_AUTHORITY_CHANGED" or "SCOPE_ENVIRONMENT_MISMATCH") { throw Missing(); }
+        catch (CommercialProtocolException error) when (error.Code is "FORBIDDEN" or "REQUEST_NOT_AVAILABLE") { throw Missing(); }
+        catch (CommercialProtocolException error) when (error.Code == "AUTHORITY_FENCE_UNAVAILABLE")
+        { throw Invalid(error.Code, 503); }
+        catch (CommercialProtocolException) { throw Unavailable(); }
     }
 
     private sealed record ProtectedUse(byte[] Body);
@@ -77,7 +82,7 @@ public sealed partial class FormalQuoteOwnerV1
                 !protector.Unprotect(row.Input).AsSpan().SequenceEqual(MainOwnerOperationJournalV1.Encode(cmd)) ||
                 !Hash(result.EvidenceDigest) || result.Effect != ExpectedEffect(cmd) || use.UseKey != cmd.UseKey ||
                 use.Purpose != cmd.Purpose || use.BusinessEffectKey != cmd.EffectId.ToString("D") ||
-                use.AccountId != null || use.Mapping != null || use.Consumer != new BpUseSourceRef("Main.QTN",
+                !MatchesSource(result.Origin, use) || use.Consumer != new BpUseSourceRef("Main.QTN",
                     cmd.QuoteId.ToString("D"), cmd.VersionNo.ToString(System.Globalization.CultureInfo.InvariantCulture),
                     cmd.SealDigest, cmd.Purpose) || use.Bp.BpId != result.Origin.Customer ||
                 use.Bp.LegalEntityKey != result.Origin.Legal) throw OriginalUnavailable();
@@ -100,6 +105,18 @@ public sealed partial class FormalQuoteOwnerV1
     internal static async Task<bool> HasQuoteEffect(CP6Context context, IDataProtectionProvider provider,
         QuotePartnerResultV1 effect, CancellationToken ct) =>
         Digest(await PartnerOriginal(context, provider, effect.Actor, effect.Command.CommandKey, ct)) == Digest(effect);
+
+    private static bool MatchesSource(QuotePartnerOriginV1 origin, BpUseReceipt use)
+    {
+        if (origin.IsManual) return use.AccountId == null && use.Mapping == null;
+        return origin.IsIntake && use.AccountId == origin.AccountId &&
+            use.Mapping is { State: "LINKED" } mapping && mapping.AccountId == origin.AccountId &&
+            mapping.LegalEntityKey == origin.Legal && mapping.BusinessPartnerKey == use.Bp.BpCd &&
+            Hash(mapping.SemanticHash) && long.TryParse(mapping.MappingRevision, System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var revision) && revision > 0 &&
+            use.DependencyRefs.Any(r => r.Purpose == "OPP-INTAKE/1" && r.Id == origin.IntakeId &&
+                r.Version == origin.Version.ToString(System.Globalization.CultureInfo.InvariantCulture) && Hash(r.Digest));
+    }
 
     private static QuotePartnerContinuationV1 ExpectedEffect(QuotePartnerCommandV1 cmd) =>
         new(cmd.QuoteId, cmd.VersionNo, cmd.SealDigest, cmd.Action, cmd.EffectId);
@@ -140,13 +157,14 @@ public sealed partial class FormalQuoteOwnerV1
         internal void IncludeFinance(Guid id) => finance.Add(id);
         internal Func<CancellationToken, Task>? CheckStaff { get; set; }
         internal Action<DateTimeOffset>? CheckTerms { get; set; }
+        internal Action<DateTimeOffset>? SourceTerms { get; set; }
 
         internal Task<DateTimeOffset> DatabaseTime(CancellationToken ct) =>
             context.Database.SqlQueryRaw<DateTimeOffset>("""SELECT pg_catalog.clock_timestamp() AS "Value" """).SingleAsync(ct);
 
         internal async Task<DateTimeOffset> Validate(Guid actor, CancellationToken ct)
         {
-            if (CheckTerms == null && finance.Count == 0) return default;
+            if (CheckTerms == null && SourceTerms == null && finance.Count == 0) return default;
             DateTimeOffset[] expiries = [];
             if (finance.Count != 0)
             {
@@ -160,6 +178,7 @@ public sealed partial class FormalQuoteOwnerV1
             if (CheckStaff != null) await CheckStaff(ct);
             var at = await DatabaseTime(ct);
             if (expiries.Any(end => end <= at)) throw Missing();
+            SourceTerms?.Invoke(at);
             CheckTerms?.Invoke(at);
             return at;
         }
@@ -196,6 +215,12 @@ public sealed partial class FormalQuoteOwnerV1
             var historical = await ReadSeal(access, store, prior.Command, ct);
             if (historical.Receipt.State.Version!.Digest != prior.Command.SealDigest ||
                 historical.Receipt.ETag != prior.Command.IfMatch) throw OriginalUnavailable();
+            if (prior.Origin.IsIntake)
+            {
+                if (intake is not CommercialIntakeService service) throw Missing();
+                await service.HoldQuoteAsync(db, Native, access, prior.Origin, null, validation, ct);
+                await partners.ReadQuoteMapping(access, prior.Origin.Legal, ct);
+            }
             await partners.QuoteProfile(access, prior.Receipt.Bp.BpId, prior.Origin.Legal,
                 historical.Receipt.State.Body.BaseCd, prior.Receipt.Bp, ct);
             foreach (var dependency in prior.Receipt.DependencyRefs)
@@ -233,14 +258,23 @@ public sealed partial class FormalQuoteOwnerV1
         if (plannedVoters != voters) throw BpUseScopeGate.LockUnproven();
         var chain = await store.Trace(seal, ct);
         var creation = chain.Creation;
-        if (creation.Origin is not { Kind: "MANUAL", Owner: "Main.QTN", IntakeId: null, AccountId: null } origin ||
+        if (creation.Origin is not { } origin || (!origin.IsManual && !origin.IsIntake) ||
             origin.Id == Guid.Empty || origin.Version <= 0 || origin.Mode != Mode || origin.Tenant != state.TenantId ||
             origin.Environment != state.EnvironmentId || origin.Creator != creation.Actor ||
             origin.Creation != creation.Command.OperationId || origin.Quote != state.QuoteId || origin.Legal != state.Body.LegalEntityKey ||
             origin.Customer != state.Body.Customer?.Id || origin.Offer != state.Body.OfferKey ||
-            origin.ReasonDigest != Digest(state.Body.ManualOriginReason) || origin.Digest != Digest(creation.Receipt.State.Body) ||
+            origin.ReasonDigest != Digest(state.Body.ManualOriginReason) ||
+            origin.IsManual && origin.Digest != Digest(creation.Receipt.State.Body) ||
             creation.Command.LegacyNo != null) throw Unavailable();
-        var prepared = await participant.PrepareQuote(Native, write, partners, seal, command, financeContext, validation, ct);
+        CommercialIntakeService.QuoteSource? source = null;
+        if (origin.IsIntake)
+        {
+            if (intake is not CommercialIntakeService service || creation.Command.Action != "CREATE" ||
+                creation.Receipt.State.Body.OfferKey != origin.Offer || creation.Receipt.State.Body.LegalEntityKey != origin.Legal ||
+                creation.Receipt.State.Body.ManualOriginReason != state.Body.ManualOriginReason) throw Unavailable();
+            source = await service.HoldQuoteAsync(db, Native, write, origin, creation, validation, ct) ?? throw Unavailable();
+        }
+        var prepared = await participant.PrepareQuote(Native, write, partners, seal, command, financeContext, validation, ct, source);
         await authority.LockQuotePartnerGraphAsync(ct);
         // 员工不在 BP 法人门内。普通报价角色只有读权，按同一员工主键和行版本做乐观复核。
         var staff = MasterDataService.ActiveStaffs(db).Where(s => s.StaffCd == state.Body.StaffCd &&

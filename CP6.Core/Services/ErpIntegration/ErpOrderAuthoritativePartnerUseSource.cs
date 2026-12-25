@@ -1,8 +1,10 @@
 using System.Data.Common;
+using System.Data;
 using System.Globalization;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Erp;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace CP6.Core.Services.ErpIntegration;
 
@@ -28,6 +30,50 @@ internal sealed class ErpOrderAuthoritativePartnerUseSource(BusinessPartnerMappi
         Guid accountId, string partnerKey, Guid bp, string legalEntityKey, CancellationToken ct)
     {
         BpUseScopeGate.RequireTransaction(db, transaction, serializable: true);
+        return (await SelectMapping(db, transaction, tenant, accountId, partnerKey, bp, legalEntityKey, null, ct))?.Proof;
+    }
+
+    internal sealed record Selection(BpUseMappingProof Proof, Guid Scope, string AccountVersion,
+        BusinessPartnerMappingAuthorityBindingV1 Account, BusinessPartnerMappingAuthorityBindingV1 Decision,
+        BusinessPartnerWorkspaceV1.OwnerDecisionRow Signed);
+
+    // 只接受同一报价事务核过的受理来源。原订单和信用入口仍先强制 Serializable。
+    internal async Task<Selection> ReadQuoteAsync(CP6Context db, NpgsqlTransaction tx, CommercialIntakeService.QuoteSource source,
+        Guid actor, string partnerKey, FormalQuoteOwnerV1.PartnerValidation validation, CancellationToken ct)
+    {
+        await source.RequireHeld(db, tx, actor, ct);
+        var origin = source.Origin;
+        if (tx.IsolationLevel != IsolationLevel.ReadCommitted || !origin.IsIntake || origin.AccountId is not { } account)
+            throw BpUseScopeGate.Unproven();
+        await BpUseScopeGate.RequireBeforeEstimateAndQuoteAsync(db, ct);
+        await RequireMappingGuards(db, ct);
+        return await SelectMapping(db, tx, origin.Tenant, account, partnerKey, origin.Customer, origin.Legal, validation, ct)
+            ?? throw BpUseScopeGate.Unproven();
+    }
+
+    // 主写守卫与不可变保护分别登记，重叠表必须两项齐备。
+    internal static async Task RequireMappingGuards(CP6Context db, CancellationToken ct)
+    {
+        if (!await db.Database.SqlQueryRaw<bool>("""
+            WITH required AS (
+              SELECT unnest(ARRAY['mapping_authorities','mapping_readers','mapping_slots','mapping_revisions',
+                'mapping_reverse_claims','mapping_evidence_guards','mapping_use_guards','mapping_audit','mapping_events',
+                'mapping_owner_decisions']) AS rel,'require_mapping_scope_writer' AS name,31 AS kind,
+                'main_bp.require_mapping_scope_writer()'::regprocedure AS fn
+              UNION ALL
+              SELECT unnest(ARRAY['mapping_account_identities','mapping_account_observations','mapping_revisions',
+                'mapping_contexts','mapping_consumed_previews','mapping_audit','mapping_events','mapping_projection_reads',
+                'mapping_owner_decisions']),'preserve_mapping_original',27,'main_bp.protect_history()'::regprocedure)
+            SELECT NOT EXISTS(SELECT FROM required g WHERE NOT EXISTS(
+              SELECT FROM pg_catalog.pg_trigger t WHERE t.tgrelid=to_regclass('main_bp.'||g.rel) AND t.tgname=g.name
+                AND t.tgfoid=g.fn AND t.tgtype=g.kind AND t.tgenabled IN ('O','A') AND NOT t.tgisinternal
+                AND t.tgqual IS NULL AND t.tgnargs=0 AND t.tgattr=''::int2vector)) AS "Value"
+            """).SingleAsync(ct)) throw BpUseScopeGate.LockUnproven();
+    }
+
+    private async Task<Selection?> SelectMapping(CP6Context db, DbTransaction transaction, Guid tenant, Guid accountId,
+        string partnerKey, Guid bp, string legalEntityKey, FormalQuoteOwnerV1.PartnerValidation? validation, CancellationToken ct)
+    {
         if (tenant != db.CurrentTenantId || !await db.Database.SqlQuery<bool>($"""
             SELECT main_bp.use_scope_held({tenant},{legalEntityKey},false) AS "Value"
             """).SingleAsync(ct)) throw BpUseScopeGate.LockUnproven();
@@ -59,10 +105,12 @@ internal sealed class ErpOrderAuthoritativePartnerUseSource(BusinessPartnerMappi
              WHERE tenant_id={tenant} AND legal_entity_key={legalEntityKey} AND account_id={accountId} AND position={current.Position}
             """).SingleOrDefaultAsync(ct);
         if (signed is null || !BusinessPartnerWorkspaceV1.VerifyCurrentOwnerSelection(signed, decision, verifier, accountId,
-            current.Scope, current.Revision, current.Code, current.AccountVersion, clock.GetUtcNow())) return null;
+            current.Scope, current.Revision, current.Code, current.AccountVersion,
+            validation == null ? clock.GetUtcNow() : await validation.DatabaseTime(ct))) return null;
 
         var snapshot = new BpUseMapping(accountId, legalEntityKey, current.Revision.ToString(CultureInfo.InvariantCulture),
             "LINKED", current.Code, current.SemanticHash);
-        return new(transaction, tenant, bp, current.Revision, snapshot, false);
+        return new(new(transaction, tenant, bp, current.Revision, snapshot, false),
+            current.Scope, current.AccountVersion, account, decision, signed);
     }
 }
