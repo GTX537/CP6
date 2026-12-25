@@ -1988,6 +1988,7 @@
     {"name":"authority_gate","type":6,"table":"scope_events","schema":"cp6_wms_ctrl_v3","enabled":"O","argumentsHex":"","functionName":"before_change","argumentCount":0,"functionSchema":"cp6_authentication_v1","definitionSha256":"733deed8bf3044ac0250524f3afe412217e048ba32d2727e7027ad2457cb0822","functionArguments":""},
     {"name":"immutable","type":58,"table":"scope_events","schema":"cp6_wms_ctrl_v3","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"51bb15e102a708a3a1f217ec4406b9143dd410bcfcb09dad4aaf51b538fe90df","functionArguments":""},
     {"name":"iqc_observations_immutable","type":58,"table":"observation_events","schema":"cp6_wms_iqc_v1","enabled":"O","argumentsHex":"","functionName":"require_append","argumentCount":0,"functionSchema":"cp6_wms_iqc_v1","definitionSha256":"0c4d4a9adfe000a1df363e5495ce93403793c79f5be91b6745466a0cd1810a95","functionArguments":""},
+    {"name":"iqc_reassessments_immutable","type":58,"table":"reassessments","schema":"cp6_wms_iqc_v1","enabled":"O","argumentsHex":"","functionName":"require_append","argumentCount":0,"functionSchema":"cp6_wms_iqc_v1","definitionSha256":"2f514e5539df44db2bd853115b92bcbcaf3870972558f141e7f0d71aaeb9a44b","functionArguments":""},
     {"name":"iqc_tasks_immutable","type":58,"table":"tasks","schema":"cp6_wms_iqc_v1","enabled":"O","argumentsHex":"","functionName":"require_append","argumentCount":0,"functionSchema":"cp6_wms_iqc_v1","definitionSha256":"887352126a6eb130b0ce49a92c4e87a296b5e24dcc040eee68233cd95348fed3","functionArguments":""},
     {"name":"definitions_immutable","type":58,"table":"definitions","schema":"cp6_wms_space_target_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"71007050209507baedb247f4a562237f1a6d58ddb250fefb2b4a337b8581168d","functionArguments":""},
     {"name":"prechecks_immutable","type":58,"table":"prechecks","schema":"cp6_wms_space_target_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"90ca20e44e03b9a4d0da82a0745822c6858e73f2816caefd35ad85e2db7cfe97","functionArguments":""},
@@ -3773,6 +3774,7 @@
     "20261223140000_ReportAnalyticsActionsV1",
     "20261224000000_LocationKindEvidenceV1",
     "20261224010000_StockCapacityGroupRangesV1",
+    "20261224040000_PurchaseInspectionReassessmentV1",
     "20261224080000_StockReservationPoolGateV1",
     "20261225100000_IpqcTaskEvidenceV1"
   ]

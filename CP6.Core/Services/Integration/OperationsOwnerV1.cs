@@ -183,14 +183,26 @@ public sealed partial class OperationsOwnerV1
             partnerWrite ? new PartnerWriteGrant(catalogRevision, CanReadProfile()) : null);
     }
 
-    internal async Task<T> ExecuteAsync<T>(string resource,string action,bool write,
+    internal Task<T> ExecuteAsync<T>(string resource,string action,bool write,
         Func<OperationsAccessV1,CancellationToken,Task<T>> body,CancellationToken ct=default, OperationsDelegationV1? delegation=null,
         Func<CancellationToken,Task<string>>? actionAtFence=null,bool readOnlyAuthorityFence=false,
         Func<Guid,CancellationToken,Task<string>>? scopedActionAtFence=null,
         bool partnerExportSnapshot=false, bool retrySerialization=true, bool serializableFinanceWrite=false,
         bool serializablePurchaseReceipt=false, bool resourceFactSnapshot=false,
         Func<CancellationToken, Task<MesCompletionSessionV1>>? resourceFactSession=null, bool stockQualitySnapshot=false,
-        bool confirmReportAbort=false)
+        bool confirmReportAbort=false) =>
+        ExecuteCoreAsync(resource, action, write, body, ct, delegation, actionAtFence, readOnlyAuthorityFence,
+            scopedActionAtFence, partnerExportSnapshot, retrySerialization, serializableFinanceWrite, serializablePurchaseReceipt,
+            resourceFactSnapshot, resourceFactSession, stockQualitySnapshot, confirmReportAbort);
+
+    private async Task<T> ExecuteCoreAsync<T>(string resource,string action,bool write,
+        Func<OperationsAccessV1,CancellationToken,Task<T>> body,CancellationToken ct=default, OperationsDelegationV1? delegation=null,
+        Func<CancellationToken,Task<string>>? actionAtFence=null,bool readOnlyAuthorityFence=false,
+        Func<Guid,CancellationToken,Task<string>>? scopedActionAtFence=null,
+        bool partnerExportSnapshot=false, bool retrySerialization=true, bool serializableFinanceWrite=false,
+        bool serializablePurchaseReceipt=false, bool resourceFactSnapshot=false,
+        Func<CancellationToken, Task<MesCompletionSessionV1>>? resourceFactSession=null, bool stockQualitySnapshot=false,
+        bool confirmReportAbort=false, FormalQuoteOwnerV1.PartnerValidation? quotePartner=null)
     {
         // 旧重试递归只传既有参数，在分派之前拒绝非法的事实入口组合。
         if (stockQualitySnapshot && (resource != Stock || action != "query" || write || delegation != null)
@@ -245,7 +257,7 @@ public sealed partial class OperationsOwnerV1
             else await AuthenticationCompletionGateV1.AcquireAsync(db,ct);
             if (prefetch is not null && await BpUseScopeGate.IsCutoverAsync(db, ct))
                 throw new OrderPriceCorrectionException("TECHNICAL_RETRY", 503);
-            if (!bpScopeGate) await LockGraph(write,ct,resource);
+            if (!bpScopeGate && quotePartner == null) await LockGraph(write,ct,resource);
             if (resource == EngineeringBaseline)
                 await CP6.Core.Services.Plm.EngineeringBaselineSourceFenceV1.Begin(db, ct);
             if(delegation!=null && (!write || !ReferenceEquals(delegation.Context,db)
@@ -287,6 +299,8 @@ public sealed partial class OperationsOwnerV1
                     RequireUnchangedAuthority(initial, await AuthorityCoreAsync(initial.Resource, initial.Action, subject, true, ct));
                 await RequireResourceFactSessionAsync(session, ct);
             }
+            // 报价参加者及当前授权终检都可能等待。最后一次整体期限判断必须在这些等待之后。
+            if (quotePartner != null) await quotePartner.Validate(subject, ct);
             ct.ThrowIfCancellationRequested();
             committing = true;
             if (write && resource == BusinessPartner && tx.GetDbTransaction() is Npgsql.NpgsqlTransaction native)

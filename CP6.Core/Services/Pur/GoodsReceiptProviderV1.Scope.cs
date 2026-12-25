@@ -219,11 +219,16 @@ public sealed partial class GoodsReceiptProviderV1
     {
         internal Guid Actor => Reader.ActorId;
         internal bool FinalRegistered { get; set; }
+        internal bool ReassessmentOptionsOnly { get; init; }
     }
 
     // 调用方持有 Scope。采购先持前序根，调用方随后可以按全序持 Stock 和 IN，最后再做原件披露。
-    internal async Task<ReceiptAdmission> HoldReceiptForAdmissionAsync(OperationsAccessV1 reader, ScopeAuthorizationFenceV1 fence,
-        ScopeAuthorizationLeaseV1 lease, Guid receiptId, CancellationToken ct)
+    internal Task<ReceiptAdmission> HoldReceiptForAdmissionAsync(OperationsAccessV1 reader, ScopeAuthorizationFenceV1 fence,
+        ScopeAuthorizationLeaseV1 lease, Guid receiptId, CancellationToken ct) =>
+        ReceiptForAdmission(reader, fence, lease, receiptId, false, ct);
+
+    private async Task<ReceiptAdmission> ReceiptForAdmission(OperationsAccessV1 reader, ScopeAuthorizationFenceV1 fence,
+        ScopeAuthorizationLeaseV1 lease, Guid receiptId, bool optionsOnly, CancellationToken ct)
     {
         if (!reader.OwnsContext(db) || !fence.Owns(db)) throw BpUseScopeGate.Unproven();
         await fence.ValidateAsync(lease, ct);
@@ -234,16 +239,22 @@ public sealed partial class GoodsReceiptProviderV1
             if (original.Environment != lease.Snapshot.EnvironmentId || original.Id != receiptId || original.IntentHash != row.Digest)
                 throw Hidden();
             var order = await po.HoldReceiptOrderForAdmissionAsync(original.PoId, reader.ActorId, store, ct);
-            await store.HoldArrival(original.ArrivalId, ct);
-            await store.HoldReceipt(original.Id, ct);
-            var held = new ReceiptAdmission(this, fence, lease, reader, original.Id, original.ArrivalId, order);
+            // 选项只读已提交原件。ApplyVoidAsync 必先取得上面的同一订单锁，返回前再复核更正事实。
+            if (!optionsOnly)
+            {
+                await store.HoldArrival(original.ArrivalId, ct);
+                await store.HoldReceipt(original.Id, ct);
+            }
+            var held = new ReceiptAdmission(this, fence, lease, reader, original.Id, original.ArrivalId, order)
+                { ReassessmentOptionsOnly = optionsOnly };
             await store.Hold(AdmissionAddress(held), () => Task.CompletedTask, ct);
             return held;
         }
         catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404) { throw Hidden(); }
     }
 
-    private static string AdmissionAddress(ReceiptAdmission held) => $"receipt-admission/{held.Receipt:D}/{held.Actor:D}";
+    private static string AdmissionAddress(ReceiptAdmission held) => held.ReassessmentOptionsOnly
+        ? $"receipt-options/{held.Receipt:D}/{held.Actor:D}" : $"receipt-admission/{held.Receipt:D}/{held.Actor:D}";
 
     private async Task RequireReceiptAdmission(ReceiptAdmission held, Guid actor, CancellationToken ct)
     {
