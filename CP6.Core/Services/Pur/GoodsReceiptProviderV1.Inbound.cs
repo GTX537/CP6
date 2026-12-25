@@ -321,6 +321,13 @@ public sealed partial class GoodsReceiptProviderV1 : IInboundReceiptSourceV1
     private async Task<PostedGrant> ReadPostedGrantForAdmission(ReceiptAdmission held, Guid actor,
         Action<Func<CancellationToken, Task>> atCommit, CancellationToken ct)
     {
+        var (receipt, grant, facts) = await DisclosePostedFacts(held, actor, atCommit, ct);
+        return ValidatePostedGrant(receipt, grant, facts);
+    }
+
+    private async Task<(GoodsReceiptFrozenV1 Receipt, StoredGrant Grant, Fact[] Facts)> DisclosePostedFacts(
+        ReceiptAdmission held, Guid actor, Action<Func<CancellationToken, Task>> atCommit, CancellationToken ct)
+    {
         await RequireReceiptAdmission(held, actor, ct);
         await RequireAction(actor, "query", ct);
         var cut = await store.Capture(ct);
@@ -339,7 +346,7 @@ public sealed partial class GoodsReceiptProviderV1 : IInboundReceiptSourceV1
         var original = facts.SingleOrDefault(f => f.Kind == "GRANT") ?? throw Hidden();
         var grant = Read<StoredGrant>(original.Body);
         if (!await evidence.CanReadReceiptEvidenceForAdmissionAsync(db, actor, grant.ProfessionalEvidence, ct)) throw Hidden();
-        return ValidatePostedGrant(receipt, grant, facts);
+        return (receipt, grant, facts);
     }
 
     private static PostedGrant ValidatePostedGrant(GoodsReceiptFrozenV1 receipt, StoredGrant grant, Fact[] facts)
@@ -388,10 +395,19 @@ public sealed partial class GoodsReceiptProviderV1 : IInboundReceiptSourceV1
     // 只供已安排锁序的原结果读取；正常准备和过账依旧采用已注册的采购写参加者。
     internal IInboundReceiptSourceV1 ReadSourceForAdmission(ReceiptAdmission held) => new ReceiptAdmissionSource(this, held);
 
-    private sealed class ReceiptAdmissionSource(GoodsReceiptProviderV1 owner, ReceiptAdmission held) : IInboundReceiptSourceV1
+    private sealed class ReceiptAdmissionSource(GoodsReceiptProviderV1 owner, ReceiptAdmission held,
+        PostedGrant? reassessed = null) : IInboundReceiptSourceV1
     {
         public string Producer => GoodsReceiptWireV1.Producer;
         public string SourceKind => "PURCHASE";
+
+        private async Task<PostedGrant?> Match(OperationsAccessV1 access, CancellationToken ct, Func<PostedGrant, bool> matches)
+        {
+            if (reassessed == null) return await owner.ReadPostedGrantForAdmission(held, access, ct, matches);
+            if (!access.OwnsContext(owner.db)) return null;
+            await owner.RequireReceiptAdmission(held, access.ActorId, ct);
+            return matches(reassessed) ? reassessed : null;
+        }
 
         public async Task<bool> CanReadRequestAsync(CP6Context context, OperationsAccessV1 access, InboundRequestRowV1 request,
             CancellationToken ct) => await ReadCommittedGrantAsync(context, access, request, ct) != null;
@@ -400,7 +416,7 @@ public sealed partial class GoodsReceiptProviderV1 : IInboundReceiptSourceV1
             CancellationToken ct)
         {
             if (!ReferenceEquals(context, owner.db) || request.GrOperationId != held.Receipt ||
-                await owner.ReadPostedGrantForAdmission(held, access, ct, MatchesRequest) is not { } entry)
+                await Match(access, ct, MatchesRequest) is not { } entry)
                 return null;
             return new(RequestRef(request), entry.Grant.Reference, entry.Receipt.IntentHash, entry.Grant.Ranges,
                 owner.StockAuthority(entry.Receipt, entry.Grant, access));
@@ -412,12 +428,12 @@ public sealed partial class GoodsReceiptProviderV1 : IInboundReceiptSourceV1
 
         public async Task<StockPostingAuthorityV1?> ReadPlanAsync(CP6Context context, OperationsAccessV1 access, ReturnStockPlanRefV1 intent,
             CancellationToken ct) => ReferenceEquals(context, owner.db) && intent.Id == held.Receipt &&
-                await owner.ReadPostedGrantForAdmission(held, access, ct, candidate => candidate.Grant.StockPlan == intent) is { } entry
+                await Match(access, ct, candidate => candidate.Grant.StockPlan == intent) is { } entry
                 ? owner.StockAuthority(entry.Receipt, entry.Grant, access) : null;
 
         public async Task<bool> CanReadOriginalAsync(CP6Context context, OperationsAccessV1 access, StockPostingOriginalV1 original,
             CancellationToken ct) => ReferenceEquals(context, owner.db) && original.Owner == StockPlanContractV1.Owner &&
-                await owner.ReadPostedGrantForAdmission(held, access, ct, candidate => original.Id == candidate.Stock.OperationId &&
+                await Match(access, ct, candidate => original.Id == candidate.Stock.OperationId &&
                     original.Digest == RmaFormalStoreV1.Digest(candidate.Stock)) != null;
 
         public Task<StockPostingAuthorityV1?> HoldCurrentAsync(CP6Context context, OperationsAccessV1 access, ReturnStockPlanRefV1 intent,

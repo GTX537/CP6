@@ -1,0 +1,504 @@
+using System.Data;
+using System.Text.Json;
+using CP6.Core.EFDbContext;
+using CP6.Core.Services.Erp;
+using CP6.Core.Services.Integration;
+using CP6.Core.Services.Mes;
+using CP6.Core.Services.Plm;
+using CP6.Core.Services.Pur;
+using CP6.Core.Services.Sys;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using static CP6.Core.Services.Mes.QualityPolicyRules;
+using static CP6.Core.Services.Wms.IqcReassessmentStoreV1;
+
+namespace CP6.Core.Services.Wms;
+
+public sealed partial class IqcInspectionOwnerV1
+{
+    private IqcReassessmentStoreV1 Reassessments => new(db, scope.EnvironmentId);
+
+    public Task<IqcReassessmentOptionsV1> ReassessmentOptionsAsync(Guid task, CancellationToken ct) =>
+        WithReassessmentAccess(() => ReassessmentTransaction(async (reader, gate, lease, t) =>
+            (await PrepareReassessment(reader, gate, lease, task, null, null, t)).Options, false, ct), ct);
+
+    public Task<IqcReassessmentReceiptV1> DraftReassessmentAsync(Guid key, Guid task, string? tag,
+        IqcReassessmentInputV1 input, CancellationToken ct) => ChangeReassessment("DRAFT", key, task, tag, input, ct);
+
+    public Task<IqcReassessmentReceiptV1> ValidateReassessmentAsync(Guid key, Guid task, string? tag,
+        IqcReassessmentInputV1 input, CancellationToken ct) => ChangeReassessment("VALIDATED", key, task, tag, input, ct);
+
+    public Task<IqcReassessmentReceiptV1> FreezeReassessmentAsync(Guid key, Guid task, string? tag,
+        IqcReassessmentInputV1 input, CancellationToken ct) => ChangeReassessment("FROZEN", key, task, tag, input, ct);
+
+    public Task<IqcReassessmentReceiptV1> ApproveReassessmentAsync(Guid key, Guid task, string? tag,
+        IqcReassessmentInputV1 input, CancellationToken ct) => ChangeReassessment("APPROVED", key, task, tag, input, ct);
+
+    public Task<IqcReassessmentVersionV1> ReadReassessmentAsync(Guid task, long revision, CancellationToken ct) =>
+        WithReassessmentAccess(() => ReadHistory((reader, gate, t) => DiscloseVersion(reader, gate, task, revision, t), ct), ct);
+
+    public Task<IqcReassessmentReceiptV1> QueryReassessmentAsync(Guid key, CancellationToken ct) =>
+        WithReassessmentAccess(() => ReadHistory((reader, gate, t) => ReassessmentOriginal(reader, gate, key, null, t), ct), ct);
+
+    private async Task<T> WithReassessmentAccess<T>(Func<Task<T>> work, CancellationToken ct)
+    {
+        RequireContext();
+        if (!await Reassessments.CanRead(ct)) throw Hidden();
+        try { return await work(); }
+        catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.InsufficientPrivilege) { throw Hidden(); }
+    }
+
+    private async Task<IqcReassessmentVersionV1> DiscloseVersion(OperationsAccessV1 reader,
+        OperationsOwnerV1.Authority gate, Guid id, long revision, CancellationToken ct)
+    {
+        var task = await DisclosedTask(reader, gate, id, ct);
+        _ = await View(reader, task, await Store.Read(task, ct), ct);
+        _ = await ReadDispositionHistory(reader, task, ct);
+        var version = await Reassessments.Read(id, revision, ct) ?? throw Hidden();
+        await RequireVersionReader(reader, task, version, ct);
+        return version;
+    }
+
+    private async Task RequireVersionReader(OperationsAccessV1 reader, IqcFrozenTaskV1 task,
+        IqcReassessmentVersionV1 version, CancellationToken ct)
+    {
+        var basis = version.Basis;
+        if (basis.Range.Part != task.Part || basis.Range.Receipt != task.Receipt || professional == null ||
+            !await professional.CanReadAsync(db, reader.ActorId, task.Environment,
+                [version.Authority, basis.ReuseRule, basis.Program.Reference, ..basis.Context.PopulationEvidence,
+                    ..basis.Program.Requirements.SelectMany(r => new[] { r.Method, r.Standard })], ct))
+            throw Hidden();
+    }
+
+    private async Task<IqcReassessmentReceiptV1> ReassessmentOriginal(OperationsAccessV1 reader,
+        OperationsOwnerV1.Authority gate, Guid key, byte[]? input, CancellationToken ct)
+    {
+        RequireTaskScope(gate);
+        var original = await Journal.ReadCommitted(Reassessments.JournalOwner(reader.ActorId), key, ct) ?? throw Hidden();
+        if (original.Contract != Contract || original.Actor != reader.ActorId || original.State != "COMMITTED" ||
+            original.Objects is not [var task] || original.Input == null ||
+            original.Digest != MainOwnerOperationJournalV1.Digest(original.Input)) throw Hidden();
+        var receipt = JsonSerializer.Deserialize<IqcReassessmentReceiptV1>(original.Result) ?? throw Hidden();
+        var saved = await DiscloseVersion(reader, gate, task, receipt.Revision, ct);
+        if (receipt != saved.Receipt || receipt.RequestKey != key || (saved.Approver ?? saved.Author) != reader.ActorId)
+            throw Hidden();
+        if (input != null && !MainOwnerOperationJournalV1.Matches(original, input))
+            throw Invalid("IQC_COMMAND_CONFLICT", 409);
+        return receipt;
+    }
+
+    // 读核与实际提交执行同一套条件，未登记时回滚整个准入事务，不写业务结果。
+    public Task<IqcReassessmentCheckV1> CheckReassessmentAsync(string state, Guid key, Guid task, string? tag,
+        IqcReassessmentInputV1 input, CancellationToken ct) =>
+        WithReassessmentAccess(() => RunReassessment(state, key, task, tag, input, true, ct), ct);
+
+    private async Task<IqcReassessmentReceiptV1> ChangeReassessment(string state, Guid key, Guid task,
+        string? tag, IqcReassessmentInputV1 input, CancellationToken ct) =>
+        (await WithReassessmentAccess(() => RunReassessment(state, key, task, tag, input, false, ct), ct)).Receipt ?? throw Hidden();
+
+    private async Task<IqcReassessmentCheckV1> RunReassessment(string state, Guid key, Guid task, string? tag,
+        IqcReassessmentInputV1 input, bool check, CancellationToken ct)
+    {
+        if (key == Guid.Empty || state is not ("DRAFT" or "VALIDATED" or "FROZEN" or "APPROVED"))
+            throw Invalid("IQC_REQUEST_INVALID", 400);
+        var bytes = IqcEvidenceV1.Encode(new { state, task, tag, input });
+        var subject = await owner.CurrentSubjectAsync(ct);
+        Task<IqcReassessmentReceiptV1> Recover() => ReadHistory((reader, gate, t) =>
+            reader.ActorId == subject ? ReassessmentOriginal(reader, gate, key, bytes, t) : throw Hidden(), ct);
+        try { return new("REGISTERED", null, await Recover()); }
+        catch (OrderPriceCorrectionException e) when (e.Status == 404) { }
+
+        var outcome = await ReassessmentTransaction<IqcReassessmentCheckV1?>(async (reader, gate, lease, t) =>
+        {
+            if (reader.ActorId != subject) throw Hidden();
+            if (await Journal.Read(Reassessments.JournalOwner(subject), key, t) != null) return null;
+            _ = await reader.ActionAsync(Resource, state == "APPROVED" ? "judge" : "edit", t);
+            IqcReassessmentVersionV1 version;
+            try
+            {
+                var ready = await PrepareReassessment(reader, gate, lease, task, state, input, t);
+                version = NextVersion(ready, reader, state, key, tag, input);
+            }
+            catch (OrderPriceCorrectionException e) when (check && e.Status is 400 or 409 or 412 or 422)
+            {
+                return new("REJECTED_BEFORE_REGISTRATION", e.Message, null, IqcRetestIssueV1.From(e));
+            }
+            if (check) return new("NOT_REGISTERED", null, null);
+            await Reassessments.Append(version, subject, bytes, t);
+            return new("REGISTERED", null, version.Receipt);
+        }, !check, ct);
+        return outcome ?? new("REGISTERED", null, await Recover());
+    }
+
+    private async Task<T> ReassessmentTransaction<T>(
+        Func<OperationsAccessV1, OperationsOwnerV1.Authority, ScopeAuthorizationLeaseV1, CancellationToken, Task<T>> action,
+        bool write, CancellationToken ct)
+    {
+        RequireContext();
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+                var lease = await scope.AcquireAsync(ct);
+                var gate = await owner.AuthorityAsync(Resource, "query", ct);
+                RequireTaskScope(gate);
+                var reader = new OperationsAccessV1(db, owner, gate);
+                reader.AtCommit(t => scope.ValidateAsync(lease, t));
+                T result;
+                try { result = await action(reader, gate, lease, ct); }
+                catch (OrderPriceCorrectionException e) when (IqcRetestIssueV1.From(e) != null)
+                {
+                    // 成员定位也是任务内容。拒绝时同样先过最终披露门。
+                    await owner.ValidateFinalAuthorityAsync(reader, reader.ActorId, ct);
+                    throw;
+                }
+                await owner.ValidateFinalAuthorityAsync(reader, reader.ActorId, ct);
+                if (!write || result == null) await tx.RollbackAsync(ct);
+                else
+                {
+                    ct.ThrowIfCancellationRequested();
+                    try { await tx.CommitAsync(ct); }
+                    catch (Exception e) when (e.GetBaseException() is not PostgresException)
+                    {
+                        throw Invalid("IQC_OUTCOME_UNKNOWN", 503, e);
+                    }
+                }
+                return result;
+            }
+            catch (Exception e) when (e.GetBaseException() is PostgresException { SqlState: "40001" or "40P01" })
+            {
+                ct.ThrowIfCancellationRequested();
+                if (attempt >= 3) throw Invalid("TECHNICAL_RETRY", 503, e);
+            }
+            catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404) { throw Hidden(); }
+        }
+    }
+
+    private sealed record PreparedReassessment(IqcReassessmentOptionsV1 Options, IqcReassessmentVersionV1? Previous,
+        IqcProfessionalCutV1? Qualification);
+
+    private static IqcReassessmentVersionV1 NextVersion(PreparedReassessment ready, OperationsAccessV1 reader,
+        string state, Guid key, string? tag, IqcReassessmentInputV1 input)
+    {
+        var (options, previous, qualification) = ready;
+        var actor = reader.ActorId;
+        if (options.Etag != tag || input.ExpectedRevision != options.Revision || input.BasisDigest != options.BasisDigest)
+            throw Invalid("IQC_REASSESSMENT_CHANGED", 412);
+        if (string.IsNullOrWhiteSpace(input.Reason) || input.Reason.Length > 2000 || !options.Lines.Matches(input.Lines))
+            throw Invalid("IQC_REASSESSMENT_INCOMPLETE");
+        var author = state == "DRAFT" ? actor : previous?.Author ?? throw Hidden();
+        var content = Content(author, input);
+        var cut = Required(qualification);
+        if (!cut.EvaluationUsable) throw Invalid("IQC_QUALIFICATION_CHANGED", 409);
+        if (state == "DRAFT")
+        {
+            if (previous?.Receipt.State == "APPROVED" && previous.Input.BasisDigest == input.BasisDigest)
+                throw Invalid("IQC_REASSESSMENT_ALREADY_APPROVED", 409);
+        }
+        else
+        {
+            var expected = state switch { "VALIDATED" => "DRAFT", "FROZEN" => "VALIDATED", _ => "FROZEN" };
+            if (previous?.Receipt.State != expected || previous.Receipt.ContentDigest != content)
+                throw Invalid("IQC_REASSESSMENT_CHANGED", 409);
+        }
+        if (state == "APPROVED")
+        {
+            var entries = options.Basis.Snapshot.SlotEntries;
+            if (actor == author || entries.All(e => e.Sample!.Collector == actor) || entries.All(e => e.Head!.Author == actor))
+                throw Invalid("SEGREGATION_VIOLATION");
+            if (cut.ContentAuthor != author || cut.ContentApprover != actor)
+                throw Invalid("IQC_CONTENT_APPROVAL_REQUIRED", 409);
+        }
+        else if (actor != author) throw Hidden();
+        var revision = checked(options.Revision + 1);
+        var task = options.Basis.TaskId;
+        var receipt = new IqcReassessmentReceiptV1(key, task, revision, state, content,
+            IqcReassessmentStoreV1.Tag(task, revision, content));
+        return new(receipt, input, options.Basis, author, state == "APPROVED" ? actor : null,
+            cut.Authority, cut.InputDigest, reader.ReadScopeVersion, previous?.Receipt.Etag);
+    }
+
+    // 后继只在自身原生事务内消费确切批准版。历史查回本身不授予激活资格。
+    internal async Task<IqcReassessmentVersionV1> HoldApprovedReassessmentAsync(CP6Context transaction,
+        OperationsAccessV1 caller, ScopeAuthorizationLeaseV1 lease, Guid task, long revision, string contentDigest,
+        CancellationToken ct)
+    {
+        if (!ReferenceEquals(transaction, db) || !caller.OwnsContext(db) || !scope.Owns(db)) throw Hidden();
+        await scope.ValidateAsync(lease, ct);
+        caller.AtCommit(t => scope.ValidateAsync(lease, t));
+        var gate = await owner.AuthorityAsync(Resource, "query", ct);
+        if (gate.Actor.UserId != caller.ActorId) throw Hidden();
+        var reader = await caller.SourceAsync(Resource, ct);
+        var ready = await PrepareReassessment(reader, gate, lease, task, "VERIFY", null, ct);
+        var version = ready.Previous ?? throw Hidden();
+        if (await Reassessments.Read(task, revision, ct) == null) throw Hidden();
+        var cut = Required(ready.Qualification);
+        if (version.Receipt.State != "APPROVED" || version.Receipt.Revision != revision ||
+            version.Receipt.ContentDigest != contentDigest || version.Input.BasisDigest != ready.Options.BasisDigest ||
+            version.Approver == null || version.Approver == version.Author || cut.ContentAuthor != version.Author ||
+            cut.ContentApprover != version.Approver || !cut.EvaluationUsable || cut.Authority != version.Authority ||
+            !ready.Options.Lines.Matches(version.Input.Lines))
+            throw Invalid("IQC_REASSESSMENT_CHANGED", 409);
+        return version;
+    }
+
+    private async Task<PreparedReassessment> PrepareReassessment(OperationsAccessV1 reader, OperationsOwnerV1.Authority gate,
+        ScopeAuthorizationLeaseV1 lease, Guid id, string? action, IqcReassessmentInputV1? input, CancellationToken ct)
+    {
+        RequireTaskScope(gate);
+        var task = TaskFrom(await Store.TaskAsync(id, ct) ?? throw Hidden());
+        if (task.Id != id || task.Environment != scope.EnvironmentId) throw Hidden();
+        var observed = await Store.Read(task, ct);
+        RequireTaskScope(gate, task, observed.Assignee);
+        if (action != null && !await Reassessments.CanHold(action == "VERIFY", ct)) throw Hidden();
+        var held = action == null
+            ? await purchase.ReadReceiptForReassessmentOptionsAsync(reader, scope, lease, task.Receipt, ct)
+            : await purchase.HoldReceiptForAdmissionAsync(reader, scope, lease, task.Receipt, ct);
+        var corrected = await inbound.HoldReassessmentAsync(held, task, ct);
+        await EngineeringBaselineSourceFenceV1.Begin(db, ct);
+        var snapshot = (await View(reader, task, observed, ct)).Snapshot;
+        var history = await ReadDispositionHistory(reader, task, ct);
+        var previous = await Reassessments.Read(id, null, ct);
+        if (previous != null) await RequireVersionReader(reader, task, previous, ct);
+        var range = corrected.Range;
+        if (history.Latest is not { State: "REOPEN", Cause: "SOURCE_CORRECTION", DirectoryRevision: { } directory,
+                Correction: { } correction, CorrectedScope: { } changed } reopened ||
+            !InboundReceiptContractV1.SameReference(correction, range.Correction) ||
+            IqcEvidenceV1.Digest(changed) != IqcEvidenceV1.Digest(range.Current) ||
+            reopened.Id != GoodsReceiptWireV1.StableId(new { task.Id, correction, scopeRevision = range.ChangedAt }) ||
+            history.LastDecision is not { } decision || history.Find(decision.Reference.Id) is not
+                { State: "DECIDED", Packet: { } packet } issued || packet.SnapshotRef != snapshot.Digest ||
+            packet.ScopeTag != task.ScopeTag || packet.BasisDigest != IqcEvidenceV1.Digest(task) ||
+            packet.Digest != PacketDigest(packet) || decision.ScopeProof.DomainRef != range.Physical.Domain)
+            throw Invalid("IQC_REASSESSMENT_PREDECESSOR_REQUIRED", 409);
+        RequireSubmitted(observed, snapshot);
+        var gr = await Dispositions.Delivery(id, decision.GrKey, ct) ?? throw Hidden();
+        var stock = await Dispositions.Delivery(id, decision.StockKey, ct) ?? throw Hidden();
+        IqcQualityNoticeV1.RequireGrOriginal(db.CurrentTenantId, task, issued, gr);
+        IqcQualityNoticeV1.RequireStockOriginal(db.CurrentTenantId, task, issued, stock);
+
+        IqcReassessmentOptionsV1? options = null;
+        IqcProfessionalCutV1? permission = null;
+        await quality.HoldReassessmentPlan(reader, held, corrected, task, directory, async (plan, t) =>
+        {
+            var program = await HoldProgram(reader, plan.Context.Binding, plan.Policy, t);
+            var slots = IqcObservationStateV1.CreateSlots(program, plan.Policy, plan.Context)
+                .Select(s => s with { Id = GoodsReceiptWireV1.StableId(new { task.Id, range.Part, range.ScopeVersion,
+                    plan.Policy.Plan, s.MemberId, s.MemberRange, s.RequirementId, s.Point, s.Replicate }) }).ToArray();
+            var rule = await HoldReuse(reader, task, range, snapshot, program, plan.Policy, slots, t);
+            var basis = new IqcReassessmentBasisV1(id, task.Environment, observed.Revision, history.Revision,
+                reopened.Id, range, task.InboundRequest, decision, gr.Digest, stock.Digest, plan.SourceDigest, Digest(plan.Head),
+                plan.OriginalMembership, plan.Population, plan.Context, plan.Policy, program, snapshot, slots,
+                rule.Rule, rule.RequireNew.Order().ToArray());
+            var stamp = IqcEvidenceV1.Digest(basis);
+            var lines = ReassessmentLines(task, basis);
+            var revision = previous?.Receipt.Revision ?? 0;
+            var tag = previous?.Receipt.Etag ?? IqcReassessmentStoreV1.Tag(id, 0, stamp);
+            options = new(revision, tag, stamp, basis, lines);
+            if (action == null) return;
+            var author = action == "DRAFT" ? reader.ActorId : previous?.Author;
+            permission = await HoldAction(reader, Request(task, "REASSESS_" + action, null, null,
+                [rule.Rule, program.Reference, ..VerifiedEvidence(snapshot)], previous?.Authority,
+                new { stamp, input, previous = previous?.Receipt, author, approver = previous?.Approver }, author), t);
+        }, ct);
+
+        await Store.HoldTask(task.Part, ct);
+        await CheckHeads(ct);
+        if (await Reassessments.Staged(id, ct)) throw Invalid("IQC_REASSESSMENT_CHANGED", 409);
+        reader.AtCommit(CheckHeads);
+        return new(options ?? throw Hidden(), previous, permission);
+
+        async Task CheckHeads(CancellationToken t)
+        {
+            var current = await Store.Read(task, t);
+            RequireTaskScope(gate, task, current.Assignee);
+            if (current.Revision != observed.Revision || current.Snapshot().Digest != snapshot.Digest ||
+                (await Dispositions.Read(id, t)).Latest?.Id != reopened.Id ||
+                (await Reassessments.Read(id, null, t))?.Receipt != previous?.Receipt ||
+                action == "VERIFY" && await Reassessments.Staged(id, t))
+                throw Invalid("IQC_REASSESSMENT_CHANGED", 409);
+        }
+    }
+
+    private async Task<IqcReuseCutV1> HoldReuse(OperationsAccessV1 reader, IqcFrozenTaskV1 task,
+        GoodsReceiptRangeResolutionV1 range, IqcObservationSnapshotV1 snapshot, IqcObservationProgramV1 program,
+        QualityPolicyResolutionV1 policy, IqcSlotV1[] slots, CancellationToken ct)
+    {
+        if (professional is not IIqcReassessmentSourceV1 source) throw Invalid("IQC_REUSE_RULE_UNAVAILABLE", 503);
+        var request = new IqcReuseRequestV1(task.Id, range, snapshot, task.Program, program, policy, slots,
+            IqcEvidenceV1.Digest(new { task.Id, range, snapshot.Digest, original = task.Program, program, policy, slots }));
+        var original = await Read(ct);
+        var stamp = IqcEvidenceV1.Digest(new { original.Rule, original.RequireNew });
+        reader.AtCommit(async t =>
+        {
+            var final = await Read(t);
+            if (IqcEvidenceV1.Digest(new { final.Rule, final.RequireNew }) != stamp)
+                throw Invalid("IQC_REUSE_RULE_CHANGED", 409);
+        });
+        return original;
+
+        async Task<IqcReuseCutV1> Read(CancellationToken t)
+        {
+            var cut = await source.HoldReuseAsync(db, reader.ActorId, task.Environment, request, t);
+            if (cut == null || cut.Tenant != db.CurrentTenantId || cut.Environment != task.Environment ||
+                cut.Mode != "REAL" || cut.Actor != reader.ActorId || !ReferenceEquals(cut.Transaction, db.Database.CurrentTransaction) ||
+                cut.InputDigest != request.InputDigest || !Evidence(cut.Rule) || cut.Rule.Owner != source.RuleOwner ||
+                cut.RequireNew == null || cut.RequireNew.Distinct().Count() != cut.RequireNew.Length ||
+                cut.RequireNew.Except(slots.Select(s => s.Id)).Any() ||
+                !await professional.CanReadAsync(db, reader.ActorId, task.Environment, [cut.Rule], t))
+                throw Hidden();
+            return cut;
+        }
+    }
+
+    internal static IqcReassessmentLinesV1 ReassessmentLines(IqcFrozenTaskV1 task, IqcReassessmentBasisV1 basis)
+    {
+        var snapshot = basis.Snapshot;
+        if (snapshot.TaskId != task.Id || snapshot.SlotEntries.Count(e => e.Slot.EpisodeId == null) != task.BaseSlots.Length ||
+            basis.Slots.Length == 0 || basis.Slots.DistinctBy(s => s.Id).Count() != basis.Slots.Length ||
+            basis.Slots.Any(s => s.EpisodeId != null) ||
+            snapshot.SlotEntries.DistinctBy(s => s.Slot.Id).Count() != snapshot.SlotEntries.Length)
+            throw Invalid("IQC_REASSESSMENT_INCOMPLETE");
+        RequireVoidedRetests(task, basis);
+        IqcPartitionV1.RequireComplete(snapshot);
+        var targets = basis.Slots.ToDictionary(s => (s.MemberId, s.RequirementId, s.Point, s.Replicate));
+        var assigned = new Dictionary<Guid, Guid>();
+        var old = new List<IqcOldSlotChoiceV1>();
+        foreach (var entry in snapshot.SlotEntries)
+        {
+            var slot = entry.Slot;
+            var measured = entry.Head!;
+            var sample = entry.Sample!;
+            var review = entry.CurrentReview!;
+            if (slot.MemberRange == null || sample.Id == Guid.Empty || sample.MemberId != slot.MemberId ||
+                sample.Point != slot.Point || sample.MemberEvidence != slot.MemberEvidence ||
+                measured.SlotId != slot.Id || measured.Original.SampleId != sample.Id ||
+                measured.Reference.Owner != Protocol || !Evidence(measured.Reference) || review.Id == Guid.Empty ||
+                measured.Revision != entry.HeadRevision || review.Measurement != measured.Reference ||
+                entry.History.LastOrDefault()?.Reference != measured.Reference ||
+                slot.EpisodeId == null && !task.BaseSlots.Contains(slot)) throw Invalid("IQC_RESULT_INCOMPLETE");
+            var retained = QualityEffectCoordinatesV1.Covers(basis.Context.CanonicalRanges, [slot.MemberRange]);
+            var reason = retained ? "NOT_SELECTED" : "VOID";
+            Guid? accepted = null;
+            if (slot.EpisodeId == null && targets.TryGetValue((slot.MemberId, slot.RequirementId, slot.Point, slot.Replicate), out var target))
+            {
+                var prior = task.Program.Requirements.Single(r => r.RequirementId == slot.RequirementId);
+                var next = basis.Program.Requirements.Single(r => r.RequirementId == target.RequirementId);
+                if (!retained || target.MemberRange != slot.MemberRange || target.MemberEvidence != slot.MemberEvidence ||
+                    prior.Method != measured.Original.Method || prior.Method != next.Method || prior.Standard != next.Standard ||
+                    IqcEvidenceV1.Digest(prior) != IqcEvidenceV1.Digest(next)) throw Invalid("IQC_REUSE_METHOD_MISMATCH");
+                if (basis.RequireNew.Contains(target.Id)) reason = "NEW_MEASUREMENT_REQUIRED";
+                else
+                {
+                    if (!assigned.TryAdd(target.Id, slot.Id)) throw Invalid("IQC_REASSESSMENT_INCOMPLETE");
+                    accepted = target.Id;
+                    reason = "SAME_MEMBER_METHOD_AND_STANDARD";
+                }
+            }
+            var result = retained ? SlotResult(task, entry) : null;
+            if (result == "FAIL" && accepted == null)
+                throw Invalid("IQC_FAILED_OBSERVATION_REQUIRED");
+            old.Add(new(slot.Id, sample.Id, measured.Reference, review.Id, measured.Evaluation,
+                accepted == null ? "EXCLUDE" : "REUSE", accepted, reason, accepted == null ? null : result,
+                result == "FAIL" ? PriorFailures(entry) : null));
+        }
+        var nextLines = basis.Slots.Select(s => assigned.TryGetValue(s.Id, out var prior)
+            ? new IqcNewSlotChoiceV1(s.Id, "REUSE", prior) : new IqcNewSlotChoiceV1(s.Id, "NEW_MEASUREMENT", null)).ToArray();
+        return new(old.ToArray(), nextLines);
+    }
+
+    private static void RequireVoidedRetests(IqcFrozenTaskV1 task, IqcReassessmentBasisV1 basis)
+    {
+        var snapshot = basis.Snapshot;
+        var entries = snapshot.SlotEntries;
+        if (snapshot.Episodes.Length == 0 && snapshot.Rulings.Length == 0 && entries.All(e => e.Slot.EpisodeId == null))
+            return;
+        var byId = entries.ToDictionary(e => e.Slot.Id);
+        var episodes = new HashSet<Guid>();
+        var counts = new Dictionary<Guid, int>();
+        var children = entries.Where(e => e.Slot.EpisodeId != null).ToLookup(e => e.Slot.EpisodeId!.Value);
+        var rulings = snapshot.Rulings.ToLookup(r => r.EpisodeId);
+        IqcSlotV1? retained = null;
+        foreach (var episode in snapshot.Episodes)
+        {
+            var parent = byId.GetValueOrDefault(episode.BaseSlotId);
+            var slot = parent?.Slot;
+            var group = children[episode.Id].OrderBy(e => e.Slot.Replicate).ToArray();
+            if (episode.Id == Guid.Empty || !episodes.Add(episode.Id) || parent == null ||
+                slot is not { EpisodeId: null, MemberRange: { } range } || !task.BaseSlots.Contains(slot) ||
+                !QualityEffectCoordinatesV1.Covers(task.Context.CanonicalRanges, [range]) ||
+                task.Program.Requirements.SingleOrDefault(r => r.RequirementId == slot.RequirementId)?.Retest != episode.Rule ||
+                parent.Head?.Reference != episode.OriginalHead || !Evidence(episode.Approval) ||
+                group.Length != episode.Rule.Observations || !group.Select(e => e.Slot.Id).SequenceEqual(episode.SlotIds))
+                throw Incomplete(slot ?? group.FirstOrDefault()?.Slot);
+            counts[slot.Id] = counts.GetValueOrDefault(slot.Id) + 1;
+            if (counts[slot.Id] > episode.Rule.MaxEpisodes) throw Incomplete(slot);
+            // 与 CreateEpisode 的原槽复制规则逐字段对齐。每个复测槽只允许改变编号、组号及重复序号。
+            for (var index = 0; index < group.Length; index++)
+            {
+                var expected = slot with { Id = episode.SlotIds[index], EpisodeId = episode.Id, Replicate = index + 1 };
+                if (expected.Id == Guid.Empty || group[index].Slot != expected || group[index].Sample != parent.Sample)
+                    throw Incomplete(slot);
+            }
+            foreach (var entry in group.Append(parent))
+            {
+                if (entry.Sample == null || entry.Head == null || entry.CurrentReview is not { Disposition: "VERIFIED" } review ||
+                    review.Id == Guid.Empty || review.Measurement != entry.Head.Reference ||
+                    entry.Reviews.LastOrDefault(r => r.Measurement == entry.Head.Reference) != review ||
+                    entry.History.Length != entry.HeadRevision || entry.History.Any(m => m.SlotId != entry.Slot.Id ||
+                        m.Original.SlotId != entry.Slot.Id || m.Original.SampleId != entry.Sample.Id))
+                    throw Incomplete(slot);
+            }
+            var ruling = rulings[episode.Id].LastOrDefault(r => IqcObservationStateV1.RulingCovers(episode, r, entries));
+            if (ruling is not { Outcome: "ACCEPTABLE" or "UNACCEPTABLE" } || !Evidence(ruling.Approval))
+                throw Incomplete(slot);
+            // 有任何交集都不能把整组当成已作废，也不能只沿用基础槽读数。
+            if (QualityEffectCoordinatesV1.Intersects(basis.Context.CanonicalRanges, [range])) retained ??= slot;
+        }
+        foreach (var group in children)
+            if (!episodes.Contains(group.Key)) throw Incomplete(group.First().Slot);
+        foreach (var ruling in snapshot.Rulings)
+            if (!episodes.Contains(ruling.EpisodeId)) throw Incomplete(null);
+        if (retained != null)
+            throw new IqcRetestIssueV1(retained.MemberId,
+                $"成员 {retained.MemberId} 的复测组仍在有效范围内，清单无法沿用整组裁决。请在原检验任务查看复测记录和裁决，联系质量负责人处理。")
+                .Reject("IQC_RETEST_REUSE_UNSUPPORTED");
+
+        static OrderPriceCorrectionException Incomplete(IqcSlotV1? slot) =>
+            new IqcRetestIssueV1(slot?.MemberId, (slot == null ? "无法定位成员，" : $"成员 {slot.MemberId} 的") +
+                "复测组归属、原坐标或裁决证据不完整。请在原检验任务核对测量、复核和裁决记录，联系质量负责人处理。")
+                .Reject("IQC_RETEST_INCOMPLETE");
+    }
+
+    private static string SlotResult(IqcFrozenTaskV1 task, IqcSlotEntryV1 entry)
+    {
+        if (entry.History.Length == 1) return entry.Head!.Evaluation;
+        // 将有更正的槽单独交给原观察内核，避免用全任务的 FAIL 推断单槽，或另写历史判定。
+        var observations = new IqcObservationStateV1(task with { BaseSlots = [entry.Slot] },
+            [new(Sample: entry.Sample), new(MeasurementBatch: entry.History),
+                ..entry.Reviews.Select(r => new IqcObservationEventV1(Review: r))]);
+        return observations.Snapshot().State switch
+        {
+            "REVIEWED" => "PASS",
+            "FAIL" => "FAIL",
+            _ => throw Invalid("IQC_RESULT_INCOMPLETE")
+        };
+    }
+
+    private static IqcPriorFailureV1[]? PriorFailures(IqcSlotEntryV1 entry)
+    {
+        // 当前头已在行上。每个旧 FAIL 另列准确版本及其最后一次复核，不得借用当前头的复核。
+        var failures = new List<IqcPriorFailureV1>();
+        foreach (var prior in entry.History.SkipLast(1).Where(m => m.Evaluation == "FAIL"))
+        {
+            if (prior.SlotId != entry.Slot.Id || prior.Original.SampleId != entry.Sample!.Id ||
+                prior.Reference.Owner != Protocol || !Evidence(prior.Reference) ||
+                entry.Reviews.LastOrDefault(r => r.Measurement == prior.Reference) is not { Disposition: "VERIFIED" } review ||
+                review.Id == Guid.Empty)
+                throw Invalid("IQC_FAILED_REVIEW_REQUIRED");
+            failures.Add(new(prior.Reference, review.Id));
+        }
+        return failures.Count == 0 ? null : failures.ToArray();
+    }
+}
