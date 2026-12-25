@@ -22,6 +22,30 @@ public partial class QualityInspectionController : ControllerBase
 
     private string? CurrentUser => User?.Identity?.Name;
 
+    // 写请求由检验 Owner 在同一事务内核对计划员动作、来源及工单范围。
+    [HttpPost("ipqc/resolutions")]
+    public async Task<IActionResult> ResolveIpqc([FromServices] IpqcOwnerV1 owner, [FromBody] IpqcResolveV1 command,
+        CancellationToken ct) => Ok(await owner.ResolveAsync(command, ct));
+
+    [HttpPost("ipqc/tasks")]
+    public async Task<IActionResult> BindIpqc([FromServices] IpqcOwnerV1 owner, [FromBody] IpqcBindV1 command,
+        CancellationToken ct) => Ok(await owner.BindAsync(command, ct));
+
+    [HttpGet("ipqc/{root:guid}/resolutions/{operation:guid}")]
+    [RequirePermission("mes-quality-inspection", "query", HideDeniedResource = true)]
+    public async Task<IActionResult> IpqcResolution(Guid root, Guid operation, [FromServices] IpqcOwnerV1 owner,
+        CancellationToken ct) => Ok(await owner.ResolutionAsync(root, operation, ct));
+
+    [HttpGet("ipqc/{root:guid}/tasks/{task:guid}/revisions/{revision}")]
+    [RequirePermission("mes-quality-inspection", "query", HideDeniedResource = true)]
+    public async Task<IActionResult> IpqcTask(Guid root, Guid task, string revision, [FromServices] IpqcOwnerV1 owner,
+        CancellationToken ct) => Ok(await owner.ReadAsync(root, task, revision, ct));
+
+    [HttpGet("ipqc/{root:guid}/operations/{operation:guid}")]
+    [RequirePermission("mes-quality-inspection", "query", HideDeniedResource = true)]
+    public async Task<IActionResult> IpqcOriginal(Guid root, Guid operation, [FromServices] IpqcOwnerV1 owner,
+        CancellationToken ct) => Ok(await owner.OriginalAsync(root, operation, ct));
+
     /// <summary>ME070 — 一覧</summary>
     [HttpGet]
     [RequirePermission("mes-quality-inspection", "query")]

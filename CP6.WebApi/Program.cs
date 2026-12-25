@@ -1193,6 +1193,14 @@ builder.Services.AddScoped<CP6.Core.Services.Plm.ControlledDocumentReviewOwnerV1
 builder.Services.AddSingleton(new CP6.Core.Services.Mes.QualitySpecificationRuntimeV1(builder.Configuration["QualitySpecification:EvidenceMode"] ?? ""));
 builder.Services.AddScoped<CP6.Core.Services.Mes.QualitySpecificationAuthorityService>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.QualityPolicyOwnerV1>();
+builder.Services.AddScoped<CP6.Core.Services.Mes.IpqcParticipantV1>();
+builder.Services.AddScoped<CP6.Core.Services.Mes.IQualityPolicyEvidenceSourceV1, CP6.Core.Services.Mes.IpqcSnapshotReaderV1>();
+builder.Services.AddScoped<CP6.Core.Services.Mes.IQualityPolicyPopulationSourceV1>(sp => sp.GetRequiredService<CP6.Core.Services.Mes.IpqcParticipantV1>());
+builder.Services.AddScoped<CP6.Core.Services.Mes.IQualityPolicyEvidenceSourceV1>(sp => sp.GetRequiredService<CP6.Core.Services.Mes.IpqcParticipantV1>());
+builder.Services.AddScoped<CP6.Core.Services.Mes.IQualityFamilyChangeSourceV1>(sp => sp.GetRequiredService<CP6.Core.Services.Mes.IpqcParticipantV1>());
+builder.Services.AddScoped<CP6.Core.Services.Mes.IQualityConsumerResultSourceV1>(sp => sp.GetRequiredService<CP6.Core.Services.Mes.IpqcParticipantV1>());
+builder.Services.AddScoped<CP6.Core.Services.Mes.IOutputInspectionSourceV1, CP6.Core.Services.Mes.IpqcOutputPolicyV1>();
+builder.Services.AddScoped<CP6.Core.Services.Mes.IpqcOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Oa.ApprovalBusinessEvidenceV2>();
 builder.Services.AddScoped<CP6.Core.Services.Wms.FeatureApproval>();
 builder.Services.AddScoped<CP6.Core.Services.Oa.NativeInboxOwnerV2>();
