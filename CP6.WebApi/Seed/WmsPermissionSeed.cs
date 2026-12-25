@@ -125,6 +125,7 @@ public static class WmsPermissionSeed
     /// </summary>
     // W37–W39 Owner catalog additions never grant roles automatically.
     private static readonly (int MenuId,string Code,string Name)[] OwnerActions=[(442,"view","\u8bfb\u53d6\u65e7\u4f59\u6599\u5143\u6570\u636e"),(441,"view","\u8bfb\u53d6\u65e7\u5377\u6750\u5143\u6570\u636e"),(463,"view","\u8bfb\u53d6\u65e7\u627f\u8fd0\u5143\u6570\u636e"),(464,"view","\u8bfb\u53d6IoT\u65e7\u89c2\u5bdf"),(462,"view","读取手工WCS任务"),(401,"rule-policy","维护库位规则字典"),(401,"clock-policy","维护仓库时钟政策"),(401,"hierarchy-policy","发布库位层级策略"),(443,"dispose-policy","发布或撤销报废审批政策"),(443,"dispose-submit","冻结并提交报废审批"),(443,"actual-record","登记实际使用原件与观察"),(443,"actual-policy","发布或撤销实际使用认定政策"),(443,"actual-recognize","独立认定真实使用事实"),(443,"actual-apply","应用已认定实际使用计数"),(443,"maintenance-policy","发布或撤销实物维护政策"),(443,"maintenance-record","登记原始维修报告"),(443,"maintenance-restore","应用维护恢复"),(443,"engineering-link","确认实物工程关联"),(443,"query","读取实物版模原来源"),(443,"initialize","确认旧实物站点及周期起点"),(447,"query","读取样品原记录"),(413,"query","读取原出货包装记录"),(419,"query","读取出库路由原记录"),(419,"preview","预览出库路由策略"),(401,"query","读取仓库原记录"),(401,"abandon","封闭未提交仓库名称操作"),(402,"query","读取库位原记录"),(402,"abandon","封闭未提交库位名称操作"),(481,"query","读取当前库存及原流水观察"),(481,"export","导出仓储报告"),(425,"query","读取套件主数据及历史订单"),(403,"query","读取库存"),(415,"query","读取盘点"),(416,"query","读取WMS看板"),(408,"query","读取出库单"),(405,"query","读取入库计划"),(406,"query","读取收货"),(426,"query","读取退货"),(423,"query","读取补充指示"),(428,"view","读取效期观察"),(417,"query","读取材料缺料跟进"),(427,"query","读取批次追溯"),(424,"query","读取越库记录"),(422,"query","读取库位优化记录"),(446,"query","读取VMI观察"),(446,"amount-read","读取VMI历史金额"),(446,"rate-read","读取VMI历史费率"),
+        (402, "kind-register", "登记获批库位类型"), (402, "kind-revoke", "撤销正式库位类型"),
         (401, "space-receive", "接收已批准的整组发布"), (401, "space-adopt", "采用整组库位"),
         (401, "space-resume", "续办整组采用"), (401, "space-abandon", "永久封闭未采用的发布"),
         (401, "space-finalize", "确认或释放原采用保护"),
@@ -172,6 +173,7 @@ public static class WmsPermissionSeed
                     continue;
                 // 仅有历史角色记录、缺少定义时，补定义会使库存写门生效。保留原状，交由 IAM 显式核对。
                 if ((menuId == 401 && code.StartsWith("space-", StringComparison.Ordinal) ||
+                     menuId == 402 && code is "kind-register" or "kind-revoke" ||
                      menuId == 403 && (code == "edit" || code.StartsWith("rsv-", StringComparison.Ordinal)) ||
                      menuId == 464 && code is "read" or "history" or "recover" or "ack" or "close") &&
                     db.Sys_RoleActions.IgnoreQueryFilters().Any(x => x.TenantId == tid && x.MenuId == menuId && x.ActionCode == code))

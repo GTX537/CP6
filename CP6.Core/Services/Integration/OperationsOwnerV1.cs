@@ -262,7 +262,12 @@ public sealed partial class OperationsOwnerV1
             // 预取只能使旧意图失效。业务体和审计使用锁内重新认证后的权限，提交前仍走完整终检。
             if (prefetch is not null) RequireUnchangedAuthority(prefetch, authority);
             var access=new OperationsAccessV1(db,this,authority,storedSubjectSource:session == null ? null :
-                (related, operation, t) => AuthorityCoreAsync(related, operation, subject, true, t)){HoldsWriteFence=write};
+                (related, operation, t) => AuthorityCoreAsync(related, operation, subject, true, t))
+            {
+                HoldsWriteFence = write,
+                // 专门会话分支不使用类型，也没有整批有效期核对。不提供登记处，误用时明确拒绝。
+                KindWindow = session == null ? new() : null
+            };
             if(delegation!=null)
             {
                 if(authority.Source.SubjectId!=delegation.Subject || authority.Source.SourcePermissionVersion!=delegation.PermissionVersion)
@@ -274,7 +279,7 @@ public sealed partial class OperationsOwnerV1
                 request.Items[AuditEvidenceV1.PermissionVersionItem] = authority.Source.SourcePermissionVersion;
             var result=await body(access,ct);
             if (session == null)
-                await ValidateFinalAuthorityAsync(access,authority.Source.SubjectId,ct);
+                await ValidateRootAuthorityAndKindWindowAsync(access,authority.Source.SubjectId,ct);
             else
             {
                 await access.ValidateFinalAsync(ct);
