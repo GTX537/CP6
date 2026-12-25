@@ -1,8 +1,10 @@
+using System.Runtime.CompilerServices;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Pur;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace CP6.Core.Services.Wms.StockKernel;
 
@@ -10,9 +12,51 @@ namespace CP6.Core.Services.Wms.StockKernel;
 internal sealed class StockMoveAdmissionV1
 {
     internal sealed record Birth(Guid Root, Guid Receipt, string Line, Guid Operation, byte[] Basis);
+    private static readonly ConditionalWeakTable<IDbContextTransaction, CommitCheck> CommitChecks = new();
+    private sealed class CommitCheck(OperationsAccessV1 parent, ReturnStockPlanRefV1 intent, string plan,
+        StockMoveAdmissionV1 first)
+    {
+        private StockMoveAdmissionV1 current = first;
+
+        internal Task VerifyAsync(CancellationToken ct) => current.RecheckAsync(ct);
+
+        internal async Task RegisterAsync(CP6Context db, OperationsAccessV1 access, ReturnStockPlanRefV1 requested,
+            string planned, StockMoveAdmissionV1 next, CancellationToken ct)
+        {
+            if (!ReferenceEquals(parent, access) || intent != requested || plan != planned || current.birthsDigest != next.birthsDigest)
+                throw StockProfileRegistryV1.Unproven();
+            // 内层保存点可能只撤销后一次取批。原登记仍在时，不能把终检改绑到更晚的标记。
+            if (await current.HasMarkerAsync(db, ct)) await current.RecheckAsync(ct);
+            else current = next;
+        }
+    }
+
+    private readonly string marker;
+    private readonly string birthsDigest;
     private readonly Func<CancellationToken, Task> verify;
 
-    private StockMoveAdmissionV1(Func<CancellationToken, Task> verify) => this.verify = verify;
+    private StockMoveAdmissionV1(string marker, string birthsDigest, Func<CancellationToken, Task> verify)
+        => (this.marker, this.birthsDigest, this.verify) = (marker, birthsDigest, verify);
+
+    // 只读原有 OwnerAdmissionLocksV1 登记。探测回退不能补回已失效的标记。
+    private Task<bool> HasMarkerAsync(CP6Context db, CancellationToken ct) =>
+        db.Database.SqlQuery<bool>($"""
+            SELECT coalesce(nullif(pg_catalog.current_setting('cp6.owner_admission_locks_v1', true), '')::jsonb
+                ? {marker}, false) AS "Value"
+            """).SingleAsync(ct);
+
+    // 只接收 CompleteAsync 已完整复核的批次。取批失败时保留旧终检，让外层拒绝提交。
+    internal Task RegisterAtCommitAsync(CP6Context db, OperationsAccessV1 parent, ReturnStockPlanRefV1 intent,
+        string planned, CancellationToken ct)
+    {
+        var outer = db.Database.CurrentTransaction ?? throw StockProfileRegistryV1.NativeRequired();
+        if (CommitChecks.TryGetValue(outer, out var check))
+            return check.RegisterAsync(db, parent, intent, planned, this, ct);
+        check = new(parent, intent, planned, this);
+        CommitChecks.Add(outer, check);
+        parent.AtCommit(check.VerifyAsync);
+        return Task.CompletedTask;
+    }
 
     internal static async Task<Birth[]> Locate(CP6Context db, Guid[] roots, string snapshot, CancellationToken ct)
     {
@@ -46,7 +90,7 @@ internal sealed class StockMoveAdmissionV1
         await OwnerAdmissionLocksV1.Hold(db, marker, () => Task.CompletedTask, ct);
         var roots = births.Select(b => b.Root).ToArray();
         var digest = RmaFormalStoreV1.Digest(births);
-        var held = new StockMoveAdmissionV1(async t =>
+        var held = new StockMoveAdmissionV1(marker, digest, async t =>
         {
             if (!ReferenceEquals(transaction, db.Database.CurrentTransaction)) throw StockProfileRegistryV1.NativeRequired();
             // 最后一层的登记已回退时，旧批不得在任务头后尝试补锁。须从采购前缀重新进入。

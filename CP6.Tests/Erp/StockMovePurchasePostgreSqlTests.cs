@@ -171,7 +171,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 var outer = db.Database.CurrentTransaction!;
                 await outer.CreateSavepointAsync("batch", ct);
                 f.Trace.Active = true;
-                var discarded = await stock.HoldPurchaseMoveWithinOwnerAsync(reader.ForStockRead(db), plan.Source, plan.Intent, iqc, ct);
+                var discarded = await stock.HoldPurchaseMoveWithinOwnerAsync(reader, plan.Source, plan.Intent, iqc, ct);
                 CheckOrder(f, 2, 3);
                 Assert.Single(f.Trace.Addresses("FX"));
                 var first = f.Trace.Log.ToArray();
@@ -180,6 +180,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                     () => discarded.RecheckAsync(ct))).Message);
                 f.Trace.Log.Clear();
                 var held = await stock.HoldPurchaseMoveWithinOwnerAsync(reader, plan.Source, plan.Intent, iqc, ct);
+                Assert.Equal("LOCK_PLAN_UNPROVEN", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(
+                    () => discarded.RecheckAsync(ct))).Message);
                 var execution = await plan.Source.ReadPlanAsync(db, reader, plan.Intent, ct);
                 var subset = StockPostingProviderV1.Validate(db, reader, plan.Source, plan.Intent, execution!);
                 await StockPostingSourceLedgerV1.Precollect(db, [subset], ct);
@@ -204,7 +206,103 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.Equal(before, await Totals(h));
         }
 
+        [CurrentPermissionPostgresFact]
+        public async Task VB1060_root_parent_savepoint_reacquire_commits()
+        {
+            await using var f = await MovePurchases("NONE", sameOrder: true);
+            var h = f.H;
+            var plan = await Movement(h, f.Roots);
+            var before = await Totals(h);
+            var (stock, iqc, owner) = Participants(f, h);
+            try
+            {
+                await owner.ExecuteAsync(OperationsOwnerV1.Stock, "edit", true, async (parent, ct) =>
+                {
+                    var outer = h.Db.Database.CurrentTransaction!;
+                    await outer.CreateSavepointAsync("batch", ct);
+                    f.Trace.Active = true;
+                    var old = await stock.HoldPurchaseMoveWithinOwnerAsync(parent, plan.Source, plan.Intent, iqc, ct);
+                    var sequence = f.Trace.Log.ToArray();
+                    Assert.NotEmpty(sequence);
+                    await outer.RollbackToSavepointAsync("batch", ct);
+                    var invalid = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => old.RecheckAsync(ct));
+                    Assert.Equal("LOCK_PLAN_UNPROVEN", invalid.Message);
+                    output.WriteLine("原生库存外层回退后，旧批不可复用。");
+                    f.Trace.Log.Clear();
+                    var current = await stock.HoldPurchaseMoveWithinOwnerAsync(parent, plan.Source, plan.Intent, iqc, ct);
+                    await current.RecheckAsync(ct);
+                    Assert.Equal(sequence, f.Trace.Log);
+                    output.WriteLine($"同一根访问器整批重取 {sequence.Length} 项，顺序相同，新批复核成功，进入外层终检。");
+                    return true;
+                }, default);
+                output.WriteLine("库存外层已提交。");
+            }
+            finally
+            {
+                Assert.Equal(before, await Totals(h));
+                output.WriteLine("14 项业务表计数未变。");
+            }
+        }
 
+        [TenantManagementPostgresTheory]
+        [InlineData("NO_REACQUIRE")]
+        [InlineData("FAILED_REACQUIRE")]
+        [InlineData("OTHER_GROUP")]
+        [InlineData("SECOND_ROLLBACK")]
+        [InlineData("REVOKE")]
+        [InlineData("VOID")]
+        public async Task WP1060B_savepoint_requires_current_batch_at_commit(string change)
+        {
+            await using var f = await MovePurchases("NONE", sameOrder: true);
+            var h = f.H;
+            var (stock, iqc, owner) = Participants(f, h);
+            var plan = await Movement(h, f.Roots);
+            var other = change == "OTHER_GROUP" ? await Movement(h, f.Roots) : null;
+            var before = await Totals(h);
+            var returned = false;
+            var denial = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                owner.ExecuteAsync(OperationsOwnerV1.Stock, "edit", true, async (parent, ct) =>
+                {
+                    var outer = h.Db.Database.CurrentTransaction!;
+                    Task<StockMoveAdmissionV1> Hold(MoveInput input) =>
+                        stock.HoldPurchaseMoveWithinOwnerAsync(parent, input.Source, input.Intent, iqc, ct);
+                    await outer.CreateSavepointAsync("batch", ct);
+                    await Hold(plan);
+                    await outer.RollbackToSavepointAsync("batch", ct);
+                    switch (change)
+                    {
+                        case "NO_REACQUIRE":
+                            break;
+                        case "FAILED_REACQUIRE":
+                            f.Purchase.Professional.Disclose = false;
+                            Assert.Equal(404, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Hold(plan))).Status);
+                            f.Purchase.Professional.Disclose = true;
+                            break;
+                        case "OTHER_GROUP":
+                            Assert.Equal("LOCK_PLAN_UNPROVEN", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(
+                                () => Hold(other!))).Message);
+                            break;
+                        default:
+                            var current = await Hold(plan);
+                            await current.RecheckAsync(ct);
+                            if (change == "SECOND_ROLLBACK") await outer.RollbackToSavepointAsync("batch", ct);
+                            else if (change == "REVOKE") f.Purchase.Professional.Disclose = false;
+                            else
+                            {
+                                var id = f.Receipts.Last().Id;
+                                await new GoodsReceiptStoreV1(h.Db).AddFact(id, "VOID", 2, new { Id = id }, ct);
+                            }
+                            break;
+                    }
+                    returned = true;
+                    return true;
+                }, default));
+            Assert.True(returned);
+            if (change is "REVOKE" or "VOID")
+                Assert.Equal((404, "NOT_FOUND_OR_NOT_VISIBLE"), (denial.Status, denial.Message));
+            else Assert.Equal("LOCK_PLAN_UNPROVEN", denial.Message);
+            Assert.Equal(before, await Totals(h));
+        }
 
         private static async Task<InboundOriginalResultV1> PostOriginal(InboundReceiptProtocolV1 inlet, GoodsReceiptViewV1 receipt)
         {

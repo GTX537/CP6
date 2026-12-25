@@ -46,7 +46,7 @@ public partial class StockMovementService
                 if (RmaFormalStoreV1.Digest(located) != planned) throw StockProfileRegistryV1.Unproven();
                 return located;
             }, ct);
-            parent.AtCommit(held.RecheckAsync);
+            await held.RegisterAtCommitAsync(_db, parent, intent, planned, ct);
             return held;
 
             async Task<StockPostingAuthorityV1> Read(CancellationToken t)
