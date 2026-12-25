@@ -118,7 +118,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
     // 首轮仓外红态的双库位真入库夹具。仅模拟外部来源、免检及用途许可。
     private async Task<Wp1007Fixture> ReservationSetup(Harness h,string first="15",string second="15",
-        PhysicalReturnFixture? physical = null)
+        PhysicalReturnFixture? physical = null, bool singleRoot = false)
     {
         foreach(var action in new[]{"rsv-read","rsv-register","rsv-plan","rsv-prepare","rsv-commit","rsv-allocate","rsv-operation-read"})
             await EngineeringAction(h,"wms-stock",action);
@@ -173,12 +173,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             return new(Assert.Single(placed.Result!.Roots).RootId,"0",quantity);
         }
 
-        ReturnStockSpanV1[] spans = [await Receive("R7-A",first), await Receive("R7-B",second)];
-        Assert.NotEqual(spans[0].RootId,spans[1].RootId);
+        ReturnStockSpanV1[] spans = singleRoot ? [await Receive("R7-A",first)] :
+            [await Receive("R7-A",first), await Receive("R7-B",second)];
+        if (!singleRoot) Assert.NotEqual(spans[0].RootId,spans[1].RootId);
         var rows = await h.Db.Stocks.AsNoTracking().Where(x=>x.WarehouseCd=="W01" && x.LotNo=="SIM-LOT" &&
             (x.LocationCd=="R7-A" || x.LocationCd=="R7-B")).OrderBy(x=>x.LocationCd).ToArrayAsync();
-        Assert.Equal(2, rows.Length);
-        Assert.NotEqual(rows[0].Id,rows[1].Id);
+        Assert.Equal(spans.Length, rows.Length);
+        if (!singleRoot) Assert.NotEqual(rows[0].Id,rows[1].Id);
         var authority=new SimulatedReservationAuthority(h,dimensions,warehouse.Id,spans,rows.Select(x=>x.Id).ToArray())
             {SecondActor=fixture.Approval.Reviewer.User};
         return new(h,new(h.Db,owner,stock,authority),authority,authority.Rows,spans);
