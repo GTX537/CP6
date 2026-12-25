@@ -260,7 +260,7 @@ public sealed class CurrentPermissionPostgresFixture : IAsyncLifetime
         if (pidLines.Length < 4 || !string.Equals(Path.GetFullPath(pidLines[1]), _data, StringComparison.OrdinalIgnoreCase)
             || pidLines[3] != _port.ToString() || !File.Exists(Path.Combine(_root, "ownership.txt")))
             throw new InvalidOperationException("Refusing PostgreSQL stop without matching owner and postmaster identity.");
-        await RunAsync("pg_ctl", ["-D", _data, "-m", "fast", "-w", "stop"]);
+        await PostgresFixtureStop.RunAsync(Binary("pg_ctl"), _data, _root);
         _started = false;
         await File.WriteAllTextAsync(Path.Combine(_root, "stopped.txt"), "Owned instance stopped; database and failure logs retained.");
     }
