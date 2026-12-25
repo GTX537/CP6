@@ -7,16 +7,22 @@
 `GET /api/fin/bank-recon/{statementId}/accounts/{accountId}/lines/{lineId}/funds/{context}` 由原控制器的独立动作调用 `BankFundsVerificationV1`，服务从方法参数注入。外部标识必须是非空小写 D 形 UUID，原件内的 UUID 解码后按值比较。context 是既有账套上下文，五维 S 由服务端对当前主体解析。返回体只含来源、方式、状态、原因、恒假的执行许可。AVAILABLE 只代表此刻这份证据完整。OBSERVED 不能计执行，UNPROVEN 保留缺证原因，UNAVAILABLE 不代表空集。所有响应均禁止缓存。
 
 - `FundsEvidencePermissionSeed` 只为各租户声明 614 的 verify-funds。既有 finActions、角色 1 和其他角色都没有获得这项授权。使用前须已有菜单、view、显式核验权限和覆盖对象的数据范围。旧账户没有可信的部门归属，核验仅接受显式全租户范围 5。未配置及限制范围均不可见。字段沿用当前权限聚合，隐藏任一相关字段都拒绝整份结论。
-- `FundsEvidenceReadGateV1` 复用 CurrentPermissionContext、PostgreSqlPermissionReader、HasDeclaredAction 和 ManufacturingFinanceScopeV1，核启用的菜单及两项声明、成员、账套环境和有效期、单据与行的实际从属关系。按该账套业务日读取启用的 GL 根、当前时间线唯一有效段、版本及原件摘要。同一科目不能代替账户身份。缺子键和撤权统一返回 404 RESOURCE_NOT_FOUND，不附带来源。
+- `FundsEvidenceReadGateV1` 复用 CurrentPermissionContext、PostgreSqlPermissionReader、HasDeclaredAction 和 ManufacturingFinanceScopeV1，核启用的菜单及两项声明、成员、账套环境和有效期、单据与行的实际从属关系。账户的 GlAccountId 指向旧 Fin_GlAccount。两次读取均按当前租户、账套、旧科目及其原行摘要（含 xmin）关联登记决定和候选，只接受唯一映射。编码相同或 ID 碰巧相等均不能替代登记。再按账套业务日核启用的 GL 根、当前时间线唯一有效段、版本及原件摘要。映射缺失、歧义、失效、错账套、缺子键和撤权统一返回 404 RESOURCE_NOT_FOUND，不附带来源。
 - 来源读前、答复前分别取只读用途的 RepeatableRead 快照，拒绝外层事务的暂存输入。两次须为同主体、同范围、同一份本地原件。来源调用不持有本地事务。最后以数据库时点统一判断证明时效。未持锁至业务提交，没有执行许可。正式账户绑定、用途和 BankReconGuard 共同门归 WP11-11。
-- 生产登记和服务解析均只接受一个封闭的 UnavailableFundsSourceV1，启动检查拒绝混入或替换。隔离宿主在测试项目注入唯一的模拟来源。配置、查询串、REAL 账套模式均不能授权真源。HTTP 用例提供隔离身份，实际授权、银行服务和 PostgreSQL 读取均使用产品代码。
+- 生产登记和服务解析均只接受一个封闭的 UnavailableFundsSourceV1，常规启动检查拒绝混入或替换。隔离宿主在测试项目注入唯一的模拟来源。配置、查询串、REAL 账套模式均不能授权真源。HTTP 用例提供隔离身份，实际授权、银行服务和 PostgreSQL 读取均使用产品代码。
+
+## 当前限制
+
+- 甲段只查启用账户。停用账户的历史流水也返回 404，历史切点归第二段（乙段）。
+- 核验字段权限只约束本次核验结论。旧对账页面及其读写入口仍沿用各自原有权限。
+- `Startup:SkipHostedServices` 会移除启动检查，只剩服务解析时的来源检查。正式运行不得使用该模式。
 
 ## 逐项核对
 
 |核对对象|可接受条件|缺字段处理|
 |---|---|---|
 |签发与控制|登记与原件的来源、合同、机构、签发者、Owner、S、用途、OWN_FUNDS、账户和版本一致。原件 id、version、owner、原文字节摘要与当前已验证且未撤回的控制相符，登记、证明、控制均在期内|空值、未知撤回、错签发、错误引用或过期不放行|
-|账户和流水|账户、单、行标识及本地版本，FIN-MASTER 科目引用四项、币种、方向、金额都与当前对象一致|缺对象走同体 404，来源与可见对象不符为未证|
+|账户和流水|账户、单、行标识及本地版本，FIN-MASTER 科目引用四项、币种、方向、金额都与当前对象一致。账户、单、行的币种为 null、空串或全空白时各自按账套本位币核对|缺对象走同体 404，来源与可见对象不符为未证|
 |原交易|独立期望与原始证明逐字段一致，根、交易、腿、双方非空，本方与方向、用途一致|严格 JSON 拒收未知、重复和缺失字段，双方同缺仍检查非空与业务语义|
 |金额|外部 gross、fee、amount 为 28,8 规范串，按登记的币种精度无损核对，gross − fee = amount。旧 18,2 只做一致性对照|费未知不补零，不舍入，不推算外部原额|
 |TRANSFER|OWN_BANK、SETTLED 和原 settlementRef|准备、审批、过账、冲销、核销或 HTTP 成功均不成立|
@@ -24,7 +30,7 @@
 |CASH|OWN_CASH、明确政策与同币种限额、交付、受款人或有权代理、签收、当时及政策要求的当前出纳资格、独立合格复核、现金日记账|无供应商银行合法。缺政策、缺资格或备用金提款均拒绝|
 |REFUND|独立已结算证明、原引用和根腿、原件完整、实际反向、双方互换，金额不超过原额|原链未证保留 CASH_STILL_EXECUTED，不改原款。累计防超退留丙段|
 
-CP6.Platform.AspNetCore 0.11.0 从本机包元数据核实。公开入口为 AddCp6HttpResilience 的 V2 重载，含 profile、binding、authorityFactory。Cp6HttpV2Registration 是私有嵌套类型。只读标识为 IdempotentRead，Cp6HttpDeadline 提供取消与 CreateChild，Cp6HttpV2Exception 公开 Outcome，Cp6RetryDecision 有 WaitAsync，重试可用 Disabled。甲段无真实网络端口，不模拟网络，不自动重试。网络超时、错误脱敏及外部重试效果均未实测。
+CP6.Platform.AspNetCore 0.11.0 从本机包元数据核实。公开入口为 AddCp6HttpResilience 的 V2 重载，含 profile、binding、authorityFactory。Cp6HttpV2Registration 是私有嵌套类型。只读标识为 IdempotentRead，Cp6HttpDeadline 提供取消与 CreateChild，Cp6HttpV2Exception 公开 Outcome，Cp6RetryDecision 有 WaitAsync，重试可用 Disabled。甲段无真实网络端口，不自动重试。来源抛出 HttpRequestException、IOException、超时或非请求方取消时仍复核读权，通过后答 UNAVAILABLE。核验服务不返回或记录这些异常的细节。请求方取消继续传播。隔离测试只注入来源异常，真实网络超时、外部日志及重试效果未实测。
 
 ## 原验收与剩余出口
 
@@ -59,6 +65,17 @@ CP6.Platform.AspNetCore 0.11.0 从本机包元数据核实。公开入口为 Add
 另有间接采用 WP11-47、WP11-50、WP11-51，分别保留次期履行、单边事项及关账切点。甲段不登记台账、不启用生产资金效果。
 
 ## 本机验证
+
+### 甲段 R1
+
+开工头 `60db2354c62ac4f423fc59dba5e7e7750ff7974b`，已接合 `1981ae0e394a2ec6df2a627dfd6b1cb0866d60c6`。证据根 `D:/CP6-test-artifacts/WP11-64/a-r1-20261225T083901Z/`。两轮均由 heavy-guard 调用 verify.ps1，十项目 Release 构建各 0 错误、318 条警告。定向测试使用隔离 PostgreSQL、`--no-build --jobs 1 --timeout-seconds 900`，筛选见 red-filter.txt、candidate-filter.txt。
+
+- `red/logs/p001.test.log` 第 38–55 行记录了有效映射下生产和模拟两条请求都预期 200、实际 404。第三条在建账套后新增旧科目，被原有写保护拒绝，未计为产品红态。已将碰撞科目和失效摘要的准备移至建账套前。
+- `candidate/results/p001.trx` 通过 42 项登记、目录、路由和种子断言，`p002.trx` 通过 16 项资金核验，共 58 项，失败和跳过均为 0。不同 ID 有效映射下生产答 200 UNAVAILABLE，模拟齐全答 200 AVAILABLE。缺登记、同 ID 无登记、错账套、原行改动后恢复原值、两次读取间改绑至未登记科目均与缺键同体。三处币种留空、来源断线和断线期间撤权也通过。
+- 隔离夹具调用 GlAccountService 和 ApMasterService 建旧科目和银行账户，按 PostgreSQL 导入表合同准备登记决定、候选、审批和时间线。未演练完整导入审批流程。数据库约束不允许重复有效映射，非唯一分支经代码核对，未撤销约束造数。
+- 旧入口沿用首轮原件及 `D:/CP6-test-artifacts/WP11-64-VERIFY-A/comparison.txt` 的三条有权旧写对照。输入核对见 reuse.txt，未计入本轮 58 项。进程与端口检查见 released.txt。
+
+### 甲段首轮记录
 
 基线 `b6ca8a90fb4014b8617ee8862c2ca9c5befbd51a`。证据根 `D:/CP6-test-artifacts/WP11-64/a-20261225T025146Z/`。以下均经 heavy-guard，测试仅用 PostgreSQL 18.6 隔离库和本机端口 55952–55999。
 

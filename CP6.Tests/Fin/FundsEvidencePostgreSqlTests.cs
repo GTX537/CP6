@@ -33,7 +33,8 @@ public sealed class FundsEvidencePostgreSqlTests(TenantManagementPostgresFixture
     private static readonly DateTime Day = new(2026, 6, 15);
     private CP6Context Open() => server.Context(new TenantContext { CurrentTenantId = tenant });
 
-    private async Task Seed(CP6Context db, BankLineDirection direction = BankLineDirection.Withdrawal)
+    private async Task Seed(CP6Context db, BankLineDirection direction = BankLineDirection.Withdrawal,
+        bool openThroughService = false)
     {
         db.Sys_Tenants.Add(new() { Id = tenant, TenantCode = tenant.ToString("N"), TenantName = "隔离核验" });
         db.Sys_Roles.Add(new() { RoleId = 1, RoleName = "隔离管理员" });
@@ -52,7 +53,15 @@ public sealed class FundsEvidencePostgreSqlTests(TenantManagementPostgresFixture
         var row = new BankStatementLine { Id = line, StatementId = statement, LineNo = 1, TxnDate = Day,
             Direction = direction, Amount = 98m, CurrencyCd = "CNY", RefNo = "SIM-01" };
         row.RecomputeSigned();
-        db.AddRange(period, new BankAccount { Id = account, Code = "SIM", Name = "模拟自有账户", GlAccountId = gl, CurrencyCd = "CNY" },
+        var bank = new BankAccount { Id = account, Code = "SIM", Name = "模拟自有账户", GlAccountId = gl, CurrencyCd = "CNY" };
+        if (openThroughService)
+        {
+            await new GlAccountService(db).CreateAsync(new() { Id = gl, Code = "SIM-GL", Name = "模拟科目",
+                Type = AccountType.Asset, NormalSide = AccountSide.Debit }, "隔离");
+            Assert.Equal(account, await new ApMasterService(db).CreateBankAccountAsync(bank, "隔离"));
+        }
+        else db.BankAccounts.Add(bank); // 保留旧入口重放的原始数据。
+        db.AddRange(period,
             new BankStatement { Id = statement, BankAccountId = account, FiscalPeriodId = period.Id, No = "SIM-01",
                 PeriodStart = period.PeriodStart, PeriodEnd = period.PeriodEnd, CurrencyCd = "CNY", ClosingBalance = row.SignedAmount }, row);
         await db.SaveChangesAsync();
@@ -162,9 +171,10 @@ public sealed class FundsEvidencePostgreSqlTests(TenantManagementPostgresFixture
     private Guid context;
     private string Url => $"{Root}{statement}/accounts/{account}/lines/{line}/funds/{context}";
 
-    private async Task<FundsSubjectV1> Provision(CP6Context db, bool incoming = false)
+    private async Task<FundsSubjectV1> Provision(CP6Context db, bool incoming = false, bool register = true,
+        bool stale = false)
     {
-        await Seed(db, incoming ? BankLineDirection.Deposit : BankLineDirection.Withdrawal);
+        await Seed(db, incoming ? BankLineDirection.Deposit : BankLineDirection.Withdrawal, openThroughService: true);
         FundsEvidencePermissionSeed.EnsureSeeded(db);
         FundsEvidencePermissionSeed.EnsureSeeded(db);
         Assert.Single(await db.Sys_MenuActions.Where(x => x.MenuId == 614 && x.ActionCode == Verify).ToArrayAsync());
@@ -172,6 +182,21 @@ public sealed class FundsEvidencePostgreSqlTests(TenantManagementPostgresFixture
         db.Sys_RoleActions.Add(new() { RoleId = 1, MenuId = 614, ActionCode = Verify });
         await db.SaveChangesAsync();
         var day = DateOnly.FromDateTime(Day);
+        var rootId = Guid.NewGuid();
+        // 启用版本账套后同方案旧科目禁止写入，先备好碰巧同 ID 的另一旧科目及导入时的原行摘要。
+        await new GlAccountService(db).CreateAsync(new() { Id = rootId, Code = "OTHER", Name = "未登记科目",
+            Type = AccountType.Asset, NormalSide = AccountSide.Debit }, "隔离");
+        var digest = await db.Database.SqlQuery<string>($"""
+            SELECT encode(sha256(convert_to(jsonb_build_object('table','Fin_GlAccount','row',to_jsonb(a),
+                'sourceRevision',a.xmin::text)::text,'UTF8')),'hex') AS "Value"
+            FROM public."Fin_GlAccount" a WHERE a."TenantId"={tenant} AND a."Id"={gl}
+            """).SingleAsync();
+        if (stale)
+        {
+            // 恢复相同字段后，原行修订仍然不同。
+            await db.GlAccounts.Where(x => x.Id == gl).ExecuteUpdateAsync(s => s.SetProperty(x => x.Name, "已修改"));
+            await db.GlAccounts.Where(x => x.Id == gl).ExecuteUpdateAsync(s => s.SetProperty(x => x.Name, "模拟科目"));
+        }
         var decision = Guid.NewGuid();
         var release = Guid.NewGuid();
         const string empty = "{}";
@@ -182,27 +207,41 @@ public sealed class FundsEvidencePostgreSqlTests(TenantManagementPostgresFixture
             INSERT INTO cp6_fin_gl_v1.books(tenant_id,ledger_id,scheme,basis_key,roles,currencies,professional_available,policy_from)
             VALUES ({tenant},{ledger},'CN-GAAP','SIMULATED',ARRAY['REVENUE','EXPENSE'],ARRAY['CNY'],true,{day});
             INSERT INTO cp6_fin_gl_v1.roots(tenant_id,ledger_id,id,code,control_state)
-            VALUES ({tenant},{ledger},{gl},'SIM-GL','ENABLED');
+            VALUES ({tenant},{ledger},{rootId},'SIM-GL','ENABLED');
             """);
-        var version = await new GlAccountWorkflowStoreV1(db).AppendVersion(ledger, gl, actor,
+        var version = await new GlAccountWorkflowStoreV1(db).AppendVersion(ledger, rootId, actor,
             new GlAccountContentV1("模拟科目", (int)AccountType.Asset, 1, null, "POSTABLE", false, null, false, null,
                 new("BASE_ONLY", []), day, null), default);
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_fin_gl_v1.decisions(tenant_id,ledger_id,root_id,id,kind,reviewer,snapshot)
-            VALUES ({tenant},{ledger},{gl},{decision},'APPROVE',{Guid.NewGuid()},{empty});
+            VALUES ({tenant},{ledger},{rootId},{decision},'APPROVE',{Guid.NewGuid()},{empty});
             INSERT INTO cp6_fin_gl_v1.timelines(tenant_id,ledger_id,root_id,revision,release_id,version_id,decision_id,release_proof)
-            VALUES ({tenant},{ledger},{gl},1,{release},{version.Id},{decision},{empty});
+            VALUES ({tenant},{ledger},{rootId},1,{release},{version.Id},{decision},{empty});
             INSERT INTO cp6_fin_gl_v1.segments(tenant_id,ledger_id,root_id,revision,valid_from,version_id,release_id)
-            VALUES ({tenant},{ledger},{gl},1,{day},{version.Id},{release});
-            UPDATE cp6_fin_gl_v1.roots SET timeline_revision=1 WHERE (tenant_id,ledger_id,id)=({tenant},{ledger},{gl});
+            VALUES ({tenant},{ledger},{rootId},1,{day},{version.Id},{release});
+            UPDATE cp6_fin_gl_v1.roots SET timeline_revision=1 WHERE (tenant_id,ledger_id,id)=({tenant},{ledger},{rootId});
             """);
+        // 与旧科目导入相同，登记决定锚定原行及其修订，候选另外引用版本根。
+        if (register)
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO cp6_fin_gl_v1.legacy_gl_decisions(tenant_id,ledger_id,source_id,decision_id,row_digest)
+                VALUES ({tenant},{ledger},{gl},gen_random_uuid(),{digest});
+                INSERT INTO cp6_fin_gl_v1.legacy_gl_candidates(tenant_id,ledger_id,source_id,root_id,initial_version_id,
+                    row_digest,original_cipher,decision_id,operation_id)
+                SELECT tenant_id,ledger_id,source_id,{rootId},{version.Id},row_digest,sha256(source_id::text::bytea),
+                    decision_id,gen_random_uuid()
+                FROM cp6_fin_gl_v1.legacy_gl_decisions
+                WHERE tenant_id={tenant} AND ledger_id={ledger} AND source_id={gl};
+                """);
         context = await new ManufacturingFinanceScopeV1(db, "BANK-TEST").IssueContextAsync(ledger, actor, default);
         db.ChangeTracker.Clear();
         var bank = await db.BankAccounts.AsNoTracking().SingleAsync();
+        Assert.Equal(gl, bank.GlAccountId);
+        Assert.NotEqual(bank.GlAccountId, rootId);
         var head = await db.BankStatements.AsNoTracking().SingleAsync();
         var row = await db.BankStatementLines.AsNoTracking().SingleAsync();
         return new(new(new("BANK-TEST", tenant, "SIM-LEGAL", "SIM-BOOK", "REAL"), account, statement, line),
-            FundsEvidenceContractV1.LocalRevision(bank, head, row), new("FIN-MASTER", gl, version.Id, version.Digest),
+            FundsEvidenceContractV1.LocalRevision(bank, head, row), new("FIN-MASTER", rootId, version.Id, version.Digest),
             "CNY", incoming ? "IN" : "OUT", "98.00000000");
     }
 
@@ -276,6 +315,98 @@ public sealed class FundsEvidencePostgreSqlTests(TenantManagementPostgresFixture
         var missing = await Read(client, Url.Replace(line.ToString(), Guid.NewGuid().ToString()), 404);
         await db.Sys_RoleActions.Where(x => x.ActionCode == Verify).ExecuteDeleteAsync();
         Assert.Equal(missing, await Read(client, Url + "?source=SIMULATED", 404));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Legacy_mapping_is_required_even_for_matching_code_or_root_id()
+    {
+        await using var db = Open();
+        var subject = await Provision(db, register: false);
+        var source = new SimulatedFundsSourceV1();
+        await using var host = await Isolated(source);
+        using var client = Client();
+        var missing = await Read(client, Url.Replace(line.ToString(), Guid.NewGuid().ToString()), 404);
+        Assert.Equal(missing, await Read(client, Url, 404));
+
+        // 另一旧科目的标识恰好与现有根重合，仍无登记决定和候选。
+        await db.BankAccounts.ExecuteUpdateAsync(s => s.SetProperty(x => x.GlAccountId, subject.Gl.Id));
+        Assert.Equal(missing, await Read(client, Url, 404));
+        Assert.Equal(0, source.Calls);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Legacy_mapping_rejects_superseded_row_even_after_fields_are_restored()
+    {
+        await using var db = Open();
+        await Provision(db, stale: true);
+        var source = new SimulatedFundsSourceV1();
+        await using var host = await Isolated(source);
+        using var client = Client();
+        var missing = await Read(client, Url.Replace(line.ToString(), Guid.NewGuid().ToString()), 404);
+        Assert.Equal(missing, await Read(client, Url, 404));
+        Assert.Equal(0, source.Calls);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Legacy_mapping_checks_current_row_before_and_after_source_read()
+    {
+        await using var db = Open();
+        var subject = await Provision(db);
+        var source = new SimulatedFundsSourceV1 { Observation = SimulatedFundsSourceV1.Issue(subject, "TRANSFER") };
+        await using var host = await Isolated(source);
+        using var client = Client();
+        await VerifyResult(client, "AVAILABLE", "TRANSFER");
+        var missing = await Read(client, Url.Replace(line.ToString(), Guid.NewGuid().ToString()), 404);
+        source.BeforeReturn = () => db.BankAccounts.Where(x => x.Id == account)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.GlAccountId, subject.Gl.Id));
+        Assert.Equal(missing, await Read(client, Url, 404));
+        Assert.Equal(2, source.Calls);
+        Assert.Equal(missing, await Read(client, Url, 404));
+        Assert.Equal(2, source.Calls);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Blank_bank_currencies_use_the_ledger_currency_only()
+    {
+        await using var db = Open();
+        var subject = await Provision(db);
+        await db.BankAccounts.ExecuteUpdateAsync(s => s.SetProperty(x => x.CurrencyCd, " "));
+        await db.BankStatements.ExecuteUpdateAsync(s => s.SetProperty(x => x.CurrencyCd, ""));
+        await db.BankStatementLines.ExecuteUpdateAsync(s => s.SetProperty(x => x.CurrencyCd, "  "));
+        var revision = FundsEvidenceContractV1.LocalRevision(await db.BankAccounts.AsNoTracking().SingleAsync(),
+            await db.BankStatements.AsNoTracking().SingleAsync(), await db.BankStatementLines.AsNoTracking().SingleAsync());
+        var source = new SimulatedFundsSourceV1
+            { Observation = SimulatedFundsSourceV1.Issue(subject with { LocalRevision = revision }, "TRANSFER") };
+        await using var host = await Isolated(source);
+        using var client = Client();
+        await VerifyResult(client, "AVAILABLE", "TRANSFER");
+        await db.BankStatementLines.ExecuteUpdateAsync(s => s.SetProperty(x => x.CurrencyCd, "USD"));
+        await Read(client, Url, 404);
+        Assert.Equal(1, source.Calls);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Source_network_failures_are_unavailable_only_while_still_visible()
+    {
+        await using var db = Open();
+        await Provision(db);
+        var source = new SimulatedFundsSourceV1();
+        await using var host = await Isolated(source);
+        using var client = Client();
+        var missing = await Read(client, Url.Replace(line.ToString(), Guid.NewGuid().ToString()), 404);
+        var unavailable = await Read(client, Url, 200);
+        source.BeforeReturn = () => throw new HttpRequestException("模拟网络细节");
+        await VerifyResult(client, "UNAVAILABLE", reason: "SOURCE_UNAVAILABLE");
+        Assert.Equal(unavailable, await Read(client, Url, 200));
+        source.BeforeReturn = () => throw new IOException("模拟读写细节");
+        Assert.Equal(unavailable, await Read(client, Url, 200));
+        source.BeforeReturn = async () =>
+        {
+            await db.Sys_RoleActions.Where(x => x.ActionCode == Verify).ExecuteDeleteAsync();
+            throw new HttpRequestException("模拟撤权期间断线");
+        };
+        Assert.Equal(missing, await Read(client, Url, 404));
+        Assert.Equal(5, source.Calls);
     }
 
     [CurrentPermissionPostgresFact]

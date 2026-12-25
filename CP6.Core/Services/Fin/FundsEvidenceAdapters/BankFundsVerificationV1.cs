@@ -19,6 +19,8 @@ public sealed class BankFundsVerificationV1
         FundsObservationV1? observation;
         try { observation = await source.ReadAsync(before.Subject.Locator, ct); }
         catch (TimeoutException) { observation = null; }
+        catch (HttpRequestException) { observation = null; }
+        catch (IOException) { observation = null; }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { observation = null; }
 
         // 包括缺源、撤回、超时在内的所有答复都必须仍有权读取同一版本。

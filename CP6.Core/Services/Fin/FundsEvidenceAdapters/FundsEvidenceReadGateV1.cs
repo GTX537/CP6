@@ -46,8 +46,23 @@ public sealed class FundsEvidenceReadGateV1(CP6Context db, ICurrentPermissionCon
                 select new { Account = a, Statement = s, Line = l }).SingleOrDefaultAsync(ct);
             if (local is null) return null;
 
+            // 开户引用旧科目。只有当前原行的登记决定和导入候选能证明它对应哪个版本根。
+            var roots = await db.Database.SqlQuery<Guid>($"""
+                SELECT c.root_id AS "Value"
+                FROM public."Fin_GlAccount" a
+                JOIN cp6_fin_gl_v1.legacy_gl_decisions d
+                  ON d.tenant_id=a."TenantId" AND d.source_id=a."Id" AND d.ledger_id={ledger.Id}
+                 AND d.row_digest=encode(sha256(convert_to(jsonb_build_object('table','Fin_GlAccount','row',to_jsonb(a),
+                     'sourceRevision',a.xmin::text)::text,'UTF8')),'hex')
+                JOIN cp6_fin_gl_v1.legacy_gl_candidates c
+                  ON (c.tenant_id,c.ledger_id,c.source_id,c.decision_id,c.row_digest)
+                   = (d.tenant_id,d.ledger_id,d.source_id,d.decision_id,d.row_digest)
+                WHERE a."TenantId"={db.CurrentTenantId} AND a."Id"={local.Account.GlAccountId}
+                LIMIT 2
+                """).ToArrayAsync(ct);
+            if (roots is not [var rootId]) return null;
             var store = new GlAccountWorkflowStoreV1(db);
-            var root = await store.Root(ledger.Id, local.Account.GlAccountId, ct);
+            var root = await store.Root(ledger.Id, rootId, ct);
             var day = ledger.BusinessDate;
             if (root.ControlState != "ENABLED" || root.RetiredOn <= day) return null;
             var timeline = await store.Timeline(ledger.Id, root, ct);
@@ -59,8 +74,9 @@ public sealed class FundsEvidenceReadGateV1(CP6Context db, ICurrentPermissionCon
                 return null;
 
             var row = local.Line;
-            var currency = local.Account.CurrencyCd ?? ledger.Currency;
-            if (currency != (local.Statement.CurrencyCd ?? ledger.Currency) || currency != (row.CurrencyCd ?? ledger.Currency)
+            string Currency(string? code) => string.IsNullOrWhiteSpace(code) ? ledger.Currency : code;
+            var currency = Currency(local.Account.CurrencyCd);
+            if (currency != Currency(local.Statement.CurrencyCd) || currency != Currency(row.CurrencyCd)
                 || row.Direction is not (BankLineDirection.Deposit or BankLineDirection.Withdrawal) || row.Amount <= 0
                 || row.SignedAmount != (row.Direction == BankLineDirection.Deposit ? row.Amount : -row.Amount))
                 return null;
