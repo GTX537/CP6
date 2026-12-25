@@ -17,15 +17,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     private static async Task<OperationsOwnerV1> GrantReplenish(Harness h, int scope = 5)
     {
-        var menu = await h.Db.Sys_Menus.SingleOrDefaultAsync(m => m.MenuId == 423);
-        if (menu is null) h.Db.Sys_Menus.Add(new() { MenuId = 423, MenuKey = "wms-replenish", MenuName = "Replenishment" });
-        else menu.MenuKey = "wms-replenish";
-        foreach (var action in new[] { "query", "add", "generate", "execute", "cancel" })
-        {
-            if (!await h.Db.Sys_MenuActions.AnyAsync(a => a.MenuId == 423 && a.ActionCode == action))
-                h.Db.Sys_MenuActions.Add(new() { MenuId = 423, ActionCode = action, ActionName = action });
-            h.Db.Sys_RoleActions.Add(new() { RoleId = 72, MenuId = 423, ActionCode = action });
-        }
+        await StageMenuActions(h, "wms-replenish", "query", "add", "generate", "execute", "cancel");
         h.Db.Sys_RoleDataScopes.Add(new() { RoleId = 72, ResourceKey = "wms-replenish", ScopeType = scope });
         h.Db.WmsRoleScopes.Add(new() { RoleId = 72, WarehouseCd = "W1" });
         await h.Db.SaveChangesAsync(); h.Db.ChangeTracker.Clear();
@@ -51,6 +43,44 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             FromLocationCd = "FROM", ToLocationCd = "TO", Qty = 12.12345678m, Creator = creator,
             OperatorCd = "private operator", Remarks = "private note", Status = ReplenishStatus.Pending });
         await h.Db.SaveChangesAsync(); h.Db.ChangeTracker.Clear();
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Replenish_fixture_both_grant_orders_share_one_menu_and_role_action()
+    {
+        var database = await server.CreateIsolatedDatabaseAsync();
+        await using var first = await SeedForDatabase(database);
+        await EngineeringAction(first, "wms-replenish", "query");
+        await GrantReplenish(first);
+        await using var second = await SeedForDatabase(database);
+        await GrantReplenish(second);
+        await EngineeringAction(second, "wms-replenish", "query");
+
+        foreach (var h in new[] { first, second })
+        {
+            Assert.Equal(423, (await h.Db.Sys_Menus.SingleAsync(m => m.MenuKey == "wms-replenish")).MenuId);
+            Assert.Single(await h.Db.Sys_MenuActions.Where(a => a.MenuId == 423 && a.ActionCode == "query").ToArrayAsync());
+            Assert.Single(await h.Db.Sys_RoleActions.Where(a => a.RoleId == 72 && a.MenuId == 423 && a.ActionCode == "query").ToArrayAsync());
+        }
+    }
+
+    [TenantManagementPostgresTheory]
+    [InlineData(423, "fixture-other")]
+    [InlineData(9144, "wms-replenish")]
+    public async Task Replenish_fixture_rejects_conflicting_menu_without_granting_actions(int id, string key)
+    {
+        await using var h = await SeedForDatabase(await server.CreateIsolatedDatabaseAsync());
+        h.Db.Sys_Menus.Add(new() { MenuId = id, MenuKey = key, MenuName = key });
+        await h.Db.SaveChangesAsync();
+        h.Db.ChangeTracker.Clear();
+        var grantError = await Assert.ThrowsAsync<InvalidOperationException>(() => GrantReplenish(h));
+        var actionError = await Assert.ThrowsAsync<InvalidOperationException>(() => EngineeringAction(h, "wms-replenish", "query"));
+        Assert.Contains("423", grantError.Message);
+        Assert.Equal(grantError.Message, actionError.Message);
+        Assert.False(h.Db.ChangeTracker.HasChanges());
+        Assert.Equal(key, (await h.Db.Sys_Menus.AsNoTracking().SingleAsync(m => m.MenuId == id)).MenuKey);
+        Assert.False(await h.Db.Sys_MenuActions.AnyAsync(a => a.MenuId == 423 || a.MenuId == id));
+        Assert.False(await h.Db.Sys_RoleActions.AnyAsync(a => a.MenuId == 423 || a.MenuId == id));
     }
 
     [CurrentPermissionPostgresFact]
