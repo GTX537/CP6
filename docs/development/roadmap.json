@@ -185170,6 +185170,11 @@
       "at": "2026-12-25T19:40:18.984610+00:00",
       "evidence": "https://github.com/GTX537/CP6.AI-Handoff/pull/453",
       "change": "按 Handoff #453 登记独立 M 补卡 WP05-63，限工程修订普通在审查询等价提速与可见性回归。由 WP05-18 已完成结余划拨 14400 秒，余 2829 秒。原 375 卡、2052 小时卡池与 2503.55 小时总额不变。已交付 226/422 变为 226/423，获批补正完整交付 21/32 变为 21/33。ENG-REV-01 增加未交付主体 WP05-63，部分完成从 29 变为 28。目标保持开放，原验收及必需修订归属不变。正式完成 11/125、修订运行通过 15/247 不变。"
+    },
+    {
+      "at": "2026-12-25T21:28:40.811963+00:00",
+      "evidence": "https://github.com/GTX537/CP6.AI-Handoff/pull/454",
+      "change": "登记 WP04-42 同一客户对应关系续证，从 WP05-20 已完成余额划拨 14400 秒。补齐 WP04-41 写集、迁移和执行说明，WP04-11 增加续证依赖并顺延迁移。保留原范围、正反验收、缺口归属和总预算，目标仍开放。"
     }
   ],
   "implementation_assessment": {
@@ -218684,7 +218689,8 @@
         "WP02-13",
         "WP04-10",
         "WP04-40",
-        "WP04-41"
+        "WP04-41",
+        "WP04-42"
       ],
       "exclusive_resources": [
         "Main:erp-qtn-owner",
@@ -218711,7 +218717,7 @@
         "file:Main:cp6.web/src/views/erp/quote/formalQuoteContract.ts",
         "file:Main:CP6.Tests/Erp/FormalQuotePostgreSqlTests.cs",
         "file:Main:CP6.Tests/Erp/CommercialIntakePostgreSqlTests.Recovery.cs",
-        "file:Main:CP6.Persistence.PostgreSql/Migrations/Core/20261224100000_QuoteAcceptanceFactV1.cs",
+        "file:Main:CP6.Persistence.PostgreSql/Migrations/Core/20261225130000_QuoteAcceptanceFactV1.cs",
         "file:Main:CP6.Core/Services/Erp/FormalQuoteOwnerV1.Acceptance.cs",
         "file:Main:CP6.Core/Services/Erp/QuoteAcceptanceContractV1.cs",
         "file:Main:CP6.Core/Services/Erp/QuoteAcceptanceStoreV1.cs",
@@ -218741,7 +218747,8 @@
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：Main当前授权、可信scope、共享Owner事务/最终fence、原结果账和持久消息",
-        "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
+        "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。",
+        "WP04-40、WP04-41、WP04-42 及各自余卡均已 DONE，复核实际采用、跨日接受所需证明入口及晚于两项上游的迁移空号。"
       ]
     },
     {
@@ -220887,19 +220894,179 @@
         "file:Main:CP6.Tests/Erp/QuotePartnerUseRacePostgreSqlTests.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP04.md",
       "card_anchor": "wp04-40",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-4",
+        "branch": "codex/wp04-40",
+        "worktree": "D:/CP6-worktrees/wave17-dispatch-20261018",
+        "claimed_at": "2026-12-24T13:18:21.926029Z",
+        "baseline_sha": "80585336bce3052891767d5cf202a1555e4d99cf",
+        "dispatch": {
+          "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP04-40/a/CARD.md",
+          "sha256": "00aae9c5fa10ea81c823c5b3a784c3a42ae33892fb74120f091e18aeed231eb8"
+        },
+        "precheck": {
+          "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP04-40/a/PRECHECK.md",
+          "sha256": "893c91dd607b838e4eca58f7cbd1b83155514ad83e4c5f2bfc8c9208ea301e24"
+        },
+        "entry_evidence": "docs/development/evidence/WP04-40/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP04-40/DELIVERY.md",
+        "worker_start_received": true,
+        "dispatch_scope": "正式报价 Owner 在同连接 ReadCommitted 下预锁并重核伙伴资格。直报与准确 LINKED 的真实封存版分别消费 ISSUE / SALES_NEW_SOURCE 和 ACCEPT / SALES_CONFIRM，用途、消费原件、命令与审计一次提交，按原键恢复。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP04-40/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/WP04-40-VERIFY-R1/current.verified.json",
+          "sha256": "55b6cfedbcf16e30ea4ec11de69c6ce3fd9ddc3efb95848f19a793e8e80833ec",
+          "source_sha": "66f4128a19bc5a5d5076c13893fc3411c66dcbde",
+          "source_tree": "65d2979e3e25910fc1c99a2dc07a62bb42bf2e26",
+          "command": "eng/development/run-cp6-tests.py --configuration Release --no-build --jobs 1 --timeout-seconds 900（分组及筛选见同目录 verify.ps1 和各组 .begin）",
+          "environment": "Windows INTEGRATION-2，heavy-guard，候选隔离副本与独立探针，PostgreSQL 18，55500–55510，串行",
+          "observed_at": "2026-12-25T05:28:27.116859Z",
+          "scope": "甲段 R1 独立复核 11 组 112/112，零跳过。覆盖直报两用途、四项修复、采购原失败方法、审批、工程估算、事务及权限。另复用 87 项，未加到实跑数。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP04-40/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/WP04-40-VERIFY-B-R1/verified.json",
+          "sha256": "7266fe0a8e48d27a92966113121d2e87ea43fe5932ffe3cae03a37858c4a09a5",
+          "source_sha": "0b703a2305f019849a7be1919b8342bd8934cec6",
+          "source_tree": "570aa307631b2da35417dead7b5069f8e1b660da",
+          "command": "eng/development/run-cp6-tests.py --configuration Release --no-build --jobs 1 --timeout-seconds 900（分组及筛选见同目录 run.ps1 和 filters.json，仅 Corrected 各组）",
+          "environment": "Windows INTEGRATION-2，heavy-guard，候选隔离副本与独立探针，PostgreSQL 18，55500–55510，串行",
+          "observed_at": "2026-12-25T20:30:44.7415483Z",
+          "scope": "乙段 R1 独立复核 12/12，零跳过。受理号与保存点 4 项，独立重取和 40001 探针 3 项，报价先持门的映射竞争 4 项，直报双用途 1 项。反向竞争、来源反例及旧口复用原件，未重复计数。",
+          "result": "PASS"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP04-40/DELIVERY.md",
+        "source_sha": "0b703a2305f019849a7be1919b8342bd8934cec6",
+        "remote_main_sha": "8dd0409e7e102757ebc32a0e9bf8ab24b4ca8c72",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1539",
+        "scope": "正式报价 Owner 在同连接 ReadCommitted 下预锁并重核伙伴资格。直报与准确 LINKED 的真实封存版分别消费 ISSUE / SALES_NEW_SOURCE 和 ACCEPT / SALES_CONFIRM，用途、消费原件、命令与审计一次提交，按原键恢复。报价仍为 SEALED。WP04-41 负责来源、认领、模板、PDF、正式签发及 H06，WP04-11 负责客户决定、停止、更正、恢复、F08 和整链联验，WP04-12 经 WP04-11 接 H07。ERP-BP-01 保持开放。",
+        "direct_quote": {
+          "source_sha": "66f4128a19bc5a5d5076c13893fc3411c66dcbde",
+          "remote_main_sha": "1981ae0e394a2ec6df2a627dfd6b1cb0866d60c6",
+          "pr_url": "https://github.com/GTX537/CP6/pull/1534"
+        },
+        "limitations": "外部 CRM、受理及映射签发机构仅在隔离夹具模拟，Main 受理与映射走真实产品。未跑全仓回归、真实库或部署。部署前须核实并补齐普通角色的 erp_integration USAGE、九张受理表 SELECT 及四张映射表共享行锁能力。映射原账户观察 10 分钟到期，同版 CONFIRM 不续期。WP04-41、WP04-11 接入长周期报价前须先确定资格更新办法。"
+      },
       "entry_conditions": [
         "按最新主线复核编号、该卡独立 Handoff 决定、实际划拨余额、直接前置及全部拆分余项 DONE、采用版本和独占写集。未核实前不启动。",
         "确认专用 RC 写合同和隔离验收边界已获明确裁定，先贯通已提交 SEAL、真实 BP、映射、I07、受理和权限。先核所有资格写者与现有门，再接两段式调用。"
       ],
-      "split_parent": null
+      "split_parent": null,
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP04-40/DELIVERY.md",
+        "started_at": "2026-12-24T13:18:21.926029Z",
+        "official_started_at": "2026-12-24T13:18:21.926029Z",
+        "technical_verified_at": "2026-12-25T20:30:44.7415483Z",
+        "verified_at": "2026-12-25T20:30:44.7415483Z",
+        "verification_time_evidence": "取 INTEGRATION-2 的 VERIFY-B-R1/RECEIPT.md 第 9 行复核结束时间。甲乙两段合并提交均与各自 PASS 复核头同树，按本地 origin/main 祖先链核实，登记未联网。",
+        "effective_seconds": 20757,
+        "size": "M",
+        "budget_seconds": 14400,
+        "mandatory_split_seconds": 21600,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "WP02-03",
+          "WP02-10",
+          "WP02-13",
+          "WP02-13b",
+          "WP02-22",
+          "WP04-01",
+          "WP04-02",
+          "WP04-03",
+          "WP04-09",
+          "WP04-10",
+          "WP04-13",
+          "WP05-62",
+          "WP11-03",
+          "WP11-10",
+          "WP11-65",
+          "WP12-07"
+        ],
+        "new_product_execution": true,
+        "accounting_evidence": {
+          "round_effective_seconds": [
+            6245.515,
+            5381,
+            7015,
+            2115
+          ],
+          "development_effective_seconds": 20756.515,
+          "as_of": "2026-12-25T20:07:21.9903947Z",
+          "note": "按甲、甲 R1、乙、乙 R1 执行回执累计，等锁按原件扣除，独立复核和本次登记不计开发。两段联验及两轮返工共 20756.515 秒，超预算 6356.515 秒，向上取整登记 20757 秒，超额 6357 秒计入缓冲。全部本卡验收已覆盖，距强制拆分线尚余 843 秒，未拆分。沿用 WP04-08 划拨的 14400 秒，未追加预算。"
+        },
+        "validation_history": [
+          "甲段 cd7742a05 执行去重 149 项通过。采购首轮 4/5，按下标断言有顺序风险，单项复跑通过，未据此判已修复。VERIFY-A FAIL：已批准后待撤回的合法封存误报损坏，等待跨过来源截止仍可写，复用连接残留写计数误拒恢复，九表 SHARE 超出旧角色权限。",
+          "第 1 次返工（甲段 R1）重建送审前驱，持门后及提交前统一按数据库时间复核，配对写计数与本事务关系锁，改用已有写门、行锁和版本复核。执行 183/184，采购排序断言仍失败，两次等锁未启动补验，回执 BLOCKED。接入 #1536 按报价行号断言后，VERIFY-R1 PASS，采购完整方法及四项故障均通过。#1534 已合入。",
+          "乙段 2e3a6a4bc 为原定有源范围，执行去重 147 项通过。VERIFY-B FAIL：41 项中 40 通过，合法 128 个 Unicode 标量的受理号被误按 UTF-16 长度拒绝。另有记录型探针发现保存点回退重取后旧租约和披露检查仍参与终检。",
+          "第 2 次返工（乙段 R1）沿用受理原值和标量规则，按锁代次替换当前受理与映射证明。四例由红转绿，执行 19/19。VERIFY-B-R1 PASS，含重取和整笔重试，复用历史 215 项另列。#1539 已合入。"
+        ],
+        "round_receipts": [
+          {
+            "execution": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP04-40/a/RECEIPT-A.md",
+              "sha256": "faac3b28650994fc56bc29d47d333dae9ce44299e00b6ae6968eed401c6dff1c"
+            },
+            "review": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP04-40/VERIFY-A/RECEIPT.md",
+              "sha256": "2b8b0eab5a80d2dcf009bba9e704eaf4cad4df22357d92ae739f1f898e579baa"
+            },
+            "reviewed_sha": "cd7742a05c1e4e6257eda10a975603399b629567",
+            "result": "FAIL"
+          },
+          {
+            "execution": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP04-40/r1/RECEIPT-R1.md",
+              "sha256": "5caf8dfc2c27897cf77ddf1165ace1002d526d94f6502bd941e8917c58dc89c8"
+            },
+            "review": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP04-40/VERIFY-R1/RECEIPT.md",
+              "sha256": "23b680396d26ef12cbe1dcd66f312bd6d9b748aec09ed650dc850d2d22395c68"
+            },
+            "reviewed_sha": "66f4128a19bc5a5d5076c13893fc3411c66dcbde",
+            "result": "PASS"
+          },
+          {
+            "execution": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP04-40/b/RECEIPT-B.md",
+              "sha256": "8998a1a5ce9d8acf37f115498437d40269a853f6365b8e4e7ef736e3d97f2dc0"
+            },
+            "review": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP04-40/VERIFY-B/RECEIPT.md",
+              "sha256": "68009c71485f9775e79f7da7e706f8f6d2564f8f6c52ca86272884a59006a99e"
+            },
+            "reviewed_sha": "2e3a6a4bc94a47218eedf3850c1854f3c4df24d0",
+            "result": "FAIL"
+          },
+          {
+            "execution": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP04-40/b-r1/RECEIPT-B-R1.md",
+              "sha256": "77d4d33a7ff15f79e749cfc9e4efbb0d0e5048a4a3abd648094cf9ad34966167"
+            },
+            "review": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP04-40/VERIFY-B-R1/RECEIPT.md",
+              "sha256": "7196139ca47cff3cdf70f8246d448b6835bcb9cd8f978d9a6d218f46d5baee2e"
+            },
+            "reviewed_sha": "0b703a2305f019849a7be1919b8342bd8934cec6",
+            "result": "PASS"
+          }
+        ],
+        "rework_rounds": 2,
+        "conclusion": "甲、乙两段各返工一次并经独立复核 PASS。报价仍为 SEALED。WP04-41 负责来源、认领、模板、PDF、正式签发及 H06，WP04-11 负责客户决定、停止、更正、恢复、F08 和整链联验，WP04-12 经 WP04-11 接 H07。ERP-BP-01 保持开放。"
+      }
     },
     {
       "id": "WP04-41",
@@ -220950,7 +221117,7 @@
         "file:Main:cp6.web/src/views/erp/quote/formalQuoteChecks.ts",
         "file:Main:CP6.Tests/Erp/FormalQuotePostgreSqlTests.cs",
         "file:Main:CP6.Tests/Erp/CommercialIntakePostgreSqlTests.Recovery.cs",
-        "file:Main:CP6.Persistence.PostgreSql/Migrations/Core/20261224070000_QuoteIssueAndSourceV1.cs",
+        "file:Main:CP6.Persistence.PostgreSql/Migrations/Core/20261225110000_QuoteIssueAndSourceV1.cs",
         "file:Main:CP6.Core/Services/Erp/FormalQuoteOwnerV1.Issue.cs",
         "file:Main:CP6.Core/Services/Erp/QuoteIssueContractV1.cs",
         "file:Main:CP6.Core/Services/Erp/QuoteIssueStoreV1.cs",
@@ -220962,7 +221129,11 @@
         "file:Main:cp6.web/src/views/erp/quote/QuoteIssuePanel.spec.ts",
         "file:Main:CP6.Tests/Erp/QuoteIssuePostgreSqlTests.cs",
         "file:Main:CP6.Tests/Erp/QuoteIssueMigrationPostgreSqlTests.cs",
-        "file:Main:CP6.Tests/Erp/QuoteIssuePublicationPostgreSqlTests.cs"
+        "file:Main:CP6.Tests/Erp/QuoteIssuePublicationPostgreSqlTests.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteOwnerV1.PartnerUse.cs",
+        "file:Main:CP6.Core/Services/Integration/OperationsOwnerV1.Quote.cs",
+        "file:Main:CP6.Core/Services/ErpIntegration/CommercialIntakeService.QuoteSource.cs",
+        "file:Main:CP6.Core/Services/Erp/QuotePartnerUseContractV1.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
       "state": "PLANNED",
@@ -220975,7 +221146,8 @@
       "delivery_evidence": null,
       "entry_conditions": [
         "按最新主线复核编号、该卡独立 Handoff 决定、实际划拨余额、直接前置及全部拆分余项 DONE、采用版本和独占写集。未核实前不启动。",
-        "核定签发边界、直接消费所用 WP04-40 版本、迁移号与共享目录窗口。确认模板和受理权威按同合同隔离接入，缺源生产拒绝。"
+        "核定签发边界、直接消费所用 WP04-40 版本、迁移号与共享目录窗口。确认模板和受理权威按同合同隔离接入，缺源生产拒绝。",
+        "核对三段共用的 21600 秒有效上限与强制拆分线、甲段后重估安排、缓冲核算及迁移空号。WP04-40 采用及完成登记须先核实。"
       ],
       "split_parent": null
     },
@@ -259695,6 +259867,66 @@
         "direct_successors": [],
         "remaining_scope": "周六全量前复查端口与监听。扫描器和标签客户端探针两例未验证，其余环境组未作业务通过统计。本地预登记，首轮独立复核 FAIL，R1 待独立复核。仅在 R1 独立复核通过、随 #1518 受保护合入并回读远端主线后生效。两个 SHA 均指台账提交前的本卡提交，不证明已经合入。"
       }
+    },
+    {
+      "id": "WP04-42",
+      "package_id": "WP04",
+      "title": "伙伴模块同一客户对应关系的账户续证与持锁复验",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "ERP-BP-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "WP02-03",
+        "WP02-10",
+        "WP02-13",
+        "WP03-05",
+        "WP04-01",
+        "WP04-02",
+        "WP04-03",
+        "WP04-40"
+      ],
+      "exclusive_resources": [
+        "Main:erp-bp-owner",
+        "Main:erp-qtn-owner",
+        "Main:owner-unit-of-work",
+        "Main:commercial-contract",
+        "file:Main:CP6.Core/Services/Erp/BusinessPartnerWorkspaceV1.MappingPrepare.cs",
+        "file:Main:CP6.Core/Services/Erp/BusinessPartnerWorkspaceV1.MappingStore.cs",
+        "file:Main:CP6.Core/Services/Erp/BusinessPartnerWorkspaceV1.MappingDecision.cs",
+        "file:Main:CP6.Core/Services/Erp/BusinessPartnerWorkspaceV1.Use.cs",
+        "file:Main:CP6.Core/Services/Erp/BpUseParticipant.Quote.cs",
+        "file:Main:CP6.Core/Services/Erp/BpUseScopeGate.cs",
+        "file:Main:CP6.Core/Services/ErpIntegration/ErpOrderAuthoritativePartnerUseSource.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteOwnerV1.PartnerUse.cs",
+        "file:Main:CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json",
+        "file:Main:CP6.Tests/Erp/QuotePartnerUsePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/QuotePartnerUseRacePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/BusinessPartnerMappingC03PostgreSqlTests.cs",
+        "file:Main:CP6.Persistence.PostgreSql/Migrations/Core/20261225120000_BusinessPartnerMappingRenewalV1.cs",
+        "file:Main:CP6.Core/Services/Erp/BusinessPartnerWorkspaceV1.MappingRenewal.cs",
+        "file:Main:CP6.Core/Services/Erp/BpMappingRenewalContractV1.cs",
+        "file:Main:CP6.Tests/Erp/BusinessPartnerMappingRenewalPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/BusinessPartnerMappingRenewalRacePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/BusinessPartnerMappingRenewalMigrationPostgreSqlTests.cs",
+        "file:Main:docs/development/evidence/WP04-42/DELIVERY.md"
+      ],
+      "coverage_role": "IMPLEMENTATION",
+      "state": "PLANNED",
+      "plan_path": "docs/development/task-plans/WP04.md",
+      "card_anchor": "wp04-42",
+      "entry_gate": "NOT_CHECKED",
+      "assignment": null,
+      "blockers": [],
+      "validation_evidence": [],
+      "delivery_evidence": null,
+      "entry_conditions": [
+        "按最新 Main 核定编号、独立 Handoff 证据、划拨余额、全部直接前置及拆分余卡 DONE、合同版本和实际采用。",
+        "先核账户来源与签认、同库写门、旧调用者隔离、迁移顺序、最小权限、席位和共享文件窗口，未核实不得开工。"
+      ],
+      "split_parent": null
     }
   ],
   "database_decision": {
@@ -259781,7 +260013,8 @@
         "WP04-02",
         "WP04-03",
         "WP04-38",
-        "WP04-40"
+        "WP04-40",
+        "WP04-42"
       ]
     },
     {
@@ -333821,6 +334054,16 @@
             "commit": "bf3b1f21af96239b46e544ab125c24577f67c557",
             "path": "handoffs/CP6-DEV-20261012/tasks/WP05-63/replies/20261225T193332Z-coord-supplement-authorization/MESSAGE.md",
             "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/453"
+          }
+        },
+        {
+          "source_task_id": "WP05-20",
+          "target_task_id": "WP04-42",
+          "seconds": 14400,
+          "decision": {
+            "commit": "ca1a9fd1c6bacbe697041cf0286c75a54c34a75e",
+            "path": "handoffs/CP6-DEV-20261012/tasks/WP04-42/replies/20261225T212300Z-coord-supplement-authorization/MESSAGE.md",
+            "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/454"
           }
         }
       ],
