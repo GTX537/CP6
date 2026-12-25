@@ -74,12 +74,18 @@ internal static class StockControlRangesV1
         return amounts;
     }
 
-    internal static async Task CheckPosting(CP6Context db,StockPostingLineEffectV1 effect,StockPostingClaimV1[] claims,CancellationToken ct)
+    internal static async Task CheckPosting(CP6Context db,StockPostingLineEffectV1 effect,StockPostingClaimV1[] claims,
+        CancellationToken ct,StockCommittedCutV1? cut=null)
     {
-        var committed=await StockCommittedCutV1.Capture(db,ct);
+        var committed=cut??await StockCommittedCutV1.Capture(db,ct);
         foreach(var claim in claims)
-            if (claim.Revision!=(await StockQuantityControlV1.CurrentRevision(db,claim.ClaimId,ct,committed)).ToString(System.Globalization.CultureInfo.InvariantCulture))
+        {
+            var revision=await StockQuantityControlV1.CurrentRevision(db,claim.ClaimId,ct,committed);
+            if (claim.Revision!=revision.ToString(System.Globalization.CultureInfo.InvariantCulture) ||
+                cut!=null && (revision==0 || await StockQuantityControlV1.HasStagedAction(db,claim.ClaimId,ct) ||
+                    revision!=await StockQuantityControlV1.CurrentRevision(db,claim.ClaimId,ct)))
                 throw RmaFormalStoreV1.Error("STOCK_CLAIM_VERSION_CONFLICT",409);
+        }
         foreach(var span in effect.Spans)
         {
             // 已提交区间决定是否可用。拟写区间也须一致，防止本事务内先解除再绕过控制。
