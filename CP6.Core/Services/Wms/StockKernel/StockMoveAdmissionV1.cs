@@ -49,12 +49,17 @@ internal sealed class StockMoveAdmissionV1
     internal Task RegisterAtCommitAsync(CP6Context db, OperationsAccessV1 parent, ReturnStockPlanRefV1 intent,
         string planned, CancellationToken ct)
     {
+        OperationsOwnerV1.RequireStockRoot(db, parent);
         var outer = db.Database.CurrentTransaction ?? throw StockProfileRegistryV1.NativeRequired();
         if (CommitChecks.TryGetValue(outer, out var check))
             return check.RegisterAsync(db, parent, intent, planned, this, ct);
         check = new(parent, intent, planned, this);
         CommitChecks.Add(outer, check);
-        parent.AtCommit(check.VerifyAsync);
+        parent.AtCommit(t =>
+        {
+            OperationsOwnerV1.RequireStockRoot(db, parent);
+            return check.VerifyAsync(t);
+        });
         return Task.CompletedTask;
     }
 

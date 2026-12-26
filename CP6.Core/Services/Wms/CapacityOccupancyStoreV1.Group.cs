@@ -562,18 +562,36 @@ internal sealed partial class CapacityOccupancyStoreV1
     }
 
     internal static async Task<ReturnStockCapacityRefV1[]> ApplyGroups(CP6Context db,Space space,
-        GroupInput[] groups,CancellationToken ct)
+        GroupInput[] groups,CancellationToken ct,Func<CancellationToken,Task>? beforeWrite=null)
     {
-        if(groups.Length==0) return [];
+        if(groups.Length==0)
+        {
+            if(beforeWrite!=null) await beforeWrite(ct);
+            return [];
+        }
         var ordered=groups.OrderBy(g=>DomainKey(g.Domain),StringComparer.Ordinal).ToArray();
         var store=await OpenCore(db,space,ordered.Select(g=>g.Domain),true,ct);
+        Dictionary<Domain,Snapshot>? openings=null;
+        if(beforeWrite!=null)
+        {
+            // 同序锁齐全部域行后才复读资格。每域只有一个合并后的净变化，不能复用期初分笔写。
+            openings=new();
+            foreach(var input in ordered)
+                openings.Add(input.Domain,await store.SnapshotCore(input.Domain,ct));
+            if(!Sessions.TryGetValue(store.transaction,out var item) || item is not SessionMarker marker)
+                throw Error("CAPACITY_LOCK_PLAN_ALREADY_OPEN");
+            await beforeWrite(ct);
+            store.Require();
+            await using var check=store.Command("SELECT current_setting('cp6.capacity_group_session',true)");
+            if(await check.ExecuteScalarAsync(ct) as string!=marker.Id) throw Error("CAPACITY_LOCK_PLAN_ALREADY_OPEN");
+        }
         var results=new List<ReturnStockCapacityRefV1>();
         foreach(var input in ordered)
         {
             var operation=GroupOperation(input.Canonical,input.Domain);
             // Mutate 只读一次期初，逐段精确登记，最终才核总限和推进域头。
             var result=await store.Mutate(operation,input.Domain,"STOCK_GROUP",input,input.Condition,
-                (op,t)=>store.WriteGroup(input,op,t),ct);
+                (op,t)=>store.WriteGroup(input,op,t),ct,openings?[input.Domain]);
             var digest=Hash(System.Text.Encoding.UTF8.GetBytes(result));
             foreach(var item in input.Items)
                 results.Add(new(space.EnvironmentId,space.SandboxScopeId,item.Location,

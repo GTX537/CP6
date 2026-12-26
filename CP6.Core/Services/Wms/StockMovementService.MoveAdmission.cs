@@ -28,7 +28,7 @@ public partial class StockMovementService
         IStockQuantitySourceV1 source, ReturnStockPlanRefV1 intent, IqcInspectionOwnerV1 iqc, CancellationToken ct)
     {
         RequireParentTransaction();
-        if (!parent.OwnsContext(_db)) throw StockProfileRegistryV1.NativeRequired();
+        OperationsOwnerV1.RequireStockRoot(_db, parent);
         try
         {
             var access = await parent.ActionAsync(OperationsOwnerV1.Stock, "edit", ct);

@@ -135,7 +135,7 @@ internal sealed class StockCapacityGroupV1
             l.CapacityQty,l.ReservedCapacityQty}));
 
     internal async Task<ReturnStockCapacityRefV1[]> Apply(StockPostingLineEffectV1[] effects,Guid posting,
-        StockCommittedCutV1 committed,CancellationToken ct)
+        StockCommittedCutV1 committed,CancellationToken ct,Func<CancellationToken,Task>? beforeWrite=null)
     {
         await CheckSource(StockCapacityPhaseV1.Hold,ct);
         try
@@ -151,7 +151,7 @@ internal sealed class StockCapacityGroupV1
             await CheckDirectory(ct);
             var groups=Groups(posting,plan.Canonical,Proof);
             if(transit && !await Cap.CheckTransitReceipts(db,space,groups,effects,committed,ct,rates)) throw Missing();
-            return await Cap.ApplyGroups(db,space,groups,ct);
+            return await Cap.ApplyGroups(db,space,groups,ct,beforeWrite);
         }
         catch(InvalidOperationException error) when(error.Message is "CAPACITY_REVISION_CONFLICT" or
             "CAPACITY_LIMIT_EXCEEDED" or "CAPACITY_SHARE_RANGE_ALREADY_USED" or "CAPACITY_SHARE_NOT_FOUND" or

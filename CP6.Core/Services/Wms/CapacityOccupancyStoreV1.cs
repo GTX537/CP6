@@ -103,7 +103,8 @@ internal sealed partial class CapacityOccupancyStoreV1
     { Enter(); try { return await SnapshotCore(Freeze(domain), ct); } finally { Volatile.Write(ref busy, 0); } }
 
     private async Task<string> Mutate(Operation op, Domain d, string action, object input, Condition condition,
-        Func<string, CancellationToken, Task<(BigInteger Physical, BigInteger Unreceived)>> write, CancellationToken ct)
+        Func<string, CancellationToken, Task<(BigInteger Physical, BigInteger Unreceived)>> write, CancellationToken ct,
+        Snapshot? opening = null)
     {
         Require(d); Text(op.Owner); Text(op.Key); Enter();
         var operation = Hash(Canonical(op)); var domain = DomainKey(d); var body = Canonical(new { action, input });
@@ -123,7 +124,7 @@ internal sealed partial class CapacityOccupancyStoreV1
                 if (condition == null) throw Error("CAPACITY_CURRENT_CONDITION_REQUIRED");
                 Ref(condition.Authority); var expected = Revision(condition.ExpectedRevision);
                 var limit = condition.Limit == null ? (BigInteger?)null : Quantity(condition.Limit);
-                var before = await SnapshotCore(d, ct);
+                var before = opening ?? await SnapshotCore(d, ct);
                 if (Revision(before.Revision) != expected) throw Error("CAPACITY_REVISION_CONFLICT");
                 if (expected == long.MaxValue) throw Error("CAPACITY_REVISION_EXHAUSTED");
                 var delta = await write(operation, ct);
