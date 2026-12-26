@@ -44,7 +44,7 @@ public class SpacePermissionAttributeTests
         "space:model:lease:takeover",
         "space:model:provider:manage",
         "space:model:publish", "space:model:rollback",
-        "space:source:upload",
+        "space:source:upload", "space:source:publish",
         "space:model:generate-ai", "space:model:review-ai",
         "space:integration:manage",
         "space:external:read", "space:external:manage",
@@ -78,6 +78,8 @@ public class SpacePermissionAttributeTests
             ["SpaceAuditController.Query"] = "space-audit:read",
             ["SpaceAuditController.Timeline"] = "space-audit:read",
             ["SpaceDesignV1Controller.GetModel"] = "space:model:read",
+            ["SpacePublicationController.Items"] = "space:model:read",
+            ["SpacePublicationController.Reservation"] = "space:model:read",
             ["SpaceDesignV1Controller.GetPublishedScene"] =
                 "space:model:read",
             ["SpaceDesignV1Controller.GetVersions"] = "space:model:read",
@@ -262,7 +264,31 @@ public class SpacePermissionAttributeTests
     public void SpaceControllers_AreDiscovered()
     {
         // 守卫：确保反射确实扫到全部 controller（防命名空间/程序集变动导致「空扫空过」）。
-        Assert.Equal(46, SpaceControllers.Count());
+        Assert.Equal(47, SpaceControllers.Count());
+    }
+
+    [Fact]
+    public void Publication_routes_require_the_exact_actions_and_hide_denials()
+    {
+        var type = typeof(SpacePublicationController);
+        Assert.Equal("api/space/publications/v1", type.GetCustomAttribute<RouteAttribute>()!.Template);
+        var actions = ActionMethods(type).ToArray();
+        Assert.Equal(4, actions.Length);
+        foreach (var method in actions)
+        {
+            var post = method.GetCustomAttribute<HttpPostAttribute>();
+            var route = post?.Template ?? method.GetCustomAttribute<HttpGetAttribute>()!.Template;
+            string[] required = (post is not null, route) switch
+            {
+                (true, "previews") or (false, "previews/{id}/items") or
+                (false, "versions/{versionId:guid}/reservation") => new[] { "space:model:read" },
+                (true, "reservations") => ["space:model:read", "space:source:publish"],
+                _ => throw new InvalidOperationException("未登记的发布入口。")
+            };
+            var permissions = method.GetCustomAttributes<RequirePermissionAttribute>().ToArray();
+            Assert.All(permissions, p => Assert.True(p.HideDeniedResource));
+            Assert.Equal(required, permissions.Select(p => p.PermissionKey).Order().ToArray());
+        }
     }
 
     [Fact]

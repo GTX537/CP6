@@ -30,6 +30,10 @@ public sealed class SpaceDesignControlPlaneSubjectFilterTests
         };
         var surfaces = new[]
         {
+            (typeof(SpacePublicationController), nameof(SpacePublicationController.Preview), "PublicationPreview"),
+            (typeof(SpacePublicationController), nameof(SpacePublicationController.Items), "PublicationItems"),
+            (typeof(SpacePublicationController), nameof(SpacePublicationController.Reserve), "PublicationReserve"),
+            (typeof(SpacePublicationController), nameof(SpacePublicationController.Reservation), "PublicationLookup"),
             (typeof(SpaceDesignV1Controller),
                 nameof(SpaceDesignV1Controller.GetScene), "Draft"),
             (typeof(SpaceDesignV1Controller),
