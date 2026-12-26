@@ -58,15 +58,21 @@ public sealed class TenantManagementPostgresFixture : IAsyncLifetime
         if (!CurrentPermissionPostgresFactAttribute.Selected) return;
         try
         {
+            // 共享库供目录、依赖定义和生成器等测试核对真实迁移，不能从模板复制。
             await CreateDatabaseAsync(Database);
         }
         catch { await _server.DisposeAsync(); throw; }
     }
 
-    internal async Task<string> CreateIsolatedDatabaseAsync(string? targetMigration = null)
+    internal async Task<string> CreateIsolatedDatabaseAsync(string? targetMigration = null, bool forMigration = false)
     {
         var database = "tenant_component_" + Guid.NewGuid().ToString("N");
-        await CreateDatabaseAsync(database, targetMigration);
+        // 指定中间版本、升级和重放迁移的用例必须在空库逐条执行迁移。
+        if (targetMigration is null && !forMigration && PostgresTemplate.Enabled)
+            await PostgresTemplate.CreateMigratedAsync(_server, database, "tenant",
+                name => ContextForDatabase(name, new TenantContext()), PriorityContext);
+        else
+            await CreateDatabaseAsync(database, targetMigration);
         return database;
     }
 

@@ -46,17 +46,33 @@ internal sealed class CommercialProtectionScenario
         return Owner;
     }
 
-    internal static async Task<CommercialProtectionScenario> CreateAsync(CurrentPermissionPostgresFixture fixture, bool forward = false)
+    internal static async Task<CommercialProtectionScenario> CreateAsync(CurrentPermissionPostgresFixture fixture,
+        bool forward = false, bool useTemplate = true)
     {
         var databaseName = "ic_" + Guid.NewGuid().ToString("N");
-        await using (var admin = await fixture.OpenOwnerAsync())
+        string ConnectionFor(string name)
+        {
+            using var sample = fixture.Context(Tenant, name);
+            return sample.Database.GetConnectionString()!;
+        }
+        CP6Context Core(string name) => new(Options<CP6Context>(ConnectionFor(name), DatabaseContextKind.Core),
+            new TenantContext { CurrentTenantId = Tenant });
+
+        // 前滚用例需要在旧版本插入原始数据，再执行真实的升级迁移。
+        var copy = !forward && useTemplate && PostgresTemplate.Enabled;
+        if (copy)
+            await PostgresTemplate.CreateMigratedAsync(fixture, databaseName, "commercial", Core,
+                name => new Queue(ConnectionFor(name)).CreateDbContext());
+        else
+        {
+            await using var admin = await fixture.OpenOwnerAsync();
             await CurrentPermissionPostgresFixture.Sql(admin, "CREATE DATABASE " + databaseName);
-        await using var sample = fixture.Context(Tenant, databaseName);
-        var connection = sample.Database.GetConnectionString()!;
+            await using var core = Core(databaseName);
+            await core.Database.MigrateAsync();
+        }
+        var connection = ConnectionFor(databaseName);
         var keyRing = Path.Combine(Environment.GetEnvironmentVariable(CurrentPermissionPostgresFactAttribute.RootVariable)!, databaseName, "keys");
         var scenario = new CommercialProtectionScenario(connection, keyRing);
-        await using var core = new CP6Context(Options<CP6Context>(connection, DatabaseContextKind.Core), new TenantContext { CurrentTenantId = Tenant });
-        await core.Database.MigrateAsync();
         await using var integration = scenario.queue.CreateDbContext();
         if (forward)
         {
@@ -67,7 +83,7 @@ internal sealed class CommercialProtectionScenario
                 VALUES('b0000000-0000-4000-8000-000000000001',1,'a0000000-0000-4000-8000-000000000001',7,9,11,decode('0000000000000001','hex'));
                 """);
         }
-        await integration.Database.MigrateAsync();
+        if (!copy) await integration.Database.MigrateAsync();
         Assert.Contains(Migration, await integration.Database.GetAppliedMigrationsAsync());
         Assert.Empty(await integration.Database.GetPendingMigrationsAsync());
 
