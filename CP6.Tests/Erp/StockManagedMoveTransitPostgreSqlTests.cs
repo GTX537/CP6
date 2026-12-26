@@ -148,7 +148,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var root = Assert.Single(f.Roots);
             var birth = await BirthAsync(f, root);
             var origin = birth.Places.Single();
-            var target = await TargetAsync(f, "TRANSIT-B", true);
+            const string destination = "TR-B";
+            var target = await TargetAsync(f, destination, true);
             var account = SimulatedDisposition.Reference("TRANSFER", "ACCOUNT-1");
             var send = await MovePlanAsync(f, [new(birth, origin, null, [new(root, "0", "20")])],
                 kind: "TRANSIT_DISPATCH", transit: account);
@@ -187,7 +188,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.Single(final.Result.RelatedMovementIds);
             var balances = await f.H.Db.Stocks.AsNoTracking().Where(s => s.LotNo == birth.LotCode && !s.IsDeleted)
                 .ToDictionaryAsync(s => s.LocationCd, s => s.PhysicalQty);
-            Assert.Equal((80m, 20m), (balances["RMA-Q"], balances["TRANSIT-B"]));
+            Assert.Equal((80m, 20m), (balances["RMA-Q"], balances[destination]));
             Assert.Equal(1, await f.H.Db.Database.SqlQuery<int>($"""
                 SELECT count(*)::int AS "Value" FROM cp6_stock_posting_v1.root_identities
                 WHERE tenant_id={f.H.Tenant} AND root_id={root}
