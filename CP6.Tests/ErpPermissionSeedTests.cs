@@ -80,6 +80,7 @@ public class ErpPermissionSeedTests
                 (213, "query"), (213, "control"), (202, "query"),
                 (204, "query"), (204, "customer.decide"), (204, "command.read"),
                 (204, "price.read"), (204, "source.read"), (204, "costbasis.read"),
+            (204, "copy"), (204, "create"), (204, "version.seal"),
                 (209, "query"), (220, "read"), (220, "source-read"), (220, "history"),
                 (220, "draft"), (220, "submit"), (220, "review"), (220, "release"), (220, "suspend"),
                 (220, "retire"), (220, "restore-request"), (220, "restore-review"), (220, "restore-execute"),

@@ -112,6 +112,7 @@ public sealed partial class CommercialIntakeService
                 _ => row == null ? "NOT_OBSERVED" : "UNPROVEN"
             };
         if (generation != await Generation(db, tx, t, ct)) throw Failure("CURSOR_STALE");
+        if (!await CompleteQuotes(db, tx, t, h, v, ct)) throw Failure("INCOMPLETE");
         var page = new IcPageV1(query, knowledge, [.. items], [], next,
             new(query.Authority, "original-query", Version(generation), ""), now, false);
         var signed = SignBound("HO-ORIGINAL-QUERY/1", page, page.QueryEvidence);

@@ -269,13 +269,28 @@ public sealed partial class FormalQuoteOwnerV1
             origin.ReasonDigest != Digest(state.Body.ManualOriginReason) ||
             origin.IsManual && origin.Digest != Digest(creation.Receipt.State.Body) ||
             creation.Command.LegacyNo != null) throw Unavailable();
+        var offerStore = new QuoteIssueStoreV1(db, scope.EnvironmentId, Mode, protection);
+        QuoteOfferBindingV1? binding = null;
+        if (await store.Registered(state.QuoteId, ct))
+        {
+            binding = await offerStore.Binding(state.QuoteId, ct) ?? throw QuoteIssueStoreV1.Required();
+            if (binding.Origin != origin) throw QuoteIssueStoreV1.Required();
+            await offerStore.VerifyClaim(binding, ct);
+            access.AtCommit(last => offerStore.VerifyClaim(binding, last));
+        }
+        var trusted = binding?.Authority ?? origin;
         CommercialIntakeService.QuoteSource? source = null;
         if (origin.IsIntake)
         {
-            if (intake is not CommercialIntakeService service || creation.Command.Action != "CREATE" ||
+            if (intake is not CommercialIntakeService service ||
+                creation.Command.Action != "CREATE" && (creation.Command.Action != "COPY" || binding == null ||
+                    creation.Command.CopyFrom != state.CopiedFrom || creation.Command.CopyVersion != state.CopiedVersion) ||
                 creation.Receipt.State.Body.OfferKey != origin.Offer || creation.Receipt.State.Body.LegalEntityKey != origin.Legal ||
                 creation.Receipt.State.Body.ManualOriginReason != state.Body.ManualOriginReason) throw Unavailable();
             source = await service.HoldQuoteAsync(db, Native, write, origin, creation, validation, ct) ?? throw Unavailable();
+            if (binding != null && (source.Request != binding.Request || source.Result != binding.Result ||
+                binding.Route == null || await service.QuoteRoute(db, Native, write, source, ct) != binding.Route))
+                throw QuoteIssueStoreV1.Required();
         }
         var prepared = await participant.PrepareQuote(Native, write, partners, seal, command, financeContext, validation, ct, source);
         await authority.LockQuotePartnerGraphAsync(ct);
@@ -294,7 +309,7 @@ public sealed partial class FormalQuoteOwnerV1
         async Task<string> Recheck(CancellationToken token)
         {
             await EngineeringQuoteStoreV1.RequireCommitted(db, token);
-            if (await origins.HoldOriginAsync(db, Native, state.QuoteId, origin.Creation, token) != origin)
+            if (await origins.HoldOriginAsync(db, Native, trusted.Quote, trusted.Creation, token) != trusted)
                 throw Unavailable();
             var observed = await Prepare(write, state, state.Body, token, validation);
             if (Digest(observed.Observation.Sources) != Digest(state.Sources) || observed.Observation.Watermark != state.Watermark ||
@@ -331,7 +346,7 @@ public sealed partial class FormalQuoteOwnerV1
         access.AtCommit(async last =>
         {
             await prepared.Verify(last);
-            if (await origins.HoldOriginAsync(db, Native, state.QuoteId, origin.Creation, last) != origin ||
+            if (await origins.HoldOriginAsync(db, Native, trusted.Quote, trusted.Creation, last) != trusted ||
                 await approval.CheckQuoteVoters(state, last) != voters) throw BpUseScopeGate.Unproven();
         });
         if (inspect) return new("NOT_OBSERVED", null, null);
