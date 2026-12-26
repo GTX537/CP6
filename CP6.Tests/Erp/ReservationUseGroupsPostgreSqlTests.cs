@@ -151,7 +151,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
     // free 为第二库位末端未被预留的数量。它随最后一段一起搬运，不属于任何预留。
     private async Task<MoveCase> GroupSetup(Harness h,string kind="MOVE",bool convert=false,bool single=false,decimal free=0,
-        bool reverseLines=false,bool registeredTransfer=false)
+        bool reverseLines=false,bool registeredTransfer=false,StockPostingPlaceAuthorityV1? target=null)
     {
         var a=await ReleaseSetup(h,allocate:true,first:"4",second:Text(11+free),total:"10");
         var f=a.F;
@@ -199,7 +199,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var quantityIn=convert?Text(Qty(amount)/2):amount;
             var conversion=convert?Ref("pack"):null;
             if(conversion!=null)conversions[conversion]=new(inputUnit,unit,2,1);
-            var destination=kind=="MOVE"?(object)new ReturnStockPlaceV1("LOCATION",to.WarehouseId,to.LocationId):
+            var destination=kind=="MOVE"?(object)new ReturnStockPlaceV1("LOCATION",target?.Warehouse??to.WarehouseId,target?.Location??to.LocationId):
                 new {kind="TRANSIT",transitAccountRef=Ref("transit")};
             var line=new {clientLineKey=lineKey,inputQuantity=quantityIn,sourceUse=new ReturnStockSourceUseV1(wire,allowance,inputUnit,conversion),
                 sourcePlace=new ReturnStockPlaceV1("LOCATION",from.WarehouseId,from.LocationId),destination,spans=moved,
@@ -208,7 +208,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             parts.Add(new(lineKey,wire,new(producer,execution+"/"+lineKey,"MOVE"),quantityIn,inputUnit,
                 amount,unit,allowance,StockPostingBusinessV1.Line(line)));
             var places=new List<StockPostingPlaceAuthorityV1>{new(from.WarehouseId,from.LocationId,d.SiteId,Ref("site"))};
-            if(kind=="MOVE")places.Add(new(to.WarehouseId,to.LocationId,d.SiteId,Ref("site")));
+            if(kind=="MOVE")places.Add(target??new(to.WarehouseId,to.LocationId,d.SiteId,Ref("site")));
             facts.Add(new(lineKey,d,pool.ProductCd,pool.LotNo,pool.OwnerCd,allowance,unit,amount,use,Ref("purpose"),Ref("quality"),
                 "RELEASED",null,null,[new(input.ClaimId,leg.BindingId,input.ExpectedClaimRevision,leg.Spans,"ALLOCATED")],places.ToArray()));
         }
