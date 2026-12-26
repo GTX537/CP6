@@ -47,7 +47,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         private readonly Dictionary<FulfilmentRefV1,RsvSource> originals=[];
         internal RsvSource Source=>new("WMS-RSV-SOURCE-1","SIMULATED-SALES",RequestNo,"1",Proof("demand"),Proof("release"),
             new(new("SIMULATED-SALES","order","1","share"),new(Text(Start),Text(Start+Qty(Quantity))),dimensions.BaseUomRef),
-            Proof("grant"),StockReservationDomainV1.From(dimensions),Quantity,dimensions.BaseUomRef,null,Quantity,
+            Proof(Mode=="REAL" ? "grant/"+RequestNo : "grant"),StockReservationDomainV1.From(dimensions),Quantity,dimensions.BaseUomRef,null,Quantity,
             Logical?"LOGICAL_WITH_DEFERRED_BACKING":"BACKED_ONLY",Partial?"ALLOW_FINAL_PARTIAL":"REQUIRE_FULL",
             Partial?"20":null,[warehouse],new("ANY",null),"SHIP",new("NOT_APPLICABLE",null,Proof("no-customer")),
             DateTimeOffset.UnixEpoch,Validity,Proof("domain"),Residual,Proof("control"),Proof("auth"),Simulation);

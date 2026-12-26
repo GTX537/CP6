@@ -67,7 +67,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
 
         private static async Task<ManagedCase> PrepareMoveAsync(MoveFixture fixture, StockPostingAuthorityV1 original,
-            MoveClaim? claims = null, bool isolate = false, bool metered = false)
+            MoveClaim? claims = null, bool isolate = false, bool metered = false,
+            StockMoveTransitV1[]? transit = null, StockPostingAuthorityV1? dispatched = null)
         {
             var h = fixture.H;
             var db = h.Db;
@@ -86,9 +87,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await capacity.Publish(db, proof);
             var quantity = new SimulatedQuantitySource { Producer = plan.Canonical.Producer, CapacityGroups = capacity };
             quantity.Plans.Add(plan.Intent.Id, plan);
+            if (dispatched != null) quantity.Plans.Add(dispatched.Intent.Id, dispatched);
             var registration = new StockMoveRegistrationV1(plan.Intent, plan.Canonical, new(quantity.Producer,
                 plan.Manifest.Parent.ExecutionKey), plan.Manifest.PostingKind, plan.Manifest.Scope, plan.Authority,
-                isolate ? "ISOLATE" : "MOVE", "PRODUCTION");
+                isolate ? "ISOLATE" : "MOVE", "PRODUCTION", transit);
             RosterCase? roster = null;
             RsvRosterRecord? signed = null;
             StockMoveGrantV1[] grants = [];
@@ -111,16 +113,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 {
                     var issued = await quantity.ReadPlanAsync(db, reader, plan.Intent, ct);
                     var address = StockPostingProviderV1.Validate(db, reader, quantity, plan.Intent, issued!);
-                    return await StockMoveBatchV1.GrantsAsync(db, reader, issued!, address, effects, ct);
+                    return await StockMoveBatchV1.GrantsAsync(db, reader, issued!, address, effects, registration, ct);
                 }, default);
             }
             var source = new ManagedSource(quantity, iqc, registration, roster?.At(db).Authority ?? new ReservationAuthorityV1([]))
                 { Signed = signed };
             var key = StockMoveBatchV1.Key(plan, registration, proof, grants);
-            var segments = StockMoveBatchV1.Segments(plan, effects);
+            var segments = StockMoveBatchV1.Segments(plan, effects, registration);
             FulfilmentRefV1 RefFor(string id) => SimulatedDisposition.Reference("SIMULATED-MOVE", id);
             await source.Warehouses.Issue(db, key, StockMoveBatchV1.Places(plan, proof).Select(p =>
-                new StockMoveWarehouseV1(p, RefFor("mapping"), RefFor("enabled"), RefFor("ancestor"))).ToArray());
+                new StockMoveWarehouseV1(p, RefFor("mapping"), RefFor("enabled"), RefFor("ancestor"), "NOT_APPLICABLE", null)).ToArray());
             var restriction = RefFor("purpose-only");
             var release = segments.Select(s => new StockMoveReleaseV1(s, "PRODUCTION", "AUTHORIZED",
                 RefFor("technical-revision"), RefFor("delegation"), Enum.GetValues<StockRestrictionKindV1>().Select(k =>
@@ -130,7 +132,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await source.Release.Issue(db, key, release);
             await source.Isolation.Issue(db, key, isolate ? segments.Select(s =>
                 new StockMoveIsolationV1(s, restriction, s.To.Location!.Value, "ISOLATE")).ToArray() : []);
-            await source.Routes.Issue(db, key, []);
+            var routes = new List<StockMoveRouteV1>();
+            foreach (var s in segments.Where(s => s.FromSite != s.ToSite))
+            {
+                routes.Add(new(s, null));
+                foreach (var g in grants.Where(g => g.Line == s.Line && g.Selected.Any(range => Overlap(range, s.Span))))
+                    routes.Add(new(s, g));
+            }
+            await source.Routes.Issue(db, key, [.. routes]);
             return new(fixture, source, stock, actor, plan, proof, roster);
         }
 

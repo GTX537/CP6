@@ -32,7 +32,7 @@ public partial class StockMovementService
         foreach (var effect in effects)
         {
             var line = lines[effect.LineKey];
-            await StockPostingLegsV1.RequireHeld(_db, effect, ct, committed);
+            if (effect.From.Kind != "TRANSIT") await StockPostingLegsV1.RequireHeld(_db, effect, ct, committed);
             await StockPostingLegsV1.Identity(_db, new(QuantityOwner, posting, plan.Intent.Digest), effect,
                 effect.Spans, line.Dimensions, line.Allowance, false, ct);
         }
@@ -44,7 +44,7 @@ public partial class StockMovementService
         {
             var item = lines[effect.LineKey];
             var claimed = item.Claims.SelectMany(c => c.Spans).Sum(s => StockRmaPostingV1.Number(s.To) - StockRmaPostingV1.Number(s.From));
-            var metadata = new MoveStockMetadata(item.Dimensions.Owner.Kind, item.OwnerCode, item.Unit.Id,
+            var metadata = move.ArrivalMetadata(effect) ?? new MoveStockMetadata(item.Dimensions.Owner.Kind, item.OwnerCode, item.Unit.Id,
                 null, null, null, null, StockQcStatus.Passed, false);
             foreach (var leg in new[] { effect.From, effect.To }.Where(l => l.Kind == "LOCATION"))
             {
@@ -78,6 +78,7 @@ public partial class StockMovementService
                 {
                     if (position.Row == null) throw StockMoveAdmissionV1.Hidden();
                     metadata = position.Metadata;
+                    if (effect.To.Kind == "TRANSIT") move.RememberDispatch(effect, metadata);
                     if (metadata.OwnerType != item.Dimensions.Owner.Kind || metadata.OwnerCd != item.OwnerCode ||
                         metadata.UnitCd != item.Unit.Id || metadata.RecallFlag || metadata.QcStatus != StockQcStatus.Passed)
                         throw Error("STOCK_POOL_DIMENSION_CONFLICT", 409);

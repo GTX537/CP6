@@ -141,6 +141,9 @@ internal sealed class StockCapacityGroupV1
         await CheckDirectory(ct);
         CheckBindings(await CheckLocations(effects, ct), effects);
         CheckConversions();
+        if (plan.Manifest.PostingKind == "TRANSIT_RECEIVE" &&
+            !await Cap.CheckTransitReceipts(db, space, Groups(posting, plan.Canonical, Proof), effects, committed, ct))
+            throw Missing();
     }
 
     private Task<Location[]> Locations(CancellationToken ct)=>db.Locations.AsNoTracking()

@@ -8,13 +8,14 @@ using static CP6.Core.Services.Wms.StockKernel.StockProfileRegistryV1;
 namespace CP6.Core.Services.Wms.StockKernel;
 
 // 一个批次只服务于一次真实外层调用。锁、复读函数和访问器不进入原件。
-internal sealed class StockMoveBatchV1
+internal sealed partial class StockMoveBatchV1
 {
     private readonly CP6Context db;
     private readonly OperationsAccessV1 parent;
     private readonly OperationsAccessV1 access;
     private readonly IStockMoveOwnerV1 owner;
     private readonly StockMoveKeyV1 key;
+    private readonly string keyDigest;
     private readonly StockMoveSourceHoldV1<StockMoveWarehouseV1> warehouses;
     private readonly StockMoveSourceHoldV1<StockMoveRouteV1> routes;
     private readonly StockMoveSourceHoldV1<StockMoveIsolationV1> isolation;
@@ -40,6 +41,7 @@ internal sealed class StockMoveBatchV1
         (this.db, this.parent, this.access, this.owner, this.plan, this.address, Capacity, this.effects,
             this.grants, this.observe) = (db, parent, access, owner, plan, address, capacity, effects, grants, observe);
         key = Key(plan, registration, capacity.Proof, grants);
+        keyDigest = Digest(key);
         var sources = owner.Sources ?? throw StockMoveAdmissionV1.Hidden();
         warehouses = new(sources.Warehouses);
         routes = new(sources.Routes);
@@ -65,7 +67,7 @@ internal sealed class StockMoveBatchV1
         var registration = await owner.RegistrationAsync(db, access, plan.Intent, ct);
         if (registration == null || registration.Intent != plan.Intent || registration.Canonical != address.Canonical ||
             registration.Transport != address.Transport || registration.Kind != plan.Manifest.PostingKind ||
-            registration.Kind != "MOVE" || registration.Scope != plan.Manifest.Scope ||
+            registration.Kind is not ("MOVE" or "TRANSIT_DISPATCH" or "TRANSIT_RECEIVE") || registration.Scope != plan.Manifest.Scope ||
             registration.Approval != plan.Authority || registration.Operation is not ("MOVE" or "ISOLATE") ||
             registration.ProductionMode is not ("TRIAL" or "PRODUCTION") || owner.Purchase == null ||
             plan.Scope.Mode != "REAL" || plan.Scope.Sandbox != null || plan.Scope.Environment != owner.Purchase.StockEnvironment)
@@ -74,9 +76,12 @@ internal sealed class StockMoveBatchV1
         var effects = StockPostingLegsV1.Plan(plan.Manifest, plan.Request, plan.Conversions);
         var capacity = await StockCapacityGroupV1.Collect(db, access, owner, plan, ct)
             ?? throw Error("STOCK_CAPACITY_SOURCE_REQUIRED");
-        var grants = await GrantsAsync(db, access, plan, address, effects, ct);
+        RequireTransitPlan(registration, plan, effects);
+        var grants = await GrantsAsync(db, access, plan, address, effects, registration, ct);
         var batch = new StockMoveBatchV1(db, parent, access, owner, plan, address, registration, capacity, effects, grants, observe);
         batch.RequirePlan(plan, address);
+        if (registration.Kind == "TRANSIT_RECEIVE")
+            await batch.RequireDispatchAsync(await StockCommittedCutV1.Capture(db, ct), true, ct);
         await batch.ReadAsync(StockMovePhaseV1.Locate, null, ct);
         return batch;
     }
@@ -85,7 +90,7 @@ internal sealed class StockMoveBatchV1
     {
         OperationsOwnerV1.RequireStockRoot(db, parent);
         if (current.Scope != plan.Scope || !ReferenceEquals(current.Scope.Transaction, db.Database.CurrentTransaction) ||
-            Key(current, key.Registration, Capacity.Proof, grants) != key || Digest(located) != Digest(address))
+            Digest(Key(current, key.Registration, Capacity.Proof, grants)) != keyDigest || Digest(located) != Digest(address))
             throw Unproven();
     }
 
@@ -101,6 +106,9 @@ internal sealed class StockMoveBatchV1
     {
         OperationsOwnerV1.RequireStockRoot(db, parent);
         await warehouses.ReadAsync(db, access, key, StockMovePhaseV1.Hold, null, ct);
+        siteReader = await access.SourceAsync(OperationsOwnerV1.PhysicalSite, ct);
+        await SitesAsync(true, ct);
+        await HoldLocationsAsync(ct);
         Held = await owner.HoldCurrentAsync(db, access, plan.Intent, ct) ?? throw StockMoveAdmissionV1.Hidden();
         RequirePlan(Held, StockPostingProviderV1.Validate(db, access, owner, plan.Intent, Held));
         Rejection = await owner.HoldFinalRejectionAsync(db, access, Held, ct);
@@ -116,17 +124,16 @@ internal sealed class StockMoveBatchV1
 
     internal async Task HoldEngineeringAsync(CancellationToken ct)
     {
-        siteReader = await access.SourceAsync(OperationsOwnerV1.PhysicalSite, ct);
-        await SitesAsync(true, ct);
         await releases.ReadAsync(db, access, key, StockMovePhaseV1.Hold, null, ct);
         CheckEvidence();
     }
 
     private async Task SitesAsync(bool initial, CancellationToken ct)
     {
-        foreach (var id in plan.Lines.SelectMany(l => l.Places).Select(p => p.Site).Distinct().Order())
+        foreach (var id in plan.Lines.SelectMany(l => l.Places).Select(p => p.Site)
+            .Concat((key.Registration.Transit ?? []).SelectMany(p => new[] { p.Origin.Site, p.Destination.Site })).Distinct().Order())
         {
-            var site = await PhysicalSiteIdentityReaderV1.ReadOwnedAsync(db, siteReader!, id, ct);
+            var site = await PhysicalSiteIdentityReaderV1.ReadOwnedAsync(db, siteReader!, id, ct, forWmsTargetAdoption: true);
             if (!site.Enabled) throw StockMoveAdmissionV1.Hidden();
             if (initial) sites.Add(id, Digest(site.Reference));
             else if (sites.GetValueOrDefault(id) != Digest(site.Reference)) throw Unproven();
@@ -136,23 +143,26 @@ internal sealed class StockMoveBatchV1
     internal async Task VerifyAsync(StockCommittedCutV1 committed, bool final, CancellationToken ct)
     {
         OperationsOwnerV1.RequireStockRoot(db, parent);
-        if (await owner.RegistrationAsync(db, access, plan.Intent, ct) != key.Registration ||
-            Digest(await GrantsAsync(db, access, plan, address, effects, ct)) != Digest(grants)) throw Unproven();
+        if (Digest(await owner.RegistrationAsync(db, access, plan.Intent, ct)) != Digest(key.Registration) ||
+            Digest(await GrantsAsync(db, access, plan, address, effects, key.Registration, ct)) != key.GrantsDigest) throw Unproven();
         RequirePlan(Held, StockPostingProviderV1.Validate(db, access, owner, plan.Intent, Held));
         await SitesAsync(false, ct);
+        await CheckLocationsAsync(committed, ct);
         await ReadAsync(final ? StockMovePhaseV1.Final : StockMovePhaseV1.Recheck, committed, ct);
+        if (key.Registration.Kind == "TRANSIT_RECEIVE") await RequireDispatchAsync(committed, false, ct);
         CheckEvidence();
         OperationsOwnerV1.RequireStockRoot(db, parent);
     }
 
     internal object Original => new
     {
-        key, sites, grants, Quality = Purchase.Quality, Warehouses = warehouses.Evidence,
+        key, sites, grants, transitMetadata, locationStamp, Quality = Purchase.Quality, Warehouses = warehouses.Evidence,
         Routes = routes.Evidence, Isolation = isolation.Evidence, Release = releases.Evidence
     };
 
     internal static async Task<StockMoveGrantV1[]> GrantsAsync(CP6Context db, OperationsAccessV1 access,
-        StockPostingAuthorityV1 plan, StockPostingSourceCutV1 address, StockPostingLineEffectV1[] effects, CancellationToken ct)
+        StockPostingAuthorityV1 plan, StockPostingSourceCutV1 address, StockPostingLineEffectV1[] effects,
+        StockMoveRegistrationV1 registration, CancellationToken ct)
     {
         var claims = plan.Lines.SelectMany(l => l.Claims).ToArray();
         var store = new ReservationStoreV1(db, access);
@@ -177,7 +187,8 @@ internal sealed class StockMoveBatchV1
             foreach (var claim in line.Claims.Where(c => c.ClaimId == use.Input.ClaimId).OrderBy(c => c.BindingId))
             {
                 var from = effects.Single(e => e.LineKey == line.LineKey).From;
-                var site = line.Places.Single(p => p.Location == from.Location && p.Warehouse == from.Warehouse).Site;
+                var site = from.Kind == "TRANSIT" ? registration.Transit!.Single(t => t.Line == line.LineKey).Origin.Site :
+                    line.Places.Single(p => p.Location == from.Location && p.Warehouse == from.Warehouse).Site;
                 if (request.Source.Dimensions != StockReservationDomainV1.From(line.Dimensions with { SiteId = site }) ||
                     request.Grant.Unit != line.Unit) throw StockMoveAdmissionV1.Hidden();
                 result.Add(new(line.LineKey, claim.ClaimId, claim.BindingId, claim.Revision, use.Input.ReservationId,
@@ -189,7 +200,8 @@ internal sealed class StockMoveBatchV1
         return result.ToArray();
     }
 
-    internal static StockMoveSegmentV1[] Segments(StockPostingAuthorityV1 plan, StockPostingLineEffectV1[] effects)
+    internal static StockMoveSegmentV1[] Segments(StockPostingAuthorityV1 plan, StockPostingLineEffectV1[] effects,
+        StockMoveRegistrationV1 registration)
     {
         var lines = plan.Lines.ToDictionary(l => l.LineKey, StringComparer.Ordinal);
         return effects.SelectMany(e =>
@@ -197,7 +209,9 @@ internal sealed class StockMoveBatchV1
             var line = lines[e.LineKey];
             Guid? Site(StockPostingLegV1 leg) => line.Places.SingleOrDefault(p =>
                 p.Warehouse == leg.Warehouse && p.Location == leg.Location)?.Site;
-            return e.Spans.Select(s => new StockMoveSegmentV1(e.LineKey, s, e.From, e.To, Site(e.From), Site(e.To),
+            var transit = registration.Transit?.Single(t => t.Line == e.LineKey);
+            return e.Spans.Select(s => new StockMoveSegmentV1(e.LineKey, s, e.From, e.To,
+                Site(e.From) ?? transit?.Origin.Site, Site(e.To) ?? transit?.Destination.Site,
                 line.Dimensions, line.Use));
         }).ToArray();
     }
@@ -224,13 +238,13 @@ internal sealed class StockMoveBatchV1
         if (supplied.Any(w => !RsvRules.Ref(w.Mapping) || !RsvRules.Ref(w.EnabledVersion) ||
             !RsvRules.Ref(w.AncestorVersion))) throw Unproven();
         Exact(Places(plan, Capacity.Proof), supplied.Select(w => w.Place));
-        var segments = Segments(plan, effects);
-        if (segments.Any(s => s.FromSite == null || s.ToSite != s.FromSite ||
+        var segments = Segments(plan, effects, key.Registration);
+        if (segments.Any(s => s.FromSite == null || s.ToSite == null ||
             s.Use.PurposeRef != s.Dimensions.OriginPurposeRef) ||
             plan.Lines.Any(l => l.QualityState != "RELEASED") ||
             segments.Where(s => s.Dimensions.SerialRef != null).GroupBy(s => s.Dimensions.SerialRef)
                 .Any(g => g.Count() != 1 || !RsvRules.Ref(g.Key))) throw Unproven();
-        Exact(Array.Empty<StockMoveRouteV1>(), routes.Evidence.Document.Members);
+        Exact(RequiredRoutes(segments, grants), routes.Evidence.Document.Members);
         var decisions = releases.Evidence.Document.Members;
         Exact(segments, decisions.Select(r => r.Segment));
         var required = new List<StockMoveIsolationV1>();

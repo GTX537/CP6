@@ -25,7 +25,7 @@ public partial class StockMovementService
         return metadata;
     }
 
-    private sealed record MoveStockMetadata(string OwnerType, string? OwnerCd, string? UnitCd,
+    internal sealed record MoveStockMetadata(string OwnerType, string? OwnerCd, string? UnitCd,
         decimal? UnitPrice, DateTime? ReceiveDate, DateTime? ExpiryDate, string? PaperRollNo,
         string QcStatus, bool RecallFlag)
     {

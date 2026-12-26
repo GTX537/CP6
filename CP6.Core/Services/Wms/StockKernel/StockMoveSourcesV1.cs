@@ -10,6 +10,7 @@ namespace CP6.Core.Services.Wms.StockKernel;
 internal interface IStockMoveOwnerV1 : IStockQuantitySourceV1
 {
     IqcInspectionOwnerV1 Purchase { get; }
+    LocationKindOwnerV1? LocationKinds => null;
     StockMoveSourcesV1 Sources => StockMoveSourcesV1.Unavailable;
     Task<StockMoveRegistrationV1?> RegistrationAsync(CP6Context db, OperationsAccessV1 access,
         ReturnStockPlanRefV1 intent, CancellationToken ct);
@@ -17,7 +18,10 @@ internal interface IStockMoveOwnerV1 : IStockQuantitySourceV1
 
 internal sealed record StockMoveRegistrationV1(ReturnStockPlanRefV1 Intent, StockSourceCanonicalV1 Canonical,
     StockSourceCanonicalV1 Transport, string Kind, ReturnStockScopeV1 Scope, FulfilmentRefV1 Approval,
-    string Operation, string ProductionMode);
+    string Operation, string ProductionMode, StockMoveTransitV1[]? Transit = null);
+
+internal sealed record StockMoveTransitV1(string Line, FulfilmentRefV1 Account, StockPostingPlaceAuthorityV1 Origin,
+    StockPostingPlaceAuthorityV1 Destination, StockPostingOriginalV1? Dispatch, string? DispatchLine);
 
 internal sealed record StockMoveKeyV1(Guid Tenant, Guid Environment, string Mode, Guid? Sandbox, Guid Actor,
     StockMoveRegistrationV1 Registration, string PlanDigest, string CapacityDigest, string GrantsDigest);
@@ -36,7 +40,7 @@ internal sealed record StockMoveIsolationV1(StockMoveSegmentV1 Segment, Fulfilme
     Guid Destination, string Operation);
 internal sealed record StockMoveRouteV1(StockMoveSegmentV1 Segment, StockMoveGrantV1? Grant);
 internal sealed record StockMoveWarehouseV1(StockMovePlaceV1 Place, FulfilmentRefV1 Mapping,
-    FulfilmentRefV1 EnabledVersion, FulfilmentRefV1 AncestorVersion);
+    FulfilmentRefV1 EnabledVersion, FulfilmentRefV1 AncestorVersion, string KindPolicy, StockRefV1? Kind);
 
 // 读锁覆盖成员及缺位。来源必须按 Keys 的顺序与自身写者争同一批门，复读阶段只能检查已持集合。
 internal enum StockMovePhaseV1 { Locate, Hold, Recheck, Final }
@@ -85,7 +89,7 @@ internal sealed class StockMoveSourceHoldV1<T>(IStockMoveSourceV1<T>[] providers
             !ReferenceEquals(scope.Transaction, db.Database.CurrentTransaction) || scope.Tenant != db.CurrentTenantId ||
             scope.Tenant != key.Tenant || scope.Actor != access.ActorId || scope.Actor != key.Actor ||
             scope.Environment != key.Environment || scope.Mode != "REAL" || scope.Sandbox != null ||
-            body.Key != key || body.Members == null || body.Members.Any(m => m == null) ||
+            Digest(body.Key) != Digest(key) || body.Members == null || body.Members.Any(m => m == null) ||
             body.Keys is not { Length: > 0 and <= 10000 } || body.Keys.Any(string.IsNullOrWhiteSpace) ||
             !body.Keys.SequenceEqual(body.Keys.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)) ||
             !RsvRules.Ref(proof.Original) || proof.Original.Owner != source.Owner || proof.Current != proof.Original ||

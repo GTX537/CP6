@@ -250,7 +250,8 @@ public partial class StockMovementService
             }
             var group=new StockPostingOriginalV1(QuantityOwner,id,intent.Digest);
             await StockPostingLegsV1.Identity(_db,group,effect,rooted,item.Dimensions,item.Allowance,effect.Spans.Length==0,ct);
-            var resulting=await ApplyQuantityLine(access,current.Manifest.PostingKind,id,effect,item,ct,quality,capacityGroup);
+            var resulting=await ApplyQuantityLine(access,current.Manifest.PostingKind,id,effect,item,ct,quality,capacityGroup,
+                move?.ArrivalMetadata(effect));
             movements.AddRange(resulting);
             if (capacity!=null) await capacity.Apply(effect,item,rooted,id,transitions,ct);
             foreach(var root in rooted.GroupBy(s=>s.RootId))
@@ -428,11 +429,11 @@ public partial class StockMovementService
 
     private async Task<Guid[]> ApplyQuantityLine(OperationsAccessV1 access,string kind,Guid operation,
         StockPostingLineEffectV1 effect,StockPostingLineAuthorityV1 facts,CancellationToken ct,StockIqcUseV1.Held? quality = null,
-        StockCapacityGroupV1? capacityGroup=null)
+        StockCapacityGroupV1? capacityGroup=null,MoveStockMetadata? arrival=null)
     {
         var ids=new List<Guid>();
         var claimed=facts.Claims.SelectMany(c=>c.Spans).Sum(s=>StockRmaPostingV1.Number(s.To)-StockRmaPostingV1.Number(s.From));
-        var metadata=new MoveStockMetadata(facts.Dimensions.Owner.Kind,facts.OwnerCode,facts.Unit.Id,null,null,null,null,
+        var metadata=arrival ?? new MoveStockMetadata(facts.Dimensions.Owner.Kind,facts.OwnerCode,facts.Unit.Id,null,null,null,null,
             facts.QualityState=="RELEASED" ? StockQcStatus.Passed : StockQcStatus.Pending,false);
         foreach(var leg in new[]{effect.From,effect.To}.Where(l=>l.Kind=="LOCATION"))
         {
