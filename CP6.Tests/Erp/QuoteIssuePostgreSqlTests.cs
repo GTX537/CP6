@@ -260,6 +260,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     public async Task WP0441_Departed_voter_allows_ending_rejected_seal_before_and_after_revision()
     {
         await using var h = await Seed();
+        await PrepareC03Queue(h);
         async Task<QuoteReceiptV1> Seal(DemoQuote q, QuoteReceiptV1 head)
         {
             var id = Guid.NewGuid();
@@ -717,9 +718,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             GRANT UPDATE(tenant_id) ON main_bp.mapping_slots,main_bp.mapping_reverse_claims,
                 main_bp.mapping_use_guards,main_bp.mapping_authorities TO {group};
             """;
-        await admin.Database.ExecuteSqlRawAsync(grants);
         async Task<QuoteReceiptV1> Seal(DemoQuote q, QuoteReceiptV1 head)
         {
+            // 等受理夹具建好来源表，再授权并切换到普通成员。
+            await admin.Database.ExecuteSqlRawAsync(grants);
             await h.Db.Database.OpenConnectionAsync();
             var change = $"SET ROLE {member}";
             await h.Db.Database.ExecuteSqlRawAsync(change);
