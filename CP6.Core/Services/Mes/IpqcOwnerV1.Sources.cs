@@ -103,14 +103,14 @@ public sealed partial class IpqcOwnerV1
         var bytes = Bytes(envelope);
         await ledger.RequireDelivery(id, "QA", bytes, ct);
         var original = await quality.IpqcOutputOriginal(access, proof, ct);
-        if (!QualityPolicyOwnerV1.MatchesIpqcRelease(original.Binding, chain.Snapshot))
-            throw Error("PURPOSE_UNPROVEN");
+        var selected = QualityPolicyOwnerV1.SelectIpqcOutputBinding(original.Bindings, binding, chain.Snapshot)
+            ?? throw Error("PURPOSE_UNPROVEN");
         var head = new EngineeringSourceRefV1(IpqcParticipantV1.Issuer, q.SourceKey, q.Revision, Hash(bytes));
         var map = new EngineeringSourceRefV1(IpqcParticipantV1.Issuer, IpqcIdentityV1.Derive("MAPPING", id), q.Revision, Digest(q));
         var source = new IpqcSourceV1(key with { SourceId = id }, head, map, binding.Site, binding.Baseline, binding.Purpose,
             fact.OccurredAt, null, [], envelope, q, output.Coordinates, bytes);
         if (chain.Snapshot.Deviation != null) throw Error("DEV_CLAIM_NOT_CONFIRMED");
-        return await PreparePopulation(access, source, original.Binding, original.Policy, original.Plan,
+        return await PreparePopulation(access, source, selected, original.Policy, original.Plan,
             [new("0", Format(Number(output.Quantity)))], fact.ActualId, null, ct);
     }
 

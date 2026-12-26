@@ -78,7 +78,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.Equal("APPLIED", (await service.WorkOrderFacts.AdoptAsync(Bytes(delivery))).State);
         }
         var outputSource = await service.RunWorkOrder(false, (a, ct) => service.OutputSource(a, root.RootId, prior!.OperationId, ct), default);
-        await ActivateIpqcOutputPolicy(h, f, snapshot, operation, outputSource.Technical!.UnitRef!);
+        var active = await ActivateIpqcOutputPolicy(h, f, snapshot, operation, outputSource.Technical!.UnitRef!);
         var fence = ScopeFence(h);
         var participant = new IpqcParticipantV1(h.Db);
         var baseline = Baselines(h, f.Files);
@@ -92,6 +92,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var final = (await output.DeclareAsync(new(Guid.NewGuid(), root.RootId, plan.OperationId,
             plan.Plan!.Digest, [new("A", "0", "1"), new("B", "1", "2")]))).Output;
         Assert.NotNull(final.Quality.Policy);
+        Assert.Equal(QualityPolicyOwnerV1.IpqcReference("QA-POL", active.Reference), final.Quality.Policy.Policy);
+        Assert.Equal(Bytes(final), Bytes(await output.ReadAsync(root.RootId, final.Id)));
         var ipqc = new IpqcOwnerV1(h.Db, authority, fence, new("DEMO"), service, quality, participant);
         var results = new List<Guid>();
         foreach (var key in new[] { new IpqcSourceKeyV1(root.RootId, "EXEC", site.Current.Generation, "2"),
@@ -142,6 +144,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 Assert.Equal("OPERATIONS_OUTCOME_UNKNOWN", await Denied(() => ipqc.BindAsync(command), 503));
                 Assert.False(lost.Armed);
                 task = await ipqc.OriginalAsync(root.RootId, command.OperationId);
+                var selected = Assert.Single(active.Original.Input.Bindings, b => b.DispatchId == snapshot.Source.DispatchId);
+                Assert.Equal(Bytes(selected), Bytes(task.Population.Binding));
+                Assert.Equal(selected.Specification, Assert.Single(task.Plan.Instructions).SpecificationRef);
+                Assert.Equal(final.Quality.Policy.Plan, task.Plan.PlanRef);
                 Assert.Equal(final.Quality.SourceKey, task.Source.Output!.SourceKey);
                 Assert.Empty(task.Source.Output.ReceiptMappings);
                 var alias = command with { OperationId = Guid.NewGuid(), Source = key with { SourceId = final.Quality.SourceKey } };
@@ -171,6 +177,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
         Assert.Equal(2, results.Count);
         Assert.NotEqual(results[0], results[1]);
+        var current = await quality.ReadAsync(active.Reference.Id, active.Reference.Version, null, default);
+        Assert.Equal("SUSPENDED", (await PolicyStep(quality, current, "SUSPEND")).Original.State);
+        Assert.Equal(Bytes(final), Bytes(await output.ReadAsync(root.RootId, final.Id)));
         Assert.Equal(2, await h.Db.Database.SqlQuery<int>($"""
             SELECT count(*)::int AS "Value" FROM cp6_ipqc_v1.tasks WHERE tenant_id={h.Tenant}
             """).SingleAsync());
@@ -202,7 +211,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
     }
 
-    private async Task ActivateIpqcOutputPolicy(Harness h, ReservationFixture f, WorkOrderManufacturingSnapshotV1 snapshot,
+    private async Task<QualityPolicyViewV1> ActivateIpqcOutputPolicy(Harness h, ReservationFixture f, WorkOrderManufacturingSnapshotV1 snapshot,
         WorkOrderOperationOccurrenceV1 operation, UomProfileRefV1 unit)
     {
         var b = JsonSerializer.Deserialize<EngineeringBaselineOriginalV1>(snapshot.BaselineOriginal, EngineeringProductStoreV1.Json)!;
@@ -223,11 +232,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var original = new QualitySourceOriginalV1(scope.Product, scope.Site, scope.Stage, scope.SourceKind, scope.Purpose,
             scope.From, scope.Until, [doc.Reference], doc.Reference, doc.Reference, "NONCONSUMPTIVE", [term], null, scope);
         var terms = await PublishedQualitySource(h, "QUALITY", "QAP-STANDARD-1", original);
-        var input = new QualityPolicyInputV1("试制产出全检", "REQUIRED", [binding], terms, [term], null, null, null);
+        // 通用条目故意放在前面，专用条目必须凭本次派发和许可选出。
+        var general = binding with { DispatchId = null, UseAuthorization = null };
+        var input = new QualityPolicyInputV1("试制产出全检", "REQUIRED", [general, binding], terms, [term], null, null, null);
         var fixture = new PolicyFixture(professional, input, original, Policies(h, f.Files),
             Policies(DecisionActor(h, f.Signed.Snapshot!.PolicyActor!.Value), f.Files));
         var plan = await PolicyStep(fixture.Author, await PolicyApproved(fixture, "PLAN", input, verifyCreateReplay: false), "FREEZE");
-        await PolicyStep(fixture.Author, await PolicyApproved(fixture, "POLICY",
+        return await PolicyStep(fixture.Author, await PolicyApproved(fixture, "POLICY",
             input with { ProfessionalTerms = null, Characteristics = null, Plan = plan.Reference }, verifyCreateReplay: false), "ACTIVATE");
     }
 }

@@ -81,6 +81,12 @@ public sealed partial class QualityPolicyOwnerV1
             quantity >= Number(s.Minimum) && (s.Maximum == null || quantity <= Number(s.Maximum));
     }
 
+    // QA 来源号尚未生成，不能推测限定域。先按建单也能复核的原件唯一定位，再检查时间窗。
+    internal static QualityTechnicalBindingV1? SelectIpqcOutputBinding(QualityTechnicalBindingV1[] bindings,
+        OutputInspectionBindingV1 output, WorkOrderManufacturingSnapshotV1 snapshot) =>
+        bindings.Where(b => OutputAxes(b, output) && MatchesIpqcRelease(b, snapshot) && b.Scope.Domains == null)
+            .Take(2).ToArray() is [var selected] ? selected : null;
+
     internal async Task<OutputInspectionProofV1?> HoldIpqcOutputPolicy(OperationsAccessV1 access,
         OutputInspectionBindingV1 binding, WorkOrderManufacturingSnapshotV1 snapshot, DateTimeOffset occurredAt, CancellationToken ct)
     {
@@ -93,11 +99,9 @@ public sealed partial class QualityPolicyOwnerV1
         var now = clock.GetUtcNow();
         var matches = (await store.Heads().Where(r => r.Kind == "POLICY" && r.State == "ACTIVE").ToListAsync(ct))
             .Select(r => QualityPolicyStoreV1.View(r, catalog))
-            // QA 来源号在声明选策后才生成，不能从现场身份域推测总体业务域及其覆盖区间。
-            .Where(v => v.Original.Input.Bindings.Any(b => OutputAxes(b, binding) &&
-                MatchesIpqcRelease(b, snapshot) && b.Scope.Domains == null &&
-                b.Scope.From <= occurredAt && occurredAt < b.Scope.Until &&
-                b.Scope.From <= now && now < b.Scope.Until)).ToArray();
+            .Where(v => SelectIpqcOutputBinding(v.Original.Input.Bindings, binding, snapshot) is { Scope: var scope } &&
+                scope.From <= occurredAt && occurredAt < scope.Until &&
+                scope.From <= now && now < scope.Until).ToArray();
         if (matches.Length != 1 || matches[0].Original.Input is not { Mode: "REQUIRED", Plan: { } plan }) return null;
         var policy = matches[0];
         var original = await Read(access, store, policy.Reference.Id, policy.Reference.Version, null, ct);
@@ -107,7 +111,7 @@ public sealed partial class QualityPolicyOwnerV1
         return new(binding, IpqcReference("QA-POL", policy.Reference), IpqcReference("QA-PLAN", plan), "REQUIRED", kind);
     }
 
-    internal async Task<(QualityTechnicalBindingV1 Binding, QualityPolicyRefV1 Policy, QualityPolicyRefV1 Plan)>
+    internal async Task<(QualityTechnicalBindingV1[] Bindings, QualityPolicyRefV1 Policy, QualityPolicyRefV1 Plan)>
         IpqcOutputOriginal(OperationsAccessV1 access, OutputInspectionProofV1 proof, CancellationToken ct)
     {
         RequireParticipant(db, access);
@@ -127,9 +131,9 @@ public sealed partial class QualityPolicyOwnerV1
         if (view.Original.Input is not { Mode: "REQUIRED", Plan: { } plan } ||
             IpqcReference("QA-POL", view.Reference) != reference || IpqcReference("QA-PLAN", plan) != proof.Plan ||
             (await Read(reader, store, plan.Id, plan.Version, plan.Revision, ct)).Reference != plan ||
-            view.Original.Input.Bindings.Where(b => OutputAxes(b, proof.Binding)).ToArray() is not [var binding])
+            !view.Original.Input.Bindings.Any(b => OutputAxes(b, proof.Binding)))
             throw Hidden();
-        return (binding, view.Reference, plan);
+        return (view.Original.Input.Bindings, view.Reference, plan);
     }
 
     internal async Task<string> IpqcUnitKind(OperationsAccessV1 access, UomProfileRefV1 unit, CancellationToken ct)
