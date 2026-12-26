@@ -30,6 +30,7 @@ export function same(left: unknown, right: unknown, field = ''): boolean {
   if (left == null || right == null) return left == null && right == null
   if (typeof left === 'number') return Number.isFinite(left) && left === right
   if (typeof left === 'string' && typeof right === 'string') {
+    if (field === 'offerKey') return left === right
     if (field !== 'conditionId' && /^(id|root|parent|copyFrom|copiedFrom|correctionKey)$|Id$/.test(field)) return sameId(left, right)
     if (field === 'validUntilUtc') return utc(left) === utc(right)
     return left.normalize() === right.normalize()
@@ -264,8 +265,10 @@ function validLegacyTypes(legacy: NonNullable<QuoteBasis['legacy']>) {
 
 function validLineage(v: QuoteBasis) {
   if (v.copiedFrom != null || v.copiedVersion != null) {
+    // 单读只有父版和实际业务要约号。旧 COPY 的派生号在匹配原命令时校验。
+    const offer = v.body.offerKey
     if (!id(v.copiedFrom) || sameId(v.copiedFrom, v.quoteId) || !integer(v.copiedVersion) || v.legacy != null
-      || !sameId(v.body.offerKey, v.quoteId)) return false
+      || offer.length > 128 || offer.trim() !== offer || /\p{Cc}/u.test(offer)) return false
   }
   const legacy = v.legacy, extra = v.legacyFields
   if (legacy == null || extra == null) return legacy == null && extra == null
@@ -334,21 +337,28 @@ export function validReceipt(v: QuoteReceipt, root: string) {
     && validDisclosures(v) && validConditions(v)
 }
 
+function offerOf(v: Pick<QuoteReceipt, 'quoteId' | 'copiedFrom' | 'body'>) {
+  return v.copiedFrom && sameId(v.body.offerKey, v.quoteId) ? id(v.quoteId)! : v.body.offerKey
+}
+
 // 同一封存版可由不同操作键查回，NO_CHANGE 只改变回执外层。普通读取也不回显命令。
 function sealedState({ operationId, intentDigest, outcome, request, ...state }: QuoteReceipt) {
-  if (state.copiedFrom != null) state.body = { ...state.body, offerKey: id(state.body.offerKey)! }
-  return state
+  return { ...state, body: { ...state.body, offerKey: offerOf(state) } }
 }
 
 function quoteRoot(v: QuoteReceipt) {
   const { quoteId, evidenceMode, copiedFrom, copiedVersion, legacy, legacyFields, body } = v
   return { quoteId, evidenceMode, copiedFrom, copiedVersion, legacy, legacyFields,
-    legalEntityKey: body.legalEntityKey, baseCd: body.baseCd, offerKey: copiedFrom ? id(body.offerKey) : body.offerKey }
+    legalEntityKey: body.legalEntityKey, baseCd: body.baseCd, offerKey: offerOf(v) }
+}
+
+export function sameQuoteRoot(left: QuoteReceipt, right: QuoteReceipt) {
+  return same(quoteRoot(left), quoteRoot(right))
 }
 
 // 两侧均已通过 validReceipt。后继草稿沿用上一封存版号，只有同版封存原件才可整体比对。
 export function historyFor(head: QuoteReceipt, past: QuoteReceipt, version: number) {
-  if (past.phase !== 'SEALED' || past.versionNo !== version || !same(quoteRoot(head), quoteRoot(past))) return
+  if (past.phase !== 'SEALED' || past.versionNo !== version || !sameQuoteRoot(head, past)) return
   if (head.phase !== 'SEALED' || head.versionNo !== version) return past
   // 等价 UUID 拼写、可空字段省略等不产生展示差异。
   if (same(sealedState(head), sealedState(past))) return head
@@ -407,7 +417,7 @@ export function matchesCommand(c: Command, v: QuoteReceipt) {
     || !has(v, 'request') || !commandFields(v.request!) || !same(c, v.request)) return false
   if (c.action === 'CREATE') return same(c.body, v.body) && same(c.legacyNo, v.legacy?.qtnNo)
     && (!v.legacy || v.legacy.staffCd === v.body.staffCd)
-  if (c.action === 'COPY') return sameId(v.copiedFrom, c.copyFrom) && v.copiedVersion === c.copyVersion
+  if (c.action === 'COPY') return sameId(v.body.offerKey, c.quoteId) && sameId(v.copiedFrom, c.copyFrom) && v.copiedVersion === c.copyVersion
     && !!revisionOf(c.ifMatch, c.copyFrom)
   const revision = revisionOf(c.ifMatch, c.quoteId)
   if (!revision || revision + 1 !== v.revision) return false

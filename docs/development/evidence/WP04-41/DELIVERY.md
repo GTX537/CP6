@@ -15,12 +15,22 @@
 |入口|次序和复核|
 |---|---|
 |受理入站和决定|交接根先于事件和意图。决定在交接根下登记决定、受理原件、结果目录、代次、受理发件箱，再登记发布。保留既有次序。|
-|外部结果登记|同地址尝试取得交接根，不持其他根等待。锁已存在的租户目录代次行，再验受理、事件、流和前驱，按 Authority、Kind、Key 保护控制空位与现行行，持锁登记。保存点回滚撤销本次登记。|
+|外部结果登记|同地址尝试取得交接根，不持其他根等待。即使下游只登记单根，正常竞争也可能立即返回 `LOCK_PLAN_UNPROVEN`，调用方应整笔回滚后重试。锁已存在的租户目录代次行，再验受理、事件、流和前驱，按 Authority、Kind、Key 保护控制空位与现行行，持锁登记。保存点回滚撤销本次登记。|
 |查询和认领|IAM 与范围租约，当前披露，适用原键，交接根及受理原件，受理冻结路由，BP 法人和映射，运营图，商业来源、汇率、EST，报价根和要约槽，再写绑定、反查、选择及原件。复制按根序重读父版和新根。|
 |封存|先定位批准者，原键和稳定业务范围在来源门之前。适用交接与目录代次、消息流、控制空位预锁均不提前做业务写入。随后走伙伴、运营图、审批、工程、估算及报价根。核实际送审至应用谱系后才记采用、版本、控制、适用 H06 及原命令。最终再次验证来源、权限、已写原件和共同期限。|
 |重放和撤销|消息保留可信路由、事件、序号、原 UTF-8、BodyHash、BusinessDigest 和 Trust。撤销先核权再取控制，不反取交接根。租约与确认只改投递状态。直报没有消息。|
 
-普通组对新表的读写取自操作原件与模式的直接 ACL。新表不向 PUBLIC 和纯继承成员直接授权。实际部署另需 erp_integration 模式 USAGE，受理 inbox、slot、handoff、request、decision、intake、result、command、execution 读权，结果登记、generation 行锁与更新、source_control 建行及行锁、source_publication 插入和读取，main_bp 的 mapping_slots、mapping_reverse_claims、mapping_use_guards、mapping_authorities 行锁能力。仅有 SELECT 不能代替锁权。未向生产角色补权。
+普通组对新表的读写取自操作原件与模式的直接 ACL。新表不向 PUBLIC 和纯继承成员直接授权。下表列出已有业务权限之外的受理、映射与发布依赖。各角色需有对应模式的 USAGE，行锁除 SELECT 外还需要相应表至少一列的 UPDATE 权限。未向生产角色补权。
+
+|角色与路径|对象与所需权限|
+|---|---|
+|报价写者核对受理|在 `erp_integration` 下对 `ic_inbox_v1`、`ic_slot_v1`、`ic_handoff_v1`、`ic_request_v1`、`ic_decision_v1`、`ic_intake_v1`、`ic_result_v1`、`ic_command_v1`、`ic_execution_v1` 有 SELECT。|
+|报价写者核对映射|除既有伙伴原件读权外，`main_bp` 下的 `mapping_slots`、`mapping_reverse_claims`、`mapping_use_guards`、`mapping_authorities` 需要 SELECT 和 FOR SHARE 行锁能力。|
+|报价写者封存并推进目录|`erp_integration.ic_result_v1` 需要 SELECT、INSERT。`ic_generation_v1` 需要 SELECT、INSERT、UPDATE 和 FOR NO KEY UPDATE 行锁。即使租户行已存在，INSERT … ON CONFLICT DO UPDATE 也要求 INSERT。|
+|报价写者登记发布|`erp_integration.ic_source_control_v1` 需要 SELECT、INSERT 和 FOR UPDATE 行锁能力。首次空位用事务咨询锁保护。`ic_source_publication_v1` 需要 INSERT、SELECT，冲突时读回原件核对，沿用同一组控制锁，不另取原件行锁，也不更新原件。|
+|I13 原链服务读者|读取 `erp_integration` 的 `ic_handoff_v1`、`ic_inbox_v1`、`ic_slot_v1`、`ic_request_v1`、`ic_generation_v1`、`ic_result_v1` 需要 SELECT。切点和分页记录 `ic_read_v1` 需要 SELECT、INSERT。服务读取不需要写结果、推进代次或登记发布，报价写者也不因封存而需要读写游标。|
+
+隔离用例 `WP0441_Ordinary_intake_writer_needs_generation_insert_and_not_reader_cursor_access` 在封存入口前切换到继承组权限的普通成员。仅缺代次 INSERT 时应拒绝且不留控制或消息，隔离组补齐该项后同号同体应成功。另核服务读者能读写游标但不能插入结果或推进代次。直报和撤组失权见 `WP0441_Ordinary_group_runs_seal_after_registration_and_loses_access_on_revoke`。
 
 ## 剩余出口
 

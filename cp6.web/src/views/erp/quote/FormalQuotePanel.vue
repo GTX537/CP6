@@ -145,9 +145,9 @@ const { t } = useI18n()
 const { root, draft, head, previous, selected, pending, busy, locked, message, decisionId, engineering,
   reset, load, select, send, write, candidates, lookup, choose, summary, readSummary } = useFormalQuote(() => props.legacy)
 const version = ref(1)
-function openOffer(id: string) {
+function openOffer(id: string, offerKey: string) {
   reset(id)
-  void load()
+  void load(undefined, offerKey)
 }
 function taxLabel(source: Sources) {
   return t(source.taxKind === 'EXEMPT' ? '免税' : '单一税率外税') + ' · ' + t('税率') + ' ' + source.taxRate + '%'

@@ -2,7 +2,11 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import QuoteIssuePanel from './QuoteIssuePanel.vue'
-import type { QuoteReceipt } from './formalQuoteContract'
+import FormalQuotePanel from './FormalQuotePanel.vue'
+import { matchesQuote } from './formalQuote'
+import { historyFor, validReceipt } from './formalQuoteChecks'
+import { original, read } from './formalQuoteSamples'
+import type { QuoteIntent, QuoteReceipt } from './formalQuoteContract'
 
 const api = vi.hoisted(() => ({ stamp: '业务甲', post: vi.fn(), get: vi.fn(), put: vi.fn() }))
 vi.mock('@/api/http', () => ({ default: api }))
@@ -20,6 +24,7 @@ function open() {
 
 beforeEach(() => {
   localStorage.clear()
+  sessionStorage.clear()
   api.stamp = '业务甲'
   vi.resetAllMocks()
   Object.defineProperty(navigator, 'locks', { configurable: true, value: {
@@ -143,7 +148,36 @@ describe('办理要约', () => {
     await panel.get('[data-offer-save]').trigger('click')
     await flushPromises()
     expect(api.put.mock.calls[0]?.[1].body.title).toBe('修改标题')
-    expect(panel.emitted('applied')).toEqual([[root]])
+    expect(panel.emitted('applied')).toEqual([[root, 'A']])
+    panel.unmount()
+  })
+  it('保存回滚核对结束后改稿，必须重新选源并另用新号', async () => {
+    const panel = open()
+    const current = { ...head, phase: 'DRAFT', body: draft }
+    await panel.setProps({ head: current, draft })
+    api.get.mockResolvedValue({ data: current })
+    api.post.mockImplementation((url: string) => url.endsWith('/check')
+      ? { data: { knowledge: 'NOT_OBSERVED', noEffectProven: false } }
+      : { data: { quoteId: root, kind: 'MANUAL', ifMatch: label, customer: approval, offerKey: 'A',
+        context: '核对客户', expiresAt: new Date(Date.now() + 600000).toISOString() } })
+    api.put.mockRejectedValueOnce(unavailable).mockRejectedValueOnce(failure(412, 'QUOTE_CONTEXT_STALE'))
+    await panel.get('[data-offer-kind]').setValue('MANUAL')
+    for (const title of ['校准', '改稿后报价']) {
+      await panel.setProps({ draft: { ...draft, title } })
+      expect(panel.find('[data-offer-save]').exists()).toBe(false)
+      await panel.get('[data-offer-lookup]').trigger('click')
+      await flushPromises()
+      await panel.get('[data-offer-save]').trigger('click')
+      await flushPromises()
+      if (title === '校准') {
+        await panel.findAll('button').find(b => b.text() === '核对回滚并结束')!.trigger('click')
+        await flushPromises()
+      }
+    }
+    expect(api.put.mock.calls[1]![1].body.title).toBe('改稿后报价')
+    expect(api.put.mock.calls[1]![2].headers['Idempotency-Key']).not.toBe(api.put.mock.calls[0]![2].headers['Idempotency-Key'])
+    expect(localStorage.length).toBe(0)
+    expect(panel.find('[data-offer-save]').exists()).toBe(false)
     panel.unmount()
   })
   it('按准确父版预览，改号使预览失效，回包仅切到新根', async () => {
@@ -168,31 +202,300 @@ describe('办理要约', () => {
     const request = api.post.mock.calls[2]?.[1]
     expect(request.copy).toMatchObject({ parent: root, version: 1, offerKey: 'C' })
     expect(request.quoteId).not.toBe(root)
-    expect(panel.emitted('applied')).toEqual([[request.quoteId]])
+    expect(panel.emitted('applied')).toEqual([[request.quoteId, 'C']])
     panel.unmount()
   })
 })
 
-describe('原编号去留', () => {
+const failure = (status: number, code: string, cache = 'no-store') => ({ response: { status,
+  data: status === 404 ? { code: 404, message: code } : { code }, headers: { 'cache-control': cache } } })
+const unavailable = failure(503, 'QUOTE_SOURCE_UNAVAILABLE')
+
+describe('VA41 新组件与正式报价工作区', () => {
+  const real = (name: string): QuoteReceipt => ({ ...read(name), evidenceMode: 'REAL' })
+  function workbench() {
+    return mount(FormalQuotePanel, { props: { legacy: {} },
+      global: { plugins: [createI18n({ legacy: false, locale: 'zh-CN', missingWarn: false, fallbackWarn: false })] } })
+  }
+  async function load(value: QuoteReceipt) {
+    api.get.mockResolvedValue({ data: value })
+    const panel = workbench()
+    await panel.get('[data-root]').setValue(value.quoteId)
+    await panel.get('[data-load]').trigger('click')
+    await flushPromises()
+    expect(panel.find('[data-phase]').exists()).toBe(true)
+    return panel
+  }
+
+  it('单读保留业务要约号，旧复制原命令仍核对派生号', () => {
+    const copy = real('copy')
+    const intent = original('copy')
+    api.stamp = intent.identityStamp
+    const reply = { ...read('copy'), request: intent.command }
+    expect(matchesQuote(intent, reply)).toBe(true)
+    copy.body.offerKey = reply.body.offerKey = 'OFFER-B'
+    expect(matchesQuote(intent, reply)).toBe(false)
+    expect(validReceipt(copy, copy.quoteId)).toBe(true)
+    copy.body.offerKey = ' '
+    expect(validReceipt(copy, copy.quoteId)).toBe(false)
+  })
+
+  it('同根历史和后续命令必须沿用原业务要约号', () => {
+    const past = real('seal'), later = real('revise')
+    for (const value of [past, later]) {
+      value.copiedFrom = approval
+      value.copiedVersion = 1
+      value.body.offerKey = 'OFFER-B'
+      expect(validReceipt(value, value.quoteId)).toBe(true)
+    }
+    expect(historyFor(later, past, 1)).toBe(past)
+    const intent: QuoteIntent = original('revise')
+    api.stamp = intent.identityStamp
+    const basis = { ...intent.basis!, evidenceMode: 'REAL' as const, copiedFrom: approval, copiedVersion: 1, body: past.body }
+    const reply = { ...later, request: intent.command }
+    expect(matchesQuote({ ...intent, basis }, reply)).toBe(true)
+    later.body.offerKey = 'OFFER-C'
+    expect(historyFor(later, past, 1)).toBeUndefined()
+    expect(matchesQuote({ ...intent, basis }, reply)).toBe(false)
+  })
+
+  it.each([false, true])('另号复制后父页读取，刷新后重新选价和保存，读取错号=%s', async wrong => {
+    const parent = real('seal'), child = real('copy')
+    let panel = await load(parent)
+    api.post.mockImplementationOnce((_url, input) => ({ data: input }))
+      .mockImplementationOnce((_url, input, config) => {
+        child.eTag = child.eTag.replace(child.quoteId, input.quoteId)
+        child.quoteId = input.quoteId
+        child.body.offerKey = wrong ? 'OFFER-C' : input.copy.offerKey
+        api.get.mockResolvedValue({ data: child })
+        return { data: { commandKey: config.headers['Idempotency-Key'], ifMatch: parent.eTag, request: input,
+          outcome: 'COMMITTED', revision: 1, versionNo: 0, eTag: child.eTag } }
+      })
+    await panel.get('[data-offer-number]').setValue('OFFER-B')
+    await panel.get('[data-offer-preview]').trigger('click')
+    await flushPromises()
+    await panel.get('[data-offer-copy]').trigger('click')
+    await flushPromises()
+    expect(api.get).toHaveBeenLastCalledWith('/quotations/formal/' + child.quoteId)
+    if (wrong) {
+      expect(panel.text()).toContain('报价内容不一致')
+      expect(panel.find('[data-offer-kind]').exists()).toBe(false)
+      panel.unmount()
+      return
+    }
+    expect(panel.find('[data-offer-kind]').exists()).toBe(true)
+    expect(panel.get<HTMLInputElement>('[data-root]').element.value).toBe(child.quoteId)
+    panel.unmount()
+    panel = await load(child)
+    const saved = real('save'), lineId = child.body.lines[0]!.lineId
+    saved.eTag = saved.eTag.replace(saved.quoteId, child.quoteId)
+    saved.quoteId = child.quoteId
+    saved.copiedFrom = parent.quoteId
+    saved.copiedVersion = parent.versionNo
+    saved.body.engineeringLineId = saved.body.lines[0]!.lineId = saved.sources!.lines[0]!.lineId = lineId
+    saved.body.offerKey = 'OFFER-B'
+    await panel.get('input[placeholder="YYYY-MM-DDTHH:mm:ssZ"]').setValue(saved.body.validUntilUtc!)
+    api.post.mockImplementationOnce((_url, request) => ({ data: { quoteId: child.quoteId, eTag: child.eTag, request,
+      items: [{ label: '重新选择服务价', body: saved.body }] } }))
+    const click = async (text: string) => {
+      await panel.findAll('button').find(b => b.text() === text)!.trigger('click')
+      await flushPromises()
+    }
+    await click('查询可用来源')
+    expect(api.post.mock.calls[2]![1].offerKey).toBe('OFFER-B')
+    await click('重新选择服务价')
+    api.post.mockResolvedValueOnce({ data: { quoteId: child.quoteId, kind: 'INTAKE', handoffId: approval,
+      intakeId: '受理单', ifMatch: child.eTag, customer: saved.body.customer!.id, offerKey: 'OFFER-B',
+      context: '重新核对', expiresAt: new Date(Date.now() + 600000).toISOString() } })
+    await panel.get('[data-offer-kind]').setValue('INTAKE')
+    await panel.get('[data-offer-id]').setValue(approval.toUpperCase())
+    await panel.get('[data-offer-lookup]').trigger('click')
+    await flushPromises()
+    api.put.mockImplementationOnce((_url, input, config) => {
+      api.get.mockResolvedValue({ data: saved })
+      return { data: { commandKey: config.headers['Idempotency-Key'], ifMatch: child.eTag, request: input,
+        outcome: 'COMMITTED', revision: saved.revision, versionNo: 0, eTag: saved.eTag } }
+    })
+    await panel.get('[data-offer-save]').trigger('click')
+    await flushPromises()
+    expect(api.put.mock.calls[0]![1]).toMatchObject({ action: 'SAVE', quoteId: child.quoteId, body: saved.body })
+    expect(panel.get('[data-phase]').text()).toContain('修订 2')
+    expect(localStorage.length).toBe(0)
+    panel.unmount()
+  })
+
   it.each([
-    [404, 'RESOURCE_NOT_FOUND'], [403, 'FORBIDDEN'], [409, 'COMMAND_KEY_REUSED'],
-    [412, 'QUOTE_SOURCE_STALE'], [412, 'QUOTE_CONTEXT_STALE'], [422, 'QUOTE_INVALID'],
-    [503, 'OPERATIONS_OUTCOME_UNKNOWN'], [0, '断线'],
-  ] as const)('同号再发后收到 %s %s，保留编号且只能查回', async (status, code) => {
-    const failure = (n: number, reason: string) => ({ response: { status: n, data: { code: reason },
-      headers: { 'cache-control': 'no-store' } } })
-    api.post.mockRejectedValueOnce(failure(503, 'TECHNICAL_RETRY'))
-      .mockRejectedValueOnce(status === 0 ? Error(code) : failure(status, code))
+    ['save', '保存草稿', '保存并认领要约', '[data-offer-kind]'],
+    ['seal', '复制为新报价', '预览另号复制', '[data-offer-preview]'],
+    ['apply', '封存不可变版本，不签发', '封存已核对来源的报价', '[data-offer-seal]'],
+  ] as const)('已登记稿误点旧操作 %s，保持报价可见且刷新不恢复未知', async (name, action, hint, selector) => {
+    const value = real(name)
+    const panel = await load(value)
+    api.post.mockRejectedValueOnce({ response: { status: 409, data: { code: 'SOURCE_OFFER_CLAIM_REQUIRED' } } })
+    await panel.findAll('button').find(b => b.text() === action)!.trigger('click')
+    await flushPromises()
+    expect(api.post).toHaveBeenCalledOnce()
+    expect(panel.get('[role="status"]').text()).toContain(hint)
+    expect(panel.find(selector).exists()).toBe(true)
+    expect(panel.find('[data-recover]').exists()).toBe(false)
+    expect(panel.get('[data-root]').attributes('disabled')).toBeUndefined()
+    expect(sessionStorage.length).toBe(0)
+    panel.unmount()
+    const again = await load(value)
+    expect(again.find(selector).exists()).toBe(true)
+    expect(api.get).toHaveBeenCalledTimes(2)
+    again.unmount()
+  })
+
+  it('旧操作断线后重挂查回 404 或拒绝，均不能清掉未决原号', async () => {
+    const panel = await load(real('save'))
+    api.post.mockRejectedValueOnce(Error('断线'))
+    await panel.findAll('button').find(b => b.text() === '保存草稿')!.trigger('click')
+    await flushPromises()
+    const original = sessionStorage.getItem('cp6.qtn.intent.v1')
+    expect(original).toBeTruthy()
+    panel.unmount()
+    api.get.mockRejectedValueOnce(failure(404, 'RESOURCE_NOT_FOUND'))
+      .mockRejectedValueOnce(failure(409, 'SOURCE_OFFER_CLAIM_REQUIRED'))
+    const again = workbench()
+    await flushPromises()
+    await again.get('[data-recover]').trigger('click')
+    await flushPromises()
+    expect(again.find('[data-recover]').exists()).toBe(true)
+    expect(sessionStorage.getItem('cp6.qtn.intent.v1')).toBe(original)
+    expect(api.post).toHaveBeenCalledOnce()
+    again.unmount()
+  })
+})
+
+const sealResult = (_url: string, input: unknown, options: { headers: Record<string, string> }) => ({ data: {
+  commandKey: options.headers['Idempotency-Key'], ifMatch: label, request: input, outcome: 'COMMITTED',
+  revision: 6, versionNo: 1, eTag: '"QTN1:' + root + ':6:' + 'c'.repeat(64) + '"',
+  control: { quoteId: root, versionNo: 1, revision: 1, status: 'DRAFT',
+    digest: 'b'.repeat(64), net: '123.45', currency: 'CNY', eTag: '"QTN-CONTROL:' + root + ':1:1"' },
+} })
+
+describe('原编号去留', () => {
+  const outcomes: [number, string, ('重试' | '查回')?][] = [
+    [400, 'QUOTE_COMMAND_INVALID'], [400, 'PRECONDITION_BODY_MISMATCH'], [403, 'FORBIDDEN'],
+    [404, 'RESOURCE_NOT_FOUND'], [409, 'COMMAND_KEY_REUSED'], [409, 'SOURCE_OFFER_CONFLICT'],
+    [409, 'SOURCE_OFFER_CLAIM_REQUIRED'], [409, 'SOURCE_BINDING_CONFLICT'], [409, 'QUOTE_PHASE_CONFLICT'],
+    [409, 'QUOTE_ROOT_EXISTS'], [409, 'QUOTE_NOT_EDITABLE'], [409, 'QUOTE_PREDECESSOR_UNPROVEN'],
+    [409, 'QTN_SAME_VERSION_CONTENT_CONFLICT'], [409, 'INCOMPLETE'], [409, 'CONFLICT'],
+    [409, 'EST_CORRECTION_MISMATCH'], [409, 'QUOTE_APPLICATION_REQUIRED'], [409, 'QUOTE_DECISION_MISMATCH'],
+    [409, 'BP_SCOPE_READ_ONLY'], [412, 'QUOTE_SOURCE_STALE'], [412, 'QUOTE_CONTEXT_STALE'],
+    [412, 'QUOTE_ENGINEERING_CHANGED'], [412, 'QUOTE_STALE'], [422, 'QUOTE_INVALID'],
+    [503, 'TECHNICAL_RETRY', '重试'], [409, 'LOCK_BUSY', '重试'], [409, 'TEMPORARILY_PAUSED', '重试'],
+    [503, 'LOCK_PLAN_UNPROVEN', '重试'], [503, 'QUOTE_SOURCE_UNAVAILABLE', '重试'],
+    [503, 'OPERATIONS_OUTCOME_UNKNOWN', '查回'], [0, '断线', '查回'], [200, '回包不符', '查回'],
+    [503, '缺少禁止缓存头', '查回'], [503, '未知错误', '查回'], [409, '未知冲突', '查回'],
+  ]
+  for (const retry of [false, true]) {
+    it.each(outcomes)((retry ? '回滚后重试' : '首次发送') + ' %s %s', async (status, code, next = undefined) => {
+      if (retry) api.post.mockRejectedValueOnce(failure(503, 'TECHNICAL_RETRY'))
+      if (status === 200) api.post.mockResolvedValueOnce({ data: { outcome: 'COMMITTED' } })
+      else api.post.mockRejectedValueOnce(status === 0 ? Error(code) : code === '缺少禁止缓存头'
+        ? failure(503, 'QUOTE_SOURCE_UNAVAILABLE', '') : failure(status, code))
+      const panel = open()
+      await panel.get('[data-offer-seal]').trigger('click')
+      await flushPromises()
+      if (retry) {
+        await panel.get('[data-offer-retry]').trigger('click')
+        await flushPromises()
+        expect(api.post.mock.calls[0]).toEqual(api.post.mock.calls[1])
+      }
+      expect(localStorage.length).toBe(next ? 1 : 0)
+      expect(panel.find('[data-offer-recover]').exists()).toBe(!!next)
+      expect(panel.find('[data-offer-retry]').exists()).toBe(next === '重试')
+      expect(panel.find('[data-offer-seal]').exists()).toBe(!next)
+      expect(panel.emitted('applied')).toBeUndefined()
+      panel.unmount()
+    })
+  }
+
+  it('VA41 来源不可用后重挂，查回 404 不清号，原号原体重试封存成功', async () => {
+    api.post.mockRejectedValueOnce(unavailable).mockImplementationOnce(sealResult)
+    const first = open()
+    await first.get('[data-offer-seal]').trigger('click')
+    await flushPromises()
+    expect(first.text()).toContain('来源暂不可用')
+    first.unmount()
+    const panel = open()
+    await flushPromises()
+    api.get.mockRejectedValueOnce(failure(404, 'RESOURCE_NOT_FOUND'))
+    await panel.get('[data-offer-recover]').trigger('click')
+    await flushPromises()
+    expect(localStorage.length).toBe(1)
+    await panel.get('[data-offer-retry]').trigger('click')
+    await flushPromises()
+    expect(api.post.mock.calls[1]).toEqual(api.post.mock.calls[0])
+    expect(panel.emitted('applied')).toHaveLength(1)
+    expect(localStorage.length).toBe(0)
+    panel.unmount()
+  })
+
+  it.each(['查回', '核对'])('%s声称已登记但回包不符，重挂后仍只能查回', async mode => {
+    const panel = open()
+    api.post.mockRejectedValueOnce(unavailable)
+    await panel.get('[data-offer-seal]').trigger('click')
+    await flushPromises()
+    const result = { commandKey: crypto.randomUUID(), outcome: 'COMMITTED' }
+    if (mode === '查回') {
+      api.get.mockResolvedValueOnce({ data: result })
+      await panel.get('[data-offer-recover]').trigger('click')
+    } else {
+      api.post.mockResolvedValueOnce({ data: { knowledge: 'REGISTERED', noEffectProven: false, result } })
+      await panel.findAll('button').find(b => b.text() === '核对回滚并结束')!.trigger('click')
+    }
+    await flushPromises()
+    expect(panel.emitted('applied')).toBeUndefined()
+    panel.unmount()
+    const again = open()
+    await flushPromises()
+    expect(again.find('[data-offer-recover]').exists()).toBe(true)
+    expect(again.find('[data-offer-retry]').exists()).toBe(false)
+    expect(again.text()).not.toContain('核对回滚并结束')
+    again.unmount()
+  })
+
+  it.each(['NOT_OBSERVED', 'REJECTED'])('来源回滚后核对 %s 才能结束，再办换号', async knowledge => {
+    api.post.mockRejectedValueOnce(unavailable).mockRejectedValueOnce(Error('核对断线'))
+      .mockResolvedValueOnce({ data: { knowledge: 'UNKNOWN', noEffectProven: false } })
+      .mockResolvedValueOnce({ data: { knowledge, noEffectProven: false, reason: knowledge === 'REJECTED' ? 'QUOTE_SOURCE_UNAVAILABLE' : null } })
+      .mockImplementationOnce(sealResult)
     const panel = open()
     await panel.get('[data-offer-seal]').trigger('click')
     await flushPromises()
-    await panel.get('[data-offer-retry]').trigger('click')
+    const end = () => panel.findAll('button').find(b => b.text() === '核对回滚并结束')!
+    const [, body, config] = api.post.mock.calls[0]!
+    const key = config.headers['Idempotency-Key']
+    for (const size of [1, 1, 0]) {
+      await end().trigger('click')
+      await flushPromises()
+      expect(api.post).toHaveBeenLastCalledWith('/main/v1/quotations/commands/' + key + '/check', body, { headers: { 'If-Match': label } })
+      expect(localStorage.length).toBe(size)
+    }
+    await panel.get('[data-offer-seal]').trigger('click')
     await flushPromises()
-    expect(api.post).toHaveBeenCalledTimes(2)
-    expect(api.post.mock.calls[0]).toEqual(api.post.mock.calls[1])
+    expect(api.post.mock.calls[4]![2].headers['Idempotency-Key']).not.toBe(key)
+    panel.unmount()
+  })
+
+  it('VA41 切换报价后迟到的旧封存答复不能清旧号或切页', async () => {
+    let release!: () => void
+    api.post.mockImplementation((url, input, options) => new Promise(resolve => {
+      release = () => resolve(sealResult(url, input, options))
+    }))
+    const panel = open()
+    await panel.get('[data-offer-seal]').trigger('click')
+    await flushPromises()
+    const other = read('copy')
+    await panel.setProps({ head: other, draft: other.body })
+    release()
+    await flushPromises()
+    expect(panel.emitted('applied')).toBeUndefined()
+    expect(panel.find('[data-offer-kind]').exists()).toBe(true)
     expect(localStorage.length).toBe(1)
-    expect(panel.find('[data-offer-recover]').exists()).toBe(true)
-    expect(panel.find('[data-offer-retry]').exists()).toBe(false)
     panel.unmount()
   })
 })

@@ -88,10 +88,11 @@ public sealed partial class FormalQuoteOwnerV1
         {
             if (intake is not CommercialIntakeService service) throw Unavailable();
             held = await service.HoldQuoteAsync(db, Native, write, origin, creation, validation, ct) ?? throw Unavailable();
-            route = await service.QuoteRoute(db, Native, write, held, ct);
+            // 选源、保存和另号复制都要先核实冻结路由，不能把暂缺的路由永久绑定到要约。
+            route = await service.QuoteRoute(db, Native, write, held, ct) ?? throw Unavailable();
             if (seal)
             {
-                if (route == null || saved?.Route != route) throw Unavailable();
+                if (saved?.Route != route) throw Unavailable();
                 var publisher = new QuoteResultPublisherV1(db, session.Offers);
                 var before = await publisher.Head(state.QuoteId, ct);
                 if ((before == null) != (state.VersionNo == 0)) throw Invalid("INCOMPLETE", 409);
@@ -379,13 +380,16 @@ public sealed partial class FormalQuoteOwnerV1
     public Task<QuoteOfferResultV1> WriteOfferAsync(Guid key, string tag, QuoteOfferRequestV1 input, CancellationToken ct = default) =>
         WriteOffer(key, tag, input, new([tag], [], [], [key.ToString("D")]), false, ct);
 
-    private sealed class OfferCheckRollback : InvalidOperationException { }
+    private sealed class OfferCheckRollback(string? reason = null) : InvalidOperationException
+    {
+        internal string? Reason { get; } = reason;
+    }
 
     internal async Task<QuoteOfferCheckV1> CheckOffer(Guid key, string tag, QuoteOfferRequestV1 request,
         QuoteOfferHeadersV1 headers, CancellationToken ct)
     {
         try { return new("REGISTERED", false, await WriteOffer(key, tag, request, headers, true, ct), null); }
-        catch (OfferCheckRollback) { return new("NOT_OBSERVED", false, null, null); }
+        catch (OfferCheckRollback check) { return new(check.Reason == null ? "NOT_OBSERVED" : "REJECTED", false, null, check.Reason); }
         catch (OrderPriceCorrectionException e) when (e.Status is 400 or 409 or 412 or 422 && e.Message != "COMMAND_KEY_REUSED")
         { return new("REJECTED", false, null, e.Message); }
         catch (OrderPriceCorrectionException e) when (e.Status == 503) { return new("UNKNOWN", false, null, e.Message); }
@@ -431,9 +435,17 @@ public sealed partial class FormalQuoteOwnerV1
             QuoteReceiptV1 receipt;
             QuoteControlV1? control = null;
             var replay = false;
-            if (request.Action == "SAVE") receipt = await SaveOffer(session, request, operation, tag, token);
-            else if (request.Action == "COPY") receipt = (await CopyOffer(session, request, operation, tag, false, token))!;
-            else (receipt, control, replay) = await SealOffer(session, operation, tag, request, voters, token);
+            try
+            {
+                if (request.Action == "SAVE") receipt = await SaveOffer(session, request, operation, tag, token);
+                else if (request.Action == "COPY") receipt = (await CopyOffer(session, request, operation, tag, false, token))!;
+                else (receipt, control, replay) = await SealOffer(session, operation, tag, request, voters, token);
+            }
+            catch (OrderPriceCorrectionException error) when (inspect && error is { Status: 503, Message: "QUOTE_SOURCE_UNAVAILABLE" })
+            {
+                // 只在持锁查无原件后的试办中报告来源拒绝。查号失败和回滚失败仍是未知。
+                throw new OfferCheckRollback(error.Message);
+            }
             var reply = new QuoteOfferResultV1(key, tag, request, replay ? "NO_CHANGE" : "COMMITTED", receipt.ETag,
                 receipt.State.Revision, receipt.State.VersionNo, control);
             if (inspect) throw new OfferCheckRollback();
