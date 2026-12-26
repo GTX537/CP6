@@ -1,4 +1,5 @@
-import { AxiosError, type AxiosAdapter } from 'axios'
+import { AxiosError, CanceledError, type AxiosAdapter } from 'axios'
+import { ElMessage } from 'element-plus'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import http from './http'
 
@@ -46,5 +47,16 @@ describe('business effects during authentication recovery', () => {
     await expect(http.post('/orders/submit', { operationId: 'original' })).rejects.toBeDefined()
     await expect(http.get('/orders')).rejects.toBeDefined()
     expect(adapter).not.toHaveBeenCalled()
+  })
+})
+
+describe('请求失败提示', () => {
+  it('主动取消不提示，超时仍提示', async () => {
+    http.defaults.adapter = (async config => { throw new CanceledError('canceled', config) }) satisfies AxiosAdapter
+    await expect(http.get('/dashboard/card')).rejects.toBeDefined()
+    expect(ElMessage.error).not.toHaveBeenCalled()
+    http.defaults.adapter = (async config => { throw new AxiosError('timeout', 'ECONNABORTED', config) }) satisfies AxiosAdapter
+    await expect(http.get('/dashboard/card')).rejects.toBeDefined()
+    expect(ElMessage.error).toHaveBeenCalledOnce()
   })
 })
