@@ -36,7 +36,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var h = f.H;
             var db = h.Db;
             var birth = await BirthAsync(f, f.Roots[0]);
-            var mapping = await MappingAdmin(h);
+            var mapping = await RegisteredReturnDepartments(h);
             var sourceRow = await db.Stocks.AsNoTracking().SingleAsync(s => s.LotNo == birth.LotCode && !s.IsDeleted);
             await BindStandalone(h, mapping, "stock", sourceRow.Id, mapping.Child);
             var target = await TargetAsync(f, "MV-ROLE");
