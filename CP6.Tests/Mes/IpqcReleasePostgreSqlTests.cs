@@ -13,7 +13,7 @@ namespace CP6.Tests.Erp;
 
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
-    // 长链只模拟现场采集和设备准入输入。工单下达、产出、检验策略和建单均走实际入口。
+    // 现场采集、设备准入输入和上游工单质量映射由测试夹具提供。工单下达、产出、检验策略和建单均走实际入口。
     [CurrentPermissionPostgresFact(Timeout = 18_000_000)]
     public async Task Wp0905_real_release_two_sources_independent_frozen_tasks()
     {

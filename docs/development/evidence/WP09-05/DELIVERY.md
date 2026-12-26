@@ -35,6 +35,10 @@ I03、I05 使用同一上下文内的 PostgreSQL ReadCommitted 事务和最终�
 
 声明最终产出时，从已提交的同代次完工事件核对实际身份、产出编号和依据。策略必须同时覆盖完工发生时刻与当前时刻，起点包含、终点不包含。完工后才生效的策略不能补作该次完工的依据，产出继续待核，不放开收货。
 
+已有现场映射时，声明、提交复核和收货当前门都按已提交的制造快照核对派发号与使用许可，沿用建单的同一判断。声明时尚无 QA 来源号，不能证明限定的业务域或其局部区间覆盖本次产出。此类策略与许可不符的策略均不选用。产出保留，策略留空，收货不放行。原件不增加字段，后继策略不能替换原件中的策略。
+
+登记与解析分两笔提交。I03 新解析和 I05 首次建单都在工单写门内复查旧质检单。若已有旧单，返回 `FAMILY_PROOF_INCOMPLETE`，保留已提交的登记、解析和任务。按原键或版本查回仍走原读门，未切换旧质检写者。
+
 ## 查回与身份
 
 版本入口为 `GET {root}/tasks/{task}/revisions/{revision}`。解析与建单原键分别用 `GET {root}/resolutions/{operation}` 和 `GET {root}/operations/{operation}`。均重核质检 query、相应计划员动作、工单、执行、现场、站点与专业原件，产出另核 output.read。无权和查无同为 404 `RESOURCE_NOT_FOUND`。动作仅入 306 目录，默认授权集合不增加。没有页面和客户端存档改动。
@@ -116,6 +120,7 @@ R3B 原件在 `D:/CP6-test-artifacts/WP09-05/a-r3-20261225T091626Z/`。按组使
 |---|---|
 |本卡迁移|对具备原业务直接授权的组授予 `cp6_ipqc_v1` 的 USAGE、sources、tasks、slots、commands 的 SELECT 和 INSERT。四表强制行级安全，纯成员和 PUBLIC 无直接授权，无新增函数授权|
 |既有业务与锁依赖|迁移前原业务读写组见仓外 `R3Probe.cs:77–92`。恢复库另需访问原有模式、表和就绪检查函数。平台根读取和更新 revision，范围围栏读取及 UPDATE(epoch) 支持 FOR UPDATE。既有 SHARE 和 SHARE ROW EXCLUSIVE 表锁在本夹具对 46 张表使用 MAINTAIN，单有 SELECT 不够。工程基线私有表由 hold_source(text) 代锁。完整测试配置见 `ordinary-c4.sql`，未证明是最小权限集|
+|部署前另核|在上述清单之外，工序和最终产出的解析均需核对 `cp6_quality_policy_v1.family_outbox` 的 INSERT 权限。最终产出来源还需核对 `cp6_mes_output_v1.commands` 的 SELECT 权限。见复核原件 `VERIFY-A/access-audit.tsv`。本轮不新增授权|
 
 前三次普通角色失败分别缺少工程基线 `hold_source(text)` 的 EXECUTE、`cp6_approval_runtime_v2` 的 USAGE 和资源来源 `payload(text,jsonb)` 的 EXECUTE。只调整隔离测试组，未补授本卡模式或改产品迁移。失败和复测原件见 `role-red.tsv`、`role-check.tsv`。
 

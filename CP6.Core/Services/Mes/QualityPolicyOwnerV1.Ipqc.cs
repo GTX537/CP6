@@ -33,7 +33,15 @@ public sealed class IpqcOutputPolicyV1(CP6Context db, OperationsOwnerV1 owner, S
             completed.Evidence.IdentityDomain != binding.IdentityDomain || completed.Evidence.StableOccurrenceId != binding.ActualId ||
             completed.Receipt.Outputs is not [var output] || output.OutputId != binding.TechnicalOutput ||
             output.Basis != binding.Candidate) return null;
-        var result = await quality.HoldIpqcOutputPolicy(access, binding, completed.Evidence.Time.Instant(), ct);
+        var scope = completed.Evidence.Scope;
+        var journal = new MainOwnerOperationJournalV1(db);
+        var intake = await journal.ReadCommitted(WorkOrderService.IntakeJournal, binding.Root, ct);
+        if (intake == null) return null;
+        var receipt = WorkOrderService.DecodeIntake(intake, binding.Root, intake.Actor);
+        if (receipt.SnapshotId != scope.SnapshotId || receipt.SnapshotDigest != scope.SnapshotDigest) return null;
+        var snapshot = await WorkOrderService.ReadIntakeSnapshot(journal, receipt, intake.Actor, ct, committedOnly: true);
+        if (snapshot.Source.ExpectedScope != scope.Authority || snapshot.Reservation.Reference != scope.Reservation) return null;
+        var result = await quality.HoldIpqcOutputPolicy(access, binding, snapshot, completed.Evidence.Time.Instant(), ct);
         await owner.ValidateFinalAuthorityAsync(access, actor, ct);
         return result;
     }
@@ -59,6 +67,10 @@ public sealed partial class QualityPolicyOwnerV1
     internal static EngineeringSourceRefV1 IpqcReference(string issuer, QualityPolicyRefV1 value) =>
         new(issuer, value.Id, value.Version.ToString(CultureInfo.InvariantCulture), value.Digest);
 
+    internal static bool MatchesIpqcRelease(QualityTechnicalBindingV1 binding, WorkOrderManufacturingSnapshotV1 snapshot) =>
+        binding.DispatchId == snapshot.Source.DispatchId && binding.UseAuthorization == snapshot.Reservation.Authorization;
+
+    // 原件读取按签发时保存的字段核对，不因当前准入条件变化而隐藏历史。
     private static bool OutputAxes(QualityTechnicalBindingV1 binding, OutputInspectionBindingV1 b)
     {
         var s = binding.Scope;
@@ -70,7 +82,7 @@ public sealed partial class QualityPolicyOwnerV1
     }
 
     internal async Task<OutputInspectionProofV1?> HoldIpqcOutputPolicy(OperationsAccessV1 access,
-        OutputInspectionBindingV1 binding, DateTimeOffset occurredAt, CancellationToken ct)
+        OutputInspectionBindingV1 binding, WorkOrderManufacturingSnapshotV1 snapshot, DateTimeOffset occurredAt, CancellationToken ct)
     {
         RequireParticipant(db, access);
         var store = Store();
@@ -81,7 +93,9 @@ public sealed partial class QualityPolicyOwnerV1
         var now = clock.GetUtcNow();
         var matches = (await store.Heads().Where(r => r.Kind == "POLICY" && r.State == "ACTIVE").ToListAsync(ct))
             .Select(r => QualityPolicyStoreV1.View(r, catalog))
+            // QA 来源号在声明选策后才生成，不能从现场身份域推测总体业务域及其覆盖区间。
             .Where(v => v.Original.Input.Bindings.Any(b => OutputAxes(b, binding) &&
+                MatchesIpqcRelease(b, snapshot) && b.Scope.Domains == null &&
                 b.Scope.From <= occurredAt && occurredAt < b.Scope.Until &&
                 b.Scope.From <= now && now < b.Scope.Until)).ToArray();
         if (matches.Length != 1 || matches[0].Original.Input is not { Mode: "REQUIRED", Plan: { } plan }) return null;

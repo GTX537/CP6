@@ -42,6 +42,14 @@ public sealed partial class IpqcOwnerV1(CP6Context db, OperationsOwnerV1 owner, 
         catch (ScopeAuthorizationExceptionV1 e) { throw Error(e.Message, e.Status); }
     }
 
+    // 登记、解析和建单可能分三次提交。每次在来源持有的工单写门内复查，已提交的原件仍可查回。
+    private async Task RequireNoLegacyInspection(OperationsAccessV1 access, Guid root, CancellationToken ct)
+    {
+        var work = await access.WorkOrders().SingleAsync(w => w.Id == root, ct);
+        if (await db.QualityInspections.AsNoTracking().AnyAsync(q => q.WorkOrderNo == work.WorkOrderNo, ct))
+            throw Error("FAMILY_PROOF_INCOMPLETE");
+    }
+
     // F04 必须先独立提交。没有已登记来源时，先核实完整覆盖及历史写者，再签发首次目录。
     internal async Task Register(OperationsAccessV1 a, IpqcAdmissionV1 source, CancellationToken ct)
     {
@@ -52,9 +60,8 @@ public sealed partial class IpqcOwnerV1(CP6Context db, OperationsOwnerV1 owner, 
             population.UnitKind == "DISCRETE" && population.Members.LongLength != Number(population.PopulationQuantity) ||
             !Equal(QualityEffectCoordinatesV1.Image(source.Mapping, source.Local, n => n, population.UnitKind == "DISCRETE"),
                 population.Ranges)) throw Error("INCOMPLETE_POPULATION");
-        var work = await a.WorkOrders().SingleAsync(w => w.Id == source.Source.Key.RootId, ct);
-        if (await db.QualityInspections.AsNoTracking().AnyAsync(q => q.WorkOrderNo == work.WorkOrderNo, ct) ||
-            await db.Database.SqlQuery<bool>($"""
+        await RequireNoLegacyInspection(a, source.Source.Key.RootId, ct);
+        if (await db.Database.SqlQuery<bool>($"""
                 SELECT EXISTS(SELECT FROM cp6_ipqc_v1.tasks WHERE tenant_id={db.CurrentTenantId}
                     AND environment_id={fence.EnvironmentId} AND mode={runtime.EvidenceMode}
                     AND source_id={source.Source.Head.Id} AND stage={family.Stage}) AS "Value"
@@ -108,6 +115,7 @@ public sealed partial class IpqcOwnerV1(CP6Context db, OperationsOwnerV1 owner, 
             await VerifyOriginal(a, old, source, t);
             return old;
         }
+        await RequireNoLegacyInspection(a, root, t);
         var selected = await quality.ResolveMappedSourceAsync(db, a, source.Source.Head, source.Source.Mapping,
             source.Mapping.PartKey, source.Local, null, true, t);
         if (selected.Context is not { } context || selected.OriginalDigest == null ||
@@ -190,6 +198,7 @@ public sealed partial class IpqcOwnerV1(CP6Context db, OperationsOwnerV1 owner, 
             else await Store.Save(a, command.OperationId, input, existing.Resolution, existing, t);
             return replay ?? existing;
         }
+        await RequireNoLegacyInspection(a, root, t);
         var id = Guid.NewGuid();
         var effect = Effect(id, source.Mapping);
         var digest = Business(resolution);

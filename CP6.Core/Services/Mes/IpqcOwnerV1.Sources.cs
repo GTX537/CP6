@@ -45,7 +45,7 @@ public sealed partial class IpqcOwnerV1
             context.Mapping.Stage != "IPQC" || b.Scope.Stage != "IPQC" || b.Scope.SourceKind != "OPERATION" ||
             b.Scope.Operation != r.Scope.OccurrenceId || b.Scope.Site != s.Source.Site || b.Baseline != s.Source.Baseline ||
             b.Scope.Configuration != s.Configuration || b.Scope.Purpose != s.Source.Purpose ||
-            b.DispatchId != s.Source.DispatchId || b.UseAuthorization != s.Reservation.Authorization ||
+            !QualityPolicyOwnerV1.MatchesIpqcRelease(b, s) ||
             original.Resolution.Policy is not { } policy) throw Error("QUALITY_POLICY_UNKNOWN");
         if (mapping.UnitRef != b.Scope.PopulationUnit) throw Error("UNIT_NOT_EXACT");
         var envelope = ProductionExecutionOwnerV1.SignIpqc(chain, policy);
@@ -103,8 +103,7 @@ public sealed partial class IpqcOwnerV1
         var bytes = Bytes(envelope);
         await ledger.RequireDelivery(id, "QA", bytes, ct);
         var original = await quality.IpqcOutputOriginal(access, proof, ct);
-        if (original.Binding.DispatchId != chain.Snapshot.Source.DispatchId ||
-            original.Binding.UseAuthorization != chain.Snapshot.Reservation.Authorization)
+        if (!QualityPolicyOwnerV1.MatchesIpqcRelease(original.Binding, chain.Snapshot))
             throw Error("PURPOSE_UNPROVEN");
         var head = new EngineeringSourceRefV1(IpqcParticipantV1.Issuer, q.SourceKey, q.Revision, Hash(bytes));
         var map = new EngineeringSourceRefV1(IpqcParticipantV1.Issuer, IpqcIdentityV1.Derive("MAPPING", id), q.Revision, Digest(q));

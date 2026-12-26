@@ -1,3 +1,4 @@
+using System.Data.Common;
 using CP6.Core.Services.Common;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
@@ -5,6 +6,7 @@ using CP6.Core.Services.Mes;
 using CP6.Core.Services.Plm;
 using CP6.Tests.Platform;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using static CP6.Core.Services.Mes.MaterialValuesV1;
 
 namespace CP6.Tests.Erp;
@@ -72,14 +74,49 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
     // 复用短执行夹具的模拟下达。实际工序发生、采纳、来源签发、策略、目录、解析及任务提交均在隔离库运行。
     [CurrentPermissionPostgresFact]
-    public async Task Wp0905_report_revisions_keep_prior_obligations_and_retry_stale_registration()
+    public Task Wp0905_report_revisions_keep_prior_obligations_and_retry_stale_registration() => RunRevision();
+
+    [CurrentPermissionPostgresFact]
+    public Task Wp0905_VerifyA_Legacy_after_registration_before_resolution() => RunRevision(LegacyAt.Registered);
+
+    [CurrentPermissionPostgresFact]
+    public Task Wp0905_Legacy_after_resolution_before_first_task() => RunRevision(LegacyAt.Resolved);
+
+    [CurrentPermissionPostgresFact]
+    public Task Wp0905_Legacy_after_interrupted_registration_retry() => RunRevision(LegacyAt.Interrupted);
+
+    [CurrentPermissionPostgresFact]
+    public Task Wp0905_Legacy_after_task_preserves_originals_and_revision() => RunRevision(LegacyAt.Bound);
+
+    private enum LegacyAt { Registered, Interrupted, Resolved, Bound }
+
+    private sealed class BeforeQualityCommit : DbTransactionInterceptor
+    {
+        internal Func<DbTransaction, Task>? Wait;
+
+        public override async ValueTask<InterceptionResult> TransactionCommittingAsync(DbTransaction transaction,
+            TransactionEventData eventData, InterceptionResult result, CancellationToken ct = default)
+        {
+            if (Wait is { } wait)
+            {
+                Wait = null;
+                await wait(transaction);
+            }
+            return result;
+        }
+    }
+
+    private async Task RunRevision(LegacyAt? legacyAt = null)
     {
         var database = await server.CreateIsolatedDatabaseAsync();
-        await using var h = await SeedForDatabase(database, [new ReleasePlans()]);
+        var beforeMain = new BeforeQualityCommit();
+        var beforePeer = new BeforeQualityCommit();
+        await using var h = await SeedForDatabase(database, [new ReleasePlans(), beforeMain]);
         var (f, fixture, plan, active) = await RevisionPolicy(h, "IPQC");
         var binding = Assert.Single(fixture.Plan.Bindings);
         var scope = binding.Scope;
-        await using var peer = server.ContextForDatabase(database, new TenantContext { CurrentTenantId = h.Tenant }, null, new ReleasePlans());
+        await using var peer = server.ContextForDatabase(database, new TenantContext { CurrentTenantId = h.Tenant }, null,
+            new ReleasePlans(), beforePeer);
         var other = h with { Db = peer };
         var original = RevisionServices(h, f.Owner);
         var competitor = RevisionServices(other, f.Other(other));
@@ -171,6 +208,118 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 return true;
             }, second: true);
             return winner;
+        }
+
+        if (legacyAt is { } phase)
+        {
+            await LegacyBoundary(phase);
+            return;
+        }
+
+        async Task LegacyBoundary(LegacyAt phase)
+        {
+            await h.Db.Database.OpenConnectionAsync();
+            await peer.Database.OpenConnectionAsync();
+            const string backend = """SELECT pg_backend_pid() AS "Value" """;
+            var mainPid = await h.Db.Database.SqlQueryRaw<int>(backend).SingleAsync();
+            var peerPid = await peer.Database.SqlQueryRaw<int>(backend).SingleAsync();
+            Assert.NotEqual(mainPid, peerPid);
+            static async Task Blocked(DbTransaction tx, int waiter, Task pending)
+            {
+                using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                await using var probe = tx.Connection!.CreateCommand();
+                probe.Transaction = tx;
+                probe.CommandText = $"SELECT pg_backend_pid()=ANY(pg_blocking_pids({waiter}))";
+                while (await probe.ExecuteScalarAsync(limit.Token) is not true)
+                {
+                    Assert.False(pending.IsCompleted);
+                    await Task.Delay(20, limit.Token);
+                }
+            }
+            f.Source.Mapping = SiteMapping() with { UnitRef = scope.PopulationUnit };
+            var start = await SendExecution(f, 0, "START");
+            await ApplyExecution(f, start);
+            await ApplyExecution(f, await SendExecution(f, 0, "REPORT", "40"));
+            var first = new IpqcSourceKeyV1(f.Root, "EXEC", start.Fact.Id, "2");
+            await Register(first);
+            await Resolve(first);
+            await ApplyExecution(f, await SendExecution(f, 0, "REPORT", "70"));
+            var next = first with { Revision = "3" };
+            var request = new IpqcResolveV1(Guid.NewGuid(), next);
+            Task<IpqcResolutionV1> Resume() => At(next, (a, s, t) => original.Owner.ResolveRegistered(a, request, s, t));
+            Task<IpqcTaskV1> Bind(IpqcBindV1 c) =>
+                At(next, (a, s, t) => original.Owner.BindRegistered(a, c, () => Task.FromResult(s), t));
+            Task<string> Counts() => peer.Database.SqlQueryRaw<string>("""
+                SELECT concat_ws('/', (SELECT count(*) FROM cp6_ipqc_v1.sources),
+                    (SELECT count(*) FROM cp6_ipqc_v1.commands), (SELECT count(*) FROM cp6_ipqc_v1.tasks),
+                    (SELECT count(*) FROM cp6_ipqc_v1.slots), (SELECT count(*) FROM cp6_quality_policy_v1.effect_uses),
+                    (SELECT count(*) FROM cp6_quality_policy_v1.task_contexts),
+                    (SELECT count(*) FROM cp6_quality_policy_v1.family_cuts),
+                    (SELECT count(*) FROM cp6_quality_policy_v1.family_outbox)) AS "Value"
+                """).SingleAsync();
+
+            await Register(next);
+            if (phase == LegacyAt.Interrupted)
+            {
+                // F04 已独立提交。第二笔在写完解析、外层提交前中断，重试须沿用同一命令。
+                var registered = await Counts();
+                var interruption = await Assert.ThrowsAsync<InvalidOperationException>(() => At<int>(next, async (a, s, t) =>
+                {
+                    await original.Owner.ResolveRegistered(a, request, s, t);
+                    throw new InvalidOperationException("解析提交前中断");
+                }));
+                Assert.Equal("解析提交前中断", interruption.Message);
+                Assert.Equal(registered, await Counts());
+            }
+            var resolved = phase is LegacyAt.Resolved or LegacyAt.Bound ? await Resume() : null;
+            var command = resolved == null ? null : new IpqcBindV1(Guid.NewGuid(), next, request.OperationId, resolved.Digest);
+            var legacy = new QualityInspectionService(peer, new MesSequenceService(peer), owner: competitor.Access, policy: competitor.Qap);
+            Task<string> Insert() => legacy.CreateAsync(new CP6.Entity.DTOs.Mes.QualityInspectionDto
+            {
+                WorkOrderNo = f.No, InspectorCd = "QC", InspectionType = 2, InspectionQty = 70,
+                InspectionDate = DateTime.Today, Items = []
+            }, "复核");
+            Task<string>? waitingInsert = null;
+            Task<IpqcTaskV1>? waitingBind = null;
+            if (phase == LegacyAt.Bound)
+                beforeMain.Wait = tx => Blocked(tx, peerPid, waitingInsert = Insert());
+            if (phase == LegacyAt.Resolved)
+                beforePeer.Wait = tx => Blocked(tx, mainPid, waitingBind = Bind(command!));
+            var before = await Counts();
+            var saved = phase == LegacyAt.Bound ? await Bind(command!) : null;
+            var no = await (waitingInsert ?? Insert());
+            if (phase == LegacyAt.Resolved)
+            {
+                Assert.NotNull(waitingBind);
+                Assert.Equal("FAMILY_PROOF_INCOMPLETE", await Denied(() => waitingBind, 409));
+            }
+            if (phase == LegacyAt.Bound)
+            {
+                Assert.NotNull(waitingInsert);
+                before = await Counts();
+            }
+            Assert.True(await h.Db.QualityInspections.AnyAsync(q => q.InspectionNo == no && q.WorkOrderNo == f.No));
+            if (resolved == null)
+            {
+                if (phase == LegacyAt.Interrupted) await Register(next);
+                Assert.Equal("FAMILY_PROOF_INCOMPLETE", await Denied(() => Resume(), 409));
+            }
+            else
+            {
+                Assert.Equal(Bytes(resolved), Bytes(await Resume()));
+                if (saved != null)
+                {
+                    Assert.Equal(Bytes(saved), Bytes(await Bind(command!)));
+                    await At(next, async (a, _, t) =>
+                    {
+                        var store = new IpqcStoreV1(h.Db, ScopeEnvironment, "DEMO");
+                        Assert.Equal(Bytes(saved), Bytes(await store.Original<IpqcTaskV1>(f.Root, command!.OperationId, a.ActorId, "I05", t)));
+                        Assert.Equal(Bytes(saved), Bytes(await store.Read(f.Root, saved.Id, false, t)));
+                        return true;
+                    });
+                }
+            }
+            Assert.Equal(before, await Counts());
         }
 
         // 第一工序先解析，第二工序只提交首次登记，均在未建任务时继续报工。
