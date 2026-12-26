@@ -103,13 +103,13 @@ internal sealed partial class StockMoveBatchV1
             if (!saved.TryGetProperty("moveAdmission", out var approval) ||
                 !saved.TryGetProperty("capacityGroup", out var capacity) ||
                 !approval.TryGetProperty("transitMetadata", out var metadata)) throw Unproven();
-            var reference = saved.GetProperty("intent").Deserialize<ReturnStockPlanRefV1>(Json)!;
+            var reference = saved.GetProperty("intent").Deserialize<ReturnStockPlanRefV1>(RmaFormalStoreV1.Json)!;
             var prior = await owner.ReadPlanAsync(db, reader, reference, ct) ?? throw StockMoveAdmissionV1.Hidden();
             var address = StockPostingProviderV1.Validate(db, reader, owner, reference, prior);
-            var result = JsonSerializer.Deserialize<ReturnStockResponseV1>(row.Body, Json)!;
-            var proof = capacity.Deserialize<StockCapacityProofV1>(Json) ?? throw Unproven();
-            var was = approval.GetProperty("key").Deserialize<StockMoveKeyV1>(Json) ?? throw Unproven();
-            var priorGrants = approval.GetProperty("grants").Deserialize<StockMoveGrantV1[]>(Json) ?? throw Unproven();
+            var result = JsonSerializer.Deserialize<ReturnStockResponseV1>(row.Body, RmaFormalStoreV1.Json)!;
+            var proof = capacity.Deserialize<StockCapacityProofV1>(RmaFormalStoreV1.Json) ?? throw Unproven();
+            var was = approval.GetProperty("key").Deserialize<StockMoveKeyV1>(RmaFormalStoreV1.Json) ?? throw Unproven();
+            var priorGrants = approval.GetProperty("grants").Deserialize<StockMoveGrantV1[]>(RmaFormalStoreV1.Json) ?? throw Unproven();
             if (row.Digest != Digest(result) || result.OperationId != row.Id || result.Status != "SUCCEEDED" ||
                 result.Simulation || was.Tenant != key.Tenant || was.Environment != key.Environment ||
                 was.Mode != "REAL" || was.Sandbox != null || was.Registration.Kind != "TRANSIT_DISPATCH" ||
@@ -144,7 +144,7 @@ internal sealed partial class StockMoveBatchV1
                     if (!priorGrants.Any(g => g.Line == full.Line && g.Claim == grant.Claim && g.Binding == grant.Binding &&
                         g.Demand == grant.Demand && g.Grant.Reference == grant.Grant.Reference && g.Request == grant.Request))
                         throw Unproven();
-                var carried = data.Deserialize<Metadata>(Json) ?? throw Unproven();
+                var carried = data.Deserialize<Metadata>(RmaFormalStoreV1.Json) ?? throw Unproven();
                 if (carried.RecallFlag || carried.OwnerType != now.Dimensions.Owner.Kind || carried.OwnerCd != now.OwnerCode ||
                     carried.UnitCd != now.Unit.Id || carried.QcStatus != CP6.Entity.DomainModels.Wms.StockQcStatus.Passed)
                     throw Unproven();

@@ -102,7 +102,7 @@ internal sealed class StockMoveSourceHoldV1<T>(IStockMoveSourceV1<T>[] providers
         if (phase == StockMovePhaseV1.Locate)
         {
             stamp = Digest(proof);
-            Evidence = System.Text.Json.JsonSerializer.Deserialize<StockMoveProofV1<T>>(Encode(proof), Json)!;
+            Evidence = System.Text.Json.JsonSerializer.Deserialize<StockMoveProofV1<T>>(Encode(proof), RmaFormalStoreV1.Json)!;
         }
         else if (stamp != Digest(proof) || stamp != Digest(Evidence)) throw StockProfileRegistryV1.Unproven();
 
