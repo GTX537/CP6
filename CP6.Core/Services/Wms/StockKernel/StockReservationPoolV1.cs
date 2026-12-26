@@ -42,8 +42,6 @@ internal sealed record StockReservationPoolV1(Guid Tenant, StockReservationDomai
     private sealed record Member(Guid Pool,Guid Root,ReturnStockDimensionsV1 Dimensions,Guid Warehouse,
         Guid Location,bool Valid);
     private sealed record PoolSequence(Guid Pool,long Sequence);
-    private sealed record OtherRow(Guid? Pool,string? Digest,string? Lot,Guid Root,Guid Movement,decimal Start,bool Consistent);
-    private sealed record Selection(Guid[] Full,Guid[] Roots,Guid[] Movements,decimal[] Starts);
     private static Exception Conflict() => Error("STOCK_POOL_DIMENSION_CONFLICT",409);
     private static Exception Stale() => Error("STOCK_POOL_VERSION_CONFLICT",409);
 
@@ -118,87 +116,87 @@ internal sealed record StockReservationPoolV1(Guid Tenant, StockReservationDomai
         public void Dispose()=>document?.Dispose();
     }
 
-    // 别站根排除出生腿后按实物行归并。根、流水和段首一起选，只读一段，避免同腿多段跨页重复取原件。
-    private const int OtherPageSize=4096;
-    private static Task<OtherRow[]> OtherRows(CP6Context db,Guid tenant,Guid site,string domainJson,string snapshot,
-        Guid? after,CancellationToken ct) =>
-        db.Database.SqlQuery<OtherRow>($"""
-            WITH grouped AS (
-                SELECT w.pool_id,min(w.dimension_digest) AS digest,max(w.dimension_digest) AS last_digest,
-                    min(ARRAY[i.root_id::text,l.movement_id::text,r.range_from::text] COLLATE "C") AS sample,
-                    min(i.lot) AS lot,max(i.lot) AS last_lot
-                FROM (
-                    SELECT i.root_id,i.terminal_owner,i.terminal_id,(f.d->'lot')::text AS lot
-                    FROM cp6_stock_posting_v1.root_identities i
-                    CROSS JOIN LATERAL (SELECT convert_from(i.dimensions,'UTF8')::jsonb AS d OFFSET 0) f
-                    WHERE i.tenant_id={tenant} AND i.origin_site<>{site}
-                      AND f.d - ARRAY['siteId','lot','serialRef','handlingUnitRef']=({domainJson}::jsonb - 'siteId')
-                ) i
-                JOIN cp6_stock_posting_v1.root_legs r ON r.tenant_id={tenant} AND r.root_id=i.root_id
-                  AND r.terminal_owner='WMS-STOCK-01' AND (r.terminal_owner,r.terminal_id)<>(i.terminal_owner,i.terminal_id)
-                CROSS JOIN LATERAL (
-                    SELECT l.movement_id FROM cp6_stock_posting_v1.legs l
-                    WHERE (l.tenant_id,l.terminal_owner,l.terminal_id,l.line_key,l.ordinal)
-                        =(r.tenant_id,r.terminal_owner,r.terminal_id,r.line_key,r.ordinal)
-                      AND l.kind='LOCATION' OFFSET 0
-                ) l
-                JOIN cp6_stock_posting_v1.executions e ON (e.tenant_id,e.terminal_owner,e.terminal_id)
-                    =(r.tenant_id,r.terminal_owner,r.terminal_id)
-                LEFT JOIN cp6_stock_posting_v1.pool_writes w ON (w.tenant_id,w.movement_id)=({tenant},l.movement_id)
-                WHERE e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
-                  AND pg_visible_in_snapshot(e.writer_xid,{snapshot}::pg_snapshot)
-                  AND ({after==null} OR w.pool_id>{after.GetValueOrDefault()})
-                GROUP BY w.pool_id ORDER BY w.pool_id NULLS FIRST LIMIT {OtherPageSize}
-            )
-            SELECT pool_id AS "Pool",digest AS "Digest",lot AS "Lot",
-                sample[1]::uuid AS "Root",sample[2]::uuid AS "Movement",sample[3]::numeric AS "Start",
-                (digest=last_digest AND lot=last_lot) IS TRUE AS "Consistent"
-            FROM grouped ORDER BY pool_id NULLS FIRST
-            """).ToArrayAsync(ct);
+    // 异站根只提供同域的候选批号，不据此认定库存。对相同出生维度只展开一次 JSON。
+    private static async Task<string[]> TargetDigests(CP6Context db,StockReservationDomainV1 domain,
+        string domainJson,CancellationToken ct)
+    {
+        var lots=db.Database.SqlQuery<string>($"""
+            SELECT DISTINCT (f.d->'lot')::text AS "Value"
+            FROM (
+                SELECT DISTINCT i.dimensions FROM cp6_stock_posting_v1.root_identities i
+                WHERE i.tenant_id={db.CurrentTenantId} AND i.origin_site<>{domain.SiteId}
+            ) b
+            CROSS JOIN LATERAL (SELECT convert_from(b.dimensions,'UTF8')::jsonb AS d OFFSET 0) f
+            WHERE f.d - ARRAY['siteId','lot','serialRef','handlingUnitRef']=({domainJson}::jsonb - 'siteId')
+            """);
+        var digests=new List<string>();
+        await foreach(var json in lots.AsAsyncEnumerable().WithCancellation(ct))
+        {
+            var lot=JsonSerializer.Deserialize<ReturnStockLotV1>(json,RmaFormalStoreV1.Json)??throw Conflict();
+            var target=new ReturnStockDimensionsV1(domain.SiteId,domain.ProductRef,domain.TechnicalIdentity,
+                domain.Owner,domain.OriginPurposeRef,domain.BaseUomRef,domain.PrecisionPolicyRef,lot,null,null);
+            digests.Add(StockPostingPoolWriterV1.DimensionKey(target));
+        }
+        return digests.ToArray();
+    }
 
-    // 沿根腿主键在同一提交切点续读。页边界可切开同一执行，下一页首腿会重新带上原件。
+    // 本站出生的地点腿全取。异站只从命中本站摘要的写入沿流水、腿键、根键回查。
+    // 摘要用一个 text[] 参数传递。相关子查询保留完整查找键，避免缺统计时逐腿遍历同一 Owner。
     private const int PageSize=8192;
     private static IAsyncEnumerable<Link> Page(CP6Context db,Guid tenant,Guid site,string domainJson,string snapshot,
-        Selection? other,Link? after)
-    {
-        var full=other?.Full??[];
-        var roots=other?.Roots??[];
-        var movements=other?.Movements??[];
-        var starts=other?.Starts??[];
-        // 只有数量冲销匹配原发出腿。同一腿可有多段，按根验证存在性，不把段数当作腿数。
-        return db.Database.SqlQuery<Link>($"""
-            WITH physical AS MATERIALIZED (
-                SELECT i.root_id,i.origin_site,i.dimensions,r.account_digest,r.terminal_owner,r.terminal_id,r.line_key,
-                  r.ordinal,r.range_from,l.delta,convert_from(l.body,'UTF8')::jsonb->'leg' AS leg,
-                  e.write_kind,w.pool_id,w.dimension_digest,w.lot,w.product,w.owner,w.original_id,
-                  s.pool_id AS recorded_pool
+        string[] digests,Link? after) =>
+        db.Database.SqlQuery<Link>($"""
+            WITH candidates AS (
+                SELECT i.dimensions,i.origin_site,r.*,l.delta,l.body,l.movement_id,
+                    w.pool_id,w.dimension_digest,w.lot,w.product,w.owner,w.original_id
                 FROM cp6_stock_posting_v1.root_identities i
                 JOIN cp6_stock_posting_v1.root_legs r USING(tenant_id,root_id)
                 CROSS JOIN LATERAL (
-                    SELECT l.tenant_id,l.movement_id,l.delta,l.body FROM cp6_stock_posting_v1.legs l
+                    SELECT l.movement_id,l.delta,l.body FROM cp6_stock_posting_v1.legs l
                     WHERE (l.tenant_id,l.terminal_owner,l.terminal_id,l.line_key,l.ordinal)
                         =(r.tenant_id,r.terminal_owner,r.terminal_id,r.line_key,r.ordinal)
                       AND l.kind='LOCATION' OFFSET 0
                 ) l
-                JOIN cp6_stock_posting_v1.executions e ON (e.tenant_id,e.terminal_owner,e.terminal_id)
-                    =(r.tenant_id,r.terminal_owner,r.terminal_id)
-                LEFT JOIN cp6_stock_posting_v1.pool_writes w ON (w.tenant_id,w.movement_id)=(l.tenant_id,l.movement_id)
-                LEFT JOIN cp6_stock_return_v1.movement_sequences s ON (s.tenant_id,s.movement_id)=(l.tenant_id,l.movement_id)
-                WHERE i.tenant_id={tenant}
-                  AND (({other==null} AND i.origin_site={site}) OR
-                    ({other!=null} AND i.origin_site<>{site} AND r.terminal_owner='WMS-STOCK-01'
-                    AND (r.terminal_owner,r.terminal_id)<>(i.terminal_owner,i.terminal_id)
-                    AND ({full.Length>0} OR i.root_id=ANY({roots}))
-                    AND (w.pool_id=ANY({full}) OR (i.root_id,l.movement_id,r.range_from) IN
-                        (SELECT * FROM unnest({roots},{movements},{starts})))))
-                  AND (convert_from(i.dimensions,'UTF8')::jsonb - ARRAY['siteId','lot','serialRef','handlingUnitRef'])
+                LEFT JOIN cp6_stock_posting_v1.pool_writes w ON (w.tenant_id,w.movement_id)=(r.tenant_id,l.movement_id)
+                WHERE i.tenant_id={tenant} AND i.origin_site={site}
+                UNION ALL
+                SELECT i.dimensions,i.origin_site,r.*,l.delta,l.body,l.movement_id,
+                    w.pool_id,w.dimension_digest,w.lot,w.product,w.owner,w.original_id
+                FROM cp6_stock_posting_v1.pool_writes w
+                CROSS JOIN LATERAL (
+                    SELECT l.* FROM cp6_stock_posting_v1.legs l
+                    WHERE (l.tenant_id,l.movement_id)=(w.tenant_id,w.movement_id)
+                      AND l.terminal_owner='WMS-STOCK-01' AND l.kind='LOCATION' OFFSET 0
+                ) l
+                CROSS JOIN LATERAL (
+                    SELECT r.* FROM cp6_stock_posting_v1.root_legs r
+                    WHERE (r.tenant_id,r.terminal_owner,r.terminal_id,r.line_key,r.ordinal)
+                        =(l.tenant_id,l.terminal_owner,l.terminal_id,l.line_key,l.ordinal) OFFSET 0
+                ) r
+                CROSS JOIN LATERAL (
+                    SELECT i.dimensions,i.origin_site FROM cp6_stock_posting_v1.root_identities i
+                    WHERE (i.tenant_id,i.root_id)=(r.tenant_id,r.root_id) AND i.origin_site<>{site}
+                      AND (r.terminal_owner,r.terminal_id)<>(i.terminal_owner,i.terminal_id) OFFSET 0
+                ) i
+                WHERE w.tenant_id={tenant} AND w.dimension_digest=ANY({digests})
+            ), physical AS MATERIALIZED (
+                SELECT c.root_id,c.origin_site,c.dimensions,c.account_digest,c.terminal_owner,c.terminal_id,c.line_key,
+                  c.ordinal,c.range_from,c.delta,convert_from(c.body,'UTF8')::jsonb->'leg' AS leg,
+                  e.write_kind,c.pool_id,c.dimension_digest,c.lot,c.product,c.owner,c.original_id,s.pool_id AS recorded_pool
+                FROM candidates c
+                CROSS JOIN LATERAL (
+                    SELECT e.write_kind FROM cp6_stock_posting_v1.executions e
+                    WHERE (e.tenant_id,e.terminal_owner,e.terminal_id)=(c.tenant_id,c.terminal_owner,c.terminal_id)
+                      AND e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+                      AND pg_visible_in_snapshot(e.writer_xid,{snapshot}::pg_snapshot) OFFSET 0
+                ) e
+                LEFT JOIN cp6_stock_return_v1.movement_sequences s ON (s.tenant_id,s.movement_id)=(c.tenant_id,c.movement_id)
+                WHERE (convert_from(c.dimensions,'UTF8')::jsonb - ARRAY['siteId','lot','serialRef','handlingUnitRef'])
                     =({domainJson}::jsonb - 'siteId')
-                  AND e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
-                  AND pg_visible_in_snapshot(e.writer_xid,{snapshot}::pg_snapshot)
-                  AND (r.terminal_owner,r.terminal_id,r.line_key,r.ordinal,r.root_id,r.range_from)>
+                  AND (c.terminal_owner,c.terminal_id,c.line_key,c.ordinal,c.root_id,c.range_from)>
                       ({after?.Owner??""},{after?.Terminal??Guid.Empty},{after?.Line??""},{after?.Ordinal??-1},
                        {after?.Root??Guid.Empty},{after?.Start??-1m})
-                ORDER BY r.terminal_owner,r.terminal_id,r.line_key,r.ordinal,r.root_id,r.range_from
+                ORDER BY c.terminal_owner,c.terminal_id,c.line_key,c.ordinal,c.root_id,c.range_from
                 LIMIT {PageSize}
             ), sources AS (
                 SELECT p.*,p.terminal_id AS source_id,
@@ -247,12 +245,11 @@ internal sealed record StockReservationPoolV1(Guid Tenant, StockReservationDomai
                       WHERE tenant_id={tenant} AND owner=p.terminal_owner AND terminal_id=p.source_id) END AS "Intent"
             FROM sources p ORDER BY p.terminal_owner,p.terminal_id,p.line_key,p.ordinal,p.root_id,p.range_from
             """).AsAsyncEnumerable();
-    }
 
     private static async Task<bool> ReadLinks(CP6Context db,StockReservationDomainV1 domain,string domainJson,string snapshot,
-        Selection? selection,HashSet<Guid> pending,Dictionary<(Guid Pool,Guid Root),Member> membersByRoot,
-        Dictionary<(Guid Warehouse,Guid Location),string> accounts,CancellationToken ct)
+        string[] digests,Dictionary<(Guid Pool,Guid Root),Member> membersByRoot,CancellationToken ct)
     {
+        var accounts=new Dictionary<(Guid Warehouse,Guid Location),string>();
         var validOriginals=true;
         using var original=new Original();
         Link? after=null;
@@ -265,7 +262,7 @@ internal sealed record StockReservationPoolV1(Guid Tenant, StockReservationDomai
         {
             var count=0;
             Guid? terminal=null;
-            await foreach(var link in Page(db,db.CurrentTenantId,domain.SiteId,domainJson,snapshot,selection,after).WithCancellation(ct))
+            await foreach(var link in Page(db,db.CurrentTenantId,domain.SiteId,domainJson,snapshot,digests,after).WithCancellation(ct))
             {
                 count++;
                 after=link;
@@ -287,10 +284,8 @@ internal sealed record StockReservationPoolV1(Guid Tenant, StockReservationDomai
                 }
                 var matches=link.Digest==digest;
                 if(link.Pool is not {} pool)throw Conflict();
-                pending.Remove(pool);
-                if(!matches && site is {} other && other!=domain.SiteId &&
+                if(link.Origin==domain.SiteId && !matches && site is {} other && other!=domain.SiteId &&
                     link.Digest==StockPostingPoolWriterV1.DimensionKey(dimensions with {SiteId=other}))continue;
-                if(selection!=null && !matches)throw Conflict();
                 var warehouseKnown=Guid.TryParse(link.Warehouse,out var warehouse);
                 var locationKnown=Guid.TryParse(link.Location,out var location);
                 if(!accounts.TryGetValue((warehouse,location),out var account))
@@ -308,7 +303,6 @@ internal sealed record StockReservationPoolV1(Guid Tenant, StockReservationDomai
             validOriginals &= await original.CheckPage(db,ct);
             if(count<PageSize)break;
         }
-        if(pending.Count!=0)throw Conflict();
         return validOriginals;
     }
 
@@ -323,36 +317,10 @@ internal sealed record StockReservationPoolV1(Guid Tenant, StockReservationDomai
         var domainJson=JsonSerializer.Serialize(domain,RmaFormalStoreV1.Json);
         var snapshot=(await StockCommittedCutV1.Capture(db,ct)).For(db);
         var membersByRoot=new Dictionary<(Guid Pool,Guid Root),Member>();
-        var accounts=new Dictionary<(Guid Warehouse,Guid Location),string>();
-        var validOriginals=await ReadLinks(db,domain,domainJson,snapshot,null,[],membersByRoot,accounts,ct);
-        var local=membersByRoot.Keys.Select(k=>k.Pool).ToHashSet();
-        // 先读本站出生的全部腿。别站按实物行续读，摘要指向本站则仍逐腿读，否则只核一份地点原件。
-        Guid? after=null;
-        while(true)
-        {
-            var batch=await OtherRows(db,tenant,domain.SiteId,domainJson,snapshot,after,ct);
-            if(batch.Length==0)break;
-            var pending=new HashSet<Guid>();
-            var full=new List<Guid>();
-            var samples=new List<OtherRow>();
-            foreach(var item in batch)
-            {
-                if(!item.Consistent || item.Pool is not {} pool || item.Lot==null || !pending.Add(pool))throw Conflict();
-                var lot=JsonSerializer.Deserialize<ReturnStockLotV1>(item.Lot,RmaFormalStoreV1.Json)??throw Conflict();
-                var target=new ReturnStockDimensionsV1(domain.SiteId,domain.ProductRef,domain.TechnicalIdentity,
-                    domain.Owner,domain.OriginPurposeRef,domain.BaseUomRef,domain.PrecisionPolicyRef,lot,null,null);
-                if(item.Digest==StockPostingPoolWriterV1.DimensionKey(target))full.Add(pool);
-                else if(local.Contains(pool))throw Conflict();
-                else samples.Add(item);
-            }
-            var selection=new Selection(full.ToArray(),samples.Select(x=>x.Root).ToArray(),
-                samples.Select(x=>x.Movement).ToArray(),samples.Select(x=>x.Start).ToArray());
-            validOriginals &= await ReadLinks(db,domain,domainJson,snapshot,selection,pending,membersByRoot,accounts,ct);
-            if(batch.Length<OtherPageSize)break;
-            after=batch[^1].Pool;
-        }
-        var links=membersByRoot.Values;
-        var ids=links.Select(l=>l.Pool).Distinct().ToArray();
+        var digests=await TargetDigests(db,domain,domainJson,ct);
+        var validOriginals=await ReadLinks(db,domain,domainJson,snapshot,digests,membersByRoot,ct);
+        var pools=membersByRoot.Values.GroupBy(x=>x.Pool).OrderBy(g=>g.Key).ToArray();
+        var ids=pools.Select(g=>g.Key).ToArray();
         // 只对本池的实物行一次归并版本。历史重复经过同一行，不应按每条腿重查最大流水。
         var sequences=await db.Database.SqlQuery<PoolSequence>($"""
             SELECT pool_id AS "Pool",max(sequence) AS "Sequence"
@@ -369,6 +337,23 @@ internal sealed record StockReservationPoolV1(Guid Tenant, StockReservationDomai
         if (rows.Length!=ids.Length || !rows.Select(r=>r.Id).ToHashSet().SetEquals(ids))
             throw StockBirthDisclosureV1.Hidden();
         if(!validOriginals)throw Conflict();
+        // 同一实物行的其他写入也须符合本站摘要，包括没有根腿的占用操作。处置按实际腿的执行方查提交切点。
+        var expected=pools.Select(g=>StockPostingPoolWriterV1.DimensionKey(g.First().Dimensions)).ToArray();
+        if(ids.Length!=0 && await db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS (
+                SELECT FROM unnest({ids},{expected}) p(id,digest)
+                JOIN cp6_stock_posting_v1.pool_writes w ON w.tenant_id={tenant} AND w.pool_id=p.id
+                WHERE w.dimension_digest<>p.digest AND EXISTS (
+                    SELECT FROM cp6_stock_posting_v1.executions e
+                    WHERE e.tenant_id=w.tenant_id AND e.terminal_id=w.original_id
+                      AND e.terminal_owner=CASE WHEN w.owner='WMS_DISPOSITION' THEN
+                          (SELECT l.terminal_owner FROM cp6_stock_posting_v1.legs l
+                           WHERE (l.tenant_id,l.movement_id)=(w.tenant_id,w.movement_id)) ELSE w.owner END
+                      AND e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+                      AND pg_visible_in_snapshot(e.writer_xid,{snapshot}::pg_snapshot) OFFSET 0
+                )
+            ) AS "Value"
+            """).SingleAsync(ct))throw Conflict();
         var byId=rows.ToDictionary(r=>r.Id);
         var members=new List<StockReservationRowV1>();
         // 基线流水单调增长。没有物理流水的逻辑承诺、分配由真实动作原件推进版本。
@@ -379,7 +364,7 @@ internal sealed record StockReservationPoolV1(Guid Tenant, StockReservationDomai
               AND pg_visible_in_snapshot(e.writer_xid,{snapshot}::pg_snapshot)
               AND convert_from(a.original_intent,'UTF8')::jsonb->'reservationPool'->'version'->>'poolId'={poolId.ToString("D")}
             """).SingleAsync(ct);
-        foreach(var group in links.GroupBy(x=>x.Pool).OrderBy(g=>g.Key))
+        foreach(var group in pools)
         {
             var row=byId[group.Key];
             var d=group.First().Dimensions;

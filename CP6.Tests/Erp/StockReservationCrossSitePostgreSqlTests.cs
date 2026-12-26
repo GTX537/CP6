@@ -262,6 +262,39 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     [CurrentPermissionPostgresFact]
+    public async Task WP1060R3_incoming_row_checks_other_digests_only_at_the_committed_cut()
+    {
+        await using var h=await Seed();
+        var move=await SiteSetup(h);
+        await move.Move();
+        var target=Assert.Single((await ReadSite(h,move.B)).Members);
+        var probe=new PoolReadProbe();
+        await using var peer=server.Context(new TenantContext {CurrentTenantId=h.Tenant},null,probe);
+        var returned=await move.Move("0","8",back:true,beforeCommit:async (_,t)=>{
+            probe.Cut=await peer.Database.SqlQueryRaw<string>("""SELECT pg_current_snapshot()::text AS "Value" """).SingleAsync(t);
+        });
+        var owner=FormalRmaAuthority(h with {Db=peer});
+        Task<StockReservationPoolV1> Read()=>owner.ExecuteAsync(OperationsOwnerV1.Stock,"query",false,async (actor,t)=>{
+            probe.Table=null;
+            await peer.Database.ExecuteSqlInterpolatedAsync($"""
+                CREATE TEMP TABLE site_fixture ON COMMIT DROP AS
+                SELECT * FROM cp6_stock_posting_v1.pool_writes WHERE tenant_id={h.Tenant};
+                UPDATE site_fixture SET dimension_digest=repeat('0',64)
+                WHERE pool_id={target.RowId} AND original_id={returned.OperationId}
+                """,t);
+            probe.Table="pool_writes";
+            return await StockReservationPoolV1.Capture(peer,actor,move.B,t);
+        },default);
+
+        // 移入已提交，回程在旧切点仍在途。换到当前切点，不能只核命中本站摘要的那次移入。
+        Assert.NotNull(probe.Cut);
+        Assert.Equal(move.Root,Assert.Single(Assert.Single((await Read()).Members).Roots));
+        probe.Cut=null;
+        var error=await Assert.ThrowsAsync<OrderPriceCorrectionException>(Read);
+        Assert.Equal((409,"STOCK_POOL_DIMENSION_CONFLICT"),(error.Status,error.Message));
+    }
+
+    [CurrentPermissionPostgresFact]
     public async Task WP1060C1_probe_ordinary_member_reads_both_then_loses_only_target()
     {
         await using var h=await Seed();
@@ -322,7 +355,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     [CurrentPermissionPostgresFact]
-    public async Task WP1060C1_probe_bad_digest_lot_site_missing_or_ambiguous_original_never_means_empty()
+    public async Task WP1060C1_probe_bad_digest_at_birth_and_invalid_target_evidence()
     {
         await using var h=await Seed();
         var move=await SiteSetup(h);
@@ -365,6 +398,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                             WHERE terminal_id={posted.OperationId}
                             """,t);
                         probe.Table="results";
+                    }
+                    if(fault=="digest")
+                    {
+                        // 异站摘要失真时，目标站没有这笔库存。出生站仍须核对地点和写入摘要。
+                        Assert.Empty((await StockReservationPoolV1.Capture(db,actor,move.B,t)).Members);
+                        return await StockReservationPoolV1.Capture(db,actor,move.A,t);
                     }
                     return await StockReservationPoolV1.Capture(db,actor,move.B,t);
                 },default));
