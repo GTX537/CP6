@@ -138,7 +138,8 @@ public sealed class SpacePublicationFreezeService(SpaceContext space, ISpaceExec
             }
             catch (Exception e) when (DatabaseFailureClassifier.Classify(e).SqlState is "40001" or "40P01")
             {
-                if (attempt >= 4) throw Unknown();
+                // 四个并发预留中，首笔回滚后还可能依次遇到其余三笔提交导致的快照冲突。
+                if (attempt >= (write ? 5 : 4)) throw Unknown();
             }
             catch (SpaceProblemException e) when (e.StatusCode is 403 or 404) { throw Hidden(); }
             catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404) { throw Hidden(); }
