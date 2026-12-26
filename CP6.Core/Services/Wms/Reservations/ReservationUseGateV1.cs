@@ -43,17 +43,17 @@ internal static class ReservationUseGateV1
 
     internal static async Task<RsvInspection> Inspect(CP6Context db,OperationsAccessV1 actor,IReservationAuthorityV1 provider,
         RsvRequest r,Guid reservation,Guid claim,string operation,FulfilmentRefV1? decision,RsvUseInput[] uses,
-        bool write,CancellationToken ct,StockCommittedCutV1? committed=null)
+        bool write,CancellationToken ct,StockCommittedCutV1? committed=null,bool moveFinal=false)
     {
         if(provider is not IReservationDispositionAuthorityV1 source)
             throw write?Error("SOURCE_CURRENT_UNKNOWN",409):Hidden();
         // 接管后禁止数量来源或旧实现拿自带清单覆盖已撤销、未齐或已换版的登记。
         if(source is not ReservationAuthorityV1 && await new ReservationRosterStoreV1(db)
             .Managed(ReservationRosterStoreV1.Root(db.CurrentTenantId,r),ct))throw Error("SOURCE_CURRENT_UNKNOWN",409);
-        var f=committed==null
+        var f=committed==null && !moveFinal
             ? await source.InspectAsync(db,actor,r,reservation,claim,operation,decision,uses,write,ct)
             : source is ReservationAuthorityV1 current
-                ? await current.InspectAtAsync(db,actor,r,reservation,claim,operation,decision,uses,false,ct,committed)
+                ? await current.InspectAtAsync(db,actor,r,reservation,claim,operation,decision,uses,moveFinal && write,ct,committed,moveFinal)
                 : throw Error("SOURCE_CURRENT_UNKNOWN",409);
         if(f?.Source is not {} e || !actor.OwnsContext(db) || !ReferenceEquals(db,e.Db) || !e.Readable ||
             !f.Authorized || e.Transaction==null || !ReferenceEquals(db.Database.CurrentTransaction,e.Transaction) ||
@@ -90,13 +90,16 @@ internal static class ReservationUseGateV1
 
     internal static async Task<(RsvUseGroup? Group,FulfilmentRefV1? Roster)> Admit(CP6Context db,OperationsAccessV1 actor,
         IReservationAuthorityV1 provider,RsvRequest r,RsvUseInput input,RsvRange[] demand,CancellationToken ct,
-        string operation="use",RsvUse? registered=null,bool posting=false,StockCommittedCutV1? committed=null)
+        string operation="use",RsvUse? registered=null,bool posting=false,StockCommittedCutV1? committed=null,
+        bool managedMove=false)
     {
         var store=new ReservationStoreV1(db,actor);
-        async Task<(string Snapshot,RsvUseGroup? Group,FulfilmentRefV1? Roster,Guid? Sandbox)> Verify(CancellationToken t)
+        async Task<(string Snapshot,RsvUseGroup? Group,FulfilmentRefV1? Roster,Guid? Sandbox)> Verify(CancellationToken t,
+            bool final=false)
         {
             if(operation!="useAbsent")await RequireOpen(store,r.Id,demand,t);
-            var f=await Inspect(db,actor,provider,r,input.ReservationId,input.ClaimId,operation,null,[input],operation!="usePrepare",t,committed);
+            var f=await Inspect(db,actor,provider,r,input.ReservationId,input.ClaimId,operation,null,[input],
+                operation!="usePrepare",t,committed,final && managedMove);
             var now=committed?.ObservedAt ?? await db.Database.SqlQueryRaw<DateTimeOffset>("""SELECT clock_timestamp() AS "Value" """).SingleAsync(t);
             if(operation!="useAbsent")RequireSource(f.Source,now);
             var fact=Fact(f,input);
@@ -118,7 +121,7 @@ internal static class ReservationUseGateV1
         // 最后域锁后的只读复验不追加回调。初验登记的终检仍核本事务执行和范围。
         if(committed!=null)return (observed.Group,observed.Roster);
         actor.AtCommit(async t=>{
-            if((await Verify(t)).Snapshot!=observed.Snapshot)throw Error("USE_FENCE_CHANGED",409);
+            if((await Verify(t,final:true)).Snapshot!=observed.Snapshot)throw Error("USE_FENCE_CHANGED",409);
             if(posting && observed.Roster!=null)
             {
                 var digest=input.Action=="PICK"?Digest(new {r.Environment,r.Mode,Target=r.Scope}):
@@ -313,7 +316,8 @@ internal static class ReservationUseGateV1
                     new RsvUseProtection(use.Reference,"1",frozen.Digest,"EXECUTION_UNKNOWN"))
                     throw Error("USE_PROTECTION_REQUIRED",409);
                 if(scope!=r.Scope)throw Hidden();
-                var signed=await Admit(db,actor,participant.ReservationAuthority,r,input,use.Demand,ct,"usePosting",use,true,committed);
+                var signed=await Admit(db,actor,participant.ReservationAuthority,r,input,use.Demand,ct,"usePosting",use,true,committed,
+                    managedMove:managed);
                 if(signed.Group?.Digest!=frozen.Digest || signed.Roster!=frozen.Roster)throw Error("USE_IDENTITY_CONFLICT",409);
             }
             return frozen.Digest;
