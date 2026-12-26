@@ -50,7 +50,8 @@ public sealed class SpacePublicationFreezePostgreSqlTests(ITestOutputHelper outp
         Assert.Equal(originals, await Originals());
         Assert.Equal(new[] { "20261002161945_PostgreSqlSpaceBaselineV1", "20261216030100_SpaceWarehouseFencesV1",
             "20261220162000_SpaceFrozenWriteGateV1", "20261223090000_SpaceS5AuthorizationV1",
-            "20261225010000_SpacePublicationFreezeV1" }, (await db.Database.GetAppliedMigrationsAsync()).ToArray());
+            "20261225010000_SpacePublicationFreezeV1", "20261226010000_SpacePublicationSealV1" },
+            (await db.Database.GetAppliedMigrationsAsync()).ToArray());
         Assert.False(await sql.QuerySingleAsync<bool>("""
             SELECT EXISTS(
               SELECT FROM pg_class c,LATERAL aclexplode(c.relacl) a
@@ -69,6 +70,14 @@ public sealed class SpacePublicationFreezePostgreSqlTests(ITestOutputHelper outp
             Publication = Guid.NewGuid(), Reservation = Guid.NewGuid() };
         const string count = "SELECT count(*) FROM cp6_space_publication_v1.reservations";
         await sql.ExecuteAsync("SET ROLE wp1308_member");
+        string[] sealedTables = ["seals", "targets", "source_refs", "commands", "outbox"];
+        foreach (var table in sealedTables)
+        {
+            var name = "cp6_space_publication_v1." + table;
+            Assert.Equal(0, await sql.ExecuteScalarAsync<int>("SELECT count(*) FROM " + name));
+            Assert.True(await sql.ExecuteScalarAsync<bool>("SELECT has_any_column_privilege(@name,'INSERT')", new { name }));
+            Assert.False(await sql.ExecuteScalarAsync<bool>("SELECT has_column_privilege(@name,'recorded_xact','INSERT')", new { name }));
+        }
         await using (var tx = await sql.BeginTransactionAsync())
         {
             await sql.ExecuteAsync("SAVEPOINT probe", transaction: tx);
@@ -87,14 +96,22 @@ public sealed class SpacePublicationFreezePostgreSqlTests(ITestOutputHelper outp
         {
             await sql.ExecuteAsync("SET ROLE " + role);
             Assert.Equal("42501", (await Assert.ThrowsAsync<PostgresException>(() => sql.ExecuteAsync(count))).SqlState);
+            foreach (var table in sealedTables)
+                Assert.Equal("42501", (await Assert.ThrowsAsync<PostgresException>(() =>
+                    sql.ExecuteAsync("SELECT * FROM cp6_space_publication_v1." + table))).SqlState);
             await sql.ExecuteAsync("RESET ROLE");
         }
         await sql.ExecuteAsync("""UPDATE public."Space_ModelVersion" SET "Status"=9 WHERE "Id"=@VersionId""", args);
         Assert.Equal(args.Publication, await sql.QuerySingleAsync<Guid>(
             "SELECT publication_id FROM cp6_space_publication_v1.reservations WHERE abandoned_at IS NOT NULL"));
         foreach (var statement in new[] { "UPDATE cp6_space_publication_v1.reservations SET abandoned_at=NULL",
-            "DELETE FROM cp6_space_publication_v1.reservations", "TRUNCATE cp6_space_publication_v1.reservations" })
+            "DELETE FROM cp6_space_publication_v1.reservations", "TRUNCATE cp6_space_publication_v1.reservations CASCADE" })
             Assert.Equal("23514", (await Assert.ThrowsAsync<PostgresException>(() => sql.ExecuteAsync(statement))).SqlState);
         Assert.Equal(1, await sql.ExecuteScalarAsync<int>(count));
+        foreach (var table in sealedTables)
+            foreach (var action in new[] { "DELETE FROM ", "TRUNCATE " })
+                Assert.Equal("23514", (await Assert.ThrowsAsync<PostgresException>(() =>
+                    sql.ExecuteAsync(action + "cp6_space_publication_v1." + table +
+                        (action == "TRUNCATE " ? " CASCADE" : "")))).SqlState);
     }
 }

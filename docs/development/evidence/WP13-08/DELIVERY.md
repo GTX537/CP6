@@ -94,3 +94,67 @@
 ### 全量结束后的定向验证
 
 待主总控另派。脚本及项目清单保存在 `D:/CP6-test-artifacts/WP13-08/b-20261226T153008Z/`。用 `run-b.ps1 -Step <组名> -Head <完整候选提交>` 逐次经 heavy-guard 执行。先 `build`，再按 `manifest`、`preview`、`source`、`target`、`adoption`、`writer`、`unit` 分组核对。主测试复用 Release 输出，单作业、隔离 PostgreSQL。无命中、未执行或失败均不算通过。第二步须核对实际候选、发现数与 TRX，并保留失败及修订后的对应证据。
+
+## 丙段 · 源批准、一次封存与原键查回
+
+从 DEV-2 的 `3c342272d1a3c63aa4970916d5e81c355d2308f7` 接续。本轮只写代码、用例及静态检查。下表不登记运行通过。未开生产批准、交付、实际采用、晋升、停复用或页面。
+
+### 入口和决定
+
+- `POST /api/space/publications/v1/publications` 使用单个 `Idempotency-Key`，原样保留 1–80 个字符。正文为 versionId、previewId、previewDigest、contextRef、expectedContentRevision、expectedWriteGateRevision、sourceDecisionRef（owner、id、version、digest）及 reason。创建返回 201，已提交原件返回 200。入口先核模型读权，避免旧写权或票据过期挡住同键回放。新增命令在事务内要求当前 model:read、model:publish 和 source:publish，终检再次确认。外部主体无例外。
+- `GET /api/space/publications/v1/operations/lookup` 只收 operationKind、targetKey、operationKey。使用可信租户、SOURCE_FREEZE 和 `source-version:{versionId}`，GUID 按值解析后统一为小写 D。原操作键不转 GUID。每个原键只对应一个已存 Main 日志号。规范请求保留原票据、上下文、期望值、决定和说明。异体返回 REQUEST_CONTENT_CONFLICT。异键按决定、固定全量快照、准确预览和前驱核意图，票据和说明不改变业务意图。等价命令关联同一发布与绑定，不同意图返回 SOURCE_INTENT_CONFLICT。
+- `GET /api/space/publications/v1/publications/{id}` 读原件、信封原字节、批准依据与当前源前驱。两个读入口复用当前普通模型、会话及站点门，缺失和不可读统一隐藏。归档不齐或提交未知保留原键。只有 Owner 已确认回滚的 40001/40P01 整笔有限重试。提交未知只回查一次，查不到不补写。
+- 预留的 approvalBinding 只在完整候选就绪时给出待签输入。批准来自 `IPublicationApprovalSource` 在原事务内持有的本地专业原件。精确比租户、站点、模型、预留、预览、业务意图及源和目标前驱，检查签发方、原生引用、受众、已提交事务、有效期及撤销。生产默认 `UnavailablePublicationApprovalSource` 返回 503。仅隔离测试模拟外部批准及旧发布方，批准原件标记 SIMULATED。没有持锁联网、自动授权或自签兜底。
+
+### 锁序与写集
+
+|入口|决定前顺序及保护|
+|---|---|
+|新封存|Main Owner 的 PhysicalSite/query 写事务取得原 IAM、公共图围栏。第一把域锁为租户 Target，随后 Model、Version、heads.lock_xact、匹配验证运行、站点、Floor、Location、WmsBin、draft.locations、controls。末锁后重算整份预览。持有准确批准后复用 FreezeOwnedAsync。终检再核当前会话、权限、批准、来源、前驱、验证、指针及命令。|
+|旧冻结|已提交原键仍按原读权披露。新绑定同样先取 Target、Model、Version、写门，再核物理站点。共用 heads 登记，保存点回滚后重新取锁。|
+|编辑、作业和旧发布|保留原资格、原始入口和永久门。未决写入拒绝封存。旧发布仍由 SpacePublishOrchestrator 检查写门、提交 Publishing，版本触发器咬合真实写点。交错用例用两条连接观察锁等待。|
+|读原件及回放|当前读门后核原命令、Main 日志、封存、Binding、目标、来源条数和不可发送记录的关联。无批准服务或已撤写权仍能查原。|
+
+新增 Space 前滚 `20261226010000_SpacePublicationSealV1`，保留旧五项和 Core 目录。seals 用模型锁、连续前驱外键和唯一序号追加。targets 固定完整源快照与清单信封，source_refs 留逐位置原文，commands 固定规范输入和日志号，outbox 强制不可发送。只跟随 bindings 直接角色，移除默认授权，拒绝更新、删除、截断和 Down。清草稿只在恰好指向本版时执行，分别保存原 RowVersion 和清槽后的实际值。版本仍 Ready，旧 current、内容修订和验证摘要保持原值。
+
+现有 WMS 的 RequireDisjointHead 禁止目标重叠，乙段 Assess 要求未获分区授权时完整覆盖模型。当前允许的完整集合为一个正式目标。超限或需要分区时整笔拒绝。第二目标失败探针在首目标已写、待发记录尚未落库时注入第二次目标插入冲突，只证明要验证的回滚边界。没有模拟合法分区或放行多目标运输。
+
+### 原验收对应
+
+以下按 foundation.json 的 /targets/23 分列。丙段各项均待运行，甲乙段既有记录保留原输入及原状态。
+
+|原 AC|本段检查点和剩余出口|
+|---|---|
+|PUB01|甲乙预览与真实来源全量复算，预览不写 WMS。|
+|PUB02|编辑交错、验证或模型修订变化拒绝旧预览。|
+|PUB03|只看楼层也检查全部位置及目标，缺成员拒绝。|
+|PUB04|情景版拒绝封存。|
+|PUB05|FULL 缺项沿用乙段问题，封存不删除成员。|
+|PUB06|DELTA 遗漏仅沿已证前驱 KEEP。|
+|PUB07|同槽异意图冲突，原件不可覆盖。|
+|PUB08|旧发布与新封存互斥，旧部分结果显示由丁段复验。|
+|PUB09|源端两票据、两键同意图共一个 Binding。消费者 Canonical 留 WP10-50、WP13-09。|
+|PUB10|重核映射和准确目标定义，消费冲突留 WP13-09。|
+|PUB11|按完整集合和信封验限，保持原子目标。运输联验留 WP13-09。|
+|PUB12|不改复用 L 或库存控制。真实消费留 WP10-50、WP13-09。|
+|PUB13|源端 FROZEN、待授权、WMS 和 Runtime 未知分列，页面留丁段。|
+|PUB14|不恢复 Runtime，留 WP13-09、WP13-10。|
+|PUB15|库存和任务引用保护留 WP10-51、WP13-11。|
+|PUB16|未知覆盖不放行停用留 WP10-51、WP13-11。|
+|PUB17|迟到 UPSERT 防复活留 WP10-51、WP13-11。|
+|PUB18|恢复必须生成后继，不重开旧取消任务，留 WP13-11。|
+|PUB19|已提交回包丢失按原键回查同发布及绑定。交付和续传留 WP13-09。|
+|PUB20|查无和归档缺口不重造身份。客户端保键留丁段。|
+|PUB21|同键异体拒绝，原键优先于过期票据。|
+|PUB22|不重做 APPLIED，不推进 current。后续晋升留 WP13-09、WP13-10。|
+|PUB23|冻结内复核 source frontier、定义、cut 和 APPLIED 前驱。消费代次留 WP13-09、WP13-10。|
+|PUB24|复用乙段同码异 ID 拒绝。|
+|PUB25|原件保留 S/B/L 和准确映射，不互换位置号。|
+|PUB26|保留 native、raw、sourceContent、manifest、memberManifest、生产者请求和意图各自的规范版本与摘要。|
+|PUB27|原文和引用随封存永久保留，外部文件生命周期仍须原 Owner 验证。|
+
+R2 /cases/0–2 复用乙段严格修订、最大值和旧号分域用例，3、4、6 用 SpacePubRecovery_，7–8 用 SpacePubFreeze_ 及 SpaceFrozen_。R1 S5 正反回归沿 SpaceS5_、Review1304 和外部主体矩阵。本段不新增外部披露。上文六条直接边、七条传递边均保持原出口。WP13-12 只可消费已提交永久绑定，WP14-07/08/09 保留采用、撤权恢复及迁移回退联验。
+
+### 待测分组
+
+`D:/CP6-test-artifacts/WP13-08/c-20261226T164656Z/run-c.ps1` 只供全量结束后另派。按候选完整 HEAD 逐次传 -Head 和 -Step，先 build，随后 freeze、race、recovery、manifest、preview、gate、publish、validation、permissions、portal、review、migration、space-first、core-first、repeat、s5、activity。每次只进入一次 heavy-guard，独立安装组各用空库。相同候选已成功的组复用，不重复运行。本轮未构建、未运行测试、未启动 PostgreSQL 或排队，未验证生产来源、真实分区和跨仓采用。

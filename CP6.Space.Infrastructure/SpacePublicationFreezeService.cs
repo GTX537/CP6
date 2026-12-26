@@ -40,6 +40,8 @@ public sealed record PublicationPreview(SpacePublicationInput Input, string Prev
     PublicationIssue[] Issues, PublicationItem[] Items, string? NextCursor)
 {
     public string? PreviewId { get; init; }
+    [JsonIgnore] internal PublicationEvidence Evidence { get; init; } = null!;
+    public PublicationFrontier SourceFrontier { get; init; } = null!;
     public int? BoundLocations { get; init; }
     public int? ManifestOperations { get; init; }
     public int? MinimumEnvelopeBytes { get; init; }
@@ -57,12 +59,13 @@ public sealed record PublicationFreezeContext(PublicationReservation Identity, s
     string ExpectedWriteGateRevision)
 {
     public string OperationKind => "SOURCE_FREEZE";
+    public PublicationApprovalBinding? ApprovalBinding { get; init; }
     public string ContextVersion => "1";
     public bool RequiresSourceApproval => true;
     public bool CanPublish => false;
 }
 
-public sealed class SpacePublicationFreezeService(SpaceContext space, ISpaceExecutionContext execution,
+public sealed partial class SpacePublicationFreezeService(SpaceContext space, ISpaceExecutionContext execution,
     ISpaceDesignAccessEvaluator access, ISpaceDesignWriteAuthority authority, IServiceScopeFactory scopes,
     SpaceValidationEngine validation, SpacePublishPlanEngine plans, ISpaceCursorCodec cursors)
 {
@@ -100,14 +103,20 @@ public sealed class SpacePublicationFreezeService(SpaceContext space, ISpaceExec
             var identity = await native.ReserveAsync(execution.ActorId, model.SiteId, model.Id, version.Id,
                 version.ContentRevision, snapshot.PreviewDigest, ct);
             if (identity.Abandoned) throw Stale();
-            var target = $"source-version:{version.Id:D}";
-            var context = Hash(new { format = "space-freeze-context-v1", execution.TenantId, identity, target, expectedDigest });
+            var target = SpacePublicationParticipant.TargetKey(version.Id);
+            var context = SpacePublicationParticipant.ContextRef(execution.TenantId, identity, expectedDigest);
             return new PublicationFreezeContext(identity, expectedDigest, context, target, version.ContentRevision,
-                snapshot.Input.ExpectedPublishedVersionId, snapshot.ModelRevision, snapshot.WriteGateRevision);
+                snapshot.Input.ExpectedPublishedVersionId, snapshot.ModelRevision, snapshot.WriteGateRevision)
+            {
+                ApprovalBinding = snapshot.DesignEligible
+                    ? SpacePublicationParticipant.ApprovalBinding(snapshot.Evidence, identity, expectedDigest, snapshot.SourceFrontier)
+                    : null
+            };
         }, ct);
 
     private async Task<T> RunAsync<T>(Guid id, bool write,
-        Func<IServiceProvider, SpacePublicationParticipant, SpaceModel, SpaceModelVersion, Task<T>> body, CancellationToken ct)
+        Func<IServiceProvider, SpacePublicationParticipant, SpaceModel, SpaceModelVersion, Task<T>> body, CancellationToken ct,
+        bool publication = false, bool seal = false)
     {
         if (execution.IsExternal || execution.ActorId == Guid.Empty || execution.TenantId == Guid.Empty ||
             execution.TenantId != space.CurrentTenantId) throw Hidden();
@@ -126,9 +135,10 @@ public sealed class SpacePublicationFreezeService(SpaceContext space, ISpaceExec
                 await using var enlist = await core.Database.UseTransactionAsync(tx.GetDbTransaction(), ct);
                 var native = services.GetRequiredService<SpacePublicationParticipant>();
                 await native.RequireAsync(execution.ActorId, write, ct);
+                var versionId = publication ? await native.VersionForPublicationAsync(id, ct) : id;
                 var pair = await (from v in space.Versions.AsNoTracking()
                     join m in space.Models.AsNoTracking() on v.ModelId equals m.Id
-                    where v.Id == id && v.TenantId == execution.TenantId && m.TenantId == execution.TenantId
+                    where v.Id == versionId && v.TenantId == execution.TenantId && m.TenantId == execution.TenantId
                     select new { Model = m, Version = v }).SingleOrDefaultAsync(ct) ?? throw Hidden();
                 access.EnsureSiteAccess(pair.Model.SiteId, write: false);
                 var result = await body(services, native, pair.Model, pair.Version);
@@ -139,10 +149,11 @@ public sealed class SpacePublicationFreezeService(SpaceContext space, ISpaceExec
             catch (Exception e) when (DatabaseFailureClassifier.Classify(e).SqlState is "40001" or "40P01")
             {
                 // 四个并发预留中，首笔回滚后还可能依次遇到其余三笔提交导致的快照冲突。
-                if (attempt >= (write ? 5 : 4)) throw Unknown();
+                if (attempt >= (write ? 5 : 4)) throw seal ? SealUnknown() : Unknown();
             }
             catch (SpaceProblemException e) when (e.StatusCode is 403 or 404) { throw Hidden(); }
             catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404) { throw Hidden(); }
+            catch (OrderPriceCorrectionException e) when (seal && e.Status == 409) { throw SealProblem(e); }
             catch (OrderPriceCorrectionException e) when (e is { Status: 422, Message: "SOURCE_LOCATION_VERSION_INVALID" })
             {
                 throw new SpaceProblemException(e.Message, 422, "位置源修订无效，请核对来源原件后重新预览。");
@@ -151,14 +162,16 @@ public sealed class SpacePublicationFreezeService(SpaceContext space, ISpaceExec
                 or JsonException or OrderPriceCorrectionException { Status: 503 } ||
                 e is InvalidOperationException { Message: "SPACE_WMS_WAREHOUSE_NOT_FOUND" or "SPACE_WMS_LOCATION_CODE_UNSUPPORTED" })
             {
-                throw Unknown();
+                throw seal ? SealUnknown() : Unknown();
             }
         }
     }
 
     private async Task<PublicationPreview> ComputeAsync(IServiceProvider services, SpacePublicationParticipant native,
-        SpaceModel model, SpaceModelVersion version, SpacePublicationInput input, bool reserve, CancellationToken ct)
+        SpaceModel model, SpaceModelVersion version, SpacePublicationInput input, bool reserve, CancellationToken ct,
+        SpaceContext? enlisted = null)
     {
+        var context = enlisted ?? space;
         if (model.SiteId != input.SiteId || model.Id != input.ModelId) throw Hidden();
         var target = input.TargetDefinitionRef;
         if (input.ExpectedContentRevision < 0 || input.ManifestKind is not ("FULL_SNAPSHOT" or "DELTA") ||
@@ -179,7 +192,7 @@ public sealed class SpacePublicationFreezeService(SpaceContext space, ISpaceExec
             (model.CurrentPublishedVersionId?.ToString("D") ?? "INITIAL") != input.ExpectedPublishedVersionId)
             throw Stale();
         if (model.RowVersion is not { Length: 8 } || version.RowVersion is not { Length: 8 }) throw Unknown();
-        if (model.CurrentPublishedVersionId is { } current && !await space.Versions.AsNoTracking()
+        if (model.CurrentPublishedVersionId is { } current && !await context.Versions.AsNoTracking()
             .AnyAsync(x => x.Id == current && x.ModelId == model.Id && x.Status == SpaceVersionStatus.Published, ct))
             throw Unknown();
 
@@ -188,25 +201,26 @@ public sealed class SpacePublicationFreezeService(SpaceContext space, ISpaceExec
         var profile = await services.GetRequiredService<ISpaceValidationProfileProvider>()
             .GetProfileAsync(execution.TenantId, model.SiteId, Guid.NewGuid(), ct);
         if (reserve) await native.HoldAsync(model.Id, version.Id, model.SiteId, ct);
-        var draft = await new EfSpaceValidationSnapshotReader(space).ReadAsync(model, version, ct);
+        var draft = await new EfSpaceValidationSnapshotReader(context).ReadAsync(model, version, ct);
         var checkedContent = validation.Validate(draft, profile);
         var hash = checkedContent.ContentHash;
-        var run = await space.ValidationRuns.AsNoTracking().Where(r => r.ModelVersionId == version.Id &&
+        var run = await context.ValidationRuns.AsNoTracking().Where(r => r.ModelVersionId == version.Id &&
             r.ContentRevision == version.ContentRevision && r.ContentHash == hash &&
             r.RuleSetVersion == SpaceValidationRuleSet.Version && r.AdapterId == profile.AdapterId &&
             r.CapabilityHash == profile.CapabilityHash &&
             (r.Status == SpaceValidationStatus.Passed || r.Status == SpaceValidationStatus.Blocked))
             .OrderByDescending(r => r.FinishedAtUtc).ThenByDescending(r => r.Id).FirstOrDefaultAsync(ct);
-        var reader = new EfSpacePublishSnapshotReader(space);
+        var reader = new EfSpacePublishSnapshotReader(context);
         var after = await reader.ReadAsync(version.Id, profile.AdapterId, ct);
         var before = model.CurrentPublishedVersionId is { } published
             ? await reader.ReadAsync(published, profile.AdapterId, ct) : [];
         var plan = run == null ? null : plans.Build(new(version.Id, model.CurrentPublishedVersionId, run.Id,
             run.Status.ToString(), run.BlockingCount, hash, profile.AdapterId, profile.CapabilityHash, after, before));
         var changes = plan?.Items ?? SpacePublishPlanEngine.CompareObjects(before, after);
-        var design = await SpacePublicationSnapshot.ReadAsync(space, draft, model, version, profile, hash,
+        var design = await SpacePublicationSnapshot.ReadAsync(context, draft, model, version, profile, hash,
             plan?.PlanHash, input.ManifestKind, changes, ct);
         var evidence = await native.EvidenceAsync(execution.ActorId, design, target, ct);
+        var frontier = await native.FrontierAsync(model.Id, ct);
         if (reserve && evidence.Frozen) throw SpaceFrozenWriteGate.Rejected();
         if (reserve && evidence.Unresolved)
             throw new SpaceProblemException("CONTENT_MUTATION_UNRESOLVED", 409, "仍有内容写入结果未知，请先核实。");
@@ -245,7 +259,7 @@ public sealed class SpacePublicationFreezeService(SpaceContext space, ISpaceExec
             model.Mode, model.CutoverState, version.Status, version.Purpose, version.BasedOnVersionId, version.VersionNo,
             hash, version.ContentHash, version.ValidatedHash, version.RuleSetVersion, version.WmsCapabilityHash,
             rules = SpaceValidationRuleSet.Version, profile.AdapterId, profile.CapabilityHash, runId = run?.Id,
-            validationStatus = run?.Status, planHash = plan?.PlanHash, evidence, items, issues
+            validationStatus = run?.Status, planHash = plan?.PlanHash, frontier, evidence, items, issues
         });
         var blocking = issues.Count(x => x.Severity == "Blocking");
         return new(input, digest, modelRevision, versionRevision, evidence.GateRevision.ToString(CultureInfo.InvariantCulture),
@@ -254,6 +268,7 @@ public sealed class SpacePublicationFreezeService(SpaceContext space, ISpaceExec
             members?.Count, items.Length, items.Length, issues.Count, blocking, production, blocking == 0,
             issues.ToArray(), items, null)
         {
+            Evidence = evidence, SourceFrontier = frontier,
             BoundLocations = members == null ? null : evidence.Sources.Count(x => x.Bound),
             ManifestOperations = evidence.OperationCount,
             MinimumEnvelopeBytes = evidence.MinimumEnvelopeBytes,

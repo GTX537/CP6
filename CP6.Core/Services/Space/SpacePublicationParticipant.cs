@@ -41,9 +41,9 @@ public sealed record PublicationEvidence(string TargetState, Guid[]? Members, Pu
 public sealed record PublicationReservation(Guid VersionId, Guid PublicationId, string PublicationRef,
     string PublicationVersion, Guid ReservationRef, string ReservationVersion, bool Abandoned);
 
-// 只参加 Space 已开启的原生事务，提交与最终会话检查由外层负责。
-public sealed class SpacePublicationParticipant(CP6Context db, OperationsOwnerV1 owner, SpaceTargetDefinitionService targets,
-    ScopeAuthorizationFenceV1 scope)
+// 预览和查回借用 Space 事务，封存由 Main Owner 持有唯一写根。参加者均不自行提交。
+public sealed partial class SpacePublicationParticipant(CP6Context db, OperationsOwnerV1 owner, SpaceTargetDefinitionService targets,
+    ScopeAuthorizationFenceV1 scope, IPublicationApprovalSource approvals)
 {
     private const string Owner = "Main.Space.PublicationReservation.v1";
     private const string Contract = "SPACE-PUBLICATION-RESERVATION/1";
@@ -51,7 +51,7 @@ public sealed class SpacePublicationParticipant(CP6Context db, OperationsOwnerV1
     private static OrderPriceCorrectionException Hidden() => new("RESOURCE_NOT_FOUND", 404);
     private static OrderPriceCorrectionException Unknown() => new("SPACE_PUBLICATION_UNKNOWN", 503);
 
-    public async Task RequireAsync(Guid actor, bool write, CancellationToken ct)
+    public async Task RequireAsync(Guid actor, bool write, CancellationToken ct, bool seal = false)
     {
         if (!db.Database.IsNpgsql() || db.Database.CurrentTransaction == null || !owner.Owns(db) ||
             actor == Guid.Empty || Tenant == Guid.Empty) throw Unknown();
@@ -62,7 +62,8 @@ public sealed class SpacePublicationParticipant(CP6Context db, OperationsOwnerV1
             where m.MenuKey == "space" && m.Enable && a.TenantId == Tenant && current.RoleIds.Contains(g.RoleId)
             select new { a.MenuId, a.ActionCode }).ToArrayAsync(ct);
         if (!actions.Any(x => x.ActionCode == "model:read") ||
-            write && !actions.Any(x => x.MenuId == 900 && x.ActionCode == "source:publish")) throw Hidden();
+            write && !actions.Any(x => x.MenuId == 900 && x.ActionCode == "source:publish") ||
+            seal && !actions.Any(x => x.MenuId == 900 && x.ActionCode == "model:publish")) throw Hidden();
     }
 
     public async Task HoldAsync(Guid model, Guid version, Guid site, CancellationToken ct)
