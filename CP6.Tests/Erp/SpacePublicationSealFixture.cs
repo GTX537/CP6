@@ -114,15 +114,18 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var h = await SeedForDatabase(database);
         await SpaceAuditPermissionSeed.EnsureSeededAsync(h.Db);
         await GrantSpaceDesignActions(h, "model:read", "model:validate", "model:publish", "source:publish");
-        await GrantMaster(h);
-        await EngineeringAction(h, "space-site", "query");
+        // 历史采用需要草稿仓库的控制快照。让旧发布的站点回退码与正式仓库一致。
+        var warehouseCommand = await NewWarehouseDraft(h, "SITE");
+        var site = warehouseCommand.SiteId;
+        var warehouse = (await WarehouseDrafts(h).CreateAsync(warehouseCommand)).WarehouseId;
+        await EngineeringAction(h, "wms-warehouse", "hierarchy-policy");
+        await Hierarchy(h).SaveAsync(warehouse, Policy());
+        var drafts = LocationDrafts(h);
+        var context = await drafts.ContextAsync(warehouse);
+        var location = (await drafts.CreateAsync(warehouse, new(Guid.NewGuid(), context.Creation.AuthorityVersion,
+            null, context.Policy.Reference.Version, context.HierarchyRevision, "ZONE", "封存隔离库位", null, 1, null))).LocationId;
         await EngineeringAction(h, "space-site", "edit");
         await AdoptionPermissions(h);
-        var (warehouse, location, code) = await SeedMaster(h, locations: 1);
-        var site = Guid.NewGuid();
-        h.Db.Space_Sites.Add(new() { Id = site, SiteCode = "C-SEAL", SiteName = "封存隔离站点", WarehouseCd = code });
-        await h.Db.SaveChangesAsync();
-        h.Db.ChangeTracker.Clear();
         var id = Assert.Single(await TargetSources(h, warehouse, knownSite: site));
         var physical = await h.Db.Space_Locations.SingleAsync(x => x.Id == id);
         var floorId = physical.FloorId!.Value;
