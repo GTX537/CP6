@@ -34,7 +34,7 @@ beforeEach(() => {
 })
 
 describe('来源认领和封存', () => {
-  it('提交前保存原编号，重挂和查回失败不再发送，身份切换隔离', async () => {
+  it('提交前保存原编号，重挂和查回失败不自动发送，身份切换隔离', async () => {
     api.post.mockImplementation(() => {
       expect(localStorage.length).toBe(1)
       return new Promise(() => {})
@@ -56,6 +56,7 @@ describe('来源认领和封存', () => {
     window.dispatchEvent(new Event('cp6-auth-changed'))
     await flushPromises()
     expect(second.find('[data-offer-recover]').exists()).toBe(false)
+    expect(second.find('[data-offer-resend]').exists()).toBe(false)
     second.unmount()
   })
 
@@ -110,7 +111,7 @@ describe('办理要约', () => {
     customer: { owner: 'Main.BP', id: approval, version: '1', digest: 'd'.repeat(64), purpose: 'QUOTE_READ' },
     terms: { qtnNotes: Array(15).fill(null), calcNotes: Array(8).fill(null), memo: Array(3).fill(null), printTotal: true },
   }
-  it('选择已受理来源，改稿后失效，重新选择才能保存', async () => {
+  it.each([false, true])('选择已受理来源，改稿后失效，重新选择才能保存，断线重发=%s', async resend => {
     const panel = open()
     const current = { ...head, phase: 'DRAFT', body: draft }
     await panel.setProps({ head: current, draft })
@@ -127,6 +128,7 @@ describe('办理要约', () => {
     expect(panel.find('[data-offer-save]').exists()).toBe(false)
     await panel.get('[data-offer-lookup]').trigger('click')
     await flushPromises()
+    if (resend) api.put.mockRejectedValueOnce(Error('断线'))
     api.put.mockImplementation((_url, input, options) => ({ data: {
       commandKey: options.headers['Idempotency-Key'], ifMatch: label, request: input, outcome: 'COMMITTED',
       revision: 6, versionNo: 0, eTag: '"QTN1:' + root + ':6:' + 'e'.repeat(64) + '"',
@@ -134,6 +136,13 @@ describe('办理要约', () => {
     await panel.get('[data-offer-save]').trigger('click')
     await flushPromises()
     expect(api.put.mock.calls[0]?.[1].body.title).toBe('修改标题')
+    if (resend) {
+      await panel.setProps({ draft: { ...draft, title: '本机另改的标题' } })
+      api.get.mockRejectedValueOnce(Error('查询断线'))
+      await panel.get('[data-offer-resend]').trigger('click')
+      await flushPromises()
+      expect(api.put.mock.calls[1]).toEqual(api.put.mock.calls[0])
+    }
     expect(panel.emitted('applied')).toEqual([[root, 'A']])
     panel.unmount()
   })
@@ -166,7 +175,7 @@ describe('办理要约', () => {
     expect(panel.find('[data-offer-save]').exists()).toBe(false)
     panel.unmount()
   })
-  it('按准确父版预览，改号使预览失效，回包仅切到新根', async () => {
+  it.each([false, true])('按准确父版预览，改号使预览失效，回包仅切到新根，断线重发=%s', async resend => {
     const panel = open()
     const current = { ...head, body: draft, phase: 'SEALED', versionNo: 1 }
     await panel.setProps({ head: current, draft })
@@ -183,8 +192,15 @@ describe('办理要约', () => {
     expect(panel.find('[data-offer-copy]').exists()).toBe(false)
     await panel.get('[data-offer-preview]').trigger('click')
     await flushPromises()
+    if (resend) api.post.mockRejectedValueOnce(Error('断线'))
     await panel.get('[data-offer-copy]').trigger('click')
     await flushPromises()
+    if (resend) {
+      api.get.mockRejectedValueOnce(failure(404, 'RESOURCE_NOT_FOUND'))
+      await panel.get('[data-offer-resend]').trigger('click')
+      await flushPromises()
+      expect(api.post.mock.calls[3]).toEqual(api.post.mock.calls[2])
+    }
     const request = api.post.mock.calls[2]?.[1]
     expect(request.copy).toMatchObject({ parent: root, version: 1, offerKey: 'C' })
     expect(request.quoteId).not.toBe(root)
@@ -368,6 +384,86 @@ const sealResult = (_url: string, input: unknown, options: { headers: Record<str
     digest: 'b'.repeat(64), net: '123.45', currency: 'CNY', eTag: '"QTN-CONTROL:' + root + ':1:1"' },
 } })
 
+describe('按原编号重发', () => {
+  async function disconnected() {
+    api.post.mockRejectedValueOnce(Error('断线'))
+    const first = open()
+    await first.get('[data-offer-seal]').trigger('click')
+    await flushPromises()
+    api.get.mockRejectedValueOnce(failure(404, 'RESOURCE_NOT_FOUND'))
+    await first.get('[data-offer-recover]').trigger('click')
+    await flushPromises()
+    first.unmount()
+    const panel = open()
+    await flushPromises()
+    expect(api.post).toHaveBeenCalledOnce()
+    expect(api.get).toHaveBeenCalledTimes(2)
+    expect(panel.text()).not.toContain('核对回滚并结束')
+    return panel
+  }
+
+  it.each(['查回404', '查询断线'])('断线查回404后重挂，双击只查一次，%s 后原号原体原标签重发成功', async failureMode => {
+    const panel = await disconnected()
+    api.get.mockRejectedValueOnce(failureMode === '查回404' ? failure(404, 'RESOURCE_NOT_FOUND') : Error('断线'))
+    api.post.mockImplementationOnce(sealResult)
+    const button = panel.get('[data-offer-resend]')
+    await Promise.all([button.trigger('click'), button.trigger('click')])
+    await flushPromises()
+    expect(api.get).toHaveBeenCalledTimes(3)
+    expect(api.get).toHaveBeenLastCalledWith('/main/v1/quotations/commands/' + api.post.mock.calls[0]![2].headers['Idempotency-Key'])
+    expect(api.get.mock.invocationCallOrder[2]).toBeLessThan(api.post.mock.invocationCallOrder[1]!)
+    expect(api.post).toHaveBeenCalledTimes(2)
+    expect(api.post.mock.calls[1]).toEqual(api.post.mock.calls[0])
+    expect(panel.emitted('applied')).toEqual([[root, 'A']])
+    expect(localStorage.length).toBe(0)
+    panel.unmount()
+  })
+
+  it.each(['已登记', '未登记', '查回不符'])('当前头已变化，%s 时只采信原件或原标签写答复', async mode => {
+    const panel = await disconnected()
+    const [url, input, config] = api.post.mock.calls[0]!
+    const original = sealResult(url, input, config)
+    await panel.setProps({ head: { ...head, eTag: original.data.eTag, phase: 'SEALED', versionNo: 1 } })
+    if (mode === '未登记') {
+      api.get.mockRejectedValueOnce(failure(404, 'RESOURCE_NOT_FOUND'))
+      api.post.mockImplementationOnce(rolledBack(412, 'QUOTE_STALE'))
+    } else api.get.mockResolvedValueOnce(mode === '已登记' ? original : { data: { outcome: 'COMMITTED' } })
+    await panel.get('[data-offer-resend]').trigger('click')
+    await flushPromises()
+    expect(api.get).toHaveBeenCalledTimes(3)
+    expect(api.post).toHaveBeenCalledTimes(mode === '未登记' ? 2 : 1)
+    if (mode === '未登记') {
+      expect(api.post.mock.calls[1]).toEqual(api.post.mock.calls[0])
+      expect(panel.text()).toContain('报价已修改')
+    }
+    expect(!!panel.emitted('applied')).toBe(mode === '已登记')
+    expect(localStorage.length).toBe(mode === '查回不符' ? 1 : 0)
+    panel.unmount()
+  })
+
+  it.each(['身份', '报价', '存档'])('查回期间切换%s，迟到的404不能发出旧请求', async changed => {
+    const panel = await disconnected()
+    let reject!: (error: unknown) => void
+    api.get.mockReturnValueOnce(new Promise((_, fail) => { reject = fail }))
+    await panel.get('[data-offer-resend]').trigger('click')
+    await flushPromises()
+    expect(api.post).toHaveBeenCalledOnce()
+    if (changed === '身份') {
+      api.stamp = '业务乙'
+      window.dispatchEvent(new Event('cp6-auth-changed'))
+    } else if (changed === '报价') {
+      const other = read('copy')
+      await panel.setProps({ head: other, draft: other.body })
+    } else localStorage.clear()
+    reject(failure(404, 'RESOURCE_NOT_FOUND'))
+    await flushPromises()
+    expect(api.post).toHaveBeenCalledOnce()
+    expect(panel.find('[data-offer-resend]').exists()).toBe(false)
+    expect(localStorage.length).toBe(changed === '存档' ? 0 : 1)
+    panel.unmount()
+  })
+})
+
 describe('原编号去留', () => {
   const outcomes: [number, string, '重试'?][] = [
     [400, 'QUOTE_COMMAND_INVALID'], [400, 'PRECONDITION_BODY_MISMATCH'], [403, 'FORBIDDEN', '重试'],
@@ -383,14 +479,19 @@ describe('原编号去留', () => {
     [503, 'OWNER_PARTICIPANT_UNPROVEN', '重试'], [503, 'AUTHORITY_FENCE_UNAVAILABLE', '重试'],
     [503, 'FUTURE_UNAVAILABLE', '重试'], [409, 'FUTURE_CONFLICT', '重试'],
   ]
-  for (const retry of [false, true]) {
-    const stage = retry ? '回滚后重试' : '首次发送'
+  for (const stage of ['首次发送', '回滚后重试', '结果未知后重发']) {
+    function prepare() {
+      if (stage === '回滚后重试') api.post.mockImplementationOnce(unavailable)
+      if (stage === '结果未知后重发') api.post.mockRejectedValueOnce(Error('断线'))
+    }
     async function send() {
       const panel = open()
       await panel.get('[data-offer-seal]').trigger('click')
       await flushPromises()
-      if (retry) {
-        await panel.get('[data-offer-retry]').trigger('click')
+      if (stage !== '首次发送') {
+        const resend = stage === '结果未知后重发'
+        if (resend) api.get.mockRejectedValueOnce(failure(404, 'RESOURCE_NOT_FOUND'))
+        await panel.get(resend ? '[data-offer-resend]' : '[data-offer-retry]').trigger('click')
         await flushPromises()
         expect(api.post.mock.calls[0]).toEqual(api.post.mock.calls[1])
       }
@@ -398,14 +499,16 @@ describe('原编号去留', () => {
     }
     for (const proven of [true, false]) {
       it.each(outcomes)(stage + (proven ? ' 已证回滚' : ' 无标记') + ' %s %s', async (status, code, action = undefined) => {
-        if (retry) api.post.mockImplementationOnce(unavailable)
+        prepare()
         if (proven) api.post.mockImplementationOnce(rolledBack(status, code))
         else api.post.mockRejectedValueOnce(failure(status, code))
         const panel = await send()
-        const next = proven ? action : '查回'
+        const next = proven ? action : '未知'
         expect(localStorage.length).toBe(next ? 1 : 0)
         expect(panel.find('[data-offer-recover]').exists()).toBe(!!next)
         expect(panel.find('[data-offer-retry]').exists()).toBe(next === '重试')
+        expect(panel.find('[data-offer-resend]').exists()).toBe(next === '未知')
+        expect(panel.text().includes('核对回滚并结束')).toBe(next === '重试')
         expect(panel.find('[data-offer-seal]').exists()).toBe(!next)
         expect(panel.emitted('applied')).toBeUndefined()
         expect(panel.get('[role=status]').text()).toBeTruthy()
@@ -413,8 +516,8 @@ describe('原编号去留', () => {
       })
     }
     it.each(['断线', '回包不符', '缺头', '伪指令', '错号', '缺号', '缺码', '假标记', '非布尔值', '提交不明', '已有异体'])(
-      stage + ' %s 只能查回', async variant => {
-        if (retry) api.post.mockImplementationOnce(unavailable)
+      stage + ' %s 保留原号供查回或人工重发', async variant => {
+        prepare()
         if (variant === '断线') api.post.mockRejectedValueOnce(Error('断线'))
         else if (variant === '回包不符') api.post.mockResolvedValueOnce({ data: { outcome: 'COMMITTED' } })
         else if (variant === '提交不明') api.post.mockRejectedValueOnce(failure(503, 'OPERATIONS_OUTCOME_UNKNOWN'))
@@ -434,11 +537,11 @@ describe('原编号去留', () => {
         await panel.get('[data-offer-recover]').trigger('click')
         await flushPromises()
         expect(localStorage.getItem(localStorage.key(0)!)).toEqual(frozen)
-        expect(panel.findAll('button').map(b => b.text())).toEqual(['查回原操作'])
+        expect(panel.findAll('button').map(b => b.text())).toEqual(['查回原操作', '按原编号重发'])
         panel.unmount()
       })
     it.each(['OWNER_PARTICIPANT_UNPROVEN', 'AUTHORITY_FENCE_UNAVAILABLE'])(stage + ' %s 重挂后可重试也可核对结束', async code => {
-      if (retry) api.post.mockImplementationOnce(unavailable)
+      prepare()
       api.post.mockImplementationOnce(rolledBack(503, code, 'private, No-Store'))
       const first = await send()
       const frozen = localStorage.getItem(localStorage.key(0)!)!
@@ -486,7 +589,7 @@ describe('原编号去留', () => {
       panel.unmount()
     })
 
-  it.each(['查回', '核对'])('%s声称已登记但回包不符，重挂后仍只能查回', async mode => {
+  it.each(['查回', '核对'])('%s声称已登记但回包不符，重挂后可查回或人工重发', async mode => {
     const panel = open()
     api.post.mockImplementationOnce(unavailable)
     await panel.get('[data-offer-seal]').trigger('click')
@@ -505,6 +608,7 @@ describe('原编号去留', () => {
     const again = open()
     await flushPromises()
     expect(again.find('[data-offer-recover]').exists()).toBe(true)
+    expect(again.find('[data-offer-resend]').exists()).toBe(true)
     expect(again.find('[data-offer-retry]').exists()).toBe(false)
     expect(again.text()).not.toContain('核对回滚并结束')
     again.unmount()

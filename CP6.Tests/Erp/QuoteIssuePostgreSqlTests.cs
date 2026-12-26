@@ -185,7 +185,15 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                   UNION ALL SELECT FROM cp6_quote_v1.selections WHERE tenant_id={h.Tenant}) AS "Value"
                 """).SingleAsync());
             source.FrozenRoute = frozen;
-            return await SaveOffer(q);
+            // 另一次保存已推进报价头。被拒重发对应的原请求迟到，不能再推进一次。
+            var replacement = Guid.NewGuid();
+            var saved = await q.Owner.WriteOfferAsync(replacement, tag, request);
+            Assert.Equal(Digest(saved), Digest(await q.Owner.WriteOfferAsync(replacement, tag, request)));
+            await AssertOfferRejection(q, key, tag, request, "QUOTE_STALE", 412);
+            Assert.Equal(q.Created.State.Revision + 1, saved.Revision);
+            var head = await q.Owner.ReadAsync(q.Root);
+            Assert.Equal(saved.ETag, head.ETag);
+            return head;
         }
         async Task<QuoteReceiptV1> Seal(DemoQuote q, QuoteReceiptV1 head)
         {
@@ -210,6 +218,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             source.FrozenRoute = frozen;
             var result = await q.Owner.WriteOfferAsync(key, head.ETag, request);
             Assert.Equal("COMMITTED", result.Outcome);
+            Assert.Equal(Digest(result), Digest(await q.Owner.WriteOfferAsync(key, head.ETag, request)));
             Assert.Equal(result.ETag, (await q.Owner.RecoverOfferAsync(key)).ETag);
             return await q.Owner.ReadAsync(q.Root);
         }
@@ -218,13 +227,108 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var parent = f.Quote;
         var copy = new QuoteOfferRequestV1("COPY", Guid.NewGuid(), "另立报价",
             Copy: new(parent.Root, 1, "OFFER-B", parent.Body.BaseCd, parent.Body.StaffCd));
+        var route = source.FrozenRoute;
+        var copyId = Guid.NewGuid();
         source.FrozenRoute = null;
         await Unavailable(() => parent.Owner.PreviewOfferAsync(f.Seal.ETag, copy));
-        await AssertOfferRejection(parent, Guid.NewGuid(), f.Seal.ETag, copy, "QUOTE_SOURCE_UNAVAILABLE");
+        await AssertOfferRejection(parent, copyId, f.Seal.ETag, copy, "QUOTE_SOURCE_UNAVAILABLE");
         Assert.Equal(404, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => parent.Owner.ReadAsync(copy.QuoteId))).Status);
         Assert.Equal(f.Seal.ETag, (await parent.Owner.ReadAsync(parent.Root)).ETag);
         Assert.True(await h.Db.Database.SqlQuery<bool>($"""
             SELECT (SELECT count(*) FROM cp6_quote_v1.claims WHERE tenant_id={h.Tenant})=1
+               AND (SELECT count(*) FROM cp6_quote_v1.selections WHERE tenant_id={h.Tenant})=1
+               AND (SELECT count(*) FROM cp6_quote_v1.controls WHERE tenant_id={h.Tenant})=1
+               AND (SELECT count(*) FROM cp6_quote_v1.outbox WHERE tenant_id={h.Tenant})=1
+               AND (SELECT count(*) FROM erp_integration.ic_result_v1 WHERE tenant_id={h.Tenant} AND contract='OPP-QUOTE/1')=1 AS "Value"
+            """).SingleAsync());
+        source.FrozenRoute = route;
+        var copied = await parent.Owner.WriteOfferAsync(copyId, f.Seal.ETag, copy);
+        Assert.Equal("COMMITTED", copied.Outcome);
+        Assert.Equal(Digest(copied), Digest(await parent.Owner.WriteOfferAsync(copyId, f.Seal.ETag, copy)));
+        await AssertOfferRejection(parent, Guid.NewGuid(), f.Seal.ETag, copy, "QUOTE_ROOT_EXISTS", 409);
+        await AssertOfferRejection(parent, Guid.NewGuid(), f.Seal.ETag, copy with { QuoteId = Guid.NewGuid() },
+            "SOURCE_OFFER_CONFLICT", 409);
+        Assert.True(await h.Db.Database.SqlQuery<bool>($"""
+            SELECT (SELECT count(*) FROM cp6_quote_v1.claims WHERE tenant_id={h.Tenant})=2
+               AND (SELECT count(*) FROM cp6_quote_v1.bindings WHERE tenant_id={h.Tenant})=2 AS "Value"
+            """).SingleAsync());
+    }
+
+    [CurrentPermissionPostgresFact]
+    public Task WP0441_Disabled_voter_rejects_seal_until_restored_then_replays_original() =>
+        VoterRefusal(disable: true);
+
+    [CurrentPermissionPostgresFact]
+    public Task WP0441_Voter_without_confirm_rejects_seal_until_restored_then_replays_original() =>
+        VoterRefusal(disable: false);
+
+    private async Task VoterRefusal(bool disable)
+    {
+        await using var h = await Seed();
+        await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+        using var http = new HttpClient();
+        var source = new QuoteIntake(bridge, http);
+        async Task<QuoteReceiptV1> Seal(DemoQuote q, QuoteReceiptV1 head)
+        {
+            var id = Guid.NewGuid();
+            var request = SealRequest(head);
+            var reviewer = h.Db.Sys_Users.Where(x => x.Id == q.Reviewer);
+            Assert.Equal(q.Reviewer, Assert.Single(head.State.Review!.Approvers!));
+            var missing = await AssertOfferRejection(q, id, head.ETag, request with { ApprovalId = Guid.NewGuid() },
+                "RESOURCE_NOT_FOUND", 404);
+            q.Host.Enabled = false;
+            Assert.Equal(missing, await AssertOfferRejection(q, id, head.ETag, request, "RESOURCE_NOT_FOUND", 404));
+            q.Host.Enabled = true;
+            if (disable)
+                Assert.Equal(1, await reviewer.ExecuteUpdateAsync(s => s.SetProperty(x => x.Enable, false)));
+            else
+            {
+                // 只让审批人失去确认权，保留报价查询、全范围和经办人的确认权。
+                var menu = await h.Db.Sys_Menus.SingleAsync(x => x.MenuKey == FormalQuoteOwnerV1.Resource);
+                h.Db.Sys_RoleActions.Add(new() { RoleId = 73, MenuId = menu.MenuId, ActionCode = "query" });
+                h.Db.Sys_RoleDataScopes.Add(new() { RoleId = 73, ResourceKey = FormalQuoteOwnerV1.Resource, ScopeType = 5 });
+                await h.Db.SaveChangesAsync();
+                h.Db.ChangeTracker.Clear();
+                Assert.Equal(1, await h.Db.Sys_UserRoles.Where(x => x.UserId == q.Reviewer && x.RoleId == 72)
+                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.RoleId, 73)));
+                await using var check = await h.Db.Database.BeginTransactionAsync();
+                _ = await q.Authority.QuoteEvidenceAccess(q.Reviewer, "query", default);
+                Assert.Equal(403, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                    q.Authority.QuoteEvidenceAccess(q.Reviewer, "confirm", default))).Status);
+                _ = await q.Authority.QuoteEvidenceAccess(h.User, "confirm", default);
+            }
+            Assert.Equal(missing, await AssertOfferRejection(q, id, head.ETag, request, "RESOURCE_NOT_FOUND", 404));
+            Assert.Equal(head.ETag, (await q.Owner.ReadAsync(q.Root)).ETag);
+            Assert.Equal(404, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => q.Owner.RecoverOfferAsync(id))).Status);
+            Assert.False(await h.Db.Database.SqlQuery<bool>($"""
+                SELECT EXISTS(SELECT FROM cp6_quote_v1.controls WHERE tenant_id={h.Tenant}
+                    UNION ALL SELECT FROM cp6_quote_v1.outbox WHERE tenant_id={h.Tenant}
+                    UNION ALL SELECT FROM erp_integration.ic_result_v1 WHERE tenant_id={h.Tenant} AND contract='OPP-QUOTE/1') AS "Value"
+                """).SingleAsync());
+            if (disable)
+                Assert.Equal(1, await reviewer.ExecuteUpdateAsync(s => s.SetProperty(x => x.Enable, true)));
+            else
+                Assert.Equal(1, await h.Db.Sys_UserRoles.Where(x => x.UserId == q.Reviewer && x.RoleId == 73)
+                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.RoleId, 72)));
+
+            async Task<string> Submit()
+            {
+                var controller = OfferController(q, id, head.ETag);
+                var response = Assert.IsType<OkObjectResult>(await controller.Seal(q.Root, request, default));
+                var result = JsonSerializer.SerializeToElement(response.Value, JsonSerializerOptions.Web).GetProperty("data");
+                Assert.Equal("COMMITTED", result.GetProperty("outcome").GetString());
+                Assert.Equal(id, result.GetProperty("commandKey").GetGuid());
+                return result.GetRawText();
+            }
+            var original = await Submit();
+            Assert.Equal(1, await reviewer.ExecuteUpdateAsync(s => s.SetProperty(x => x.Enable, false)));
+            Assert.Equal(original, await Submit());
+            return await q.Owner.ReadAsync(q.Root);
+        }
+        var f = await DirectSeal(h, intake: source, saveOffer: SaveOffer, sealOffer: Seal);
+        Assert.Equal("SEALED", f.Seal.State.Phase);
+        Assert.True(await h.Db.Database.SqlQuery<bool>($"""
+            SELECT (SELECT count(*) FROM cp6_quote_v1.controls WHERE tenant_id={h.Tenant})=1
                AND (SELECT count(*) FROM cp6_quote_v1.outbox WHERE tenant_id={h.Tenant})=1
                AND (SELECT count(*) FROM erp_integration.ic_result_v1 WHERE tenant_id={h.Tenant} AND contract='OPP-QUOTE/1')=1 AS "Value"
             """).SingleAsync());

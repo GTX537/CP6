@@ -4,6 +4,9 @@
     <template v-if="pending">
       <p>{{ t('原操作编号') }} <code>{{ pending.key }}</code></p>
       <button type="button" data-offer-recover :disabled="busy" @click="recover">{{ t('查回原操作') }}</button>
+      <button v-if="pending.status === 'UNKNOWN'" type="button" data-offer-resend :disabled="busy" @click="resend">
+        {{ t('按原编号重发') }}
+      </button>
       <button v-if="pending.status === 'RETRY'" type="button" data-offer-retry :disabled="busy" @click="retry">
         {{ t('按原编号重试') }}
       </button>
@@ -265,7 +268,7 @@ async function recover() {
     if (!current(seq)) return
     message.value = matches(i, data) ? '已查到原操作，等待其他窗口释放页面锁后清除编号' : '返回内容与原稿不符，请保留编号继续查回'
     await locked(async () => accept(i, data))
-  } catch { if (current(seq)) message.value = '未能确认原操作，请保留编号，恢复读取权限后再查回' }
+  } catch { if (current(seq)) message.value = '未能确认原操作，请保留编号，核对读取权限后再查回' }
   finally { if (current(seq)) busy.value = false }
 }
 async function finishRetry() {
@@ -285,6 +288,29 @@ async function finishRetry() {
       } else message.value = '尚未核实登记情况，请稍后查回'
     } catch { if (current(seq)) message.value = '核对请求失败，请保留编号再查回' }
   })
+}
+async function resend() {
+  const i = pending.value && clone(pending.value)
+  if (!i || i.status !== 'UNKNOWN' || busy.value || !current(generation) || !validIntent(i)) return
+  const seq = ++generation
+  busy.value = true
+  try {
+    await locked(async () => {
+      if (!same(read(), i)) { sync(); return }
+      // 查回失败不能证明原请求未到。只按本次点击重发存档，让服务端在原号锁内判定。
+      let original: QuoteReply<Result>
+      try { original = await http.get<never, QuoteReply<Result>>(api + '/commands/' + i.key) }
+      catch {
+        if (!current(seq)) return
+        if (!same(read(), i)) { sync(); return }
+        await send(i, seq)
+        return
+      }
+      if (!current(seq)) return
+      if (!same(read(), i)) { sync(); return }
+      accept(i, original.data)
+    })
+  } finally { if (current(seq)) busy.value = false }
 }
 async function submit(input: Input, prior?: Intent) {
   if (busy.value || !validInput(input) || !current(generation)) return
@@ -311,30 +337,34 @@ async function submit(input: Input, prior?: Intent) {
         input: clone(input), status: 'UNKNOWN', sent: true }
       if (!validIntent(i)) return
       persist(i)
-      const config = { headers: { 'If-Match': tag, 'Idempotency-Key': i.key } }
-      try {
-        const answer = input.action === 'SAVE'
-          ? await http.put<never, QuoteReply<Result>>(api + '/' + root() + '/draft', clone(input), config)
-          : await http.post<never, QuoteReply<Result>>(api + (input.action === 'COPY' ? '/copies' : '/' + root() + '/versions'), clone(input), config)
-        if (current(seq)) accept(i, answer.data)
-      } catch (error) {
-        if (!current(seq) || !same(read(), i)) return
-        const refusal = rolledBack(error, i)
-        if (!refusal) {
-          message.value = '结果未确认，请保留编号查回原操作'
-          return
-        }
-        const { code, business } = refusal
-        if (!business) {
-          persist({ ...i, status: 'RETRY' })
-          message.value = Object.hasOwn(retryHints, code) ? retryHints[code]! : '本次未提交，可按原编号重试或核对后结束'
-        } else if (clear(i)) {
-          invalidate()
-          message.value = Object.hasOwn(refused, code) ? refused[code]! : '未写入，请核对报价内容后再办理'
-        }
-      }
+      await send(i, seq)
     })
   } finally { if (current(seq)) busy.value = false }
+}
+async function send(i: Intent, seq: number) {
+  const config = { headers: { 'If-Match': i.tag, 'Idempotency-Key': i.key } }
+  const input = clone(i.input)
+  try {
+    const answer = input.action === 'SAVE'
+      ? await http.put<never, QuoteReply<Result>>(api + '/' + i.root + '/draft', input, config)
+      : await http.post<never, QuoteReply<Result>>(api + (input.action === 'COPY' ? '/copies' : '/' + i.root + '/versions'), input, config)
+    if (current(seq) && same(read(), i)) accept(i, answer.data)
+  } catch (error) {
+    if (!current(seq) || !same(read(), i)) return
+    const refusal = rolledBack(error, i)
+    if (!refusal) {
+      message.value = '结果未确认，请查回原操作或按原编号重发'
+      return
+    }
+    const { code, business } = refusal
+    if (!business) {
+      persist({ ...i, status: 'RETRY' })
+      message.value = Object.hasOwn(retryHints, code) ? retryHints[code]! : '本次未提交，可按原编号重试或核对后结束'
+    } else if (clear(i)) {
+      invalidate()
+      message.value = Object.hasOwn(refused, code) ? refused[code]! : '未写入，请核对报价内容后再办理'
+    }
+  }
 }
 function save() {
   if (selected.value) void submit({ action: 'SAVE', quoteId: root(), reason: '保存来源',

@@ -455,13 +455,24 @@ public sealed partial class FormalQuoteOwnerV1
             var full = new QuoteOfferInputV1(db.CurrentTenantId, actor, key, request.Action,
                 request.Action == "SAVE" ? "PUT" : "POST", "/api/main/v1/quotations/" + path, request, tag, null, null);
             string? voters = null;
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo? refusal = null;
             if (request.ApprovalId is { } id && await session.Offers.Original(actor, key, token) == null &&
                 await session.Store.Operation(id, token) is { } planned && planned.Command.QuoteId == root &&
                 planned.Receipt.State is { Phase: "APPROVED" } state &&
                 await session.Store.Version(root, checked(state.VersionNo + 1), token) == null)
             {
-                await Visible(session.Access, planned, token);
-                voters = await approval.CheckQuoteVoters(state, token);
+                // 保持范围和审批人在原号之前取锁。只暂存业务拒绝，锁内查到原件仍按当前读权返回。
+                try
+                {
+                    await Visible(session.Access, planned, token);
+                    voters = await approval.CheckQuoteVoters(state, token);
+                }
+                catch (Exception error) when (error is OrderPriceCorrectionException { Status: 401 or 403 or 404 }
+                    or OrderPriceCorrectionException { Message: "OWNER_SCOPE_MAPPING_UNAVAILABLE" or "QUOTE_SOURCE_UNAVAILABLE" }
+                    or ScopeAuthorizationExceptionV1 { Status: 401 or 403 or 404 } or CommercialProtocolException)
+                {
+                    refusal = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error);
+                }
             }
             await session.Store.Hold("offer-command", operation, token);
             await EngineeringQuoteStoreV1.RequireCommitted(db, token);
@@ -473,6 +484,7 @@ public sealed partial class FormalQuoteOwnerV1
                 return result;
             }
             session.LockedNewCommand = key;
+            refusal?.Throw();
             QuoteReceiptV1 receipt;
             QuoteControlV1? control = null;
             var replay = false;
