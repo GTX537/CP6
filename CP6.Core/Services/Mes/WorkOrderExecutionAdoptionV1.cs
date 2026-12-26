@@ -185,6 +185,13 @@ public sealed class WorkOrderExecutionAdoptionV1
             !Exact(d.Event.Evidence.Qualification, "MES_SITE") ||
             d.Event.Evidence.Action is not ("START" or "REPORT" or "COMPLETE"))
             throw Error("WO_EXEC_INVALID", 400);
+        // 旧合同把显式空登记视为多余字段。仅缺省才允许走原收件路径。
+        if (d.Event.Evidence.ScopeMapping == null)
+        {
+            using var document = JsonDocument.Parse(body);
+            if (document.RootElement.GetProperty("event").GetProperty("evidence").TryGetProperty("scopeMapping", out _))
+                throw Error("WO_EXEC_INVALID", 400);
+        }
         return d;
     }
 
@@ -209,8 +216,17 @@ public sealed class WorkOrderExecutionAdoptionV1
             var locks = new ProductionExecutionLedgerV1(db);
             foreach (var id in new[] { d.OperationId, d.MessageId, d.EventId }.Distinct().Order())
                 await locks.Hold("wo-transport", id, t);
-            // 本阶段只作接收授权，EXEC 原件与前驱在独立提交收件后核实。
             await execution.CheckDeliveryAccess(access, d, t);
+            // 带登记的新合同只收已提交的 EXEC 事件原字节。运输编号不属于事件正文。
+            if (d.Event.Evidence.ScopeMapping != null)
+            {
+                var originalEvent = await locks.ForWorkOrder(access.ActorId, d.RootId, d.Fact.Id, Revision(d.Fact.Version), t);
+                using var document = JsonDocument.Parse(body);
+                if (originalEvent == null || WorkOrderRef(originalEvent) != d.Fact ||
+                    !System.Text.Encoding.UTF8.GetBytes(document.RootElement.GetProperty("event").GetRawText())
+                        .AsSpan().SequenceEqual(Bytes(originalEvent)))
+                    return (d, true);
+            }
             var existing = await db.Database.SqlQuery<byte[]>($"""
                 SELECT i.body AS "Value" FROM cp6_mes_wo_exec_v1.inbox i WHERE i.tenant_id={Tenant}
                   AND i.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()

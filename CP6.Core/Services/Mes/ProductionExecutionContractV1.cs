@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using CP6.Core.EFDbContext;
+using CP6.Core.Services.Erp;
 using CP6.Core.Services.Plm;
 using CP6.Entity.DomainModels.Plm;
 
@@ -49,6 +50,10 @@ public sealed record ProductionTransferV1(Guid RootId, ReleaseReservationRef Res
     string Unit, string PhysicalFrom, string PhysicalTo, ProductionRegistrationV1 Predecessor,
     Guid CompletionId, string CompletionDigest, ProductionRegistrationV1 Successor);
 
+// 现场按同一冻结发生和身份域签发。份额使用工单范围坐标，单位引用固定到原版。
+public sealed record ProductionScopeMappingV1(EngineeringSourceRefV1 Registration, string ScopeId, string ScopeVersion,
+    string Unit, UomProfileRefV1 UnitRef, MatRange[] Portions);
+
 public sealed record ProductionEvidenceV1(ProductionScopeV1 Scope, EngineeringSourceRefV1 Source,
     EngineeringSourceRefV1 Permit, EngineeringSourceRefV1 Qualification, Guid Generation, Guid IdentityDomain,
     Guid StableOccurrenceId, string PhysicalFrom, string PhysicalTo, string ExpectedRevision,
@@ -58,6 +63,9 @@ public sealed record ProductionEvidenceV1(ProductionScopeV1 Scope, EngineeringSo
     // 仅同域可沿用原有的直接映射。缺省时保留历史原件的序列化字节和摘要。
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ProductionTransferV1[]? Transfers { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ProductionScopeMappingV1? ScopeMapping { get; init; }
 }
 
 // 现场 Owner 在本连接持有身份域、同量纲映射、跨域承接登记、人员资格、原许可与确认事实，直至最终决定。

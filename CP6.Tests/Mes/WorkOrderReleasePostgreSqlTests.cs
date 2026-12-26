@@ -876,7 +876,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     private async Task<(ReservationFixture Fixture, WorkOrderService WorkOrders, WorkOrderIntakeReceiptV1 First,
-        string AuthorityVersion)> CreateFirstReleaseOrder(Harness h, Func<string, Task> stage)
+        string AuthorityVersion)> CreateFirstReleaseOrder(Harness h, Func<string, Task> stage, TimeSpan? validity = null)
     {
         var fixture = await SignedReservationSource(h, beforeFreeze: async () =>
         {
@@ -888,7 +888,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await EngineeringAction(h, "plm-controlled-document", "availability");
             foreach (var action in new[] { "effect-manage", "effect-activate" })
                 await EngineeringAction(h, "mes-work-center", action);
-        }, validity: TimeSpan.FromHours(4));
+        }, validity: validity ?? TimeSpan.FromHours(4));
         await stage("冻结基线和独立许可已签署");
         var intent = await RegisterIntake(h, fixture);
         var reservation = await ReserveIntake(h, fixture, intent);
@@ -939,7 +939,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
     private async Task<(QualityPolicyOwnerV1 Owner, EngineeringSourceRefV1 Control, FinalSources Source)> RegisterWorkOrderQuality(Harness h,
         ReservationFixture fixture, WorkOrderReleaseRootV1 root, WorkOrderManufacturingSnapshotV1 snapshot,
-        WorkOrderOperationOccurrenceV1 occurrence, bool verifyCreateReplay = true)
+        WorkOrderOperationOccurrenceV1 occurrence, bool verifyCreateReplay = true, bool usePermitWindow = false)
     {
         var b = System.Text.Json.JsonSerializer.Deserialize<EngineeringBaselineOriginalV1>(snapshot.BaselineOriginal, EngineeringProductStoreV1.Json)!;
         var pin = Assert.Single(b.Check.Sources.Where(p => p.NativeSchema == "cp6_quality_specification_v1").DistinctBy(p => p.Reference));
@@ -956,13 +956,15 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var unit = await MakeUnit(Units(h), BaseUnit("WP0804-COUNT", "COUNT", 0));
         var now = DateTimeOffset.UtcNow;
         var scope = new QualityPolicyScopeV1(spec.Version.Body.Product, snapshot.Source.Site, "IPQC", "OPERATION",
-            snapshot.Source.Purpose, unit.Reference, "1", "2", now.AddHours(-1), now.AddHours(3), null, document.Reference,
+            snapshot.Source.Purpose, unit.Reference, "1", "2", usePermitWindow ? fixture.Scope.From : now.AddHours(-1),
+            usePermitWindow ? fixture.Scope.Until : now.AddHours(3), null, document.Reference,
             snapshot.Configuration, occurrence.Operation.OccurrenceId, null);
         var binding = new QualityTechnicalBindingV1(scope, spec.Version.Reference, spec.ControlReference, snapshot.Source.Baseline,
             null, snapshot.Source.DispatchId, snapshot.Reservation.Authorization);
         var term = new QualityCharacteristicV1(spec.Version.Body.Requirements.Single().Id, "FULL_COUNT", document.Reference, "ALL", [], null);
         var original = new QualitySourceOriginalV1(scope.Product, scope.Site, scope.Stage, scope.SourceKind, scope.Purpose,
-            now.AddDays(-1), now.AddDays(1), [document.Reference], document.Reference, document.Reference, "NONCONSUMPTIVE", [term], null, scope);
+            usePermitWindow ? scope.From : now.AddDays(-1), usePermitWindow ? scope.Until : now.AddDays(1),
+            [document.Reference], document.Reference, document.Reference, "NONCONSUMPTIVE", [term], null, scope);
         var terms = await PublishedQualitySource(h, "QUALITY", "QAP-STANDARD-1", original);
         var planInput = new QualityPolicyInputV1("试制工序待检义务", "REQUIRED", [binding], terms, [term], null, null, null);
         // 质量审批方也必须能读取基线所属项目，采用隔离夹具已有的独立项目成员。

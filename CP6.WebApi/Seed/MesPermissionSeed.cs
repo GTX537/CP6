@@ -79,6 +79,7 @@ public static class MesPermissionSeed
         (304,"output.read","读取最终产出"),(304,"output.declare","确认最终产出"),
         (304,"output.split","划分产出批次"),(304,"output.receipt","管理产出收货授权"),
         (306,"query","读取质检单与策略"),(306,"policy-draft","编制检验计划与策略"),
+        (306,"ipqc.resolve","解析制造检验策略"),(306,"ipqc.bind","建立制造检验任务"),
         (306,"plan-approve","批准检验计划"),(306,"ground-approve","批准质量豁免依据"),
         (306,"policy-approve","批准检验策略"),(306,"policy-control","控制检验策略版本"),
         (314,"query","读取工作中心"),(315,"query","读取工序费率"),(301,"query","读取计划看板"),(313,"query","读取计划达成率"),(313,"export","导出计划达成率"),(311,"query","读取OEE参考计算"),(310,"query","读取设备与停机记录"),(309,"query","读取MES看板"),(308,"query","读取不良记录来源"),(302,"query","读取制造工单"),(302,"cancel","取消制造工单"),(304,"query","读取报工"),(304,"recalculate","重算报工工时"),(304,"backflush","补偿材料倒冲"),

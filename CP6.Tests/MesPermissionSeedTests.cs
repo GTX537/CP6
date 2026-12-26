@@ -83,10 +83,11 @@ public class MesPermissionSeedTests
             Assert.DoesNotContain(roleActions,a=>a.MenuId==310 && a.ActionCode=="query");
             Assert.DoesNotContain(roleActions,a=>a.MenuId==304 && a.ActionCode is "query" or "recalculate" or "backflush");
             Assert.DoesNotContain(roleActions,a=>a.MenuId==302 && a.ActionCode is "query" or "cancel");
-            foreach (var code in new[] {"query","policy-draft","plan-approve","ground-approve","policy-approve","policy-control"})
+            foreach (var code in new[] {"query","policy-draft","plan-approve","ground-approve","policy-approve","policy-control","ipqc.resolve","ipqc.bind"})
             {
                 Assert.Contains((306,code),maSet);
                 Assert.DoesNotContain(raSet,a=>a.MenuId==306 && a.ActionCode==code);
+                Assert.False(db.Sys_RoleActions.IgnoreQueryFilters().Any(a => a.TenantId == tid && a.MenuId == 306 && a.ActionCode == code));
             }
             Assert.Equal(expected, raSet);
         }
