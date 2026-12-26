@@ -119,7 +119,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         return body.GetRawText();
     }
 
-    private static async Task AssertOfferCheck(DemoQuote q, Guid id, string tag, QuoteOfferRequestV1 request, string? reason)
+    private static async Task<string> AssertOfferCheck(DemoQuote q, Guid id, string tag, QuoteOfferRequestV1 request, string? reason)
     {
         var controller = OfferController(q, id, tag);
         var response = Assert.IsType<OkObjectResult>(await controller.Check(id, request, default));
@@ -129,7 +129,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var data = body.GetProperty("data");
         Assert.Equal(reason == null ? "NOT_OBSERVED" : "REJECTED", data.GetProperty("knowledge").GetString());
         Assert.False(data.GetProperty("noEffectProven").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, data.GetProperty("result").ValueKind);
         Assert.Equal(reason, data.GetProperty("reason").GetString());
+        return body.GetRawText();
     }
 
     private static async Task<QuoteReceiptV1> SaveOffer(DemoQuote quote)
@@ -251,6 +253,46 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.True(await h.Db.Database.SqlQuery<bool>($"""
             SELECT (SELECT count(*) FROM cp6_quote_v1.claims WHERE tenant_id={h.Tenant})=2
                AND (SELECT count(*) FROM cp6_quote_v1.bindings WHERE tenant_id={h.Tenant})=2 AS "Value"
+            """).SingleAsync());
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0441_Departed_voter_allows_ending_rejected_seal_before_and_after_revision()
+    {
+        await using var h = await Seed();
+        async Task<QuoteReceiptV1> Seal(DemoQuote q, QuoteReceiptV1 head)
+        {
+            var id = Guid.NewGuid();
+            var request = SealRequest(head);
+            const string hidden = "RESOURCE_NOT_FOUND";
+            var missing = await AssertOfferCheck(q, id, head.ETag, request with { ApprovalId = Guid.NewGuid() }, hidden);
+            Assert.Equal(missing, await AssertOfferCheck(q, id, head.ETag, request with { QuoteId = Guid.NewGuid() }, hidden));
+            q.Host.Enabled = false;
+            Assert.Equal(missing, await AssertOfferCheck(q, id, head.ETag, request, hidden));
+            q.Host.Enabled = true;
+
+            Assert.Equal(1, await h.Db.Sys_Users.Where(x => x.Id == q.Reviewer)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.Enable, false)));
+            var refused = await AssertOfferRejection(q, id, head.ETag, request, hidden, 404);
+            Assert.Equal(missing, await AssertOfferCheck(q, id, head.ETag, request, hidden));
+            var draft = await q.Owner.ExecuteAsync(q.Command(head, "REVISE"));
+            Assert.Equal("DRAFT", draft.State.Phase);
+            Assert.NotEqual(head.ETag, draft.ETag);
+            Assert.Equal(missing, await AssertOfferCheck(q, id, head.ETag, request, hidden));
+
+            var saved = await SaveOffer(q with { Created = draft });
+            Assert.Equal("DRAFT", saved.State.Phase);
+            Assert.Equal(draft.State.Revision + 1, saved.State.Revision);
+            Assert.Equal(refused, await AssertOfferRejection(q, id, head.ETag, request, hidden, 404));
+            Assert.Equal(saved.ETag, (await q.Owner.ReadAsync(q.Root)).ETag);
+            Assert.Equal(404, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => q.Owner.RecoverOfferAsync(id))).Status);
+            return saved;
+        }
+        await DirectSeal(h, saveOffer: SaveOffer, sealOffer: Seal);
+        Assert.False(await h.Db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS(SELECT FROM cp6_quote_v1.controls WHERE tenant_id={h.Tenant}
+                UNION ALL SELECT FROM cp6_quote_v1.outbox WHERE tenant_id={h.Tenant}
+                UNION ALL SELECT FROM erp_integration.ic_result_v1 WHERE tenant_id={h.Tenant} AND contract='OPP-QUOTE/1') AS "Value"
             """).SingleAsync());
     }
 
@@ -767,6 +809,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await h.Db.Sys_RoleActions.Where(a => a.MenuId == menu.MenuId && a.ActionCode == "command.read").ExecuteDeleteAsync();
         Assert.Equal(absent, await Refusal(key));
         Assert.Equal(absent, await Refusal(Guid.NewGuid()));
+        foreach (var id in new[] { key, Guid.NewGuid() })
+        {
+            var controller = OfferController(f.Quote, id, f.Seal.ETag);
+            var response = Assert.IsType<ObjectResult>(await controller.Check(id, SealRequest(f.Seal), default));
+            Assert.Equal(404, response.StatusCode);
+            Assert.Equal(absent, JsonSerializer.Serialize(response.Value));
+        }
     }
     [CurrentPermissionPostgresFact]
     public async Task WP0441_Proof_two_real_seals_cover_gap_and_changed_key_keeps_original_stream()

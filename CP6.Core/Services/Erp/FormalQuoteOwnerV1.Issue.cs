@@ -429,9 +429,11 @@ public sealed partial class FormalQuoteOwnerV1
         try { return new("REGISTERED", false, await WriteOffer(key, tag, request, headers, true, ct), null); }
         catch (OfferCheckRollback) { return new("NOT_OBSERVED", false, null, null); }
         // 试办拒绝只说明当前持锁查空后的结果，不能替更早的未知写请求证明未提交。
-        catch (OfferRolledBack rollback) when (rollback.Refusal.Status != 404)
-        { return new("REJECTED", false, null, rollback.Refusal.Message); }
-        catch (OfferRolledBack) { throw Missing(); }
+        catch (OfferRolledBack rollback)
+        {
+            var reason = rollback.Refusal.Status is 401 or 403 or 404 ? "RESOURCE_NOT_FOUND" : rollback.Refusal.Message;
+            return new("REJECTED", false, null, reason);
+        }
         catch (OrderPriceCorrectionException e) when (e.Status == 503) { return new("UNKNOWN", false, null, e.Message); }
     }
 

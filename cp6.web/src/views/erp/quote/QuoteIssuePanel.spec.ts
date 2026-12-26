@@ -146,6 +146,33 @@ describe('办理要约', () => {
     expect(panel.emitted('applied')).toEqual([[root, 'A']])
     panel.unmount()
   })
+  it('审批人停用导致封存回滚，改稿后按原号核对结束并重新选源', async () => {
+    const panel = open()
+    api.post.mockImplementationOnce(rolledBack(404, 'RESOURCE_NOT_FOUND'))
+    await panel.get('[data-offer-seal]').trigger('click')
+    await flushPromises()
+    const pending = JSON.parse(localStorage.getItem(localStorage.key(0)!)!)
+    expect(pending.status).toBe('RETRY')
+    const current = { ...head, phase: 'DRAFT', body: draft, eTag: label.replace(':5:', ':6:') }
+    await panel.setProps({ head: current, draft })
+    expect(panel.find('[data-offer-kind]').exists()).toBe(false)
+    api.post.mockResolvedValueOnce({ data: {
+      knowledge: 'REJECTED', noEffectProven: false, reason: 'RESOURCE_NOT_FOUND', result: null,
+    } })
+    await panel.findAll('button').find(b => b.text() === '核对回滚并结束')!.trigger('click')
+    await flushPromises()
+    expect(api.post.mock.calls.at(-1)).toEqual([expect.stringMatching('/commands/' + pending.key + '/check$'),
+      pending.input, { headers: { 'If-Match': label } }])
+    expect(localStorage.length).toBe(0)
+    expect(panel.emitted('applied')).toBeUndefined()
+    api.post.mockResolvedValueOnce({ data: { quoteId: root, kind: 'MANUAL', ifMatch: current.eTag,
+      customer: approval, offerKey: draft.offerKey, context: '核对客户', expiresAt: new Date(Date.now() + 600000).toISOString() } })
+    await panel.get('[data-offer-kind]').setValue('MANUAL')
+    await panel.get('[data-offer-lookup]').trigger('click')
+    await flushPromises()
+    expect(panel.find('[data-offer-save]').exists()).toBe(true)
+    panel.unmount()
+  })
   it('保存回滚核对结束后改稿，必须重新选源并另用新号', async () => {
     const panel = open()
     const current = { ...head, phase: 'DRAFT', body: draft }
