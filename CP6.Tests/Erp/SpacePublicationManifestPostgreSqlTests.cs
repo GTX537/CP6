@@ -334,13 +334,23 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await using var h = await SeedForDatabase(database);
         await SpaceAuditPermissionSeed.EnsureSeededAsync(h.Db);
         await GrantSpaceDesignActions(h, "model:read");
-        var (site, warehouse, id, input) = await SourceOriginal(h, "9223372036854775807");
+        // 同码异 ID 的历史库位只能在既有仓构造，草稿仓禁止直接写入库位。
+        await GrantMaster(h);
+        await EngineeringAction(h, "space-site", "query");
+        await EngineeringAction(h, "space-site", "edit");
+        var (warehouse, location, code) = await SeedMaster(h, locations: 1);
+        var site = Guid.NewGuid();
+        h.Db.Space_Sites.Add(new() { Id = site, SiteCode = "S-LEGACY", SiteName = "隔离验收站点", WarehouseCd = code });
+        await h.Db.SaveChangesAsync();
+        h.Db.ChangeTracker.Clear();
+        var id = Assert.Single(await TargetSources(h, warehouse, knownSite: site));
+        var physical = await h.Db.Space_Locations.SingleAsync(x => x.Id == id);
+        var floorId = Assert.IsType<Guid>(physical.FloorId);
         var zone = Guid.NewGuid();
         var rack = Guid.NewGuid();
-        h.Db.Space_Zones.Add(new() { Id = zone, FloorId = input.FloorId, ZoneCode = "Z", ZoneName = "模拟分区" });
-        h.Db.Space_Racks.Add(new() { Id = rack, ZoneId = zone, FloorId = input.FloorId, RackCode = "R",
+        h.Db.Space_Zones.Add(new() { Id = zone, FloorId = floorId, ZoneCode = "Z", ZoneName = "模拟分区" });
+        h.Db.Space_Racks.Add(new() { Id = rack, ZoneId = zone, FloorId = floorId, RackCode = "R",
             Cols = 1, Levels = 1, DepthCount = 1, CellW = 100, CellH = 100, CellD = 100 });
-        var physical = await h.Db.Space_Locations.SingleAsync(x => x.Id == id);
         physical.RackId = rack;
         physical.Placed = true;
         physical.Status = 1;
@@ -348,9 +358,15 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await h.Db.SaveChangesAsync();
         h.Db.ChangeTracker.Clear();
         var current = Assert.Single((await Identities(h).ListAsync(site)).Items);
-        var cut = await SourceApproval(h, warehouse, id);
-        var origin = input with { NativeEtag = current.NativeEtag, ItemDigest = current.ItemDigest,
-            Decision = cut.Members.Single().MappingDecision };
+        var targets = SpaceTargets(h);
+        var targetId = Guid.NewGuid();
+        var mapping = new SpaceTargetMappingV1(id, id, "REUSE_EXISTING", location, null);
+        var definition = await targets.PublishAsync(warehouse, targetId, new(Guid.NewGuid(), null, [id], [mapping]));
+        var cut = await targets.CheckAsync(warehouse, targetId, new(Guid.NewGuid(), definition.Definition, "ADOPT", [id]));
+        Assert.Equal("READY", cut.State);
+        var origin = new SpaceNativeOriginalV1(Guid.NewGuid(), h.Tenant, site, id, floorId, current.NativeEtag,
+            current.ItemDigest, "SIMULATED/SPACE/legacy/7", "57", "9223372036854775807", "9223372036854775806",
+            new string('a', 64), Assert.Single(cut.Members).MappingDecision);
         var maximum = await Identities(h).RecordAsync(origin);
         var connection = h.Db.Database.GetConnectionString()!;
         await using var db = SpaceDesignContext(connection, new(h.Tenant, h.User));
@@ -361,12 +377,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         db.AddRange(model, old, draft);
         foreach (var v in new[] { old, draft })
         {
-            var floor = SpaceFloorRevision.Create(h.Tenant, v.Id, input.FloorId, site, 1, current.FloorCode, "模拟楼层", 0, 3000);
-            var shelf = SpaceRackRevision.Create(h.Tenant, v.Id, rack, input.FloorId, zone, "R");
+            var floor = SpaceFloorRevision.Create(h.Tenant, v.Id, floorId, site, 1, current.FloorCode, "模拟楼层", 0, 3000);
+            var shelf = SpaceRackRevision.Create(h.Tenant, v.Id, rack, floorId, zone, "R");
             shelf.ConfigureGeometry(0, 0, 0, 0, 100, 100, 100);
-            db.AddRange(floor, SpaceZoneRevision.Create(h.Tenant, v.Id, zone, input.FloorId, "Z", 1), shelf,
+            db.AddRange(floor, SpaceZoneRevision.Create(h.Tenant, v.Id, zone, floorId, "Z", 1), shelf,
                 SpaceRackLevelRevision.Create(h.Tenant, v.Id, Guid.NewGuid(), rack, 1, 0, 100, 1, 1, 100, 100),
-                SpaceLocationRevision.Create(h.Tenant, v.Id, id, input.FloorId, rack, current.LocationCode, 1, 1, 1, 100, 100, 100));
+                SpaceLocationRevision.Create(h.Tenant, v.Id, id, floorId, rack, current.LocationCode, 1, 1, 1, 100, 100, 100));
         }
         await db.SaveChangesAsync();
         old.BeginValidation();
@@ -421,7 +437,6 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var missing = target with { PrecheckId = Guid.NewGuid() };
         var concealed = JsonSerializer.Deserialize<JsonElement>(await Preview(missing));
         Assert.Equal("UNKNOWN", concealed.GetProperty("targetState").GetString());
-        var code = await h.Db.Warehouses.Where(x => x.Id == warehouse).Select(x => x.WarehouseCd).SingleAsync();
         h.Db.WmsBins.Add(new() { Id = Guid.NewGuid(), WarehouseCd = code, LocationCode = current.LocationCode!, Version = 3 });
         await h.Db.SaveChangesAsync();
         h.Db.ChangeTracker.Clear();
