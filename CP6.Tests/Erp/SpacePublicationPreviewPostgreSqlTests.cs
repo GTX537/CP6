@@ -14,8 +14,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public async Task SpacePubPreview_full_set_cursor_concurrent_reservation_and_current_read_recovery()
     {
-        await using var h = await Seed();
-        await using var other = await Seed();
+        var database = await server.CreateIsolatedDatabaseAsync();
+        await using var h = await SeedForDatabase(database);
+        await using var other = await SeedForDatabase(database);
         other.Db.Sys_RoleActions.Add(new() { RoleId = 72, MenuId = 900, ActionCode = "source:publish" });
         await other.Db.SaveChangesAsync();
         await SpaceAuditPermissionSeed.EnsureSeededAsync(h.Db);
