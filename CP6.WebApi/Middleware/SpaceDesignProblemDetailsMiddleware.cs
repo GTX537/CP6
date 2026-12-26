@@ -27,6 +27,7 @@ public sealed class SpaceDesignProblemDetailsMiddleware(
     public async Task InvokeAsync(HttpContext context)
     {
         if (!context.Request.Path.StartsWithSegments(DesignPath) &&
+            !context.Request.Path.StartsWithSegments("/api/space/publications/v1") &&
             !context.Request.Path.StartsWithSegments(OperationsPath) &&
             !context.Request.Path.StartsWithSegments(PlanningPath) &&
             !context.Request.Path.StartsWithSegments(
