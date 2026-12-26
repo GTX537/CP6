@@ -40,6 +40,11 @@ public sealed record PublicationPreview(SpacePublicationInput Input, string Prev
     PublicationIssue[] Issues, PublicationItem[] Items, string? NextCursor)
 {
     public string? PreviewId { get; init; }
+    public int? BoundLocations { get; init; }
+    public int? ManifestOperations { get; init; }
+    public int? MinimumEnvelopeBytes { get; init; }
+    public string? ManifestDigest { get; init; }
+    public string? MemberManifestDigest { get; init; }
     public bool RequiresSourceApproval => true;
     public bool CanPublish => DesignEligible && !RequiresSourceApproval;
     public string SourceApproval => "REQUIRED";
@@ -133,10 +138,15 @@ public sealed class SpacePublicationFreezeService(SpaceContext space, ISpaceExec
             }
             catch (Exception e) when (DatabaseFailureClassifier.Classify(e).SqlState is "40001" or "40P01")
             {
-                if (attempt >= 4) throw Unknown();
+                // 四个并发预留中，首笔回滚后还可能依次遇到其余三笔提交导致的快照冲突。
+                if (attempt >= (write ? 5 : 4)) throw Unknown();
             }
             catch (SpaceProblemException e) when (e.StatusCode is 403 or 404) { throw Hidden(); }
             catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404) { throw Hidden(); }
+            catch (OrderPriceCorrectionException e) when (e is { Status: 422, Message: "SOURCE_LOCATION_VERSION_INVALID" })
+            {
+                throw new SpaceProblemException(e.Message, 422, "位置源修订无效，请核对来源原件后重新预览。");
+            }
             catch (Exception e) when (e is DbException or TimeoutException or CurrentPermissionUnavailableException
                 or JsonException or OrderPriceCorrectionException { Status: 503 } ||
                 e is InvalidOperationException { Message: "SPACE_WMS_WAREHOUSE_NOT_FOUND" or "SPACE_WMS_LOCATION_CODE_UNSUPPORTED" })
@@ -153,6 +163,8 @@ public sealed class SpacePublicationFreezeService(SpaceContext space, ISpaceExec
         var target = input.TargetDefinitionRef;
         if (input.ExpectedContentRevision < 0 || input.ManifestKind is not ("FULL_SNAPSHOT" or "DELTA") ||
             target == null || target.WarehouseId == Guid.Empty || target.TargetId == Guid.Empty ||
+            target.PrecheckId == Guid.Empty || target.PrecheckId.HasValue != (target.CutDigest != null) ||
+            target.CutDigest is { } cut && (cut.Length != 64 || !cut.All(char.IsAsciiHexDigitLower)) ||
             !long.TryParse(target.Version, NumberStyles.None, CultureInfo.InvariantCulture, out var revision) ||
             revision <= 0 || revision.ToString(CultureInfo.InvariantCulture) != target.Version ||
             target.Digest is not { Length: 64 } || !target.Digest.All(char.IsAsciiHexDigitLower)) throw Invalid();
@@ -192,8 +204,9 @@ public sealed class SpacePublicationFreezeService(SpaceContext space, ISpaceExec
         var plan = run == null ? null : plans.Build(new(version.Id, model.CurrentPublishedVersionId, run.Id,
             run.Status.ToString(), run.BlockingCount, hash, profile.AdapterId, profile.CapabilityHash, after, before));
         var changes = plan?.Items ?? SpacePublishPlanEngine.CompareObjects(before, after);
-        var ids = changes.Where(x => x.ObjectType == SpacePublishObjectTypes.Location).Select(x => x.LogicalId).ToArray();
-        var evidence = await native.EvidenceAsync(execution.ActorId, model.SiteId, version.Id, target, ids, ct);
+        var design = await SpacePublicationSnapshot.ReadAsync(space, draft, model, version, profile, hash,
+            plan?.PlanHash, input.ManifestKind, changes, ct);
+        var evidence = await native.EvidenceAsync(execution.ActorId, design, target, ct);
         if (reserve && evidence.Frozen) throw SpaceFrozenWriteGate.Rejected();
         if (reserve && evidence.Unresolved)
             throw new SpaceProblemException("CONTENT_MUTATION_UNRESOLVED", 409, "仍有内容写入结果未知，请先核实。");
@@ -214,10 +227,16 @@ public sealed class SpacePublicationFreezeService(SpaceContext space, ISpaceExec
         if (evidence.Unresolved) Block("CONTENT_MUTATION_UNRESOLVED");
         if (evidence.TargetState != "CURRENT") Block("TARGET_" + evidence.TargetState);
         var members = evidence.Members?.ToHashSet();
-        if (members != null && members.Except(ids).Any()) Block("TARGET_MEMBERS_MISSING");
+        var locationIds = design.Locations.Select(x => x.LogicalId).ToHashSet();
+        if (members != null && !members.IsSubsetOf(locationIds)) Block("TARGET_MEMBERS_MISSING");
+        if (design.Locations.Length > 2000 || members?.Count > 2000) Block("MANIFEST_TOO_LARGE");
+        var global = issues.Where(x => x.LogicalId == null).Select(x => x.Code).ToHashSet();
+        foreach (var gap in evidence.Gaps.Where(x => x.LogicalId == null || !locationIds.Contains(x.LogicalId.Value)))
+            if (global.Add(gap.Code)) Block(gap.Code);
+        var gaps = evidence.Gaps.Where(x => x.LogicalId.HasValue).ToLookup(x => x.LogicalId!.Value, x => x.Code);
         var sources = evidence.Sources.ToDictionary(x => x.LogicalId);
         var blockers = issues.Where(i => i.Severity == "Blocking").Select(i => i.LogicalId).ToHashSet();
-        var items = changes.Select(x => Project(x, input.ManifestKind, members, sources, blockers, issues)).ToArray();
+        var items = changes.Select(x => Project(x, input.ManifestKind, members, sources, blockers, issues, gaps)).ToArray();
         var modelRevision = Convert.ToBase64String(model.RowVersion);
         var versionRevision = Convert.ToBase64String(version.RowVersion);
         var digest = Hash(new
@@ -233,11 +252,19 @@ public sealed class SpacePublicationFreezeService(SpaceContext space, ISpaceExec
             version.Status.ToString(), version.Purpose.ToString(), hash, run?.Id, run?.Status.ToString() ?? "UNKNOWN",
             SpaceValidationRuleSet.Version, profile.AdapterId, profile.CapabilityHash, plan?.PlanHash, evidence.TargetState,
             members?.Count, items.Length, items.Length, issues.Count, blocking, production, blocking == 0,
-            issues.ToArray(), items, null);
+            issues.ToArray(), items, null)
+        {
+            BoundLocations = members == null ? null : evidence.Sources.Count(x => x.Bound),
+            ManifestOperations = evidence.OperationCount,
+            MinimumEnvelopeBytes = evidence.MinimumEnvelopeBytes,
+            ManifestDigest = evidence.ManifestDigest,
+            MemberManifestDigest = evidence.MemberManifestDigest
+        };
     }
 
     private static PublicationItem Project(SpacePublishPlanItem item, string kind, HashSet<Guid>? members,
-        Dictionary<Guid, PublicationSource> sources, HashSet<Guid?> blockers, List<PublicationIssue> issues)
+        Dictionary<Guid, PublicationSource> sources, HashSet<Guid?> blockers, List<PublicationIssue> issues,
+        ILookup<Guid, string> gaps)
     {
         var location = item.ObjectType == SpacePublishObjectTypes.Location;
         var source = location ? sources.GetValueOrDefault(item.LogicalId) : null;
@@ -252,6 +279,9 @@ public sealed class SpacePublicationFreezeService(SpaceContext space, ISpaceExec
             if (state != "CURRENT") problems.Add("SOURCE_" + state);
             if (members != null && !members.Contains(item.LogicalId)) problems.Add("NOT_IN_TARGET");
         }
+        if (location)
+            foreach (var gap in gaps[item.LogicalId])
+                if (!problems.Contains(gap)) problems.Add(gap);
         foreach (var code in problems) issues.Add(new(code, "Blocking", item.LogicalId));
         return new(item.SequenceNo, item.ObjectType, item.LogicalId, item.FloorLogicalId, action,
             item.BeforeHash, item.AfterHash, item.BeforeCode, item.AfterCode, item.MasterChanged,
