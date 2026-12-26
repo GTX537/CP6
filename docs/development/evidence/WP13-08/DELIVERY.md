@@ -65,3 +65,32 @@
 旧结果单列。首份构建清单遗漏传递项目，顶层为 Release 而部分依赖输出 Debug，旧权限组 110 例不计入最终结果。仅编测试项目时因旧 Release 引用缺控制器报错，见 `fixture.log`。旧 `preview/results/p001.trx` 在测试准备时误写已发布快照，已改为先建全量再发布。旧 `migrate/result.trx` 在合法作废时报 23514，原因是更新前比较了尚未计算的生成列，已改为更新后核对并在违规时整笔回滚。原始证据保留，最终测试按实际 Release 引用及修订输入重验。
 
 测试输入为隔离租户、模拟站点、历史来源与设计数据。首笔序列化失败经库内探针触发，提交回包丢失由客户端收包后在解读前抛错模拟。未注入物理断网，未执行生产迁移、全量回归、旧页面浏览器回归或跨仓采用。独立控制面沿用现有审计过滤器，旧 OpenAPI 清单和客户端文件未改。未单跑兼容探针宿主，五项历史由新迁移用例直接核实。
+
+## 乙段第一步 · 逐位置修订与完整清单
+
+本段从甲段合入点 `e129beed7190aade9896a0234bd9b3899c6ff446` 开始。只交付源端判断、内存清单和待执行的定向用例。丙段需在决定事务中重算并核对预览，取得独立批准和正式前驱后才可一次写入。本步不单独落库，不增加迁移、写入口、角色授予或生产模拟批准。甲段预留的既有写入行为不变。
+
+### 预览与来源
+
+- 原 `targetDefinitionRef` 可同时增加 `precheckId` 和 `cutDigest`。未指定仍能诊断，缺前检不产生完整清单。只传一个、空 GUID 或摘要格式错误返回 400。隐藏对象保持原读门，附属目标或来源不可见仍为 UNKNOWN。模型不可读、跨租户或不存在沿用相同 404。预览增加 `boundLocations`、`manifestOperations`、`minimumEnvelopeBytes`、`manifestDigest` 和 `memberManifestDigest`。不返回原件、映射决定或受限位置。计算均先于筛选和分页。
+- 用同一 PostgreSQL 事务内的验证原文、设计快照、物理位置、已提交源观察和准确 WMS 前检形成证据。原始观察按租户、站点、逻辑号查最新序号，核登记事务、准确修订、操作原件和来源内容。设计原件与物化父版分别采用原写者的逐位投影。未改克隆沿用原修订。缺位置、设计不符、头已变、越界和读权缺口不算完整。有记录但原版本或位置修订不合法时返回 422 `SOURCE_LOCATION_VERSION_INVALID`，保留原 lineage。严格线型非法返回 400。
+- 复用现有租户 Target 锁和原生证据锁登记。预留仍先锁 Model、Version、heads。准确 Definition、READY/ADOPT、截点和完整库位读门均由 WMS 复查。以设计与原版的位置并集核对全目标，逐项比 S/B/L、正式决定、依赖、父子、别名、能力与前驱。没有正式分区依据不拆目标。FULL 缺项标记 REVIEW_REQUIRED，DELTA 仅对有前驱证据的遗漏项 KEEP，无删除或自造线枚举。首次有明确初始依据才用 INITIAL，后续沿已提交 APPLIED 原回执还原基线。
+- 旧位置发布号和正 int64 修订原值分列。线型采用 `CP6.Space` 与 `space-location-publication`，schemaVersion 为字符串 `1`。完整成员和操作各最多 2000。无批准时只报告已知字段字节下界，不能视为已通过完整信封限额。提供完整输入后按原 WMS Source、Decode 校验规范域、顺序与原字节，完整 UTF-8 信封最大 2097152 字节，技术分包不得绕过。分别保留原件字节、原生 PlanHash 与规则版本、源快照、raw SHA-256、sourceContent、manifest、memberManifest、producer request/intent 与各版本。说明只影响请求，技术前检换键不改变同截点的业务意图。WMS semanticDigest 仍由接收端决定。旧接收端仍对照旧发布号，未证兼容时不交付。
+
+### 乙段验收覆盖与未覆盖
+
+以下为代码和用例位置，**均未运行**。甲段既有通过记录只证明甲段输入。乙段未构建、未启动数据库、未运行测试或 Actions。
+
+| 原验收 | 本步实现与定向用例 | 仍需核实 |
+|---|---|---|
+| PUB01–04 | 完整目标在分页前判断，沿用甲段授权、情景和游标约束。见 `SpacePubManifest_preview_cloned_source_exact_cut_hidden_subkeys_and_invalid_lineage` 与 `SpacePubPreview_` | 复测来源变化、零写、撤权与过滤。丙段核冻结拒绝 |
+| PUB05–08 | FULL、DELTA、同版异内容和实际前驱，旧批次未改。见 `SpacePubManifest_whole_scope_mapping_dependencies_aliases_and_predecessors` | 复测零效果，丙段核原件不被覆写 |
+| PUB09–13、23 | 仅源意图、映射、完整范围、分包、前驱和 WMS 未知分栏。见上述范围用例及 `SpacePubManifest_whole_limits_precede_transport_and_strict_roundtrip` | WP10-50、WP13-09/10 负责实际采用、复用 L、原键与晋升 |
+| PUB14–22 | 本步不提交决定、不投递、无停复用或恢复入口 | 丙丁段核 19–21 的源端原键与回查。WP13-09/10、WP10-51、WP13-11 核其余消费及停复用 |
+| PUB24–27、R2 /cases/0–2 | 权威映射、同码异 ID、原始与规范域、最大值、非法版本和历史头。另见 `SpacePubManifest_strict_revision_lineage_and_wire_numbers_have_no_effect` 与 `SpacePubManifest_exact_committed_head_rejects_history_and_savepoint_writes` | 丙段加永久引用、存储和恢复，丁段核历史显示与 S5。R2 /cases/3、4、6、7–8 保留原出口 |
+
+本步的隔离用例仅把外部批准和前驱材料用于内存合同核对，不代表生产签发或 WMS 已采用。未确认可用的生产批准或独立分区授权，不补默认值。上列六条直接和七条间接下游全部保持原依赖。
+
+### 全量结束后的定向验证
+
+待主总控另派。脚本及项目清单保存在 `D:/CP6-test-artifacts/WP13-08/b-20261226T153008Z/`。用 `run-b.ps1 -Step <组名> -Head <完整候选提交>` 逐次经 heavy-guard 执行。先 `build`，再按 `manifest`、`preview`、`source`、`target`、`adoption`、`writer`、`unit` 分组核对。主测试复用 Release 输出，单作业、隔离 PostgreSQL。无命中、未执行或失败均不算通过。第二步须核对实际候选、发现数与 TRX，并保留失败及修订后的对应证据。
