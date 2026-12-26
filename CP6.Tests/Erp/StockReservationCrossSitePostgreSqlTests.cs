@@ -330,7 +330,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var probe=new PoolReadProbe();
         await using var db=server.Context(new TenantContext {CurrentTenantId=h.Tenant},null,probe);
         var owner=FormalRmaAuthority(h with {Db=db});
-        foreach(var fault in new[]{"digest","lot","site","missing","duplicate","absent","wrongLine","wrongLocation"})
+        foreach(var fault in new[]{"digest","lot","site","missing","duplicate","absent","wrongLine","wrongLocation","product"})
         {
             probe.Hits=0;
             var error=await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>owner.ExecuteAsync(
@@ -359,6 +359,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                                 WHEN 'duplicate' THEN jsonb_set(j,ARRAY['lines','0','places'],(j#>ARRAY['lines','0','places'])||jsonb_build_array(j#>ARRAY['lines','0','places','1']))
                                 WHEN 'absent' THEN j#- ARRAY['lines','0','places','1']
                                 WHEN 'wrongLine' THEN jsonb_set(j,ARRAY['lines','0','lineKey'],'"other"')
+                                WHEN 'product' THEN jsonb_set(j,ARRAY['lines','0','productCode'],'"UNRELATED"')
                                 ELSE jsonb_set(j,ARRAY['lines','0','places','1','location'],to_jsonb({move.Here.Location}::uuid)) END
                               FROM (SELECT convert_from(original_intent,'UTF8')::jsonb j) doc)::text,'UTF8')
                             WHERE terminal_id={posted.OperationId}

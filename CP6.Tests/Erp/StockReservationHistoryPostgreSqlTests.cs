@@ -22,14 +22,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         internal static string Table(string name)=>(name=="movement_sequences"?"cp6_stock_return_v1.":"cp6_stock_posting_v1.")+name;
         internal bool Scale;
         internal Action<JsonElement>? Plan;
+        internal int OriginalReads;
 
         public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand cmd,
             CommandEventData data,InterceptionResult<DbDataReader> result,CancellationToken ct=default)
         {
             if(Scale && cmd.CommandText.Contains("pool_id=ANY(") && cmd.CommandText.Contains("max(sequence)"))
                 cmd.CommandText=cmd.CommandText.Replace(Table("movement_sequences"),"pg_temp.vc_movement_sequences");
-            if(!cmd.CommandText.Contains("cp6_stock_posting_v1.root_identities i") ||
-                !cmd.CommandText.Contains("AS \"Dimensions\""))return result;
+            if(!cmd.CommandText.Contains("cp6_stock_posting_v1.root_identities i"))return result;
             if(Scale)
                 foreach(var name in Tables)cmd.CommandText=cmd.CommandText.Replace(Table(name),"pg_temp.vc_"+name);
             if(Plan==null)return result;
@@ -38,8 +38,19 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             foreach(NpgsqlParameter p in cmd.Parameters)
                 explain.Parameters.Add(new NpgsqlParameter(p.ParameterName,p.NpgsqlDbType){Value=p.Value});
             using var doc=JsonDocument.Parse((string)(await explain.ExecuteScalarAsync(ct))!);
+            OriginalReads+=CountOriginals(doc.RootElement[0].GetProperty("Plan"));
             Plan(doc.RootElement[0]);
             return result;
+        }
+
+        private static int CountOriginals(JsonElement node)
+        {
+            var count=node.TryGetProperty("Relation Name",out var table) && table.GetString()=="vc_results"
+                ? (int)Math.Round(node.GetProperty("Actual Rows").GetDouble()*node.GetProperty("Actual Loops").GetDouble())
+                : 0;
+            if(node.TryGetProperty("Plans",out var plans))
+                foreach(var child in plans.EnumerateArray())count+=CountOriginals(child);
+            return count;
         }
 
         internal static void CheckScans(JsonElement plan,int legs,int executions)
@@ -113,6 +124,106 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         FormalRmaAuthority(h).ExecuteAsync(OperationsOwnerV1.Stock,"query",false,
             (actor,t)=>StockReservationPoolV1.Capture(h.Db,actor,domain,t),default);
 
+    private static FreeGroup AlternateProduct(FreeGroup g)
+    {
+        var product=g.Product.ToLowerInvariant()==g.Product ? g.Product.ToUpperInvariant() : g.Product.ToLowerInvariant();
+        Assert.NotEqual(g.Product,product);
+        return g with {Product=product};
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1060R2_receipts_share_stock_under_product_collation()
+    {
+        await using var h=await Seed();
+        var g=await FreeSetup(h);
+        var first=AlternateProduct(g);
+        var a=await first.Post(await first.Plan("RECEIPT",(null,g.A,[],7m)));
+        var b=await g.Post(await g.Plan("RECEIPT",(null,g.A,[],3m)));
+        Assert.Equal(("SUCCEEDED","SUCCEEDED"),(a.Status,b.Status));
+        var id=Assert.Single(a.Result!.PoolVersions).PoolId;
+        Assert.Equal(id,Assert.Single(b.Result!.PoolVersions).PoolId);
+        Assert.True(await h.Db.Database.SqlQuery<bool>($"""
+            SELECT w.product=f.code AND w.product COLLATE "C"<>f.code COLLATE "C" AS "Value"
+            FROM cp6_stock_posting_v1.pool_writes w
+            JOIN cp6_stock_posting_v1.results p ON (p.tenant_id,p.owner,p.terminal_id)=(w.tenant_id,w.owner,w.original_id)
+            CROSS JOIN LATERAL (SELECT convert_from(p.original_intent,'UTF8')::jsonb#>>ARRAY['lines','0','productCode'] AS code) f
+            WHERE w.tenant_id={h.Tenant} AND w.original_id={b.OperationId}
+            """).SingleAsync());
+        var row=Assert.Single((await ReadSite(h,StockReservationDomainV1.From(g.Dimensions))).Members);
+        Assert.Equal(id,row.RowId);
+        Assert.Equal(new[]{a.Result.Roots.Single().RootId,b.Result.Roots.Single().RootId}.Order(),row.Roots);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1060R2_same_site_move_accepts_equivalent_product_spelling()
+    {
+        await using var h=await Seed();
+        var g=await FreeSetup(h);
+        var root=await g.Receive(g.A,100,1);
+        var variant=AlternateProduct(g);
+        var posted=await variant.Post(await variant.Plan("MOVE",(g.A,g.B,new[]{Segment(root,0,5)},5m)));
+        Assert.Equal("SUCCEEDED",posted.Status);
+        var pool=await ReadSite(h,StockReservationDomainV1.From(g.Dimensions));
+        Assert.Equal(2,pool.Members.Length);
+        Assert.All(pool.Members,row=>Assert.Equal(root.Original.Id,Assert.Single(row.Roots)));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1060R2_original_lot_and_dimensions_follow_database_equality()
+    {
+        await using var h=await Seed();
+        var move=await SiteSetup(h,local:true);
+        var posted=await move.Move();
+        var expected=await ReadSite(h,move.A);
+        var probe=new PoolReadProbe();
+        await using var db=server.Context(new TenantContext {CurrentTenantId=h.Tenant},null,probe);
+        var actual=await FormalRmaAuthority(h with {Db=db}).ExecuteAsync(OperationsOwnerV1.Stock,"query",false,async (actor,t)=>{
+            // 只有原件的批号拼写变化。维度重复属性按 jsonb 取末值，库存行和根批号保持原文。
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                CREATE TEMP TABLE site_fixture ON COMMIT DROP AS SELECT * FROM cp6_stock_posting_v1.results
+                    WHERE tenant_id={h.Tenant};
+                UPDATE site_fixture SET original_intent=convert_to(replace(
+                    jsonb_set(convert_from(original_intent,'UTF8')::jsonb,ARRAY['lines','0','lotCode'],'"sim-lot"')::text,
+                    '"dimensions": '||chr(123),'"dimensions": '||chr(123)||'"siteId":null,'),'UTF8')
+                    WHERE terminal_id={posted.OperationId}
+                """,t);
+            probe.Table="results";
+            return await StockReservationPoolV1.Capture(db,actor,move.A,t);
+        },default);
+        Assert.True(probe.Hits>0);
+        Assert.Equal(FormalJson(expected),FormalJson(actual));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1060R2_remote_rows_continue_and_check_the_last_original()
+    {
+        await using var h=await Seed();
+        var move=await SiteSetup(h,local:true);
+        var posted=await move.Move();
+        var probe=new HistoryProbe();
+        await using var db=server.Context(new TenantContext {CurrentTenantId=h.Tenant},null,probe);
+        await db.Database.OpenConnectionAsync();
+        await ScaleHistory(db,move,posted,2049);
+        // 每条移位腿各占一行。4,098 行跨过归并页，最后一行也必须有可核实的地点。
+        await db.Database.ExecuteSqlRawAsync("""
+            UPDATE vc_pool_writes SET pool_id=movement_id;
+            UPDATE vc_movement_sequences SET pool_id=movement_id
+            """);
+        probe.Scale=true;
+        var sample=h with {Db=db};
+        var local=move.A with {SiteId=Guid.NewGuid()};
+        Assert.Empty((await HistoryRead(sample,local)).Members);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE vc_results SET original_intent=convert_to(jsonb_set(jsonb_set(
+                convert_from(original_intent,'UTF8')::jsonb,ARRAY['lines','0','places','0','site'],to_jsonb({local.SiteId}::uuid)),
+                ARRAY['lines','0','places','1','site'],to_jsonb({local.SiteId}::uuid))::text,'UTF8')
+            WHERE terminal_id=(SELECT w.original_id FROM vc_pool_writes w JOIN vc_map m ON m.op=w.original_id
+                ORDER BY w.pool_id DESC LIMIT 1)
+            """);
+        var error=await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>HistoryRead(sample,local));
+        Assert.Equal((409,"STOCK_POOL_DIMENSION_CONFLICT"),(error.Status,error.Message));
+    }
+
     [CurrentPermissionPostgresFact]
     public async Task WP1060R1_local_move_plan_does_not_rescan_history()
     {
@@ -167,7 +278,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private static async Task AddLocalBirth(CP6Context db,ReturnStockDimensionsV1 birth)
     {
         var dim=JsonSerializer.Serialize(birth,RmaFormalStoreV1.Json);
+        // 模板的出库位置留给本站出生，异站的同位置副本另用一个行号。
+        var other=Guid.NewGuid();
         await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE vc_pool_writes SET pool_id={other} WHERE movement_id IN
+                (SELECT minus FROM vc_map WHERE n<=10001 UNION ALL SELECT recv FROM vc_map WHERE n<=10001);
+            UPDATE vc_movement_sequences SET pool_id={other} WHERE movement_id IN
+                (SELECT movement_id FROM vc_pool_writes WHERE pool_id={other});
             UPDATE vc_root_identities SET origin_site={birth.SiteId},dimensions=convert_to({dim},'UTF8')
               WHERE root_id=(SELECT rid FROM vc_map WHERE n=10002);
             UPDATE vc_pool_writes SET dimension_digest={StockPostingPoolWriterV1.DimensionKey(birth)}
@@ -204,23 +321,44 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await SetHistoryCount(db,20002);
         var birth=move.Birth with {SiteId=Guid.NewGuid()};
         var local=StockReservationDomainV1.From(birth);
+        probe.Plan=_=>{};
         Assert.Empty((await HistoryRead(sample,local)).Members);
+        Assert.InRange(probe.OriginalReads,1,2);
+        probe.OriginalReads=0;
         await AddLocalBirth(db,birth);
         var existing=Assert.Single((await HistoryRead(sample,local)).Members);
+        Assert.InRange(probe.OriginalReads,2,3);
+        probe.Plan=null;
         Assert.Equal(birth,existing.Dimensions);
         Assert.Single(existing.Roots);
 
         // 每项破坏均随本次读取回滚，避免前一项污染下一项。
-        foreach(var fault in new[]{"digest","place","birth"})
+        foreach(var fault in new[]{"digest","place","birth","mixed","overlap"})
         {
             var failure=await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>FormalRmaAuthority(sample)
                 .ExecuteAsync(OperationsOwnerV1.Stock,"query",false,async (actor,t)=>{
-                    if(fault=="digest")
+                    if(fault=="overlap")
                         await db.Database.ExecuteSqlInterpolatedAsync($"""
-                            UPDATE vc_pool_writes SET dimension_digest={StockPostingPoolWriterV1.DimensionKey(birth)}
-                            WHERE movement_id=(SELECT plus FROM vc_map WHERE n=10001)
+                            UPDATE vc_pool_writes SET pool_id={existing.RowId} WHERE movement_id IN (SELECT minus FROM vc_map);
+                            UPDATE vc_movement_sequences SET pool_id={existing.RowId} WHERE movement_id IN (SELECT minus FROM vc_map)
+                            """,t);
+                    else if(fault is "digest" or "mixed")
+                        await db.Database.ExecuteSqlInterpolatedAsync($"""
+                            UPDATE vc_pool_writes SET dimension_digest=CASE WHEN {fault}='mixed' THEN repeat('a',64)
+                                ELSE {StockPostingPoolWriterV1.DimensionKey(birth)} END
+                            WHERE movement_id IN (SELECT plus FROM vc_map WHERE {fault}='digest' OR n=10001)
                             """,t);
                     else
+                    {
+                        // 单独一行只有一份原件，不能因选取代表的顺序不同而漏过错站。
+                        if(fault=="place")
+                        {
+                            var separate=Guid.NewGuid();
+                            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                                UPDATE vc_pool_writes SET pool_id={separate} WHERE movement_id=(SELECT plus FROM vc_map WHERE n=10001);
+                                UPDATE vc_movement_sequences SET pool_id={separate} WHERE movement_id=(SELECT plus FROM vc_map WHERE n=10001)
+                                """,t);
+                        }
                         await db.Database.ExecuteSqlInterpolatedAsync($"""
                             UPDATE vc_results SET original_intent=convert_to((CASE WHEN {fault}='birth' THEN
                                 convert_from(original_intent,'UTF8')::jsonb #- ARRAY['lines','0','places','0']
@@ -229,6 +367,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                             WHERE terminal_id=(SELECT CASE WHEN {fault}='birth' THEN birth ELSE op END
                                 FROM vc_map WHERE n=CASE WHEN {fault}='birth' THEN 10002 ELSE 10001 END)
                             """,t);
+                    }
                     return await StockReservationPoolV1.Capture(db,actor,local,t);
                 },default));
             Assert.Equal((409,"STOCK_POOL_DIMENSION_CONFLICT"),(failure.Status,failure.Message));

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Integration;
@@ -41,6 +42,8 @@ internal sealed record StockReservationPoolV1(Guid Tenant, StockReservationDomai
     private sealed record Member(Guid Pool,Guid Root,ReturnStockDimensionsV1 Dimensions,Guid Warehouse,
         Guid Location,bool Valid);
     private sealed record PoolSequence(Guid Pool,long Sequence);
+    private sealed record OtherRow(Guid? Pool,string? Digest,string? Lot,Guid Root,Guid Movement,decimal Start,bool Consistent);
+    private sealed record Selection(Guid[] Full,Guid[] Roots,Guid[] Movements,decimal[] Starts);
     private static Exception Conflict() => Error("STOCK_POOL_DIMENSION_CONFLICT",409);
     private static Exception Stale() => Error("STOCK_POOL_VERSION_CONFLICT",409);
 
@@ -48,6 +51,8 @@ internal sealed record StockReservationPoolV1(Guid Tenant, StockReservationDomai
     private sealed class Original : IDisposable
     {
         private readonly Dictionary<string,JsonElement> lines=new(StringComparer.Ordinal);
+        private readonly HashSet<(string Actual,string Expected)> codes=[];
+        private readonly HashSet<(string Actual,string Expected)> documents=[];
         private JsonDocument? document;
 
         internal void Load(byte[]? intent)
@@ -67,13 +72,19 @@ internal sealed record StockReservationPoolV1(Guid Tenant, StockReservationDomai
             value.ValueKind==JsonValueKind.Object && value.TryGetProperty(key,out var property) &&
             property.ValueKind==JsonValueKind.String ? property.GetString() : null;
 
-        internal Guid? Site(Link link,JsonElement dimensions)
+        internal Guid? Site(Link link,string dimensions)
         {
             if(link.SourceLine==null || !lines.TryGetValue(link.SourceLine,out var line) ||
                 line.ValueKind!=JsonValueKind.Object || !line.TryGetProperty("dimensions",out var d) ||
-                !JsonElement.DeepEquals(d,dimensions) || Text(line,"lotCode")!=link.Lot ||
-                Text(line,"productCode")!=link.Product || !line.TryGetProperty("places",out var places) ||
+                Text(line,"lotCode") is not {} lot || link.Lot==null ||
+                Text(line,"productCode") is not {} product || link.Product==null ||
+                link.Warehouse==null || link.Location==null || !line.TryGetProperty("places",out var places) ||
                 places.ValueKind!=JsonValueKind.Array)return null;
+            // 逐字相同必然等值。拼写或编码不同，留到本页读完后由原列排序规则和 jsonb 判等。
+            if(product!=link.Product)codes.Add((product,link.Product));
+            if(lot!=link.Lot)codes.Add((lot,link.Lot));
+            var json=d.GetRawText();
+            if(json!=dimensions)documents.Add((json,dimensions));
             Guid? site=null;
             foreach(var place in places.EnumerateArray())
             {
@@ -87,13 +98,73 @@ internal sealed record StockReservationPoolV1(Guid Tenant, StockReservationDomai
             return site;
         }
 
+        internal async Task<bool> CheckPage(CP6Context db,CancellationToken ct)
+        {
+            if(codes.Count==0 && documents.Count==0)return true;
+            var valid=await db.Database.SqlQuery<bool>($"""
+                SELECT NOT EXISTS (
+                    SELECT FROM unnest({codes.Select(x=>x.Actual).ToArray()},{codes.Select(x=>x.Expected).ToArray()}) c(a,b)
+                    WHERE a COLLATE public.cp6_ci_as_provider_v1 <> b
+                ) AND NOT EXISTS (
+                    SELECT FROM unnest({documents.Select(x=>x.Actual).ToArray()},{documents.Select(x=>x.Expected).ToArray()}) d(a,b)
+                    WHERE a::jsonb <> b::jsonb
+                ) AS "Value"
+                """).SingleAsync(ct);
+            codes.Clear();
+            documents.Clear();
+            return valid;
+        }
+
         public void Dispose()=>document?.Dispose();
     }
 
+    // 别站根排除出生腿后按实物行归并。根、流水和段首一起选，只读一段，避免同腿多段跨页重复取原件。
+    private const int OtherPageSize=4096;
+    private static Task<OtherRow[]> OtherRows(CP6Context db,Guid tenant,Guid site,string domainJson,string snapshot,
+        Guid? after,CancellationToken ct) =>
+        db.Database.SqlQuery<OtherRow>($"""
+            WITH grouped AS (
+                SELECT w.pool_id,min(w.dimension_digest) AS digest,max(w.dimension_digest) AS last_digest,
+                    min(ARRAY[i.root_id::text,l.movement_id::text,r.range_from::text] COLLATE "C") AS sample,
+                    min(i.lot) AS lot,max(i.lot) AS last_lot
+                FROM (
+                    SELECT i.root_id,i.terminal_owner,i.terminal_id,(f.d->'lot')::text AS lot
+                    FROM cp6_stock_posting_v1.root_identities i
+                    CROSS JOIN LATERAL (SELECT convert_from(i.dimensions,'UTF8')::jsonb AS d OFFSET 0) f
+                    WHERE i.tenant_id={tenant} AND i.origin_site<>{site}
+                      AND f.d - ARRAY['siteId','lot','serialRef','handlingUnitRef']=({domainJson}::jsonb - 'siteId')
+                ) i
+                JOIN cp6_stock_posting_v1.root_legs r ON r.tenant_id={tenant} AND r.root_id=i.root_id
+                  AND r.terminal_owner='WMS-STOCK-01' AND (r.terminal_owner,r.terminal_id)<>(i.terminal_owner,i.terminal_id)
+                CROSS JOIN LATERAL (
+                    SELECT l.movement_id FROM cp6_stock_posting_v1.legs l
+                    WHERE (l.tenant_id,l.terminal_owner,l.terminal_id,l.line_key,l.ordinal)
+                        =(r.tenant_id,r.terminal_owner,r.terminal_id,r.line_key,r.ordinal)
+                      AND l.kind='LOCATION' OFFSET 0
+                ) l
+                JOIN cp6_stock_posting_v1.executions e ON (e.tenant_id,e.terminal_owner,e.terminal_id)
+                    =(r.tenant_id,r.terminal_owner,r.terminal_id)
+                LEFT JOIN cp6_stock_posting_v1.pool_writes w ON (w.tenant_id,w.movement_id)=({tenant},l.movement_id)
+                WHERE e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+                  AND pg_visible_in_snapshot(e.writer_xid,{snapshot}::pg_snapshot)
+                  AND ({after==null} OR w.pool_id>{after.GetValueOrDefault()})
+                GROUP BY w.pool_id ORDER BY w.pool_id NULLS FIRST LIMIT {OtherPageSize}
+            )
+            SELECT pool_id AS "Pool",digest AS "Digest",lot AS "Lot",
+                sample[1]::uuid AS "Root",sample[2]::uuid AS "Movement",sample[3]::numeric AS "Start",
+                (digest=last_digest AND lot=last_lot) IS TRUE AS "Consistent"
+            FROM grouped ORDER BY pool_id NULLS FIRST
+            """).ToArrayAsync(ct);
+
     // 沿根腿主键在同一提交切点续读。页边界可切开同一执行，下一页首腿会重新带上原件。
     private const int PageSize=8192;
-    private static IAsyncEnumerable<Link> Page(CP6Context db,Guid tenant,Guid site,string domainJson,string snapshot,Link? after)
+    private static IAsyncEnumerable<Link> Page(CP6Context db,Guid tenant,Guid site,string domainJson,string snapshot,
+        Selection? other,Link? after)
     {
+        var full=other?.Full??[];
+        var roots=other?.Roots??[];
+        var movements=other?.Movements??[];
+        var starts=other?.Starts??[];
         // 只有数量冲销匹配原发出腿。同一腿可有多段，按根验证存在性，不把段数当作腿数。
         return db.Database.SqlQuery<Link>($"""
             WITH physical AS MATERIALIZED (
@@ -103,15 +174,23 @@ internal sealed record StockReservationPoolV1(Guid Tenant, StockReservationDomai
                   s.pool_id AS recorded_pool
                 FROM cp6_stock_posting_v1.root_identities i
                 JOIN cp6_stock_posting_v1.root_legs r USING(tenant_id,root_id)
-                JOIN cp6_stock_posting_v1.legs l ON (l.tenant_id,l.terminal_owner,l.terminal_id,l.line_key,l.ordinal)
-                    =(r.tenant_id,r.terminal_owner,r.terminal_id,r.line_key,r.ordinal)
+                CROSS JOIN LATERAL (
+                    SELECT l.tenant_id,l.movement_id,l.delta,l.body FROM cp6_stock_posting_v1.legs l
+                    WHERE (l.tenant_id,l.terminal_owner,l.terminal_id,l.line_key,l.ordinal)
+                        =(r.tenant_id,r.terminal_owner,r.terminal_id,r.line_key,r.ordinal)
+                      AND l.kind='LOCATION' OFFSET 0
+                ) l
                 JOIN cp6_stock_posting_v1.executions e ON (e.tenant_id,e.terminal_owner,e.terminal_id)
                     =(r.tenant_id,r.terminal_owner,r.terminal_id)
                 LEFT JOIN cp6_stock_posting_v1.pool_writes w ON (w.tenant_id,w.movement_id)=(l.tenant_id,l.movement_id)
                 LEFT JOIN cp6_stock_return_v1.movement_sequences s ON (s.tenant_id,s.movement_id)=(l.tenant_id,l.movement_id)
-                WHERE i.tenant_id={tenant} AND l.kind='LOCATION'
-                  AND (i.origin_site={site} OR (l.terminal_owner='WMS-STOCK-01'
-                    AND (l.terminal_owner,l.terminal_id)<>(i.terminal_owner,i.terminal_id)))
+                WHERE i.tenant_id={tenant}
+                  AND (({other==null} AND i.origin_site={site}) OR
+                    ({other!=null} AND i.origin_site<>{site} AND r.terminal_owner='WMS-STOCK-01'
+                    AND (r.terminal_owner,r.terminal_id)<>(i.terminal_owner,i.terminal_id)
+                    AND ({full.Length>0} OR i.root_id=ANY({roots}))
+                    AND (w.pool_id=ANY({full}) OR (i.root_id,l.movement_id,r.range_from) IN
+                        (SELECT * FROM unnest({roots},{movements},{starts})))))
                   AND (convert_from(i.dimensions,'UTF8')::jsonb - ARRAY['siteId','lot','serialRef','handlingUnitRef'])
                     =({domainJson}::jsonb - 'siteId')
                   AND e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
@@ -170,23 +249,15 @@ internal sealed record StockReservationPoolV1(Guid Tenant, StockReservationDomai
             """).AsAsyncEnumerable();
     }
 
-    // 从已提交的原生根和位置腿枚举成员，不接受外部调用方指定一页候选作为全集。
-    internal static async Task<StockReservationPoolV1> Capture(CP6Context db, OperationsAccessV1 reader,
-        StockReservationDomainV1 domain, CancellationToken ct)
+    private static async Task<bool> ReadLinks(CP6Context db,StockReservationDomainV1 domain,string domainJson,string snapshot,
+        Selection? selection,HashSet<Guid> pending,Dictionary<(Guid Pool,Guid Root),Member> membersByRoot,
+        Dictionary<(Guid Warehouse,Guid Location),string> accounts,CancellationToken ct)
     {
-        var tenant=db.CurrentTenantId;
-        if (tenant==Guid.Empty || !reader.OwnsContext(db) || db.Database.CurrentTransaction is null ||
-            domain.SiteId==Guid.Empty) throw Stale();
-        var poolId=domain.PoolId(tenant);
-        var domainJson=JsonSerializer.Serialize(domain,RmaFormalStoreV1.Json);
-        var snapshot=(await StockCommittedCutV1.Capture(db,ct)).For(db);
-        // 归属以地点原件和摘要交叉核验。异站历史只经过当前页，不占本池成员额度。
-        var membersByRoot=new Dictionary<(Guid Pool,Guid Root),Member>();
-        var accounts=new Dictionary<(Guid Warehouse,Guid Location),string>();
+        var validOriginals=true;
         using var original=new Original();
         Link? after=null;
         byte[]? lastDimensions=null;
-        JsonElement encoded=default;
+        string encoded="";
         ReturnStockDimensionsV1 dimensions=null!;
         Guid origin=default;
         string digest="";
@@ -194,15 +265,15 @@ internal sealed record StockReservationPoolV1(Guid Tenant, StockReservationDomai
         {
             var count=0;
             Guid? terminal=null;
-            await foreach(var link in Page(db,tenant,domain.SiteId,domainJson,snapshot,after).WithCancellation(ct))
+            await foreach(var link in Page(db,db.CurrentTenantId,domain.SiteId,domainJson,snapshot,selection,after).WithCancellation(ct))
             {
                 count++;
                 after=link;
                 if(lastDimensions==null || !lastDimensions.AsSpan().SequenceEqual(link.Dimensions))
                 {
                     lastDimensions=link.Dimensions;
-                    encoded=JsonSerializer.Deserialize<JsonElement>(link.Dimensions);
-                    var birth=encoded.Deserialize<ReturnStockDimensionsV1>(RmaFormalStoreV1.Json)!;
+                    encoded=Encoding.UTF8.GetString(link.Dimensions);
+                    var birth=JsonSerializer.Deserialize<ReturnStockDimensionsV1>(link.Dimensions,RmaFormalStoreV1.Json)!;
                     origin=birth.SiteId;
                     dimensions=birth with {SiteId=domain.SiteId};
                     digest=StockPostingPoolWriterV1.DimensionKey(dimensions);
@@ -215,11 +286,11 @@ internal sealed record StockReservationPoolV1(Guid Tenant, StockReservationDomai
                     site=original.Site(link,encoded);
                 }
                 var matches=link.Digest==digest;
-                if(site is {} other && other!=domain.SiteId && !matches &&
-                    (link.Origin!=domain.SiteId || link.Digest==StockPostingPoolWriterV1.DimensionKey(dimensions with {SiteId=other})))
-                    continue;
-
                 if(link.Pool is not {} pool)throw Conflict();
+                pending.Remove(pool);
+                if(!matches && site is {} other && other!=domain.SiteId &&
+                    link.Digest==StockPostingPoolWriterV1.DimensionKey(dimensions with {SiteId=other}))continue;
+                if(selection!=null && !matches)throw Conflict();
                 var warehouseKnown=Guid.TryParse(link.Warehouse,out var warehouse);
                 var locationKnown=Guid.TryParse(link.Location,out var location);
                 if(!accounts.TryGetValue((warehouse,location),out var account))
@@ -234,7 +305,51 @@ internal sealed record StockReservationPoolV1(Guid Tenant, StockReservationDomai
                 membersByRoot[key]=member;
                 if(membersByRoot.Count>StockSourceFactsV1.Limit)throw Error("STOCK_SOURCE_LIMIT",409);
             }
+            validOriginals &= await original.CheckPage(db,ct);
             if(count<PageSize)break;
+        }
+        if(pending.Count!=0)throw Conflict();
+        return validOriginals;
+    }
+
+    // 从已提交的原生根和位置腿枚举成员，不接受外部调用方指定一页候选作为全集。
+    internal static async Task<StockReservationPoolV1> Capture(CP6Context db, OperationsAccessV1 reader,
+        StockReservationDomainV1 domain, CancellationToken ct)
+    {
+        var tenant=db.CurrentTenantId;
+        if (tenant==Guid.Empty || !reader.OwnsContext(db) || db.Database.CurrentTransaction is null ||
+            domain.SiteId==Guid.Empty) throw Stale();
+        var poolId=domain.PoolId(tenant);
+        var domainJson=JsonSerializer.Serialize(domain,RmaFormalStoreV1.Json);
+        var snapshot=(await StockCommittedCutV1.Capture(db,ct)).For(db);
+        var membersByRoot=new Dictionary<(Guid Pool,Guid Root),Member>();
+        var accounts=new Dictionary<(Guid Warehouse,Guid Location),string>();
+        var validOriginals=await ReadLinks(db,domain,domainJson,snapshot,null,[],membersByRoot,accounts,ct);
+        var local=membersByRoot.Keys.Select(k=>k.Pool).ToHashSet();
+        // 先读本站出生的全部腿。别站按实物行续读，摘要指向本站则仍逐腿读，否则只核一份地点原件。
+        Guid? after=null;
+        while(true)
+        {
+            var batch=await OtherRows(db,tenant,domain.SiteId,domainJson,snapshot,after,ct);
+            if(batch.Length==0)break;
+            var pending=new HashSet<Guid>();
+            var full=new List<Guid>();
+            var samples=new List<OtherRow>();
+            foreach(var item in batch)
+            {
+                if(!item.Consistent || item.Pool is not {} pool || item.Lot==null || !pending.Add(pool))throw Conflict();
+                var lot=JsonSerializer.Deserialize<ReturnStockLotV1>(item.Lot,RmaFormalStoreV1.Json)??throw Conflict();
+                var target=new ReturnStockDimensionsV1(domain.SiteId,domain.ProductRef,domain.TechnicalIdentity,
+                    domain.Owner,domain.OriginPurposeRef,domain.BaseUomRef,domain.PrecisionPolicyRef,lot,null,null);
+                if(item.Digest==StockPostingPoolWriterV1.DimensionKey(target))full.Add(pool);
+                else if(local.Contains(pool))throw Conflict();
+                else samples.Add(item);
+            }
+            var selection=new Selection(full.ToArray(),samples.Select(x=>x.Root).ToArray(),
+                samples.Select(x=>x.Movement).ToArray(),samples.Select(x=>x.Start).ToArray());
+            validOriginals &= await ReadLinks(db,domain,domainJson,snapshot,selection,pending,membersByRoot,accounts,ct);
+            if(batch.Length<OtherPageSize)break;
+            after=batch[^1].Pool;
         }
         var links=membersByRoot.Values;
         var ids=links.Select(l=>l.Pool).Distinct().ToArray();
@@ -253,6 +368,7 @@ internal sealed record StockReservationPoolV1(Guid Tenant, StockReservationDomai
                 Blocked=s.RecallFlag || l.IsBlocked}).ToArrayAsync(ct);
         if (rows.Length!=ids.Length || !rows.Select(r=>r.Id).ToHashSet().SetEquals(ids))
             throw StockBirthDisclosureV1.Hidden();
+        if(!validOriginals)throw Conflict();
         var byId=rows.ToDictionary(r=>r.Id);
         var members=new List<StockReservationRowV1>();
         // 基线流水单调增长。没有物理流水的逻辑承诺、分配由真实动作原件推进版本。
