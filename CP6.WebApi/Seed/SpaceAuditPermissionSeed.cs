@@ -336,6 +336,20 @@ public static class SpaceAuditPermissionSeed
                     ct);
             }
 
+            // 只登记定义。已有悬空授权时保持关闭，待权限管理员清理后再登记。
+            if (!await db.Sys_MenuActions.IgnoreQueryFilters().AnyAsync(x => x.TenantId == tenantId &&
+                    x.MenuId == SpaceMenuId && x.ActionCode == "source:publish", ct) &&
+                !await db.Sys_RoleActions.IgnoreQueryFilters().AnyAsync(x => x.TenantId == tenantId &&
+                    x.MenuId == SpaceMenuId && x.ActionCode == "source:publish", ct))
+            {
+                db.Sys_MenuActions.Add(new Sys_MenuAction
+                {
+                    TenantId = tenantId, MenuId = SpaceMenuId, ActionCode = "source:publish",
+                    ActionName = "预留源发布编号", Sort = 29
+                });
+                changed = true;
+            }
+
             foreach (var action in DesignActions)
             {
                 if (!await db.Sys_MenuActions

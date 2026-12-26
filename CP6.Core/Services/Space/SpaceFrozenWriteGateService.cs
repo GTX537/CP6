@@ -79,8 +79,13 @@ internal sealed class SpaceFrozenWriteGateService(CP6Context db, OperationsOwner
 
     private async Task RequireResolvedAsync(Guid version, CancellationToken ct)
     {
+        if (await HasUnresolvedAsync(version, ct)) throw Pending();
+    }
+
+    internal Task<bool> HasUnresolvedAsync(Guid version, CancellationToken ct)
+    {
         // 排队、领取及独立解析不是写入决定。历史尝试中的未知不能因租约接管或耗尽而消失。
-        var unresolved = await db.Database.SqlQuery<bool>($"""
+        return db.Database.SqlQuery<bool>($"""
             SELECT EXISTS(SELECT FROM public."Space_ElementCommandBatch"
                 WHERE "TenantId"={Tenant} AND "ModelVersionId"={version} AND "ResponseJson" IS NULL)
               OR EXISTS(SELECT FROM public."Space_GenerationRun" r
@@ -100,7 +105,6 @@ internal sealed class SpaceFrozenWriteGateService(CP6Context db, OperationsOwner
                     SELECT FROM public."Space_JobAttempt" a WHERE a."TenantId"=i.tenant_id AND a."JobId"=i.job_id
                       AND a."ErrorCode" IN ('SPACE_ARTIFACT_COMMIT_UNKNOWN','SPACE_AI_APPLY_RESULT_UNKNOWN')))) AS "Value"
             """).SingleAsync(ct);
-        if (unresolved) throw Pending();
     }
 
     internal async Task<SpaceFrozenBindingV1> FreezeOwnedAsync(OperationsAccessV1 access, SpaceFreezeInputV1 c,
