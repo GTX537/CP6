@@ -1,0 +1,76 @@
+# WP04-41 正式报价来源与封存
+
+本交付限甲段。基线为 Main 的 8dd0409e7e102757ebc32a0e9bf8ab24b4ca8c72，DEV-4 在两笔台账登记后的 6133a0a03b70430f4aa1ce8222953a85e0b888b6 开工。登记、采用和席位处置归主总控。没有签发、发文、部署、真实库迁移或 Actions。证据根为 D:/CP6-test-artifacts/WP04-41/a-20261225T213544Z。
+
+## 业务边界
+
+正式工作区的来源选择要求明确 MANUAL 或 INTAKE。保存沿用商业、工程与估算合同，来源选择票保护同稿正文、客户、来源证明、持权人、水位、估算披露和期限。合法受理号按原文比较。认领按租户、法人、MAIN_INTAKE、交接根、要约号唯一。复制保留父版、调查和工程引用关系，重排新行标识，清除客户选择、价格、期限、评审、采用和决定。重新选价时仍须命中绑定的客户。没有可信创建原件的报价不自动登记。
+
+原 QTN-STATE/1 继续记录稿、审批谱系、版本及 I03/I05。新命令另存 Main.Erp.QuoteOffer.v1，按租户、主体和原键寻址。封存业务按已应用的批准原件定位准确稿、评审、前驱和估算。查回原键或换键同业务不重验新写期限，不增加版本、占用、控制或消息。新业务须有现行批准、工程裁定、估算、水位和认领。原版仍为 SEALED，控制从修订 1 DRAFT 开始。缺前版控制、活动承诺或终结证据不足时不替代。
+
+旧报价表、建改复制和发行 DTO、转单及 LegacyNo 观察入口没有改写。旧文件名、时间、历史接受字段不产生新控制。新协议登记后从原正式入口保存、复制或封存会被拒绝，审批仍走原正式流程。新增 create、copy、version.seal 仅登记动作，和 add、edit、confirm 及各项读权分别检查，不自动授给任何角色。
+
+## 事务与权限
+
+|入口|次序和复核|
+|---|---|
+|受理入站和决定|交接根先于事件和意图。决定在交接根下登记决定、受理原件、结果目录、代次、受理发件箱，再登记发布。保留既有次序。|
+|外部结果登记|同地址尝试取得交接根，不持其他根等待。锁已存在的租户目录代次行，再验受理、事件、流和前驱，按 Authority、Kind、Key 保护控制空位与现行行，持锁登记。保存点回滚撤销本次登记。|
+|查询和认领|IAM 与范围租约，当前披露，适用原键，交接根及受理原件，受理冻结路由，BP 法人和映射，运营图，商业来源、汇率、EST，报价根和要约槽，再写绑定、反查、选择及原件。复制按根序重读父版和新根。|
+|封存|先定位批准者，原键和稳定业务范围在来源门之前。适用交接与目录代次、消息流、控制空位预锁均不提前做业务写入。随后走伙伴、运营图、审批、工程、估算及报价根。核实际送审至应用谱系后才记采用、版本、控制、适用 H06 及原命令。最终再次验证来源、权限、已写原件和共同期限。|
+|重放和撤销|消息保留可信路由、事件、序号、原 UTF-8、BodyHash、BusinessDigest 和 Trust。撤销先核权再取控制，不反取交接根。租约与确认只改投递状态。直报没有消息。|
+
+普通组对新表的读写取自操作原件与模式的直接 ACL。新表不向 PUBLIC 和纯继承成员直接授权。实际部署另需 erp_integration 模式 USAGE，受理 inbox、slot、handoff、request、decision、intake、result、command、execution 读权，结果登记、generation 行锁与更新、source_control 建行及行锁、source_publication 插入和读取，main_bp 的 mapping_slots、mapping_reverse_claims、mapping_use_guards、mapping_authorities 行锁能力。仅有 SELECT 不能代替锁权。未向生产角色补权。
+
+## 剩余出口
+
+|依赖或责任卡|本段使用与剩余验收|
+|---|---|
+|WP02-03、10、13、13b|沿用当前授权、同库事务、原件和审计。丙段复验签发原键与历史、下载撤权。|
+|WP02-14、14b|乙段 Q41、Q16 实际模板和字节，丙段 Q17、Q18 正式登记、清理竞争及下载。AC-QTN-056、138、139、140、135 仍待相应阶段。|
+|WP02-22、WP04-13|甲段消费受理和原件目录。丙段复验 ISSUED、完整链、重投、缺证和一致金额，覆盖 054、066、068、111、112、117、165。|
+|WP04-10、WP04-40|保留工程、EST、批准和已持门伙伴用途。丙段签发与 SALES_NEW_SOURCE 同提交，复验 060、061、063、064、132、152、167、168。|
+|WP04-11|唯一直接后继，见 task-definitions.json 的 WP04-11 对 41 的绑定。复验 Q17、下载和 H06，承接客户决定、停止、更正、原接受历史、控制及 F08。客户证据、SALES_CONFIRM、接受时直报零消息由该卡验证。|
+|WP04-42、WP04-12|42 由 11 直接依赖，续证不在 41 内，当前观察到期拒绝。12 经 11 负责 Q23/Q24、销售、H07 和数量分配。|
+
+## 页面和原编号
+
+原正式工作区保留原有浏览、送审、接收、应用和修订入口。新组件只挂在 REAL 正式报价。先选完整客户与商业行，再选择已受理来源或明确直接报价。复制先核实父版、目标据点、业务员和另一个要约号。来源票不跨稿复用。旧单没有来源证明仍走原操作，不能用历史文件名进入本流程。
+
+|动作及原件|比对内容|缺字段处理|
+|---|---|---|
+|来源候选|同根强标签、客户、要约、显式类别、交接、原受理号、期限和上下文|缺必需项、跨对象或已过期均不选入，直报的交接和受理号须空|
+|复制预览|新根、父版、要约号、目标据点和业务员与冻结请求整体一致|缺字段不允许确认，输入变化撤销预览|
+|保存、复制、封存与查回|同身份和原号，实收标签、完整冻结请求、结果根和修订、控制对象与版号、金额格式、摘要及控制标签|两侧先分别核必需值，不能以两侧缺失为相同。异常保留原号继续查回，不显示成功|
+
+新组件在修改来源类型、交接标识、要约号、目标据点、业务员或正文，刷新或切换报价、切换身份、卸载时作废在途读取。已发送且未确认的存档按身份与原根分别保留。提交前在页面锁内复读存档、当前对象与强标签，先写本机记录再发送。另一页查回无需等待提交锁，只有清除记录时才需取锁。可切到其他报价。已确认回滚可同键重试或核对后结束，未知提交不自动补发。新控制仅作封存管理，不表示签发或客户接受。
+
+## 隔离边界
+
+使用 PostgreSQL 18、本卡端口 55952–55999，Release 十项目、/m:2，测试 --no-build、--jobs 1，每组上限 900 秒。入口、命令、权限租约、受理决定及目录、BP 当前映射、审批任务与应用、工程和估算采用均为产品代码。隔离夹具模拟外部商业和组织来源、账户机构、受理签发和该次冻结的 MAIN_QUOTE 路由，浏览器回放使用隔离响应。没有给生产注册默认来源、默认签发者或默认路由；部署接入、真实消息传输及 CRM 消费端未验证。
+## 验收对照
+
+|甲段原验收|PostgreSQL 实测|
+|---|---|
+|AC-QTN-131|Racing_copies_take_one_slot_and_leave_no_partial_root 用两个真实连接争用同一新槽。一份新报价成功，另一份 SOURCE_OFFER_CONFLICT，失败根不可读，只有父与获胜者两条认领。|
+|AC-QTN-132|Rejects_missing_claim_and_wrong_tag 在已受理、已批准但从未认领的稿上直接请求封存，得 SOURCE_OFFER_CLAIM_REQUIRED。Q17 归丙。|
+|AC-QTN-152|Manual_seal_creates_control_without_messages 验证直报封存 DRAFT 控制与零消息。|
+|AC-QTN-182|Commit_loss_serialization_and_changed_key_restore_exact_control、Proof_two_real_seals_cover_gap_and_changed_key_keeps_original_stream 在根推进后换键、换理由重放。保留自身 NO_CHANGE、原版和原控制，I03、H06 数量不增。错误目标标签不能借换键恢复。|
+|AC-QTN-068、117|Real_intake_claim_approval_seal_and_first_original 走真实受理、确认映射、送审、审批人投票、应用、估算、工程和封存。原净额按四位小数，税及含税额为 null，模拟投递失败重取同一事件、字节、序号和 Trust。|
+|AC-QTN-054、112|Directory_prelocks_handoff_before_publication_and_rejects_same_version_changed_net 在同事务尝试同事件异体和新事件同版异净额，拒绝并保留原件。|
+|AC-QTN-111、165|Proof_two_real_seals_cover_gap_and_changed_key_keeps_original_stream 对第二版受理真实封存两版，逐序核前驱摘要，I13 按切点读取并终检。未证第三条时 INCOMPLETE。另有既有 101 原件分页回归。|
+|AC-QTN-167、168|Proof_busy_handoff_rejects_registration_without_preemptive_publication 在另一连接占交接根时验证 LOCK_PLAN_UNPROVEN 和回滚重取。Bound_old_writers_cannot_bypass_and_withdrawal_rolls_back 覆盖末次商业复核变动、无发布权、缺路由、路由变代及受理原件不唯一。|
+|事务、权限与登记|Proof_directory_refusal_and_inspection_leave_no_partial_use 在隔离库令结果写入失败，核对封存、采用、命令和消息均不落账。Revoked_read_matches_missing_command_and_stale_ticket_cannot_claim 对比原键撤权及不存在，测试错客户、法人和要约。Ordinary_group_runs_seal_after_registration_and_loses_access_on_revoke 从普通角色入口封存后撤组。|
+|旧单和旧契约|Legacy_create_update_copy_and_issue_stay_separate、FormalQuote_legacy_capture、WP04-02 与 WP04-03 的实际 C03 入口。Migration_preserves_originals_and_direct_grantees 检查仅前滚、逐条摘要和继承撤权。|
+
+## 验证复用与限制
+
+初始 build-red 后 red 的 5 个失败有两类。旧路径没有新迁移、首版控制或 CRM 消息，同事件不同体先命中控制冲突。另有旧发行测试默认选中三类文件，改为显式只选报价。旧产品代码未动。前端 ui-red 未找到 Node，ui-red2 记录组件尚未建立，随后用本机绝对路径运行。隔离回放首次启动前脚本转义错误，见 ui-browser1.log。
+
+build-green 后 green 的 11 项、catalog 的 29 项、old-ic 的 12 项通过。补充构建 build-proof 追加两版原链、目录失败和忙根测试，核对强标签目标、改用事务内交接及代次登记，并增加切点遍历。proof 的 8 项含 3 项新探针和 5 项受影响复验，旧报价相关 old-quote 的 36 项通过。其余未受影响部分复用首次成功结果。构建均 0 错误、318 条警告，未修本卡外警告。测试、分区、实际 TRX、退出码和哈希对照分别见各组目录、steps.log、coverage.ps1 和 coverage-methods.txt。
+
+两次定向 Vitest 增补分别选中来源保存和复制两个按钮用例、原编号再次发送后八种拒绝用例。未选中的 23 项及 17 项不计通过，首轮完整的 5 文件 118 项和增补合计 128 个不同用例，类型检查通过。没有运行全量。未逐一变异全部服务端序列化叶字段，未测真实用户浏览器、生产数据库权限或 CRM 消费。未独立启动主线 HTTP 实例比对，旧入口由基线产品回放和候选 PostgreSQL 回归佐证。
+
+old-use 中伙伴用途、原键、同事务自写、回滚与行锁等 11 项通过。核对 6 组共 107 项执行，5 项因受影响复验重合，去重为 102 项，含本卡 14 项，均通过，后端无跳过。未因末尾空行整理重编。ui-browser2 以隔离 Edge、Vite 和真实组件核对直接报价选择、另号复制预览、封存提交未回包时刷新仅查回，证据为 replay.mjs、lookup.png、copy.png、replay.png。该回放的外部响应为隔离样本，不代表与生产网络联调。
+
+本机跟踪目标已推进到 58076cd52f9565f298f67607dd8ef1dd29d481cd，与 6133a0a03 的树均为 5bbc25732aa458b85dafb0db423d7e56135106e3。只做普通本地提交，未推送、登记或变更席位。本段不关闭整卡。

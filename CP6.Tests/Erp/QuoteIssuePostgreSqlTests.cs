@@ -1,0 +1,428 @@
+using CP6.Core.Services.Erp;
+using CP6.Core.Services.Common;
+using System.Text.Json;
+using static CP6.Core.Services.Erp.FormalQuoteRulesV1;
+using CP6.Core.Services.ErpIntegration;
+using CP6.Tests.Platform;
+using Microsoft.EntityFrameworkCore;
+
+namespace CP6.Tests.Erp;
+
+public sealed partial class OrderPriceCorrectionPostgreSqlTests
+{
+    [CurrentPermissionPostgresFact]
+    public async Task WP0441_Real_intake_claim_approval_seal_and_first_original()
+    {
+        await using var h = await Seed();
+        await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+        using var http = new HttpClient();
+        var source = new QuoteIntake(bridge, http) { IntakeNumber = " 带空格的受理号 " };
+        var f = await DirectSeal(h, intake: source, saveOffer: SaveOffer, sealOffer: SealOffer);
+        Assert.Equal("SEALED", f.Seal.State.Phase);
+        Assert.Single(f.Seal.State.Version!.Usages);
+        var query = new IcOriginalQueryV1("HO-ORIGINAL-QUERY/1", h.Tenant, "MAIN_INTAKE", DirectLegal,
+            new("COMMERCIAL", source.Handoff, source.Source.RequestVersion, source.Source.IntentDigest), null, 100);
+        var directory = await source.Service.OriginalsAsync(source.Caller, query);
+        var item = Assert.Single(directory.Results, x => x.Contract == CommercialOriginalV1.Quote);
+        var wire = CommercialOriginalV1.Capture(source.FrozenRoute!, item.BodyHash, Convert.FromBase64String(item.OriginalBodyBase64));
+        Assert.Equal(source.Source, wire.Coordinates.Source);
+        using var doc = JsonDocument.Parse(wire.OriginalBytes());
+        var root = doc.RootElement;
+        Assert.Equal("DRAFT", root.GetProperty("quoteStatus").GetString());
+        Assert.Equal(JsonValueKind.Null, root.GetProperty("tax").ValueKind);
+        Assert.Equal(JsonValueKind.Null, root.GetProperty("gross").ValueKind);
+        Assert.Equal("10000.0000", root.GetProperty("net").GetProperty("amount").GetString());
+        Assert.Equal("1", item.Ordinal);
+        Assert.Equal(f.Quote.Root.ToString("D"), item.BusinessKey);
+        Assert.Equal("MAIN_QUOTE", item.ReceivedTrust.Authority);
+        var publisher = new QuoteResultPublisherV1(h.Db, new(h.Db, ScopeEnvironment, "REAL", f.Quote.Protection));
+        async Task<QuoteResultPublisherV1.Delivery> Deliver(bool ack)
+        {
+            await using var tx = await h.Db.Database.BeginTransactionAsync();
+            var delivery = Assert.IsType<QuoteResultPublisherV1.Delivery>(await publisher.Lease(default));
+            await publisher.Complete(delivery, ack, default);
+            await tx.CommitAsync();
+            return delivery;
+        }
+        var first = await Deliver(false);
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_quote_v1.deliveries SET due_at=clock_timestamp() WHERE tenant_id={h.Tenant}
+            """);
+        var second = await Deliver(true);
+        Assert.NotEqual(first.Lease, second.Lease);
+        Assert.Equal(Digest(first.Original), Digest(second.Original));
+        Assert.Equal(wire.OriginalBytes(), second.Original.Body);
+        Assert.Equal(f.Seal.ETag, (await f.Quote.Owner.ReadAsync(f.Quote.Root)).ETag);
+        Assert.Equal(1, await h.Db.Database.SqlQuery<int>($"""
+            SELECT count(*)::int AS "Value" FROM erp_integration.ic_result_v1
+            WHERE tenant_id={h.Tenant} AND contract='OPP-QUOTE/1' AND ordinal=1
+            """).SingleAsync());
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0441_Manual_seal_creates_control_without_messages()
+    {
+        await using var h = await Seed();
+        var f = await DirectSeal(h, saveOffer: SaveOffer, sealOffer: SealOffer);
+        Assert.Equal("SEALED", f.Seal.State.Phase);
+        Assert.True(await h.Db.Database.SqlQueryRaw<bool>("""
+            SELECT to_regclass('cp6_quote_v1.controls') IS NOT NULL AS "Value"
+            """).SingleAsync());
+        Assert.Equal(1, await h.Db.Database.SqlQuery<int>($"""
+            SELECT count(*)::int AS "Value" FROM cp6_quote_v1.controls
+            WHERE tenant_id={h.Tenant} AND quote_id={f.Quote.Root} AND revision=1 AND status='DRAFT'
+            """).SingleAsync());
+        Assert.False(await h.Db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS(SELECT FROM cp6_quote_v1.outbox WHERE tenant_id={h.Tenant}) AS "Value"
+            """).SingleAsync());
+    }
+    private static QuoteOfferRequestV1 SealRequest(QuoteReceiptV1 applied, string reason = "复核封存") =>
+        new("SEAL", applied.State.QuoteId, reason, ApprovalId: applied.OperationId);
+
+    private static async Task<QuoteReceiptV1> SaveOffer(DemoQuote quote)
+    {
+        var origin = quote.Host.Origin!;
+        var selected = await quote.Owner.LookupOfferAsync(quote.Root, quote.Created.ETag, new(origin.Kind, quote.Body, origin.IsIntake ? origin.Id : null));
+        Assert.Equal(origin.IntakeId, selected.IntakeId);
+        var request = new QuoteOfferRequestV1("SAVE", quote.Root, "认领要约", Body: quote.Body, Context: selected.Context);
+        var key = Guid.NewGuid();
+        var reply = await quote.Owner.WriteOfferAsync(key, quote.Created.ETag, request);
+        Assert.Equal("COMMITTED", reply.Outcome);
+        Assert.Equal(Digest(reply), Digest(await quote.Owner.RecoverOfferAsync(key)));
+        return await quote.Owner.ReadAsync(quote.Root);
+    }
+
+    private static async Task<QuoteReceiptV1> SealOffer(DemoQuote quote, QuoteReceiptV1 approved)
+    {
+        var result = await quote.Owner.WriteOfferAsync(Guid.NewGuid(), approved.ETag, SealRequest(approved));
+        Assert.Equal("DRAFT", result.Control!.Status);
+        return await quote.Owner.ReadAsync(quote.Root);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0441_Commit_loss_serialization_and_changed_key_restore_exact_control()
+    {
+        var probe = new QuoteCommitProbe();
+        await using var h = await Seed(probe);
+        var key = Guid.NewGuid();
+        QuoteReceiptV1 approved = null!;
+        async Task<QuoteReceiptV1> Lost(DemoQuote q, QuoteReceiptV1 head)
+        {
+            approved = head;
+            probe.Armed = true;
+            var error = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                q.Owner.WriteOfferAsync(key, head.ETag, SealRequest(head)));
+            Assert.Equal("OPERATIONS_OUTCOME_UNKNOWN", error.Message);
+            Assert.Equal(2, probe.Attempts);
+            return await q.Owner.ReadAsync(q.Root);
+        }
+        var f = await DirectSeal(h, saveOffer: SaveOffer, sealOffer: Lost);
+        var owner = f.Quote.Owner;
+        var first = await owner.RecoverOfferAsync(key);
+        Assert.Equal("COMMITTED", first.Outcome);
+        Assert.Equal(Digest(first), Digest(await owner.WriteOfferAsync(key, approved.ETag, SealRequest(approved))));
+        var conflict = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+            owner.WriteOfferAsync(key, approved.ETag, SealRequest(approved, "不同请求")));
+        Assert.Equal("COMMAND_KEY_REUSED", conflict.Message);
+        var later = await owner.ExecuteAsync(f.Quote.Command(f.Seal, "REVISE"));
+        var replay = await owner.WriteOfferAsync(Guid.NewGuid(), later.ETag, SealRequest(approved, "理由变化"));
+        Assert.Equal("NO_CHANGE", replay.Outcome);
+        Assert.Equal(first.Control, replay.Control);
+        Assert.Equal(first.ETag, replay.ETag);
+        Assert.Equal(later.ETag, (await owner.ReadAsync(f.Quote.Root)).ETag);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0441_Racing_copies_take_one_slot_and_leave_no_partial_root()
+    {
+        await using var h = await Seed();
+        await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+        using var http = new HttpClient();
+        var source = new QuoteIntake(bridge, http);
+        var f = await DirectSeal(h, intake: source, saveOffer: SaveOffer, sealOffer: SealOffer);
+        var q = f.Quote;
+        await using var other = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+        var second = DirectOwner(h with { Db = other }, f, source: source);
+        QuoteOfferRequestV1 Copy() => new("COPY", Guid.NewGuid(), "另立报价",
+            Copy: new(q.Root, 1, "OFFER-B", q.Body.BaseCd, q.Body.StaffCd));
+        var left = Copy();
+        var right = Copy();
+        async Task<string> Run(FormalQuoteOwnerV1 owner, QuoteOfferRequestV1 request)
+        {
+            var preview = await owner.PreviewOfferAsync(f.Seal.ETag, request);
+            Assert.Equal(q.Root, preview.Copy!.Parent);
+            try { return (await owner.WriteOfferAsync(Guid.NewGuid(), f.Seal.ETag, request)).Outcome; }
+            catch (OrderPriceCorrectionException error) { return error.Message; }
+        }
+        var outcomes = await Task.WhenAll(Run(q.Owner, left), Run(second, right));
+        Assert.Contains("COMMITTED", outcomes);
+        Assert.Contains("SOURCE_OFFER_CONFLICT", outcomes);
+        var winner = outcomes[0] == "COMMITTED" ? left : right;
+        var loser = winner == left ? right : left;
+        var copy = await q.Owner.ReadAsync(winner.QuoteId);
+        Assert.Equal(q.Root, copy.State.CopiedFrom);
+        Assert.Null(copy.State.Review);
+        Assert.Null(copy.State.Version);
+        Assert.Null(copy.State.Body.Customer);
+        Assert.NotEqual(q.Body.Lines[0].LineId, copy.State.Body.Lines[0].LineId);
+        Assert.Equal(404, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => q.Owner.ReadAsync(loser.QuoteId))).Status);
+        Assert.Equal(2, await other.Database.SqlQuery<int>($"""
+            SELECT count(*)::int AS "Value" FROM cp6_quote_v1.claims WHERE tenant_id={h.Tenant}
+            """).SingleAsync());
+    }
+    [CurrentPermissionPostgresFact]
+    public async Task WP0441_Rejects_missing_claim_and_wrong_tag()
+    {
+        await using var h = await Seed();
+        await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+        using var http = new HttpClient();
+        var source = new QuoteIntake(bridge, http);
+        async Task<QuoteReceiptV1> Reject(DemoQuote q, QuoteReceiptV1 applied)
+        {
+            var request = SealRequest(applied);
+            var wrong = applied.ETag.Replace(q.Root.ToString("D"), Guid.NewGuid().ToString("D"));
+            Assert.Equal(412, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                q.Owner.WriteOfferAsync(Guid.NewGuid(), wrong, request))).Status);
+            Assert.Equal("SOURCE_OFFER_CLAIM_REQUIRED", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                q.Owner.WriteOfferAsync(Guid.NewGuid(), applied.ETag, request))).Message);
+            return applied;
+        }
+        var f = await DirectSeal(h, intake: source, sealOffer: Reject);
+        Assert.Equal("APPROVED", f.Seal.State.Phase);
+        Assert.Empty(await h.Db.Database.SqlQuery<Guid>($"""
+            SELECT quote_id AS "Value" FROM cp6_quote_v1.controls WHERE tenant_id={h.Tenant}
+            """).ToArrayAsync());
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0441_Bound_old_writers_cannot_bypass_and_withdrawal_rolls_back()
+    {
+        await using var h = await Seed();
+        await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+        using var http = new HttpClient();
+        var source = new QuoteIntake(bridge, http);
+        async Task<QuoteReceiptV1> Reject(DemoQuote q, QuoteReceiptV1 applied)
+        {
+            Assert.Equal("SOURCE_OFFER_CLAIM_REQUIRED", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                q.Owner.ExecuteAsync(q.Command(applied, "SEAL")))).Message);
+            var key = Guid.NewGuid();
+            var attempts = 0;
+            q.Host.AtObservation = () =>
+            {
+                if (++attempts >= 2) q.Host.IsCurrent = false;
+                return Task.CompletedTask;
+            };
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                q.Owner.WriteOfferAsync(key, applied.ETag, SealRequest(applied)));
+            Assert.True(attempts >= 2);
+            q.Host.AtObservation = null;
+            q.Host.IsCurrent = true;
+            source.PublicationAllowed = false;
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                q.Owner.WriteOfferAsync(key, applied.ETag, SealRequest(applied)));
+            source.PublicationAllowed = true;
+            var frozen = source.FrozenRoute!;
+            source.FrozenRoute = frozen with { Epoch = "错误代次" };
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                q.Owner.WriteOfferAsync(key, applied.ETag, SealRequest(applied)));
+            source.FrozenRoute = null;
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                q.Owner.WriteOfferAsync(key, applied.ETag, SealRequest(applied)));
+            Assert.Equal(404, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => q.Owner.RecoverOfferAsync(key))).Status);
+            source.FrozenRoute = frozen;
+            // 隔离目录模拟后续受理结果存在，不能继续使用先前的唯一原件。
+            await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO erp_integration.ic_result_v1
+                SELECT tenant_id,h,v,contract,producer,epoch,business_key,2,'correction-2',body_hash,business_digest,original_cipher
+                FROM erp_integration.ic_result_v1 WHERE tenant_id={h.Tenant} AND h={source.Handoff} AND ordinal=1
+                AND contract='OPP-INTAKE/1'
+                """);
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                q.Owner.WriteOfferAsync(key, applied.ETag, SealRequest(applied)));
+            Assert.Equal(applied.ETag, (await q.Owner.ReadAsync(q.Root)).ETag);
+            return applied;
+        }
+        await DirectSeal(h, intake: source, saveOffer: SaveOffer, sealOffer: Reject);
+        Assert.False(await h.Db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS(SELECT FROM cp6_quote_v1.controls WHERE tenant_id={h.Tenant}
+              UNION ALL SELECT FROM cp6_quote_v1.outbox WHERE tenant_id={h.Tenant}) AS "Value"
+            """).SingleAsync());
+    }
+    [CurrentPermissionPostgresFact]
+    public async Task WP0441_Ordinary_group_runs_seal_after_registration_and_loses_access_on_revoke()
+    {
+        await using var h = await Seed();
+        await using var business = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+        await business.Database.OpenConnectionAsync();
+        var group = "q41_work_" + Guid.NewGuid().ToString("N");
+        var member = "q41_user_" + Guid.NewGuid().ToString("N");
+        var sql = $"""
+            CREATE ROLE {group} NOLOGIN NOSUPERUSER NOBYPASSRLS;
+            CREATE ROLE {member} NOLOGIN INHERIT NOSUPERUSER NOBYPASSRLS;
+            GRANT {group} TO {member};
+            DO $block$ DECLARE ns text; BEGIN
+              FOR ns IN SELECT nspname FROM pg_namespace WHERE nspname='public' OR left(nspname,4)='cp6_' OR nspname='main_bp' LOOP
+                EXECUTE format('GRANT USAGE ON SCHEMA %I TO {group}',ns);
+                EXECUTE format('GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA %I TO {group}',ns);
+                EXECUTE format('GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA %I TO {group}',ns);
+                EXECUTE format('GRANT SELECT ON ALL TABLES IN SCHEMA %I TO {group}',ns);
+                IF ns NOT IN ('main_bp','cp6_main_owner_v1','cp6_quote_v1') THEN
+                  EXECUTE format('GRANT INSERT,UPDATE ON ALL TABLES IN SCHEMA %I TO {group}',ns);
+                END IF;
+              END LOOP;
+            END $block$;
+            GRANT INSERT ON cp6_main_owner_v1.operations TO {group};
+            GRANT INSERT ON ALL TABLES IN SCHEMA cp6_quote_v1 TO {group};
+            GRANT UPDATE(revision) ON main_bp.scopes TO {group};
+            GRANT UPDATE(base_cd) ON main_bp.bases,main_bp.base_grants TO {group};
+            GRANT UPDATE(primary_writer) ON main_bp.use_writer_scopes TO {group};
+            GRANT UPDATE(code) ON main_bp.option_values TO {group};
+            """;
+        await h.Db.Database.ExecuteSqlRawAsync(sql);
+        var change = $"SET ROLE {member}";
+        await business.Database.ExecuteSqlRawAsync(change);
+        try
+        {
+            Assert.True(await business.Database.SqlQuery<bool>($"""
+                SELECT current_user={member} AND NOT rolsuper AND NOT rolbypassrls AS "Value"
+                FROM pg_roles WHERE rolname=current_user
+                """).SingleAsync());
+            var f = await DirectSeal(h, saveOffer: SaveOffer, sealOffer: SealOffer, restricted: business);
+            Assert.Equal("SEALED", f.Seal.State.Phase);
+            var revoke = $"REVOKE {group} FROM {member}";
+            await h.Db.Database.ExecuteSqlRawAsync(revoke);
+            Assert.False(await business.Database.SqlQueryRaw<bool>("""
+                SELECT has_schema_privilege(current_user,'cp6_quote_v1','USAGE') AS "Value"
+                """).SingleAsync());
+        }
+        finally { await business.Database.ExecuteSqlRawAsync("RESET ROLE"); }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0441_Revoked_read_matches_missing_command_and_stale_ticket_cannot_claim()
+    {
+        await using var h = await Seed();
+        var key = Guid.NewGuid();
+        async Task<QuoteReceiptV1> Save(DemoQuote q)
+        {
+            var selected = await q.Owner.LookupOfferAsync(q.Root, q.Created.ETag, new("MANUAL", q.Body));
+            var request = new QuoteOfferRequestV1("SAVE", q.Root, "人工报价", q.Body, selected.Context);
+            foreach (var body in new[] { q.Body with { OfferKey = "换号" }, q.Body with { LegalEntityKey = "另一法人" },
+                q.Body with { Customer = q.Body.Customer! with { Id = Guid.NewGuid() } } })
+            {
+                Assert.Equal("QUOTE_CONTEXT_STALE", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                    q.Owner.WriteOfferAsync(key, q.Created.ETag, request with { Body = body }))).Message);
+            }
+            var saved = await q.Owner.WriteOfferAsync(key, q.Created.ETag, request);
+            Assert.Equal("COMMITTED", saved.Outcome);
+            return await q.Owner.ReadAsync(q.Root);
+        }
+        var f = await DirectSeal(h, saveOffer: Save, sealOffer: SealOffer);
+        var owner = f.Quote.Owner;
+        async Task<string> Refusal(Guid id)
+        {
+            var controller = new CP6.WebApi.Controllers.Erp.QuoteIssueController(owner)
+            {
+                ControllerContext = new() { HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext() }
+            };
+            var response = Assert.IsType<Microsoft.AspNetCore.Mvc.ObjectResult>(await controller.Recover(id, default));
+            Assert.Equal(404, response.StatusCode);
+            Assert.Equal("no-store", controller.Response.Headers.CacheControl.ToString());
+            return JsonSerializer.Serialize(response.Value);
+        }
+        var absent = await Refusal(Guid.NewGuid());
+        var menu = await h.Db.Sys_Menus.SingleAsync(x => x.MenuKey == FormalQuoteOwnerV1.Resource);
+        await h.Db.Sys_RoleActions.Where(a => a.MenuId == menu.MenuId && a.ActionCode == "command.read").ExecuteDeleteAsync();
+        Assert.Equal(absent, await Refusal(key));
+        Assert.Equal(absent, await Refusal(Guid.NewGuid()));
+    }
+    [CurrentPermissionPostgresFact]
+    public async Task WP0441_Proof_two_real_seals_cover_gap_and_changed_key_keeps_original_stream()
+    {
+        await using var h = await Seed();
+        await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+        using var http = new HttpClient();
+        var source = new QuoteIntake(bridge, http) { Supplement = true };
+        var f = await DirectSeal(h, intake: source, saveOffer: SaveOffer, sealOffer: SealOffer);
+        var q = f.Quote;
+        var draft = await q.Owner.ExecuteAsync(q.Command(f.Seal, "REVISE"));
+        var originalRequest = new QuoteOfferRequestV1("SEAL", q.Root, "换键读取历史", ApprovalId: f.Seal.State.Review!.ApplicationId);
+        var forged = draft.ETag.Replace(q.Root.ToString("D"), Guid.NewGuid().ToString("D"));
+        Assert.Equal(412, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+            q.Owner.WriteOfferAsync(Guid.NewGuid(), forged, originalRequest))).Status);
+        var replay = await q.Owner.WriteOfferAsync(Guid.NewGuid(), draft.ETag, originalRequest);
+        Assert.Equal("NO_CHANGE", replay.Outcome);
+        Assert.Equal(f.Seal.State.Version!.Digest, replay.Control!.Digest);
+        Assert.Equal(1, await h.Db.Database.SqlQuery<int>($"""
+            SELECT count(*)::int AS "Value" FROM cp6_quote_v1.outbox WHERE tenant_id={h.Tenant}
+            """).SingleAsync());
+        Assert.Equal(1, await h.Db.Database.SqlQuery<int>($"""
+            SELECT count(*)::int AS "Value" FROM cp6_estimate_price_v2.usages
+            WHERE tenant_id={h.Tenant} AND consumer_owner='Main.QTN' AND consumer_id={q.Root.ToString("D")}
+            """).SingleAsync());
+        var saved = await SaveOffer(q with { Created = draft });
+        var next = await f.Approve(await q.Owner.ExecuteAsync(q.Command(saved, "SUBMIT") with { Engineering = q.Technical }));
+        Assert.Equal(2, next.State.VersionNo);
+        Assert.Single(next.State.Version!.Usages);
+        var query = new IcOriginalQueryV1("HO-ORIGINAL-QUERY/1", h.Tenant, "MAIN_INTAKE", DirectLegal,
+            new("COMMERCIAL", source.Handoff, "2", source.Source.IntentDigest), null, 100);
+        var page = await source.Service.OriginalsAsync(source.Caller, query);
+        var chain = page.Results.Where(x => x.Contract == CommercialOriginalV1.Quote).ToArray();
+        Assert.Equal(new[] { "1", "2" }, chain.Select(x => x.Ordinal));
+        var first = CommercialOriginalV1.Capture(source.FrozenRoute!, chain[0].BodyHash, Convert.FromBase64String(chain[0].OriginalBodyBase64));
+        using var second = JsonDocument.Parse(Convert.FromBase64String(chain[1].OriginalBodyBase64));
+        Assert.Equal("1", second.RootElement.GetProperty("supersedesQuoteVersion").GetString());
+        Assert.Equal(first.Coordinates.BusinessDigest, second.RootElement.GetProperty("sequence").GetProperty("previousBusinessDigest").GetString());
+        var stream = new IcStreamIdentityV1(source.FrozenRoute!.Producer, CommercialOriginalV1.Quote, source.FrozenRoute.Epoch);
+        var minimum = new IcMinimumV1(stream, q.Root.ToString("D"), "3", new string('b', 64));
+        var expected = minimum with { Ordinal = "1", BusinessDigest = first.Coordinates.BusinessDigest };
+        var originals = await source.Service.QuoteChainAsync(source.Caller, query, expected, default);
+        Assert.Equal(chain.Select(x => x.BodyHash), originals.Select(x => x.BodyHash));
+        Assert.Equal("INCOMPLETE", (await Assert.ThrowsAsync<CommercialProtocolException>(() =>
+            source.Service.QuoteChainAsync(source.Caller, query, minimum, default))).Code);
+        Assert.Equal(2, (await source.Service.OriginalsAsync(source.Caller, query)).Results.Count(x => x.Contract == CommercialOriginalV1.Quote));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0441_Proof_directory_refusal_and_inspection_leave_no_partial_use()
+    {
+        await using var h = await Seed();
+        await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+        using var http = new HttpClient();
+        var source = new QuoteIntake(bridge, http);
+        async Task<QuoteReceiptV1> Inspect(DemoQuote q, QuoteReceiptV1 approved)
+        {
+            var key = Guid.NewGuid();
+            var request = SealRequest(approved);
+            var header = new QuoteOfferHeadersV1([approved.ETag], [], [], [key.ToString("D")]);
+            var check = await q.Owner.CheckOffer(key, approved.ETag, request, header, default);
+            Assert.Equal("NOT_OBSERVED", check.Knowledge);
+            Assert.False(check.NoEffectProven);
+            Assert.Equal(404, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => q.Owner.RecoverOfferAsync(key))).Status);
+            var count = await h.Db.Database.SqlQuery<int>($"""
+                SELECT count(*)::int AS "Value" FROM cp6_main_owner_v1.operations WHERE tenant_id={h.Tenant}
+                """).SingleAsync();
+            // 在隔离库注入真实目录写入失败，核实外层连同采用账和控制一起回滚。
+            var inject = $"""
+                CREATE FUNCTION erp_integration.q41_refuse() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN RAISE EXCEPTION '拒绝登记' USING ERRCODE='23514'; END $$;
+                CREATE TRIGGER q41_refuse BEFORE INSERT ON erp_integration.ic_result_v1
+                FOR EACH ROW WHEN (NEW.contract='OPP-QUOTE/1' AND NEW.tenant_id='{h.Tenant:D}'::uuid) EXECUTE FUNCTION erp_integration.q41_refuse()
+                """;
+            await h.Db.Database.ExecuteSqlRawAsync(inject);
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => q.Owner.WriteOfferAsync(key, approved.ETag, request));
+            Assert.Equal(approved.ETag, (await q.Owner.ReadAsync(q.Root)).ETag);
+            Assert.Equal(count, await h.Db.Database.SqlQuery<int>($"""
+                SELECT count(*)::int AS "Value" FROM cp6_main_owner_v1.operations WHERE tenant_id={h.Tenant}
+                """).SingleAsync());
+            Assert.False(await h.Db.Database.SqlQuery<bool>($"""
+                SELECT EXISTS(SELECT FROM cp6_quote_v1.outbox WHERE tenant_id={h.Tenant}
+                  UNION ALL SELECT FROM cp6_quote_v1.seals WHERE tenant_id={h.Tenant}
+                  UNION ALL SELECT FROM cp6_estimate_price_v2.usages WHERE tenant_id={h.Tenant} AND consumer_owner='Main.QTN'
+                  UNION ALL SELECT FROM cp6_quote_v1.controls WHERE tenant_id={h.Tenant}) AS "Value"
+                """).SingleAsync());
+            return approved;
+        }
+        await DirectSeal(h, intake: source, saveOffer: SaveOffer, sealOffer: Inspect);
+    }
+}

@@ -25,6 +25,18 @@ public sealed partial class CommercialProtectionOwnerV1(IDbContextFactory<ErpInt
     public async Task PublishWithinAsync(NpgsqlConnection db, NpgsqlTransaction tx, CommercialOriginalV1 original,
         IcSourcePublicationV1 publication, CancellationToken ct = default)
     {
+        await WithinSavepointAsync(tx, async () =>
+        {
+            var publish = await HoldPublicationAsync(db, tx, original, publication, ct);
+            await publish(ct);
+            return true;
+        }, ct);
+    }
+
+    // 首次占位只取事务锁。工程已提交事实检查完成后才能插入控制和发布原件。
+    internal async Task<Func<CancellationToken, Task>> HoldPublicationAsync(NpgsqlConnection db, NpgsqlTransaction tx,
+        CommercialOriginalV1 original, IcSourcePublicationV1 publication, CancellationToken ct)
+    {
         await store.RequireNativeAsync(db, tx, ct);
         var tenant = original.Route.TenantId;
         var subject = Subject(original);
@@ -45,15 +57,33 @@ public sealed partial class CommercialProtectionOwnerV1(IDbContextFactory<ErpInt
         else if (publication.StreamWatermark is not null) throw Failure("SOURCE_CONTROLS_UNPROVEN");
         foreach (var control in controls) RequireControl(control);
 
-        await authority.HoldCurrentAsync(db, tx, new(IcAuthorityActionV1.PublishSource, tenant, publication.ParticipantAuthority,
-            Participant: participant, Original: original, Publication: publication), ct);
+        var request = new IcAuthorityRequestV1(IcAuthorityActionV1.PublishSource, tenant, publication.ParticipantAuthority,
+            Participant: participant, Original: original, Publication: publication);
+        await authority.HoldCurrentAsync(db, tx, request, ct);
         var record = new SourceRecord(participant, original.Route, original.OriginalBytes(), publication.SourceGeneration,
             publication.SharedWriterPolicy, Ordered(controls));
-        await WithinSavepointAsync(tx, async () =>
+        foreach (var coordinate in record.Controls)
         {
-            await SaveSourceAsync(db, tx, tenant, subjectKey, record, ct);
-            return true;
-        }, ct);
+            var address = CommercialCanonicalV1.Digest("IC-CONTROL-SLOT-1", new { coordinate.Authority, coordinate.Kind, coordinate.Key });
+            await LockKeyAsync(db, tx, "ic-control-slot", tenant, address, ct);
+            await using var hold = ControlCommand(db, tx, """
+                SELECT watermark=@watermark AND revocation_id IS NULL FROM erp_integration.ic_source_control_v1
+                WHERE tenant_id=@tenant AND authority=@authority AND kind=@kind AND control_key=@key FOR UPDATE
+                """, tenant, coordinate);
+            hold.Parameters.AddWithValue("watermark", coordinate.Watermark);
+            if (await hold.ExecuteScalarAsync(ct) is false) throw Failure("SOURCE_CONTROL_CONFLICT");
+        }
+        var mark = "cp6.ic_publication_" + Guid.NewGuid().ToString("N");
+        await using var stamp = Command(db, tx, "SELECT set_config(@mark,'held',true)", ("mark", mark));
+        await stamp.ExecuteNonQueryAsync(ct);
+        return async last =>
+        {
+            await using var held = Command(db, tx, "SELECT current_setting(@mark,true)", ("mark", mark));
+            if (!ReferenceEquals(tx.Connection, db) || await held.ExecuteScalarAsync(last) is not "held")
+                throw Failure("LOCK_PLAN_UNPROVEN");
+            await authority.HoldCurrentAsync(db, tx, request, last);
+            await SaveSourceAsync(db, tx, tenant, subjectKey, record, last);
+        };
     }
 
     private async Task SaveSourceAsync(NpgsqlConnection db, NpgsqlTransaction tx, Guid tenant, string subjectKey,
@@ -68,7 +98,7 @@ public sealed partial class CommercialProtectionOwnerV1(IDbContextFactory<ErpInt
                 """, tenant, coordinate);
             insert.Parameters.AddWithValue("watermark", coordinate.Watermark);
             await insert.ExecuteNonQueryAsync(ct);
-            var existing = await ControlAsync(db, tx, tenant, coordinate, true, ct);
+            var existing = await ControlAsync(db, tx, tenant, coordinate, false, ct);
             if (existing.Reference != coordinate || existing.RevocationId is not null) throw Failure("SOURCE_CONTROL_CONFLICT");
         }
         var key = SourceAddress(participant, subjectKey);

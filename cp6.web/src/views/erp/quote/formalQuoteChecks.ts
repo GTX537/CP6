@@ -26,11 +26,11 @@ const phases: Record<Action, string[]> = {
 }
 
 // 必填值先分别验明。只有合同可空的字段允许缺省与 null 等价。
-function same(left: unknown, right: unknown, field = ''): boolean {
+export function same(left: unknown, right: unknown, field = ''): boolean {
   if (left == null || right == null) return left == null && right == null
   if (typeof left === 'number') return Number.isFinite(left) && left === right
   if (typeof left === 'string' && typeof right === 'string') {
-    if (field !== 'conditionId' && /^(id|root|copyFrom|copiedFrom|correctionKey)$|Id$/.test(field)) return sameId(left, right)
+    if (field !== 'conditionId' && /^(id|root|parent|copyFrom|copiedFrom|correctionKey)$|Id$/.test(field)) return sameId(left, right)
     if (field === 'validUntilUtc') return utc(left) === utc(right)
     return left.normalize() === right.normalize()
   }
@@ -108,7 +108,7 @@ function optional(v: object, fields: string[], check: (value: unknown) => boolea
   })
 }
 const stringValue = (value: unknown) => typeof value === 'string'
-function validBody(body: QuoteBody) {
+export function validBody(body: QuoteBody) {
   if (!required(body, 'title', 'legalEntityKey', 'baseCd', 'staffCd', 'offerKey', 'manualOriginReason', 'mode')
     || !['STANDARD_FORMAL', 'CONDITIONAL_FORMAL'].includes(body.mode) || !has(body, 'terms', 'lines')
     || !Array.isArray(body.lines) || body.lines.length > 200 || !has(body.terms, 'qtnNotes', 'calcNotes', 'memo', 'printTotal')
@@ -302,7 +302,7 @@ function validStage(v: QuoteBasis) {
     && (v.phase === 'SEALED' ? v.decision === 'APPROVED' && v.versionNo > 0 : v.phase === v.decision)
 }
 
-function revisionOf(tag: unknown, root: unknown) {
+export function revisionOf(tag: unknown, root: unknown) {
   const match = text(tag) && tag.match(/^"QTN1:([a-f0-9-]+):([1-9]\d*):[a-f0-9]{64}"$/)
   if (!match || !sameId(match[1], root) || !integer(Number(match[2]))) return null
   return Number(match[2])

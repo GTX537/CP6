@@ -3772,6 +3772,7 @@
     "20261224010000_StockCapacityGroupRangesV1",
     "20261224040000_PurchaseInspectionReassessmentV1",
     "20261224080000_StockReservationPoolGateV1",
-    "20261224090000_FundsEvidenceV1"
+    "20261224090000_FundsEvidenceV1",
+    "20261225110000_QuoteIssueAndSourceV1"
   ]
 }
