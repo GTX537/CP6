@@ -70,6 +70,8 @@ public sealed partial class IqcInspectionOwnerV1
             await RequireReadable(reader, gate, task, await Store.Read(task, ct), ct);
         }
         for (var i = 0; i < leaves.Count; i++) RequireMoveQuality(leaves[i], policies[i]);
+        // 先按采购原件裁决需检段，再独立核对计划质态，避免把待检误报为锁计划不明。
+        move?.RequireReleased();
 
         var evidence = leaves.Select((leaf, i) => new StockMoveAdmissionV1.QualityBasis(
             leaf.Source.StockRoot.RootId, leaf.Source.Leaf.Part.Id, null, leaf.Original.PolicyRef,

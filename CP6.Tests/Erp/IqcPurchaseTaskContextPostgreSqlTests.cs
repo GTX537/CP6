@@ -204,7 +204,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             }
         }
 
-        private static async Task<IqcPolicyFixture> PrepareIqcPolicy(Harness h, QualityFixture professional)
+        private static async Task<IqcPolicyFixture> PrepareIqcPolicy(Harness h, QualityFixture professional,
+            string minimum = "40")
         {
             var specification = await QualityApprove(h, professional, "REAL");
             foreach (var action in new[] { "query", "add", "policy-draft", "plan-approve", "policy-approve", "policy-control" })
@@ -215,7 +216,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var document = professional.Document.Reference;
             var end = DateTimeOffset.UtcNow.AddHours(12);
             var scope = new QualityPolicyScopeV1(source.Product, source.Site, "IQC", "PURCHASE_RECEIPT",
-                source.Purposes.Single(), unit, "40", "100", DateTimeOffset.UnixEpoch, end, null, document, null, null, null);
+                source.Purposes.Single(), unit, minimum, "100", DateTimeOffset.UnixEpoch, end, null, document, null, null, null);
             var rule = new QualityCharacteristicV1(Assert.Single(source.Requirements).Id, "FULL_COUNT", document, "ALL", [], null);
             var terms = new QualitySourceOriginalV1(scope.Product, scope.Site, scope.Stage, scope.SourceKind, scope.Purpose,
                 scope.From, end, [document], document, document, "NONCONSUMPTIVE", [rule], null, scope);

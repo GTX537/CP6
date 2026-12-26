@@ -151,6 +151,7 @@ internal sealed partial class StockMoveBatchV1
         await ReadAsync(final ? StockMovePhaseV1.Final : StockMovePhaseV1.Recheck, committed, ct);
         if (key.Registration.Kind == "TRANSIT_RECEIVE") await RequireDispatchAsync(committed, false, ct);
         CheckEvidence();
+        RequireReleased();
         OperationsOwnerV1.RequireStockRoot(db, parent);
     }
 
@@ -232,6 +233,11 @@ internal sealed partial class StockMoveBatchV1
             !wanted.SequenceEqual(observed.Select(x => Digest(x)).Order(StringComparer.Ordinal))) throw Unproven();
     }
 
+    internal void RequireReleased()
+    {
+        if (plan.Lines.Any(l => l.QualityState != "RELEASED")) throw Unproven();
+    }
+
     private void CheckEvidence()
     {
         var supplied = warehouses.Evidence.Document.Members;
@@ -241,7 +247,6 @@ internal sealed partial class StockMoveBatchV1
         var segments = Segments(plan, effects, key.Registration);
         if (segments.Any(s => s.FromSite == null || s.ToSite == null ||
             s.Use.PurposeRef != s.Dimensions.OriginPurposeRef) ||
-            plan.Lines.Any(l => l.QualityState != "RELEASED") ||
             segments.Where(s => s.Dimensions.SerialRef != null).GroupBy(s => s.Dimensions.SerialRef)
                 .Any(g => g.Count() != 1 || !RsvRules.Ref(g.Key))) throw Unproven();
         Exact(RequiredRoutes(segments, grants), routes.Evidence.Document.Members);

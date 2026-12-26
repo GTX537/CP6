@@ -440,7 +440,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 WaiverBasis = mode == "EXEMPT" ? doc : null
             };
             professional = professional with { Create = professional.Create with { Body = initial with { Requirements = [requirement] } } };
-            var policy = await PrepareIqcPolicy(h, professional);
+            var policy = await PrepareIqcPolicy(h, professional, minimum: singleQuantity == "1" ? "1" : "40");
             var author = IqcPolicyOwner(h, professional, p.Gr);
             var reviewer = IqcPolicyOwner(DecisionActor(h, professional.First), professional, p.Gr);
             var people = new PolicyFixture(professional, policy.Plan, policy.Terms, author, reviewer);
