@@ -1,4 +1,5 @@
 using System.Text.Json;
+using CP6.Core.EFDbContext;
 using CP6.Core.Services.Common;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Wms;
@@ -14,6 +15,25 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     public sealed partial class PurchaseReceiptAdmissionPostgreSqlTests
     {
+        // 目标站重新提供自己的需求原件，不复制原签发或原 Claim 的使用事实。
+        private sealed class TargetRegistration(SimulatedReservationAuthority local) : IReservationProfessionalV1
+        {
+            public async Task<RsvEvidence?> ResolveAsync(CP6Context db, OperationsAccessV1 actor, FulfilmentRefV1 source,
+                string operation, FulfilmentRefV1? approval, bool forUpdate, CancellationToken ct)
+            {
+                var result = await local.ResolveAsync(db, actor, source, operation, approval, forUpdate, ct);
+                return result == null ? null : result with { Directory = new(null, []) };
+            }
+
+            public Task<StockRestrictionCoverageV1[]> ReadAsync(CP6Context db, OperationsAccessV1 actor,
+                StockAvailabilityQuestionV1 question, StockCommittedCutV1 cut, CancellationToken ct) =>
+                local.ReadAsync(db, actor, question, cut, ct);
+
+            public Task<RsvObservation?> ObserveAsync(CP6Context db, OperationsAccessV1 actor, RsvRequest request,
+                Guid reservation, Guid claim, string operation, FulfilmentRefV1? decision, RsvUseInput[] uses,
+                bool write, CancellationToken ct) => Task.FromResult<RsvObservation?>(null);
+        }
+
         private static async Task<ManagedCase> AcrossAsync(MoveFixture f)
         {
             var target = await OtherSite(f.H);
@@ -68,6 +88,27 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.DoesNotContain(b.RowId, signed.Proof.Rows);
             Assert.NotEqual(signed.Proof.Domain, target.PoolId(h.Tenant));
             await RsvError("RESERVATION_NOT_FOUND", () => roster.Fixture.Call("reservation", id: c.Roster.A.Reservation));
+            var authority = FormalRmaAuthority(h);
+            var local = new SimulatedReservationAuthority(h, b.Dimensions, b.WarehouseId,
+                [new(f.Roots.Single(), "0", "20")], [b.RowId])
+            {
+                Mode = "REAL", Product = line.ProductCode, RequestNo = "NEW-SITE", Start = 20, Quantity = "5"
+            };
+            var fresh = new ReservationAuthorityV1([new TargetRegistration(local)]);
+            var stock = new StockMovementService(peer, new WmsSequenceService(peer), owner: authority);
+            var fixture = new Wp1007Fixture(h, new(peer, authority, stock, fresh), local, local.Rows, local.Spans);
+            var request = (await fixture.Register()).GetProperty("requestId").GetGuid();
+            var registry = new ReservationRosterV1(peer, authority, fresh);
+            var channels = new List<FulfilmentRefV1>();
+            foreach (var channel in Channels)
+                channels.Add((await registry.Write(Guid.NewGuid(), new(request, channel, null, false,
+                    DateTimeOffset.UtcNow.AddDays(1), []))).Reference);
+            var current = await registry.Write(Guid.NewGuid(), new(request, "ROSTER", null, false,
+                DateTimeOffset.UtcNow.AddDays(1), [.. channels]));
+            Assert.Equal(target.PoolId(h.Tenant), current.Proof.Domain);
+            Assert.Equal(b.RowId, Assert.Single(current.Proof.Rows));
+            Assert.NotEqual(signed.Reference, current.Reference);
+            Assert.Equal(FormalJson(signed), FormalJson(await roster.Registry.Read(c.Roster.A.Request, signed.Command)));
         }
 
         [CurrentPermissionPostgresFact]

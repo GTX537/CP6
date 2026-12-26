@@ -25,6 +25,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             internal Func<StockMovePhaseV1, StockMoveDocumentV1<T>, StockMoveDocumentV1<T>>? Change;
             internal Func<CP6Context, StockMovePhaseV1, Task>? Before;
             internal bool Readable = true;
+            internal string? WriterOverride;
             internal readonly List<StockCommittedCutV1> Cuts = [];
             internal async Task Issue(CP6Context db, StockMoveKeyV1 key, T[] members)
             {
@@ -55,7 +56,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 doc = Change?.Invoke(phase, doc) ?? doc;
                 var original = new FulfilmentRefV1(name, key.Registration.Intent.Id.ToString("D"), "1", Formal.Digest(doc));
                 return new(new(db.CurrentTenantId, actor.ActorId, ScopeEnvironment, "REAL", db.Database.CurrentTransaction!),
-                    Readable, new(doc, original, original, row.Writer));
+                    Readable, new(doc, original, original, WriterOverride ?? row.Writer));
             }
         }
 
@@ -85,6 +86,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 ReturnStockPlanRefV1 intent, CancellationToken ct) => quantity.HoldCurrentAsync(db, access, intent, ct);
             public Task<StockSourceRejectionV1?> HoldFinalRejectionAsync(CP6Context db, OperationsAccessV1 access,
                 StockPostingAuthorityV1 plan, CancellationToken ct) => quantity.HoldFinalRejectionAsync(db, access, plan, ct);
+            public Task<StockSourceClosureV1?> HoldClosureAsync(CP6Context db, OperationsAccessV1 actor,
+                ReturnStockPlanRefV1 intent, FulfilmentRefV1 decision, CancellationToken ct) =>
+                quantity.HoldClosureAsync(db, actor, intent, decision, ct);
             public Task<bool> CanReadOriginalAsync(CP6Context db, OperationsAccessV1 reader,
                 StockPostingOriginalV1 original, CancellationToken ct) => quantity.CanReadOriginalAsync(db, reader, original, ct);
             public Task RequireFinalAsync(CP6Context db, OperationsAccessV1 access, StockPostingAuthorityV1 plan,

@@ -145,12 +145,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var birth = await BirthAsync(f, root);
             var target = await TargetAsync(f, "HALF");
             MoveRow Row(string left, string right) => new(birth, birth.Places.Single(), target, [new(root, left, right)]);
-            var before = await FootprintAsync(f.H);
             var overlap = await MovePlanAsync(f, [Row("0", "10"), Row("9", "20")]);
-            Assert.Equal("STOCK_RANGE_OVERLAP", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(
-                () => PrepareMoveAsync(f, overlap))).Message);
-            Assert.Equal(before, await FootprintAsync(f.H));
-            var c = await PrepareMoveAsync(f, await MovePlanAsync(f, [Row("0", "10"), Row("10", "20")]));
+            var prepared = await MovePlanAsync(f, [Row("0", "10"), Row("10", "20")]);
+            var raw = prepared.Request.Data.GetRawText().Replace(root.ToString("D"), root.ToString("D").ToUpperInvariant(),
+                StringComparison.Ordinal);
+            var request = prepared.Request with { Data = JsonSerializer.Deserialize<JsonElement>(raw) };
+            var c = await PrepareMoveAsync(f, prepared with
+                { Request = request, Intent = prepared.Intent with { Digest = Formal.Digest(request) } });
+            c.Source.Quantity.Plans.Add(overlap.Intent.Id, overlap);
+            Assert.Equal("STOCK_RANGE_OVERLAP", (await NoChangeAsync(c, () =>
+                c.Stock.PostManagedMoveAsync(c.Source, overlap.Intent, overlap.Intent.Id, default))).Message);
             c.Source.Release.Change = (phase, d) => phase == StockMovePhaseV1.Recheck ?
                 d with { Members = [.. d.Members, d.Members[0]] } : d;
             Assert.Equal("LOCK_PLAN_UNPROVEN", (await NoChangeAsync(c)).Message);
@@ -173,6 +177,17 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             c.Source.Release.Change = (phase, d) => phase == StockMovePhaseV1.Final ? d with { State = "REVOKED" } : d;
             await NoChangeAsync(c);
             c.Source.Release.Change = null;
+            var attempts = new HashSet<Guid>();
+            c.Source.Release.Before = async (db, phase) =>
+            {
+                if (phase != StockMovePhaseV1.Recheck) return;
+                attempts.Add(db.Database.CurrentTransaction!.TransactionId);
+                await db.Database.ExecuteSqlRawAsync("DO $$ BEGIN RAISE deadlock_detected; END $$");
+            };
+            var retry = await NoChangeAsync(c);
+            Assert.Equal((503, "TECHNICAL_RETRY"), (retry.Status, retry.Message));
+            Assert.Equal(2, attempts.Count);
+            c.Source.Release.Before = null;
             var before = c.Source.Quantity.Decisions;
             c.Source.Quantity.AbortOnce = "40001";
             lost.Armed = true;

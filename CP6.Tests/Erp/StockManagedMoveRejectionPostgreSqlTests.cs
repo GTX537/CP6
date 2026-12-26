@@ -2,6 +2,7 @@ using System.Text.Json;
 using CP6.Core.Services.Common;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
+using CP6.Core.Services.Pur;
 using CP6.Core.Services.Wms;
 using CP6.Core.Services.Wms.StockKernel;
 using CP6.Entity.DomainModels.Wms;
@@ -15,6 +16,63 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     public sealed partial class PurchaseReceiptAdmissionPostgreSqlTests
     {
+        [CurrentPermissionPostgresFact]
+        public async Task WP1060C_RequiredUseBlocksExemptPeer()
+        {
+            await using var f = await MovePurchases("EXEMPT", true, "100");
+            var h = f.H;
+            var p = f.Purchase;
+            p.Professional.RequiresInspection = true;
+            var posted = await PostOriginal(p.Inbound, p.Receipt);
+            p.Professional.RequiresInspection = false;
+            var pending = Assert.Single(posted.StockResult!.Result!.Roots).RootId;
+            GoodsReceiptPolicyLeafV1 basis;
+            await using (var tx = await h.Db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable))
+            {
+                var store = new GoodsReceiptStoreV1(h.Db);
+                var row = await store.Receipt(p.Receipt.Id, await store.Capture(default), default);
+                var receipt = GoodsReceiptStoreV1.Read<GoodsReceiptFrozenV1>(row!.Body);
+                basis = (await p.Professional.HoldQualitySourceAsync(h.Db, h.User, receipt, receipt.Parts.Single(), default))!;
+                await tx.RollbackAsync();
+            }
+            var registration = RegisterEmpty(basis.Mapping, f.Professional.Document.Reference);
+            f.Family.AdditionalLeaves.Add(basis.Population.Source, registration);
+            var policy = IqcPolicyOwner(h, f.Professional, p.Gr, f.Family);
+            await QualityNative(h, (a, t) => policy.CommitFamilyControlAsync(h.Db, a, f.Family.Owner, registration, t));
+            var target = await TargetAsync(f, "MIXED");
+            var rows = new List<MoveRow>();
+            foreach (var root in new[] { f.Roots[0], pending })
+            {
+                var line = await BirthAsync(f, root);
+                rows.Add(new(line, line.Places[0], target, [new(root, "0", "1")]));
+            }
+            var c = await PrepareMoveAsync(f, await MovePlanAsync(f, [.. rows]));
+            Assert.Equal("STOCK_MOVE_QUALITY_USE_REQUIRED", (await NoChangeAsync(c)).Message);
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task WP1060C_NoSourceNoEffect_LateCommitAfterCut()
+        {
+            await using var f = await MovePurchases("NONE", true, "100");
+            var c = await SingleAsync(f);
+            await using var other = server.ContextForDatabase(f.H.Db.Database.GetDbConnection().Database,
+                new TenantContext { CurrentTenantId = f.H.Tenant });
+            await using var tx = await other.Database.BeginTransactionAsync();
+            // 资格头引用另一笔仍在途的签发。写前快照已取到后才允许签发者提交。
+            c.Source.Release.WriterOverride = await other.Database.SqlQueryRaw<string>(
+                """SELECT pg_current_xact_id()::text AS "Value" """).SingleAsync();
+            var committed = false;
+            c.Source.Release.Before = async (_, phase) =>
+            {
+                if (phase != StockMovePhaseV1.Recheck) return;
+                await tx.CommitAsync();
+                committed = true;
+            };
+            Assert.Equal(404, (await NoChangeAsync(c)).Status);
+            Assert.True(committed);
+            Assert.Single(c.Source.Release.Cuts);
+        }
+
         [CurrentPermissionPostgresFact]
         public async Task WP1060C_NoSourceNoEffect()
         {
@@ -61,7 +119,35 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             source.Quantity.CapacityGroups = null;
             await NoChangeAsync(c);
             source.Quantity.CapacityGroups = capacity;
+            var initial = c.Plan.Lines[0];
+            source.Quantity.Plans[c.Plan.Intent.Id] = c.Plan with { Lines = [initial with { Claims = [], Places = [] }] };
+            Assert.Equal("SOURCE_BINDING_MISMATCH", (await NoChangeAsync(c)).Message);
+            source.Quantity.Plans[c.Plan.Intent.Id] = c.Plan;
             Assert.Equal("SUCCEEDED", (await c.Post()).Status);
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task WP1060C_HiddenAndReplayAfterRevocation_SealAndReject()
+        {
+            await using var f = await MovePurchases("NONE", true, "100");
+            var denied = await SingleAsync(f);
+            denied.Source.Quantity.FinalRejection = new(denied.Plan.Intent,
+                SimulatedDisposition.Reference("TRANSFER", "FINAL-REJECTION"), "SOURCE_REJECTED");
+            var terminal = await denied.Post();
+            Assert.Equal("REJECTED", terminal.Status);
+            Assert.Null(terminal.Result);
+            denied.Source.Quantity.FinalRejection = null;
+            denied.Source.Override = StockMoveSourcesV1.Unavailable;
+            Assert.Equal(terminal.OperationId, (await denied.Post()).OperationId);
+            var closed = await SingleAsync(f, "MV-CLOSE");
+            await EngineeringAction(f.H, "wms-stock", "operation.seal");
+            var intent = closed.Plan.Intent;
+            var proof = SimulatedDisposition.Reference("TRANSFER", "closure/" + intent.Id.ToString("D"));
+            var saved = await closed.Owner.ExecuteAsync(OperationsOwnerV1.Stock, "query", true, (a, t) =>
+                closed.Stock.SealSourceWithinOwnerAsync(a, closed.Source, intent, intent.Id, proof, t), default);
+            Assert.Equal("SEALED_NO_EFFECT", saved.Status);
+            Assert.Equal(410, (await NoChangeAsync(closed)).Status);
+            Assert.False(await f.H.Db.Stocks.AnyAsync(s => s.LocationCd == "MV-B" || s.LocationCd == "MV-CLOSE"));
         }
 
         [CurrentPermissionPostgresFact]
@@ -120,6 +206,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             }
             c.Source.Warehouses.Change = (_, d) => d with { State = "DISABLED" };
             Assert.Equal(404, (await NoChangeAsync(c)).Status);
+            c.Source.Warehouses.Change = (_, d) => d with { Members = d.Members.Select(w =>
+                w.Place.Location == ancestor.Location ? w with { KindPolicy = "REGISTERED" } : w).ToArray() };
+            await NoChangeAsync(c);
             c.Source.Warehouses.Change = null;
             Assert.Equal("SUCCEEDED", (await c.Post()).Status);
         }
@@ -246,15 +335,52 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 Assert.Equal("STOCK_RANGE_RESTRICTED", (await NoChangeAsync(c)).Message);
             }
             await db.StockTakes.Where(t => t.StockTakeNo == no).ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, StockTakeStatus.Completed));
-            var result = await c.Post();
-            await db.StockTakes.Where(t => t.StockTakeNo == no).ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, StockTakeStatus.Counting));
+            var database = db.Database.GetDbConnection().Database;
+            await using var writer = server.ContextForDatabase(database, new TenantContext { CurrentTenantId = f.H.Tenant });
+            await using var observer = server.ContextForDatabase(database, new TenantContext { CurrentTenantId = f.H.Tenant });
+            await writer.Database.OpenConnectionAsync();
+            await observer.Database.OpenConnectionAsync();
+            await db.Database.OpenConnectionAsync();
+            var monitor = (NpgsqlConnection)observer.Database.GetDbConnection();
+            Task<int> Count() => writer.StockTakes.Where(t => t.StockTakeNo == no)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, StockTakeStatus.Counting));
+            var before = await FootprintAsync(c.H);
+            await using (var tx = await writer.Database.BeginTransactionAsync())
+            {
+                Assert.Equal(1, await Count());
+                var pending = c.Post();
+                try
+                {
+                    await WaitForFence(monitor, ((NpgsqlConnection)writer.Database.GetDbConnection()).ProcessID,
+                        "%LOCK TABLE%", null, pending);
+                }
+                finally { await tx.CommitAsync(); }
+                Assert.Equal("STOCK_RANGE_RESTRICTED", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => pending)).Message);
+                Assert.Equal(before, await FootprintAsync(c.H));
+            }
+            await db.StockTakes.Where(t => t.StockTakeNo == no).ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, StockTakeStatus.Completed));
+            f.Commit.Enabled = true;
+            var posting = c.Post();
+            Task<int> counting;
+            try
+            {
+                if (await Task.WhenAny(f.Commit.Staged.Task, posting) == posting) await posting;
+                await f.Commit.Staged.Task.WaitAsync(TimeSpan.FromSeconds(90));
+                counting = Count();
+                await WaitForFence(monitor, ((NpgsqlConnection)db.Database.GetDbConnection()).ProcessID, "%UPDATE%", null, counting);
+            }
+            finally { f.Commit.Release.TrySetResult(); }
+            var result = await posting;
+            Assert.Equal(1, await counting);
             Assert.Equal(result.OperationId, (await c.Post()).OperationId);
         }
 
         [TenantManagementPostgresTheory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public async Task WP1060C_RevocationBothOrders(bool moveFirst)
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        [InlineData(true, true)]
+        public async Task WP1060C_RevocationBothOrders(bool moveFirst, bool engineeringPause)
         {
             await using var f = await MovePurchases("NONE", true, "100");
             var c = await SingleAsync(f);
@@ -266,7 +392,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await observer.Database.OpenConnectionAsync();
             await db.Database.OpenConnectionAsync();
             var monitor = (NpgsqlConnection)observer.Database.GetDbConnection();
-            Task<int> Revoke() => writer.Database.ExecuteSqlInterpolatedAsync($"""
+            Task<int> Revoke() => engineeringPause ? writer.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE public.wp1060_move_proofs SET writer=pg_current_xact_id(),
+                    body=convert_to(jsonb_set(convert_from(body,'UTF8')::jsonb,ARRAY['state'],to_jsonb('SUSPENDED'::text))::text,'UTF8')
+                WHERE tenant={c.H.Tenant} AND intent={c.Plan.Intent.Id} AND owner={c.Source.Release.Owner}
+                """) : writer.Database.ExecuteSqlInterpolatedAsync($"""
                 UPDATE public.wp1060_move_proofs SET revoked=true,writer=pg_current_xact_id()
                 WHERE tenant={c.H.Tenant} AND intent={c.Plan.Intent.Id} AND owner={c.Source.Release.Owner}
                 """);

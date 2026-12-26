@@ -1,6 +1,6 @@
 # WP10-60 库存预锁、控制区间及采购来源准入
 
-本机 DEV-4，分支 `codex/wp10-60`。甲、乙段已合入。丙一只处理跨站提交后的库存池回读，丙二待实施。整卡未登记 DONE。范围见 [任务定义](../../task-definitions.json) 和 [WP10-60 计划](../../task-plans/WP10.md#wp10-60)。甲段基线为 `9e416f90a6df1b1dfbb5dc6957bb8206a014a0d6`。乙段从合入甲段、库位类型及来料重评的 `03d27090e96e89c421eac193ba479269228a5823` 开始。丙一开工头为 `6c58c104cb4ecda761df6b3899f9c31e208ace43`。现有交付不能单独批准受管移动。
+本机 DEV-4，分支 `codex/wp10-60`。甲、乙和丙一已合入。丙二从 `a9fad7bb4bba2e92e6f27ef41398e37f40016822` 开始，本轮仅写入候选和用例，未构建、未运行 PostgreSQL 验收。整卡未登记 DONE。范围见 [任务定义](../../task-definitions.json) 和 [WP10-60 计划](../../task-plans/WP10.md#wp10-60)。甲段基线为 `9e416f90a6df1b1dfbb5dc6957bb8206a014a0d6`。乙段从合入甲段、库位类型及来料重评的 `03d27090e96e89c421eac193ba479269228a5823` 开始。丙一开工头为 `6c58c104cb4ecda761df6b3899f9c31e208ace43`。生产专业来源尚未证实。
 
 ## 现有入口与锁序
 
@@ -224,9 +224,52 @@ R2 的 `WP1060R2_remote_rows_continue_and_check_the_last_original` 改为 `WP106
 
 十项目 Release 构建一次通过，0 错误、318 个警告。隔离 PostgreSQL 18 的 focus 组 24 项通过，0 失败、0 跳过，含异站移入、混合往返逐腿故障、同一实物行的回程摘要在旧切点排除且在当前切点拒绝、读权、冲销和上限。该组于 14:56:40 UTC 启动、15:06:25 UTC 结束。已过长分组启动截止，未启动直接调用 21 项和补充回归 12 项，见 pending-regression.json。保留性能未达项和待跑回归，本轮暂缓交付。
 
+## 丙二候选与验证边界
+
+本轮从原生 Stock 写外层进入 `PostManagedMoveAsync` 和 `PostSourceWithinOwnerAsync`。原计划、别名、命令和原读门先查回放。只有新的 MOVE、TRANSIT_DISPATCH 和 TRANSIT_RECEIVE 识别内部登记的 `IStockMoveOwnerV1`，并要求登记的意图、规范执行、传输地址、动作、批准和业务范围相符。缺登记或缺适用依据时整批拒绝。原终拒和 Seal 保留独立记录，准入错误不生成终拒。旧 IN、REP、SHIP、CONSUME、未登记移动、原单片容量和原调拨 Stage 不改接。未新增 HTTP、动作、数据库迁移或生产授权。
+
+|次序|本轮入口及核查重点|
+|---|---|
+|原生外层|Integration/OperationsOwnerV1 先获 IAM、业务图和主数据门。Stock 写根按原事务包装登记，核对根引用、租户、上下文、原生事务、连接及 ReadCommitted。独立 reader 和派生动作用于读或写参加，不能代作根。|
+|定位与地点|K/StockMoveBatchV1 定位计划、容量、整组成员、专业原件及空位。IqcInspectionOwnerV1.MoveAdmission 取得 Scope 和任务读门后，先持仓启用依据，读实际 Site，依次封住草稿、层级、控制、库位类型及空头。已有类型走 LocationKindOwnerV1，缺类型须有不适用证明。核当前来源、批准、跨站及隔离依据。|
+|采购与库存|沿乙段批取全部 PO、RFQ 资源和组、PR、到货、GR，再合并执行和原收货的库存关系锁及有符号咨询锁，重定位后取 IN 来源、请求、FX 与税。锁后再查原件。工程围栏内持放行依据，核逐叶来源、族目录、政策与任务。只允许已提交且持续明证 NONE 或 EXEMPT 的采购根。|
+|名册与容量|按请求和 Claim 排序，逐笔复核签发、保护修订 2、EXECUTION_UNKNOWN、规范键与传输键。容量先锁目录，再取全部域咨询锁，按域键锁齐行并保存期初。空域有明确证据时只调一次复读。实际写入时仍核原操作回放、份额、版本、净额和上限。|
+|写前与终检|StockMovementService.MoveChecks 用采购持有对象捕获一次已有池快照和观察时间。复查出生、收货、质量、专业依据、额度、名册、地点、容量、池版本、控制和实物。空目标由库存图门和创建范围覆盖。只核已持库存锁，保存点失锁须回到采购前缀整批重取。终检核原登记、许可、实际投影、业务范围及自身 execution。确认中止只重入一次。未知提交按原命令和原计划查回。|
+|过账与追溯|MOVE 配两条实际腿。在途只落实际地点一腿，按原空间、指定发出行、在途账户和剩余区间复核，并保留元数据。跨站对原需求及相交的每笔 Grant 核方向和目标。原出生维度不改。原意图保留 `moveAdmission`、容量和适用的名册摘要，后续用途限制不得由本次移动解除。|
+
+仓启用、逐笔跨站、准确隔离、REL 分别由强类型来源出具带版本和撤销头的完整批次，包括已证空集。生产默认装配拒绝实现。正向测试签发只在隔离宿主提供。准确隔离只接受技术用途的可随行限制和指定地点，不越过独立 Hold、召回、盘点、冻结和普通质量 Use。WP10-61 可在原事务中复用采购批次的根、Part、任务空位、决定及映射和族摘要与复读函数。当前候选不批准任何需要普通质量 Use 的段。
+
+### 待跑用例
+
+以下均为已准备的用例，前缀为 `WP1060C_`。本轮没有运行结果、红转绿证明或生产准入结论。以新候选的实际构建、发现、执行结果为准。代码位于 `CP6.Tests/Erp/StockMoveTransactionPostgreSqlTests.cs` 和 `StockManagedMove*.cs`。
+
+|验收|用例与记录内容|
+|---|---|
+|AC-TRANSFER-002|SameAndOtherWarehouse20，根 100、Claim 30，移 20 后核源目标 80/20、分配 10/20、原 Binding 与容量。|
+|AC-TRANSFER-003|TwoSourcesOneReceipt，40/60 分别移 4/6、反序、缺段、同键恢复及 36/54/10。|
+|STK-TC-010|CrossSiteAllGrants，两个独立 Grant、两站新事务读回、历史名册和目标站重新签发。|
+|AC-TRANSFER-014|BothEndsAndAncestors，站仓、两端及父链、启用和类型依据。|
+|AC-TRANSFER-015|EveryGrantCurrent，漏单、漏需求、错站、换修订、到期和自写。|
+|AC-TRANSFER-016|OwnerAndMetadata，源货主、单位、目标已有行和质态。|
+|AC-TRANSFER-017|PurposeReleaseScope，放行、试制、原用途、技术与暂停。|
+|AC-TRANSFER-018|ExactIsolationAndHardStops 及 SecondRootHold，隔离期限、错位、错段、硬阻断、自写解禁、原限制和质态。|
+|AC-TRANSFER-019|WholeSerialOnly，采购单件及跨行半件。|
+|AC-TRANSFER-020|MultiLineHalfOpen，相邻、交叠、大写根标识和锁后成员变化。|
+|AC-TRANSFER-087|RevocationBothOrders，隔离签发的工程暂停、用途撤销分别与移动双连接竞争。实际生产签发者未证实。|
+|AC-QAP-097|TwoPurchaseRootsOneMove、RequiredUseBlocksExemptPeer，两根合批、重复根、反序、需 Use 混入。|
+|STK-TC-008|RootOnlyAndStableTransaction、SavepointReplacementAndLateVoid、CapacityLastLockBeforeAnyWrite、SecondLegAndLostAck，根和包装、失锁重取、两域行、第二腿故障、40001、40P01、丢确认。|
+|STK-TC-043|TargetCountRace，三种活动盘点状态、双连接两种胜序、移动先提交后的回放。|
+|其他保护|NoSourceNoEffect 及 LateCommitAfterCut、HiddenAndReplayAfterRevocation 及 SealAndReject、RosterAndCapacityCannotBypassEachOther、NamedTransitRealSide。|
+|规模|Lines500、Spans2000、Bytes2MiB。三类字节数独立调整并断言 2,097,151、2,097,152、2,097,153，超限须返回 413 且业务零增量。|
+|普通角色|OrdinaryMemberPostsAndReadsBothLegs、MissingHoldOrDomainWriteRollsBack。区分登录角色直接持有和组成员继承。夹具中回滚路径采集的关系和补授仅供测量，不能推断现有迁移权限齐备。|
+
+普通角色待核清单包括 IAM、业务图表锁、Site 及地点目录、PR/GR/IN 和工程锁函数、质量与名册读权、15 张过账表、容量域行更新及份额登记、实物和序列写入、部门映射及审计。重点分别撤去 `cp6_pur_gr_v1.hold_receipt` 的 EXECUTE、`cp6_capacity_v1.domains` 的表锁及更新能力、`T_StockTransaction` 的 INSERT。尚无实测缺权表或失败语句。无生产补授。
+
+本机静态证据及待跑清单位于 `D:/CP6-test-artifacts/WP10-60/c2b-20261226T162929Z/`。十项目清单沿用已采纳的丙二预检。全量结束并另派后才按 `groups.json` 逐次调用 `after-full.ps1`，每次一个重锁步骤。甲乙和丙一结果只作历史依据，未替代本轮验证。
+
 ## 原验收剩余出口
 
-下表的丙段剩余项均由丙二承接。丙一只处理既有过账的跨站池回读，R3 的性能与回归缺口仍留在丙一，不能据此关闭整卡或下列整体验收。
+下表保留各段交接时的原验收边界。上文丙二候选仅列已写内容，所有运行出口仍待验证。丙一既有历史测量不作为本次候选的通过证据。
 
 |原验收|已交边界与剩余工作|
 |---|---|

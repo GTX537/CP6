@@ -35,7 +35,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 foreach (var span in e.Spans)
                 {
                     var domain = metrics[e.From.Location!.Value];
-                    var share = Opening(span, e.Unit, 1);
+                    var fact = plan.Lines.Single(l => l.LineKey == e.LineKey);
+                    var total = await h.Db.Stocks.AsNoTracking().Where(s => !s.IsDeleted &&
+                        s.ProductCd == fact.ProductCode && s.LotNo == fact.LotCode).SumAsync(s => s.PhysicalQty);
+                    var share = Opening(new(span.RootId, Text(0), Text(total)), e.Unit, 1);
                     opening.Add(share);
                     await store.Register(new("SIMULATED-OPENING", Guid.NewGuid().ToString("D")), domain, share,
                         new((await store.Read(domain)).Revision, Text(1000), limit));
@@ -169,6 +172,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                     (SELECT count(*) FROM cp6_stock_posting_v1.aliases),
                     (SELECT count(*) FROM cp6_stock_posting_v1.command_keys),
                     (SELECT count(*) FROM cp6_stock_posting_v1.control_ranges),
+                    (SELECT count(*) FROM cp6_operations_owner_v1.department_mappings),
+                    (SELECT count(*) FROM cp6_stock_posting_v1.line_effects),
                     (SELECT count(*) FROM cp6_main_owner_v1.operations),
                     (SELECT count(*) FROM cp6_reservation_v1.entries),
                     (SELECT count(*) FROM cp6_reservation_v1.commands),
