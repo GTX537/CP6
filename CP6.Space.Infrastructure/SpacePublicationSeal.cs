@@ -11,7 +11,6 @@ using CP6.Core.Services.Sys;
 using CP6.Space.Application;
 using CP6.Space.Domain;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace CP6.Space.Infrastructure;
@@ -137,10 +136,10 @@ public sealed partial class SpacePublicationFreezeService
         SpacePublicationInput input, PublicationSealRequest request, CancellationToken ct)
     {
         var core = services.GetRequiredService<CP6Context>();
-        var context = services.GetRequiredService<SpaceContext>();
+        // 新作用域没有请求中间件设置的空间身份。沿用请求的执行上下文，借用本次写根事务。
+        if (core.Database.CurrentTransaction == null) throw SealUnknown();
+        await using var context = await space.ShareTransactionAsync(core, ct);
         if (context.CurrentTenantId != execution.TenantId || core.CurrentTenantId != execution.TenantId) throw Hidden();
-        context.Database.SetDbConnection(core.Database.GetDbConnection(), contextOwnsConnection: false);
-        await using var enlist = await context.Database.UseTransactionAsync(core.Database.CurrentTransaction!.GetDbTransaction(), ct);
         access.EnsureSiteAccess(input.SiteId, write: true);
         await core.Database.ExecuteSqlInterpolatedAsync($"""
             SELECT FROM public."Space_ValidationRun" WHERE "TenantId"={execution.TenantId}

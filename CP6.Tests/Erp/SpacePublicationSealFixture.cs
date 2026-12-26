@@ -181,6 +181,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 CREATE ROLE {login} NOLOGIN;
                 GRANT {group} TO {login};
                 GRANT USAGE ON SCHEMA {schemas} TO {group};
+                GRANT USAGE ON SCHEMA cp6_storage_space TO {group};
+                GRANT USAGE ON SEQUENCE cp6_storage_space.rowversion_v1 TO {group};
                 GRANT SELECT ON ALL TABLES IN SCHEMA {schemas} TO {group};
                 GRANT EXECUTE ON FUNCTION cp6_authentication_v1.acquire(),cp6_platform_admin_guard_v1.acquire(),
                     cp6_physical_site_identity_v1.payload(jsonb) TO {group};
