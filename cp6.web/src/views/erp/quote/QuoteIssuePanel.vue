@@ -178,11 +178,10 @@ async function preview() {
   } catch { if (current(seq)) message.value = '无法复制，请重新核对来源、要约号和目标据点' }
   finally { if (current(seq)) busy.value = false }
 }
-const conflicts: Record<string, string> = {
+const businessConflicts: Record<string, string> = {
   SOURCE_OFFER_CLAIM_REQUIRED: '请先核对来源并认领要约，再送审封存',
   SOURCE_OFFER_CONFLICT: '要约号已被认领，请更换号码后重新预览',
   SOURCE_BINDING_CONFLICT: '客户或来源不符，请重新核对原报价',
-  COMMAND_KEY_REUSED: '该编号已有不同请求，本次未写入，请核对原操作后另用新号',
   QUOTE_PHASE_CONFLICT: '报价阶段已变更，请重新读取当前版',
   QUOTE_ROOT_EXISTS: '报价已存在，请重新读取后再复制',
   QUOTE_NOT_EDITABLE: '本稿已不可编辑，请重新读取当前版',
@@ -193,10 +192,9 @@ const conflicts: Record<string, string> = {
   EST_CORRECTION_MISMATCH: '估算更正与原件不符，请重新核对估算',
   INCOMPLETE: '报价消息链不完整，请补齐原件后再办理',
   CONFLICT: '发布原件冲突，请核对原消息后再办理',
-  BP_SCOPE_READ_ONLY: '当前伙伴范围只读，请核对写入资格',
 }
 const refused: Record<string, string> = {
-  ...conflicts,
+  ...businessConflicts,
   QUOTE_STALE: '报价已修改，请重新读取当前版',
   QUOTE_CONTEXT_STALE: '选择已过期，请重新核对来源',
   QUOTE_SOURCE_STALE: '来源已变更，请重新核对并送审',
@@ -204,8 +202,28 @@ const refused: Record<string, string> = {
   QUOTE_COMMAND_INVALID: '请求内容无效，请核对报价后再办理',
   PRECONDITION_BODY_MISMATCH: '请求与版本不符，请重新读取报价',
   QUOTE_INVALID: '报价内容无效，请检查草稿',
-  FORBIDDEN: '没有办理权限，请核对当前权限',
-  RESOURCE_NOT_FOUND: '报价不可用，请核对当前权限',
+}
+const retryHints: Record<string, string> = {
+  QUOTE_SOURCE_UNAVAILABLE: '来源暂不可用，本次未提交，可按原编号重试或核对后结束',
+  OWNER_PARTICIPANT_UNPROVEN: '请核对客户映射和来源资格，本次未提交，可按原编号重试或核对后结束',
+  AUTHORITY_FENCE_UNAVAILABLE: '请核对服务和写入权限，本次未提交，可按原编号重试或核对后结束',
+  BP_SCOPE_READ_ONLY: '当前伙伴范围只读，本次未提交，可按原编号重试或核对后结束',
+  RESOURCE_NOT_FOUND: '请核对报价和当前权限，本次未提交，可按原编号重试或核对后结束',
+}
+type Rejection = { status: number; headers?: Record<string, string>
+  data?: { code?: string | number; message?: string; commandKey?: string; noEffectProven?: boolean } }
+function rolledBack(error: unknown, i: Intent) {
+  const response = (error as { response?: Rejection } | null)?.response
+  const data = response?.data
+  const cache = response?.headers?.['cache-control']
+  if (!response || !Number.isInteger(response.status) || response.status < 400 || response.status > 599 ||
+    !string(cache) || !cache.split(',').some(v => v.trim().toLowerCase() === 'no-store') ||
+    !data || !fields(data, 'code', 'commandKey', 'noEffectProven') || data.noEffectProven !== true ||
+    !validId(i.key, data.commandKey)) return
+  const status = response.status
+  const code = status === 404 ? data.code === 404 && data.message === 'RESOURCE_NOT_FOUND' && data.message : data.code
+  if (!string(code)) return
+  return { code, business: [400, 412, 422].includes(status) || status === 409 && Object.hasOwn(businessConflicts, code) }
 }
 async function locked(work: () => Promise<void>) {
   if (!navigator.locks) { message.value = '页面锁不可用，请在支持页面锁的安全浏览器中办理'; return }
@@ -301,30 +319,19 @@ async function submit(input: Input, prior?: Intent) {
         if (current(seq)) accept(i, answer.data)
       } catch (error) {
         if (!current(seq) || !same(read(), i)) return
-        const response = (error as { response?: { status: number; data?: { code?: string | number; message?: string }
-          headers?: Record<string, string> } }).response
-        const status = response?.status ?? 0
-        const code = status === 404 && response?.data?.code === 404 ? response.data.message : response?.data?.code
-        const noStore = response?.headers?.['cache-control']?.split(',').some(v => v.trim().toLowerCase() === 'no-store')
-        if (noStore && string(code)) {
-          if (status === 503 && code === 'QUOTE_SOURCE_UNAVAILABLE' ||
-            [409, 503].includes(status) && ['TECHNICAL_RETRY', 'LOCK_BUSY', 'TEMPORARILY_PAUSED', 'LOCK_PLAN_UNPROVEN'].includes(code)) {
-            persist({ ...i, status: 'RETRY' })
-            message.value = code === 'QUOTE_SOURCE_UNAVAILABLE'
-              ? '来源暂不可用，本次未提交，可按原编号重试或核对后结束'
-              : '本次未提交，可按原编号重试或核对后结束'
-            return
-          }
-          // 只有确认回滚的 RETRY 能再次发送。查回 UNKNOWN 的拒绝不能结束原操作。
-          if ([400, 403, 404, 412, 422].includes(status) || status === 409 && Object.hasOwn(conflicts, code)) {
-            if (clear(i)) {
-              invalidate()
-              message.value = Object.hasOwn(refused, code) ? refused[code]! : '未写入，请核对来源和当前权限后再办理'
-            }
-            return
-          }
+        const refusal = rolledBack(error, i)
+        if (!refusal) {
+          message.value = '结果未确认，请保留编号查回原操作'
+          return
         }
-        message.value = '结果未确认，请保留编号查回原操作'
+        const { code, business } = refusal
+        if (!business) {
+          persist({ ...i, status: 'RETRY' })
+          message.value = Object.hasOwn(retryHints, code) ? retryHints[code]! : '本次未提交，可按原编号重试或核对后结束'
+        } else if (clear(i)) {
+          invalidate()
+          message.value = Object.hasOwn(refused, code) ? refused[code]! : '未写入，请核对报价内容后再办理'
+        }
       }
     })
   } finally { if (current(seq)) busy.value = false }

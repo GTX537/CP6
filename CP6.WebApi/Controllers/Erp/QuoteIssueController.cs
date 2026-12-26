@@ -16,10 +16,18 @@ public sealed class QuoteIssueController(FormalQuoteOwnerV1 owner) : ControllerB
         return value.Trim(' ', '\t');
     }
 
-    private async Task<IActionResult> Reply<T>(Func<Task<T>> work)
+    private async Task<IActionResult> Reply<T>(Func<Task<T>> work, bool write = false)
     {
         Response.Headers.CacheControl = "no-store";
         try { return Ok(new { code = 0, data = await work() }); }
+        catch (FormalQuoteOwnerV1.OfferRolledBack rollback) when (write)
+        {
+            var error = rollback.Refusal;
+            var commandKey = rollback.CommandKey;
+            if (error.Status is 401 or 403 or 404)
+                return StatusCode(404, new { code = 404, message = "RESOURCE_NOT_FOUND", commandKey, noEffectProven = true });
+            return StatusCode(error.Status, new { code = error.Message, commandKey, noEffectProven = true });
+        }
         catch (OrderPriceCorrectionException error) when (error.Status is 401 or 403 or 404)
         { return StatusCode(404, new { code = 404, message = "RESOURCE_NOT_FOUND" }); }
         catch (OrderPriceCorrectionException error) { return StatusCode(error.Status, new { code = error.Message }); }
@@ -64,5 +72,5 @@ public sealed class QuoteIssueController(FormalQuoteOwnerV1 owner) : ControllerB
                 !Guid.TryParseExact(headers.Keys[0], "D", out var key))
                 throw new OrderPriceCorrectionException("QUOTE_COMMAND_INVALID", 400);
             return owner.WriteOffer(key, Tag(), request, headers, false, ct);
-        });
+        }, write: true);
 }

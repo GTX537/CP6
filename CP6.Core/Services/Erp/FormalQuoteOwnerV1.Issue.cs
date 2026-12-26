@@ -12,28 +12,62 @@ namespace CP6.Core.Services.Erp;
 public sealed partial class FormalQuoteOwnerV1
 {
     private sealed record OfferSession(OperationsAccessV1 Access, PartnerValidation Validation,
-        FormalQuoteStoreV1 Store, QuoteIssueStoreV1 Offers);
+        FormalQuoteStoreV1 Store, QuoteIssueStoreV1 Offers)
+    {
+        internal Guid? LockedNewCommand { get; set; }
+    }
+
+    internal sealed class OfferRolledBack(Guid commandKey, OrderPriceCorrectionException refusal)
+        : Exception(refusal.Message, refusal)
+    {
+        internal Guid CommandKey { get; } = commandKey;
+        internal OrderPriceCorrectionException Refusal { get; } = refusal;
+    }
+
     private sealed record OfferSealPlan(PartnerValidation Validation, Func<EngineeringQuoteDecisionV1, CancellationToken, Task> Verify);
     private sealed record OfferEvidence(QuoteOfferBindingV1 Binding, CommercialIntakeService.PreparedQuote? Publication);
 
     private async Task<T> OfferRun<T>(Func<OfferSession, CancellationToken, Task<T>> execute, CancellationToken ct)
     {
         if (!authority.Owns(db) || !scope.Owns(db) || Mode != "REAL") throw Unavailable();
-        Task<T> Attempt()
+        Guid? rolledBack = null;
+        async Task<T> Attempt()
         {
+            // 整笔重试可能在取锁前失败，不能沿用上一笔的查空或回滚结论。
+            rolledBack = null;
+            OfferSession? session = null;
             var validation = new PartnerValidation(db);
-            return authority.ExecuteOfferAsync(validation, async (access, token) =>
+            try
             {
-                if (!access.OwnsContext(db) || !access.HoldsWriteFence) throw BpUseScopeGate.LockUnproven();
-                await EngineeringQuoteStoreV1.RequireCommitted(db, token);
-                var lease = await scope.AcquireAsync(token);
-                access.AtCommit(last => scope.ValidateAsync(lease, last));
-                await RequireDisclosure(access, null, token);
-                return await execute(new(access, validation, new(db, scope.EnvironmentId, Mode, protection),
-                    new(db, scope.EnvironmentId, Mode, protection)), token);
-            }, ct);
+                return await authority.ExecuteOfferAsync(validation, async (access, token) =>
+                {
+                    if (!access.OwnsContext(db) || !access.HoldsWriteFence) throw BpUseScopeGate.LockUnproven();
+                    await EngineeringQuoteStoreV1.RequireCommitted(db, token);
+                    var lease = await scope.AcquireAsync(token);
+                    access.AtCommit(last => scope.ValidateAsync(lease, last));
+                    await RequireDisclosure(access, null, token);
+                    session = new(access, validation, new(db, scope.EnvironmentId, Mode, protection),
+                        new(db, scope.EnvironmentId, Mode, protection));
+                    return await execute(session, token);
+                }, ct);
+            }
+            catch (Exception error) when (session?.LockedNewCommand is Guid key &&
+                error is OrderPriceCorrectionException { Message: not "OPERATIONS_OUTCOME_UNKNOWN" } or
+                    QuoteHeadChanged or ScopeAuthorizationExceptionV1 or CommercialProtocolException)
+            {
+                // 写事务边界将进入提交或回滚失败统一包装为未知。先保留原异常供 40001 整笔重试。
+                rolledBack = key;
+                throw;
+            }
         }
-        try { return await EngineeringIterationService.RetrySerialization(Attempt, ct); }
+        try { return await RunOfferAttempts(Attempt, ct); }
+        catch (OrderPriceCorrectionException error) when (rolledBack is Guid key)
+        { throw new OfferRolledBack(key, error); }
+    }
+
+    private static async Task<T> RunOfferAttempts<T>(Func<Task<T>> attempt, CancellationToken ct)
+    {
+        try { return await EngineeringIterationService.RetrySerialization(attempt, ct); }
         catch (QuoteHeadChanged) { throw Invalid("QUOTE_STALE", 412); }
         catch (OrderPriceCorrectionException error) when (error.Status is 401 or 403 or 404 ||
             error.Message == "OWNER_SCOPE_MAPPING_UNAVAILABLE") { throw Missing(); }
@@ -377,21 +411,27 @@ public sealed partial class FormalQuoteOwnerV1
         return (result, control, false);
     }
 
-    public Task<QuoteOfferResultV1> WriteOfferAsync(Guid key, string tag, QuoteOfferRequestV1 input, CancellationToken ct = default) =>
-        WriteOffer(key, tag, input, new([tag], [], [], [key.ToString("D")]), false, ct);
-
-    private sealed class OfferCheckRollback(string? reason = null) : InvalidOperationException
+    public async Task<QuoteOfferResultV1> WriteOfferAsync(Guid key, string tag, QuoteOfferRequestV1 input, CancellationToken ct = default)
     {
-        internal string? Reason { get; } = reason;
+        try { return await WriteOffer(key, tag, input, new([tag], [], [], [key.ToString("D")]), false, ct); }
+        catch (OfferRolledBack rollback)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(rollback.Refusal);
+            throw;
+        }
     }
+
+    private sealed class OfferCheckRollback : InvalidOperationException;
 
     internal async Task<QuoteOfferCheckV1> CheckOffer(Guid key, string tag, QuoteOfferRequestV1 request,
         QuoteOfferHeadersV1 headers, CancellationToken ct)
     {
         try { return new("REGISTERED", false, await WriteOffer(key, tag, request, headers, true, ct), null); }
-        catch (OfferCheckRollback check) { return new(check.Reason == null ? "NOT_OBSERVED" : "REJECTED", false, null, check.Reason); }
-        catch (OrderPriceCorrectionException e) when (e.Status is 400 or 409 or 412 or 422 && e.Message != "COMMAND_KEY_REUSED")
-        { return new("REJECTED", false, null, e.Message); }
+        catch (OfferCheckRollback) { return new("NOT_OBSERVED", false, null, null); }
+        // 试办拒绝只说明当前持锁查空后的结果，不能替更早的未知写请求证明未提交。
+        catch (OfferRolledBack rollback) when (rollback.Refusal.Status != 404)
+        { return new("REJECTED", false, null, rollback.Refusal.Message); }
+        catch (OfferRolledBack) { throw Missing(); }
         catch (OrderPriceCorrectionException e) when (e.Status == 503) { return new("UNKNOWN", false, null, e.Message); }
     }
 
@@ -432,20 +472,13 @@ public sealed partial class FormalQuoteOwnerV1
                     throw Invalid("COMMAND_KEY_REUSED", 409);
                 return result;
             }
+            session.LockedNewCommand = key;
             QuoteReceiptV1 receipt;
             QuoteControlV1? control = null;
             var replay = false;
-            try
-            {
-                if (request.Action == "SAVE") receipt = await SaveOffer(session, request, operation, tag, token);
-                else if (request.Action == "COPY") receipt = (await CopyOffer(session, request, operation, tag, false, token))!;
-                else (receipt, control, replay) = await SealOffer(session, operation, tag, request, voters, token);
-            }
-            catch (OrderPriceCorrectionException error) when (inspect && error is { Status: 503, Message: "QUOTE_SOURCE_UNAVAILABLE" })
-            {
-                // 只在持锁查无原件后的试办中报告来源拒绝。查号失败和回滚失败仍是未知。
-                throw new OfferCheckRollback(error.Message);
-            }
+            if (request.Action == "SAVE") receipt = await SaveOffer(session, request, operation, tag, token);
+            else if (request.Action == "COPY") receipt = (await CopyOffer(session, request, operation, tag, false, token))!;
+            else (receipt, control, replay) = await SealOffer(session, operation, tag, request, voters, token);
             var reply = new QuoteOfferResultV1(key, tag, request, replay ? "NO_CHANGE" : "COMMITTED", receipt.ETag,
                 receipt.State.Revision, receipt.State.VersionNo, control);
             if (inspect) throw new OfferCheckRollback();

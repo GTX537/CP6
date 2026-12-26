@@ -4,7 +4,12 @@ using System.Text.Json;
 using static CP6.Core.Services.Erp.FormalQuoteRulesV1;
 using CP6.Core.Services.ErpIntegration;
 using CP6.Tests.Platform;
+using CP6.WebApi.Controllers.Erp;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using System.Data.Common;
 
 namespace CP6.Tests.Erp;
 
@@ -79,6 +84,54 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private static QuoteOfferRequestV1 SealRequest(QuoteReceiptV1 applied, string reason = "复核封存") =>
         new("SEAL", applied.State.QuoteId, reason, ApprovalId: applied.OperationId);
 
+    private static QuoteIssueController OfferController(DemoQuote q, Guid id, string tag)
+    {
+        var controller = new QuoteIssueController(q.Owner)
+        {
+            ControllerContext = new() { HttpContext = new DefaultHttpContext() }
+        };
+        controller.Request.Headers.IfMatch = tag;
+        controller.Request.Headers["Idempotency-Key"] = id.ToString("D");
+        return controller;
+    }
+
+    private static async Task<string> AssertOfferRejection(DemoQuote q, Guid id, string tag, QuoteOfferRequestV1 input,
+        string code, int status = 503, bool proven = true)
+    {
+        var controller = OfferController(q, id, tag);
+        var response = Assert.IsType<ObjectResult>(await (input.Action switch
+        {
+            "COPY" => controller.Copy(input, default),
+            "SAVE" => controller.Save(input.QuoteId, input, default),
+            _ => controller.Seal(input.QuoteId, input, default)
+        }));
+        Assert.Equal(status, response.StatusCode);
+        Assert.Equal("no-store", controller.Response.Headers.CacheControl.ToString());
+        var body = JsonSerializer.SerializeToElement(response.Value);
+        Assert.Equal(code, body.GetProperty(status == 404 ? "message" : "code").GetString());
+        Assert.Equal(proven, body.TryGetProperty("noEffectProven", out var marker));
+        if (proven)
+        {
+            Assert.True(marker.GetBoolean());
+            Assert.Equal(id, body.GetProperty("commandKey").GetGuid());
+        }
+        else Assert.False(body.TryGetProperty("commandKey", out _));
+        return body.GetRawText();
+    }
+
+    private static async Task AssertOfferCheck(DemoQuote q, Guid id, string tag, QuoteOfferRequestV1 request, string? reason)
+    {
+        var controller = OfferController(q, id, tag);
+        var response = Assert.IsType<OkObjectResult>(await controller.Check(id, request, default));
+        Assert.Equal("no-store", controller.Response.Headers.CacheControl.ToString());
+        var body = JsonSerializer.SerializeToElement(response.Value, JsonSerializerOptions.Web);
+        Assert.False(body.TryGetProperty("noEffectProven", out _));
+        var data = body.GetProperty("data");
+        Assert.Equal(reason == null ? "NOT_OBSERVED" : "REJECTED", data.GetProperty("knowledge").GetString());
+        Assert.False(data.GetProperty("noEffectProven").GetBoolean());
+        Assert.Equal(reason, data.GetProperty("reason").GetString());
+    }
+
     private static async Task<QuoteReceiptV1> SaveOffer(DemoQuote quote)
     {
         var origin = quote.Host.Origin!;
@@ -123,7 +176,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var key = Guid.NewGuid();
             source.FrozenRoute = null;
             await Unavailable(() => q.Owner.LookupOfferAsync(q.Root, tag, lookup));
-            await Unavailable(() => q.Owner.WriteOfferAsync(key, tag, request));
+            await AssertOfferRejection(q, key, tag, request, "QUOTE_SOURCE_UNAVAILABLE");
             Assert.Equal(404, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => q.Owner.RecoverOfferAsync(key))).Status);
             Assert.Equal(tag, (await q.Owner.ReadAsync(q.Root)).ETag);
             Assert.False(await h.Db.Database.SqlQuery<bool>($"""
@@ -140,7 +193,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var key = Guid.NewGuid();
             var request = SealRequest(head);
             source.FrozenRoute = frozen with { Epoch = "changed-epoch" };
-            await Unavailable(() => q.Owner.WriteOfferAsync(key, head.ETag, request));
+            await AssertOfferRejection(q, key, head.ETag, request, "QUOTE_SOURCE_UNAVAILABLE");
             var headers = new QuoteOfferHeadersV1([head.ETag], [], [], [key.ToString("D")]);
             var check = await q.Owner.CheckOffer(key, head.ETag, request, headers, default);
             Assert.Equal(new QuoteOfferCheckV1("REJECTED", false, null, "QUOTE_SOURCE_UNAVAILABLE"), check);
@@ -167,7 +220,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Copy: new(parent.Root, 1, "OFFER-B", parent.Body.BaseCd, parent.Body.StaffCd));
         source.FrozenRoute = null;
         await Unavailable(() => parent.Owner.PreviewOfferAsync(f.Seal.ETag, copy));
-        await Unavailable(() => parent.Owner.WriteOfferAsync(Guid.NewGuid(), f.Seal.ETag, copy));
+        await AssertOfferRejection(parent, Guid.NewGuid(), f.Seal.ETag, copy, "QUOTE_SOURCE_UNAVAILABLE");
         Assert.Equal(404, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => parent.Owner.ReadAsync(copy.QuoteId))).Status);
         Assert.Equal(f.Seal.ETag, (await parent.Owner.ReadAsync(parent.Root)).ETag);
         Assert.True(await h.Db.Database.SqlQuery<bool>($"""
@@ -175,6 +228,124 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                AND (SELECT count(*) FROM cp6_quote_v1.outbox WHERE tenant_id={h.Tenant})=1
                AND (SELECT count(*) FROM erp_integration.ic_result_v1 WHERE tenant_id={h.Tenant} AND contract='OPP-QUOTE/1')=1 AS "Value"
             """).SingleAsync());
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0441_Mapping_stopped_before_seal_allows_check_and_same_command_after_restore()
+    {
+        await using var h = await Seed();
+        await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+        using var http = new HttpClient();
+        var source = new QuoteIntake(bridge, http);
+        async Task<QuoteReceiptV1> Seal(DemoQuote q, QuoteReceiptV1 head)
+        {
+            var id = Guid.NewGuid();
+            var tag = head.ETag;
+            var request = SealRequest(head);
+            await source.Guard(h, false);
+            await AssertOfferRejection(q, id, tag, request, "OWNER_PARTICIPANT_UNPROVEN");
+            await AssertOfferCheck(q, id, tag, request, "OWNER_PARTICIPANT_UNPROVEN");
+            Assert.Equal(tag, (await q.Owner.ReadAsync(q.Root)).ETag);
+            Assert.Equal(404, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => q.Owner.RecoverOfferAsync(id))).Status);
+            Assert.False(await h.Db.Database.SqlQuery<bool>($"""
+                SELECT EXISTS(SELECT FROM cp6_quote_v1.controls WHERE tenant_id={h.Tenant}
+                    UNION ALL SELECT FROM cp6_quote_v1.outbox WHERE tenant_id={h.Tenant}
+                    UNION ALL SELECT FROM erp_integration.ic_result_v1 WHERE tenant_id={h.Tenant} AND contract='OPP-QUOTE/1') AS "Value"
+                """).SingleAsync());
+            await source.Guard(h, true);
+            Assert.Equal(404, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => q.Owner.RecoverOfferAsync(id))).Status);
+            await AssertOfferCheck(q, id, tag, request, null);
+            var result = await q.Owner.WriteOfferAsync(id, tag, request);
+            Assert.Equal("COMMITTED", result.Outcome);
+            Assert.Equal(Digest(result), Digest(await q.Owner.WriteOfferAsync(id, tag, request)));
+            return await q.Owner.ReadAsync(q.Root);
+        }
+        var f = await DirectSeal(h, intake: source, saveOffer: SaveOffer, sealOffer: Seal);
+        Assert.Equal("SEALED", f.Seal.State.Phase);
+        Assert.True(await h.Db.Database.SqlQuery<bool>($"""
+            SELECT (SELECT count(*) FROM cp6_quote_v1.controls WHERE tenant_id={h.Tenant})=1
+               AND (SELECT count(*) FROM cp6_quote_v1.outbox WHERE tenant_id={h.Tenant})=1
+               AND (SELECT count(*) FROM erp_integration.ic_result_v1 WHERE tenant_id={h.Tenant} AND contract='OPP-QUOTE/1')=1 AS "Value"
+            """).SingleAsync());
+    }
+
+    private sealed class OfferFailureProbe : DbTransactionInterceptor
+    {
+        internal bool RejectStart;
+        internal bool FailRollback;
+
+        public override ValueTask<InterceptionResult<DbTransaction>> TransactionStartingAsync(DbConnection connection,
+            TransactionStartingEventData eventData, InterceptionResult<DbTransaction> result, CancellationToken cancellationToken = default)
+        {
+            if (!RejectStart) return ValueTask.FromResult(result);
+            RejectStart = false;
+            throw new OrderPriceCorrectionException("FUTURE_UNAVAILABLE", 503);
+        }
+
+        public override ValueTask<InterceptionResult> TransactionRollingBackAsync(DbTransaction transaction,
+            TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
+        {
+            if (!FailRollback) return ValueTask.FromResult(result);
+            FailRollback = false;
+            throw new IOException("模拟报价回滚失败");
+        }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0441_Rollback_proof_is_local_to_the_final_locked_write_attempt()
+    {
+        var probe = new OfferFailureProbe();
+        await using var h = await Seed(probe);
+        async Task<QuoteReceiptV1> Save(DemoQuote q)
+        {
+            var tag = q.Created.ETag;
+            var ticket = await q.Owner.LookupOfferAsync(q.Root, tag, new("MANUAL", q.Body));
+            var request = new QuoteOfferRequestV1("SAVE", q.Root, "认领要约", q.Body, ticket.Context);
+            var id = Guid.NewGuid();
+            await AssertOfferRejection(q, id, tag, request with { Reason = "" }, "QUOTE_COMMAND_INVALID", 400, false);
+            var missing = await AssertOfferRejection(q, id, tag, request with { QuoteId = Guid.NewGuid() }, "RESOURCE_NOT_FOUND", 404);
+            q.Host.AtObservation = () => throw new OrderPriceCorrectionException("AUTHORITY_CHANGED", 403);
+            Assert.Equal(missing, await AssertOfferRejection(q, id, tag, request, "RESOURCE_NOT_FOUND", 404));
+            var observations = 0;
+            q.Host.AtObservation = () =>
+            {
+                if (++observations == 2) throw new OrderPriceCorrectionException("FUTURE_UNAVAILABLE", 503);
+                return Task.CompletedTask;
+            };
+            await AssertOfferRejection(q, id, tag, request, "FUTURE_UNAVAILABLE");
+            Assert.Equal(2, observations);
+            Assert.Equal(tag, (await q.Owner.ReadAsync(q.Root)).ETag);
+
+            // 连续两次序列化失败，只有最后一次也持锁、查空且已回滚，才证明整笔未写入。
+            var attempts = 0;
+            q.Host.AtObservation = async () =>
+            {
+                attempts++;
+                await h.Db.Database.ExecuteSqlRawAsync("DO $$ BEGIN RAISE SQLSTATE '40001'; END $$");
+            };
+            await AssertOfferRejection(q, id, tag, request, "TECHNICAL_RETRY");
+            Assert.Equal(2, attempts);
+            q.Host.AtObservation = async () =>
+            {
+                probe.RejectStart = true;
+                await h.Db.Database.ExecuteSqlRawAsync("DO $$ BEGIN RAISE SQLSTATE '40001'; END $$");
+            };
+            await AssertOfferRejection(q, id, tag, request, "FUTURE_UNAVAILABLE", proven: false);
+            Assert.False(probe.RejectStart);
+
+            q.Host.AtObservation = () => throw new InvalidOperationException("模拟未捕获异常");
+            var controller = OfferController(q, id, tag);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => controller.Save(q.Root, request, default));
+            q.Host.AtObservation = () => throw new OrderPriceCorrectionException("FUTURE_UNAVAILABLE", 503);
+            probe.FailRollback = true;
+            await AssertOfferRejection(q, id, tag, request, "OPERATIONS_OUTCOME_UNKNOWN", proven: false);
+            Assert.False(probe.FailRollback);
+            q.Host.AtObservation = null;
+            Assert.Equal(tag, (await q.Owner.ReadAsync(q.Root)).ETag);
+            Assert.Equal(404, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => q.Owner.RecoverOfferAsync(id))).Status);
+            return await SaveOffer(q);
+        }
+        await DirectSeal(h, saveOffer: Save, sealOffer: SealOffer);
     }
 
     [CurrentPermissionPostgresFact]
@@ -188,9 +359,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         {
             approved = head;
             probe.Armed = true;
-            var error = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
-                q.Owner.WriteOfferAsync(key, head.ETag, SealRequest(head)));
-            Assert.Equal("OPERATIONS_OUTCOME_UNKNOWN", error.Message);
+            await AssertOfferRejection(q, key, head.ETag, SealRequest(head), "OPERATIONS_OUTCOME_UNKNOWN", proven: false);
             Assert.Equal(2, probe.Attempts);
             return await q.Owner.ReadAsync(q.Root);
         }
@@ -199,9 +368,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var first = await owner.RecoverOfferAsync(key);
         Assert.Equal("COMMITTED", first.Outcome);
         Assert.Equal(Digest(first), Digest(await owner.WriteOfferAsync(key, approved.ETag, SealRequest(approved))));
-        var conflict = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
-            owner.WriteOfferAsync(key, approved.ETag, SealRequest(approved, "不同请求")));
-        Assert.Equal("COMMAND_KEY_REUSED", conflict.Message);
+        await AssertOfferRejection(f.Quote, key, approved.ETag, SealRequest(approved, "不同请求"),
+            "COMMAND_KEY_REUSED", 409, proven: false);
         var later = await owner.ExecuteAsync(f.Quote.Command(f.Seal, "REVISE"));
         var replay = await owner.WriteOfferAsync(Guid.NewGuid(), later.ETag, SealRequest(approved, "理由变化"));
         Assert.Equal("NO_CHANGE", replay.Outcome);
@@ -261,8 +429,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var wrong = applied.ETag.Replace(q.Root.ToString("D"), Guid.NewGuid().ToString("D"));
             Assert.Equal(412, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
                 q.Owner.WriteOfferAsync(Guid.NewGuid(), wrong, request))).Status);
-            Assert.Equal("SOURCE_OFFER_CLAIM_REQUIRED", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
-                q.Owner.WriteOfferAsync(Guid.NewGuid(), applied.ETag, request))).Message);
+            await AssertOfferRejection(q, Guid.NewGuid(), applied.ETag, request, "SOURCE_OFFER_CLAIM_REQUIRED", 409);
             return applied;
         }
         var f = await DirectSeal(h, intake: source, sealOffer: Reject);
@@ -425,6 +592,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                     """).SingleAsync());
                 var key = Guid.NewGuid();
                 var request = SealRequest(head);
+                var route = source.FrozenRoute;
+                source.FrozenRoute = null;
+                await AssertOfferRejection(q, key, head.ETag, request, "QUOTE_SOURCE_UNAVAILABLE");
+                source.FrozenRoute = route;
+                await AssertOfferRejection(q, key, head.ETag, request, "AUTHORITY_FENCE_UNAVAILABLE");
+                await AssertOfferCheck(q, key, head.ETag, request, "AUTHORITY_FENCE_UNAVAILABLE");
+                Assert.Equal(404, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => q.Owner.RecoverOfferAsync(key))).Status);
                 var refused = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
                     q.Owner.WriteOfferAsync(key, head.ETag, request));
                 var denied = Assert.IsType<Npgsql.PostgresException>(refused.GetBaseException());
@@ -438,6 +612,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                     """).SingleAsync());
                 var allow = $"GRANT INSERT ON erp_integration.ic_generation_v1 TO {group}";
                 await admin.Database.ExecuteSqlRawAsync(allow);
+                Assert.Equal(404, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => q.Owner.RecoverOfferAsync(key))).Status);
                 Assert.Equal("COMMITTED", (await q.Owner.WriteOfferAsync(key, head.ETag, request)).Outcome);
                 return await q.Owner.ReadAsync(q.Root);
             }
@@ -480,6 +655,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var response = Assert.IsType<Microsoft.AspNetCore.Mvc.ObjectResult>(await controller.Recover(id, default));
             Assert.Equal(404, response.StatusCode);
             Assert.Equal("no-store", controller.Response.Headers.CacheControl.ToString());
+            Assert.False(JsonSerializer.SerializeToElement(response.Value).TryGetProperty("noEffectProven", out _));
             return JsonSerializer.Serialize(response.Value);
         }
         var absent = await Refusal(Guid.NewGuid());
