@@ -65,8 +65,13 @@ namespace CP6.Core.Services.Wms.Reservations
                 e.Reference!=r.Reference || Digest(e.Request)!=Digest(r.Source))throw Hidden();
         }
 
-        public async Task<RsvInspection?> InspectAsync(CP6Context db,OperationsAccessV1 actor,RsvRequest r,
+    public Task<RsvInspection?> InspectAsync(CP6Context db,OperationsAccessV1 actor,RsvRequest r,
             Guid reservation,Guid claim,string operation,FulfilmentRefV1? decision,RsvUseInput[] uses,bool write,CancellationToken ct)
+        => InspectAtAsync(db, actor, r, reservation, claim, operation, decision, uses, write, ct, null);
+
+    internal async Task<RsvInspection?> InspectAtAsync(CP6Context db,OperationsAccessV1 actor,RsvRequest r,
+        Guid reservation,Guid claim,string operation,FulfilmentRefV1? decision,RsvUseInput[] uses,bool write,CancellationToken ct,
+        StockCommittedCutV1? committed)
         {
             if(source==null)return null;
             var f=await source.ObserveAsync(db,actor,r,reservation,claim,operation,decision,uses,write,ct);
@@ -77,7 +82,7 @@ namespace CP6.Core.Services.Wms.Reservations
             if(original!.Grant==null || original.Grant!=r.Grant || f.Source.Grant!=r.Grant ||
                 original.Current!=f.Source.Current || original.WriterFence!=f.Source.WriterFence ||
                 Digest(original.Directory)!=Digest(f.Source.Directory))throw Error("SOURCE_CURRENT_UNKNOWN",409);
-            var set=await ReservationRosterV1.Current(db,actor,r,original,ct);
+        var set=await ReservationRosterV1.Current(db,actor,r,original,ct,committed);
             return f.Combine(set);
         }
     }

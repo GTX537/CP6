@@ -33,10 +33,14 @@ internal sealed class StockMoveAdmissionV1
 
     private readonly string marker;
     private readonly string birthsDigest;
-    private readonly Func<CancellationToken, Task> verify;
+    private readonly Func<Guid[], CancellationToken, Task<StockMoveRestrictionsV1>> verify;
+    internal sealed record QualityBasis(Guid Root, Guid Part, Guid? TaskId, FulfilmentRefV1 Original,
+        string MappingDigest, string DecisionDigest, string FamilyDigest);
+    internal IReadOnlyList<QualityBasis> Quality { get; }
 
-    private StockMoveAdmissionV1(string marker, string birthsDigest, Func<CancellationToken, Task> verify)
-        => (this.marker, this.birthsDigest, this.verify) = (marker, birthsDigest, verify);
+    private StockMoveAdmissionV1(string marker, string birthsDigest, QualityBasis[] quality,
+        Func<Guid[], CancellationToken, Task<StockMoveRestrictionsV1>> verify)
+        => (this.marker, this.birthsDigest, Quality, this.verify) = (marker, birthsDigest, Array.AsReadOnly(quality), verify);
 
     // 只读原有 OwnerAdmissionLocksV1 登记。探测回退不能补回已失效的标记。
     private Task<bool> HasMarkerAsync(CP6Context db, CancellationToken ct) =>
@@ -87,7 +91,8 @@ internal sealed class StockMoveAdmissionV1
     }
 
     internal static async Task<StockMoveAdmissionV1> CompleteAsync(CP6Context db, OperationsAccessV1 reader,
-        Birth[] births, InboundReceiptProtocolV1.MoveOriginals originals, Func<CancellationToken, Task> quality,
+        Birth[] births, InboundReceiptProtocolV1.MoveOriginals originals, QualityBasis[] evidence,
+        Func<StockCommittedCutV1, CancellationToken, Task> quality,
         CancellationToken ct)
     {
         var transaction = db.Database.CurrentTransaction ?? throw StockProfileRegistryV1.NativeRequired();
@@ -95,24 +100,28 @@ internal sealed class StockMoveAdmissionV1
         await OwnerAdmissionLocksV1.Hold(db, marker, () => Task.CompletedTask, ct);
         var roots = births.Select(b => b.Root).ToArray();
         var digest = RmaFormalStoreV1.Digest(births);
-        var held = new StockMoveAdmissionV1(marker, digest, async t =>
+        var held = new StockMoveAdmissionV1(marker, digest, evidence, async (pools, t) =>
         {
             if (!ReferenceEquals(transaction, db.Database.CurrentTransaction)) throw StockProfileRegistryV1.NativeRequired();
             // 最后一层的登记已回退时，旧批不得在任务头后尝试补锁。须从采购前缀重新进入。
             await OwnerAdmissionLocksV1.Hold(db, marker, () => throw StockProfileRegistryV1.Unproven(), t);
-            var cut = (await originals.Locks.Capture(reader.InventoryStocks(), [], t)).Committed.For(db);
+            var restrictions = await originals.Locks.Capture(reader.InventoryStocks(), pools, t, requireHeld: true);
+            var cut = restrictions.Committed.For(db);
             if (RmaFormalStoreV1.Digest(await Locate(db, roots, cut, t)) != digest) throw Hidden();
             await originals.Verify(cut, t);
             await reader.ValidateFinalAsync(t);
-            await quality(t);
+            await quality(restrictions.Committed, t);
+            return restrictions;
         });
         await held.RecheckAsync(ct);
         return held;
     }
 
-    internal async Task RecheckAsync(CancellationToken ct)
+    internal Task RecheckAsync(CancellationToken ct) => CaptureAsync([], ct);
+
+    internal async Task<StockMoveRestrictionsV1> CaptureAsync(Guid[] pools, CancellationToken ct)
     {
-        try { await verify(ct); }
+        try { return await verify(pools, ct); }
         catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404) { throw Hidden(); }
     }
 

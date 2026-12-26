@@ -79,7 +79,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         {
             if(Observe!=null)await Observe(db,op);
             var e=await origin.ResolveAsync(db,actor,r.Reference,op,null,write,ct);
-            if(e==null || e.Mode!="DEMO" || target!=reservation || subject!=claim)return null;
+            if(e==null || e.Mode!=origin.Mode || target!=reservation || subject!=claim)return null;
             RsvPermit? permit=null;
             if(decision!=null && decisions.TryGetValue(decision,out var part))
                 permit=new(decision,part.Operation,r.Id,reservation,claim,r.Source.DemandRef,r.Scope,

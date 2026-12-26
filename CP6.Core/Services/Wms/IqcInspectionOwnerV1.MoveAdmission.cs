@@ -14,8 +14,9 @@ public sealed partial class IqcInspectionOwnerV1
     private sealed record MoveLeaf(IqcPurchaseSourceV1.Held Source, ReturnStockQualityV1 Original,
         QualityResolutionOriginalV1? Saved);
 
-    internal async Task<StockMoveAdmissionV1> HoldPurchaseMoveAsync(CP6Context transaction, OperationsAccessV1 reader,
-        StockMoveAdmissionV1.Birth[] births, Func<CancellationToken, Task<StockPostingSourceCutV1>> execution, CancellationToken ct)
+    internal async Task<StockMoveAdmissionV1?> HoldPurchaseMoveAsync(CP6Context transaction, OperationsAccessV1 reader,
+        StockMoveAdmissionV1.Birth[] births, Func<CancellationToken, Task<StockPostingSourceCutV1>> execution, CancellationToken ct,
+        StockMoveBatchV1? move = null)
     {
         if (!ReferenceEquals(transaction, db) || !owner.Owns(db) || !reader.OwnsContext(db) || !scope.Owns(db))
             throw Hidden();
@@ -23,10 +24,13 @@ public sealed partial class IqcInspectionOwnerV1
         var gate = await owner.AuthorityAsync(Resource, "query", ct);
         if (gate.Actor.UserId != reader.ActorId) throw Hidden();
         RequireTaskScope(gate);
+        if (move != null) await move.HoldAsync(ct);
         var receipts = await purchase.HoldMoveReceiptsAsync(reader, scope, lease, births.Select(b => b.Receipt).ToArray(), ct);
         var batch = await inbound.HoldMoveOriginalsAsync(reader, purchase, receipts, execution, ct);
+        if (move != null && await move.ObserveLockedAsync(ct)) return null;
         // 读取收货时的质量原件也会访问受控文档，须在首次读取前启用原生工程来源锁。
         await EngineeringBaselineSourceFenceV1.Begin(db, ct);
+        if (move != null) await move.HoldEngineeringAsync(ct);
         var byReceipt = receipts.ToDictionary(r => r.Receipt);
         var leaves = new List<MoveLeaf>();
         foreach (var birth in births.OrderBy(b => Guid.Parse(b.Line)))
@@ -67,12 +71,16 @@ public sealed partial class IqcInspectionOwnerV1
         }
         for (var i = 0; i < leaves.Count; i++) RequireMoveQuality(leaves[i], policies[i]);
 
-        return await StockMoveAdmissionV1.CompleteAsync(db, reader, births, batch, async t =>
+        var evidence = leaves.Select((leaf, i) => new StockMoveAdmissionV1.QualityBasis(
+            leaf.Source.StockRoot.RootId, leaf.Source.Leaf.Part.Id, null, leaf.Original.PolicyRef,
+            Digest(policies[i].Selection.Context!), Digest(policies[i].Selection.Resolution),
+            Digest(policies[i].Family))).ToArray();
+        return await StockMoveAdmissionV1.CompleteAsync(db, reader, births, batch, evidence, async (cut, t) =>
         {
             var current = await owner.AuthorityAsync(Resource, "query", t);
             if (current.Actor.UserId != reader.ActorId) throw Hidden();
             RequireTaskScope(current);
-            await VerifyMoveQuality(leaves, policies, t);
+            await VerifyMoveQuality(leaves, policies, cut, t);
         }, ct);
     }
 
@@ -99,7 +107,7 @@ public sealed partial class IqcInspectionOwnerV1
     }
 
     private async Task VerifyMoveQuality(List<MoveLeaf> leaves, QualityPolicyOwnerV1.EnlistedPurchaseAdmission[] policies,
-        CancellationToken ct)
+        StockCommittedCutV1 cut, CancellationToken ct)
     {
         var parts = leaves.Select(l => l.Source.Leaf.Part.Id).ToArray();
         var contexts = leaves.Select(l => l.Original.PolicyRef.Digest).ToArray();
@@ -113,7 +121,7 @@ public sealed partial class IqcInspectionOwnerV1
         }
         // 同一时点核整组有效期。只认已提交的签发原件，空任务也检查本事务暂存行。
         var now = await db.Database.SqlQuery<DateTimeOffset>($"""
-            SELECT clock_timestamp() AS "Value"
+            SELECT {cut.ObservedAt}::timestamptz AS "Value"
             WHERE NOT EXISTS(SELECT FROM cp6_wms_iqc_v1.tasks
               WHERE tenant_id={db.CurrentTenantId} AND environment_id={environment} AND part_id=ANY({parts}))
             AND (SELECT count(*) FROM cp6_quality_policy_v1.task_contexts

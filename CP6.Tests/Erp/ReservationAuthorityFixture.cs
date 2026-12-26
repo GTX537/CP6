@@ -19,6 +19,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         internal ReturnStockSpanV1[] Spans=>spans;
         internal Guid Warehouse=>warehouse;
         internal bool Logical {get;set;}
+        internal string Mode {get;init;}="DEMO";
+        internal string Product {get;init;}="SIM-P";
         internal bool Active {get;set;}=true;
         internal bool Complete {get;set;}=true;
         internal bool Readable {get;set;}=true;
@@ -77,9 +79,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 new("0","200"),true,true);
             var route=new RsvRoute(Proof("route"),s.PolicyDomainRef,Selector,Validity,"FEFO","MULTI_WAREHOUSE",
                 "SINGLE_LOT","WITH_APPROVAL",[new(1,[warehouse],null,null,null,null,null)],"NEVER",[],0,Proof("shelf"),true);
-            return new(db,db.Database.CurrentTransaction,h.Tenant,actor.ActorId,ScopeEnvironment,"DEMO",source,s,grant,
+            return new(db,db.Database.CurrentTransaction,h.Tenant,actor.ActorId,ScopeEnvironment,Mode,source,s,grant,
                 s.SourceControlRef,Scope,Proof("kernel"),Readable,Active,Complete,true,false,true,true,null,MissingRoute?null:route,
-                "SIM-P",null,eligibility,approval==Approval?.Snapshot.ApprovalRef?Approval:null,SimulationChange,SimulationReceipt);
+                Product,null,eligibility,approval==Approval?.Snapshot.ApprovalRef?Approval:null,SimulationChange,SimulationReceipt);
         }
 
         public Task<StockRestrictionCoverageV1[]> ReadAsync(CP6Context db,OperationsAccessV1 reader,

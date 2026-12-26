@@ -17,6 +17,12 @@ internal interface IStockCapacityGroupSourceV1
         StockCapacityPhaseV1 phase,CancellationToken ct);
 }
 
+internal interface IStockMoveCapacitySourceV1 : IStockCapacityGroupSourceV1
+{
+    Task<StockCapacityAuthorityV1?> ReadAtAsync(CP6Context db, OperationsAccessV1 access,
+        ReturnStockPlanRefV1 intent, StockCommittedCutV1 committed, CancellationToken ct);
+}
+
 internal sealed record StockCapacityAuthorityV1(StockPostingScopeV1 Scope,ReturnStockPlanRefV1 Intent,
     StockSourceCanonicalV1 Canonical,StockCapacityProofV1 Proof);
 internal sealed record StockCapacityProofV1(Cap.Evidence Approval,StockCapacitySetV1[] Sets,StockCapacityLegV1[] Legs);
@@ -124,6 +130,17 @@ internal sealed class StockCapacityGroupV1
         await CheckSource(StockCapacityPhaseV1.Final,ct);
         await CheckDirectory(ct);
         if(locationStamp!=Stamp(await Locations(ct))) throw Changed();
+    }
+
+    internal async Task CheckMoveAsync(StockPostingLineEffectV1[] effects, StockCommittedCutV1 committed,
+        Guid posting, CancellationToken ct)
+    {
+        if (source is not IStockMoveCapacitySourceV1 current ||
+            Cap.GroupDigest(RequireBound(await current.ReadAtAsync(db, access, plan.Intent, committed, ct), plan)) != proofDigest ||
+            locationStamp != Stamp(await Locations(ct))) throw Changed();
+        await CheckDirectory(ct);
+        CheckBindings(await CheckLocations(effects, ct), effects);
+        CheckConversions();
     }
 
     private Task<Location[]> Locations(CancellationToken ct)=>db.Locations.AsNoTracking()

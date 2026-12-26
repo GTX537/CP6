@@ -29,7 +29,8 @@ internal sealed partial class CapacityOccupancyStoreV1
             """, ct, ("d", DomainKey(d)), ("key", Key(share.Key)), ("kind", share.Kind), ("from", Number(range.From)), ("to", Number(range.To)),
             ("quantity", Number(Quantity(share.CapacityQuantity))), ("body", body), ("digest", Hash(body)), ("op", operation));
     }
-    private async Task<BigInteger> Use(Domain d, Share share, Range range, string kind, string operation, CancellationToken ct)
+    private async Task<BigInteger> Use(Domain d, Share share, Range range, string kind, string operation, CancellationToken ct,
+        bool checkOnly = false)
     {
         var amount = Measure(share, range); var bounds = Bounds(range);
         await using (var cmd = Command("""
@@ -37,6 +38,7 @@ internal sealed partial class CapacityOccupancyStoreV1
             AND domain_key=@d AND share_key=@key AND range_from<@to AND range_to>@from)
             """, ("d", DomainKey(d)), ("key", Key(share.Key)), ("from", Number(bounds.From)), ("to", Number(bounds.To))))
             if ((bool)(await cmd.ExecuteScalarAsync(ct))!) throw Error("CAPACITY_SHARE_RANGE_ALREADY_USED");
+        if (checkOnly) return amount;
         await Execute("""
             INSERT INTO cp6_capacity_v1.used_ranges(environment_id,sandbox_id,tenant_id,domain_key,share_key,operation_key,kind,range_from,range_to,capacity_quantity)
             VALUES(@e,@s,@t,@d,@key,@op,@kind,@from,@to,@quantity)

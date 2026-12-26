@@ -18,7 +18,7 @@ public sealed class StockMoveAdmissionPostgreSqlTests(TenantManagementPostgresFi
             new("LOCATION", Guid.NewGuid(), Guid.NewGuid(), null, 10), null);
 
     // 只模拟库存控制原件。事务号、区间变化、约束与可见性由隔离库生成和核验。
-    private static Task Change(CP6Context db, Guid root, StockControlBindingV1 control, int change,
+    internal static Task Change(CP6Context db, Guid root, StockControlBindingV1 control, int change,
         long revision = 1, decimal left = 3m, decimal right = 7m)
     {
         var operation = Guid.NewGuid();

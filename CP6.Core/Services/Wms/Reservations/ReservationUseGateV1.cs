@@ -43,14 +43,18 @@ internal static class ReservationUseGateV1
 
     internal static async Task<RsvInspection> Inspect(CP6Context db,OperationsAccessV1 actor,IReservationAuthorityV1 provider,
         RsvRequest r,Guid reservation,Guid claim,string operation,FulfilmentRefV1? decision,RsvUseInput[] uses,
-        bool write,CancellationToken ct)
+        bool write,CancellationToken ct,StockCommittedCutV1? committed=null)
     {
         if(provider is not IReservationDispositionAuthorityV1 source)
             throw write?Error("SOURCE_CURRENT_UNKNOWN",409):Hidden();
         // 接管后禁止数量来源或旧实现拿自带清单覆盖已撤销、未齐或已换版的登记。
         if(source is not ReservationAuthorityV1 && await new ReservationRosterStoreV1(db)
             .Managed(ReservationRosterStoreV1.Root(db.CurrentTenantId,r),ct))throw Error("SOURCE_CURRENT_UNKNOWN",409);
-        var f=await source.InspectAsync(db,actor,r,reservation,claim,operation,decision,uses,write,ct);
+        var f=committed==null
+            ? await source.InspectAsync(db,actor,r,reservation,claim,operation,decision,uses,write,ct)
+            : source is ReservationAuthorityV1 current
+                ? await current.InspectAtAsync(db,actor,r,reservation,claim,operation,decision,uses,false,ct,committed)
+                : throw Error("SOURCE_CURRENT_UNKNOWN",409);
         if(f?.Source is not {} e || !actor.OwnsContext(db) || !ReferenceEquals(db,e.Db) || !e.Readable ||
             !f.Authorized || e.Transaction==null || !ReferenceEquals(db.Database.CurrentTransaction,e.Transaction) ||
             e.Actor!=actor.ActorId || e.Tenant!=db.CurrentTenantId || e.Mode!=r.Mode || e.Environment!=r.Environment ||
@@ -86,14 +90,14 @@ internal static class ReservationUseGateV1
 
     internal static async Task<(RsvUseGroup? Group,FulfilmentRefV1? Roster)> Admit(CP6Context db,OperationsAccessV1 actor,
         IReservationAuthorityV1 provider,RsvRequest r,RsvUseInput input,RsvRange[] demand,CancellationToken ct,
-        string operation="use",RsvUse? registered=null,bool posting=false)
+        string operation="use",RsvUse? registered=null,bool posting=false,StockCommittedCutV1? committed=null)
     {
         var store=new ReservationStoreV1(db,actor);
         async Task<(string Snapshot,RsvUseGroup? Group,FulfilmentRefV1? Roster,Guid? Sandbox)> Verify(CancellationToken t)
         {
             if(operation!="useAbsent")await RequireOpen(store,r.Id,demand,t);
-            var f=await Inspect(db,actor,provider,r,input.ReservationId,input.ClaimId,operation,null,[input],operation!="usePrepare",t);
-            var now=await db.Database.SqlQueryRaw<DateTimeOffset>("""SELECT clock_timestamp() AS "Value" """).SingleAsync(t);
+            var f=await Inspect(db,actor,provider,r,input.ReservationId,input.ClaimId,operation,null,[input],operation!="usePrepare",t,committed);
+            var now=committed?.ObservedAt ?? await db.Database.SqlQueryRaw<DateTimeOffset>("""SELECT clock_timestamp() AS "Value" """).SingleAsync(t);
             if(operation!="useAbsent")RequireSource(f.Source,now);
             var fact=Fact(f,input);
             var expected=operation=="usePosting"?"EXECUTION_UNKNOWN":"REGISTERED_NOT_EXECUTED";
@@ -111,6 +115,8 @@ internal static class ReservationUseGateV1
             return (Snapshot(f),group,roster,f.Source.Directory?.Sandbox);
         }
         var observed=await Verify(ct);
+        // 最后域锁后的只读复验不追加回调。初验登记的终检仍核本事务执行和范围。
+        if(committed!=null)return (observed.Group,observed.Roster);
         actor.AtCommit(async t=>{
             if((await Verify(t)).Snapshot!=observed.Snapshot)throw Error("USE_FENCE_CHANGED",409);
             if(posting && observed.Roster!=null)
@@ -276,7 +282,8 @@ internal static class ReservationUseGateV1
 
     internal static async Task<string?> Posting(CP6Context db,OperationsAccessV1 actor,object provider,StockSourceCanonicalV1 locator,
         string kind,FulfilmentRefV1 decision,ReturnStockScopeV1 scope,StockPostingClaimV1[] claims,CancellationToken ct,
-        FulfilmentRefV1? pickIdentity=null,StockPostingLineEffectV1[]? effects=null,StockSourceCanonicalV1? transport=null)
+        FulfilmentRefV1? pickIdentity=null,StockPostingLineEffectV1[]? effects=null,StockSourceCanonicalV1? transport=null,
+        bool managed=false,StockCommittedCutV1? committed=null)
     {
         var store=new ReservationStoreV1(db,actor);
         if((provider is IReservationUseParticipantV1 || kind is "MOVE" or "TRANSIT_DISPATCH" or "TRANSIT_RECEIVE") &&
@@ -285,7 +292,20 @@ internal static class ReservationUseGateV1
             var frozen=header.Value<RsvUseGroup>();
             var members=await Members(store,header,ct);
             if(provider is not IReservationUseParticipantV1 participant)throw Error("USE_REGISTRATION_REQUIRED",409);
-            foreach(var (r,use) in members)
+            if(managed && (participant.ReservationAuthority is not ReservationAuthorityV1 || frozen.Roster==null))
+                throw Error("USE_REGISTRATION_REQUIRED",409);
+            if(committed!=null)
+            {
+                var requests=members.Select(m=>m.Request.Id).Distinct().ToArray();
+                // 不能把切点后才可见的保护、复选或需求登记补进已定位的批次。自写变更同样使批次失效。
+                if(await db.Database.SqlQuery<bool>($"""
+                    SELECT EXISTS(SELECT FROM cp6_reservation_v1.entries
+                        WHERE tenant_id={db.CurrentTenantId} AND request_id=ANY({requests})
+                        AND (writer_xid=pg_current_xact_id_if_assigned()
+                            OR NOT pg_visible_in_snapshot(writer_xid,{committed.For(db)}::pg_snapshot))) AS "Value"
+                    """).SingleAsync(ct))throw Error("USE_FENCE_CHANGED",409);
+            }
+            foreach(var (r,use) in managed ? members.OrderBy(m=>m.Request.Id).ThenBy(m=>m.Use.Input.ClaimId).ToArray() : members)
             {
                 var input=use.Input;
                 var state=await store.Protection(use.UseId,ct);
@@ -293,11 +313,12 @@ internal static class ReservationUseGateV1
                     new RsvUseProtection(use.Reference,"1",frozen.Digest,"EXECUTION_UNKNOWN"))
                     throw Error("USE_PROTECTION_REQUIRED",409);
                 if(scope!=r.Scope)throw Hidden();
-                var signed=await Admit(db,actor,participant.ReservationAuthority,r,input,use.Demand,ct,"usePosting",use,true);
+                var signed=await Admit(db,actor,participant.ReservationAuthority,r,input,use.Demand,ct,"usePosting",use,true,committed);
                 if(signed.Group?.Digest!=frozen.Digest || signed.Roster!=frozen.Roster)throw Error("USE_IDENTITY_CONFLICT",409);
             }
             return frozen.Digest;
         }
+        if(managed && claims.Length!=0)throw Error("USE_REGISTRATION_REQUIRED",409);
         foreach(var group in claims.GroupBy(x=>x.ClaimId))
         {
             var claim=group.Key;

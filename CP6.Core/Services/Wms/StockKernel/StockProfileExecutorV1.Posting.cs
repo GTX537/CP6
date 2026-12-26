@@ -95,7 +95,8 @@ internal sealed partial class StockProfileExecutorV1
         catch (PostingConflict error) { throw new CP6.Core.Services.Erp.OrderPriceCorrectionException("TECHNICAL_RETRY",503,error); }
     }
 
-    internal static async Task<int> HoldPostingSources(CP6Context db,long[] keys,CancellationToken ct,bool move=false)
+    internal static async Task<int> HoldPostingSources(CP6Context db,long[] keys,CancellationToken ct,bool move=false,
+        bool requireHeld=false)
     {
         var outer=db.Database.CurrentTransaction ?? throw StockProfileRegistryV1.NativeRequired();
         var batch=PostingBatches.GetValue(outer,_=>new PostingBatch());
@@ -139,6 +140,7 @@ internal sealed partial class StockProfileExecutorV1
             return batch.Generation;
         }
 
+        if (requireHeld) throw StockProfileRegistryV1.Unproven();
         batch.CollectedKeys=null;
         if (heldLocks.Any(l=>l.Mode=="ShareLock" && l.RelationName is { } name &&
                 (name==stockTable && !holdsStockWriteGate || missingPostingTables.Contains(name,StringComparer.Ordinal))))

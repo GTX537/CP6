@@ -20,8 +20,23 @@ namespace CP6.Tests.Erp;
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     // 仅隔离库模拟专业签发。凭原计划取已提交的独立目录，不接收待验的 cuts。
-    private sealed class SimulatedCapacity(StockPostingAuthorityV1 issued) : IStockCapacityGroupSourceV1
+    private sealed class SimulatedCapacity(StockPostingAuthorityV1 issued) : IStockMoveCapacitySourceV1
     {
+        public async Task<StockCapacityAuthorityV1?> ReadAtAsync(CP6Context db, OperationsAccessV1 actor,
+            ReturnStockPlanRefV1 intent, StockCommittedCutV1 cut, CancellationToken ct)
+        {
+            if (intent != issued.Intent || actor.ActorId != issued.Scope.Actor || db.CurrentTenantId != issued.Scope.Tenant)
+                return null;
+            var body = await db.Database.SqlQuery<byte[]>($"""
+                SELECT body AS "Value" FROM public.wp1059_simulated_rules
+                WHERE tenant={db.CurrentTenantId} AND intent={intent.Id}
+                AND writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+                AND pg_visible_in_snapshot(writer_xid,{cut.For(db)}::pg_snapshot)
+                """).SingleOrDefaultAsync(ct);
+            return body == null ? null : new(issued.Scope with { Transaction = db.Database.CurrentTransaction! },
+                intent, issued.Canonical, JsonSerializer.Deserialize<StockCapacityProofV1>(body, RmaFormalStoreV1.Json)!);
+        }
+
         internal Func<CP6Context,StockCapacityPhaseV1,Task>? Before;
         internal async Task Publish(CP6Context db,StockCapacityProofV1 proof)
         {

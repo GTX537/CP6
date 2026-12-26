@@ -308,14 +308,14 @@ internal sealed record StockReservationPoolV1(Guid Tenant, StockReservationDomai
 
     // 从已提交的原生根和位置腿枚举成员，不接受外部调用方指定一页候选作为全集。
     internal static async Task<StockReservationPoolV1> Capture(CP6Context db, OperationsAccessV1 reader,
-        StockReservationDomainV1 domain, CancellationToken ct)
+        StockReservationDomainV1 domain, CancellationToken ct, StockCommittedCutV1? committed = null)
     {
         var tenant=db.CurrentTenantId;
         if (tenant==Guid.Empty || !reader.OwnsContext(db) || db.Database.CurrentTransaction is null ||
             domain.SiteId==Guid.Empty) throw Stale();
         var poolId=domain.PoolId(tenant);
         var domainJson=JsonSerializer.Serialize(domain,RmaFormalStoreV1.Json);
-        var snapshot=(await StockCommittedCutV1.Capture(db,ct)).For(db);
+        var snapshot=(committed ?? await StockCommittedCutV1.Capture(db,ct)).For(db);
         var membersByRoot=new Dictionary<(Guid Pool,Guid Root),Member>();
         var digests=await TargetDigests(db,domain,domainJson,ct);
         var validOriginals=await ReadLinks(db,domain,domainJson,snapshot,digests,membersByRoot,ct);

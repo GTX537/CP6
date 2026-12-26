@@ -53,13 +53,18 @@ public partial class StockMovementService
     }
 
     private async Task<ReturnStockResponseV1?> TryReadSourcePosting(OperationsAccessV1 parent,
-        IStockQuantitySourceV1 provider,ReturnStockPlanRefV1 intent,CancellationToken ct,bool bindKnownAlias=false)
+        IStockQuantitySourceV1 provider,ReturnStockPlanRefV1 intent,CancellationToken ct,bool bindKnownAlias=false,
+        Action<StockPostingAuthorityV1,StockPostingSourceCutV1>? located=null)
     {
         RequireParentTransaction();
         var reader=await StockPostingDisclosureV1.StockReader(parent,ct);
         var read=await provider.ReadPlanAsync(_db,reader,intent,ct) ?? throw StockBirthDisclosureV1.Hidden();
+        if(provider is IStockMoveOwnerV1 && read.Manifest.PostingKind is "MOVE" or "TRANSIT_DISPATCH" or "TRANSIT_RECEIVE" &&
+            (read.Scope.Tenant!=_db.CurrentTenantId || read.Scope.Actor!=reader.ActorId ||
+             read.Scope.Mode!="REAL" || read.Scope.Sandbox!=null)) throw StockMoveAdmissionV1.Hidden();
         await RequirePostingEnvironment(read.Scope.Environment,ct);
         var cut=StockPostingProviderV1.Validate(_db,reader,provider,intent,read);
+        located?.Invoke(read,cut);
         var disclosed=new Dictionary<StockPostingOriginalV1,ReturnStockResponseV1>();
         async Task<bool> CanRead(StockPostingOriginalV1 prior,CancellationToken token)
         {
@@ -142,24 +147,49 @@ public partial class StockMovementService
         ReturnStockPlanRefV1 intent,Guid command,CancellationToken ct, StockIqcUseV1? purchaseQuality = null)
     {
         if (command==Guid.Empty) throw Error("VALIDATION_FAILED",400);
-        var original=await TryReadSourcePosting(parent,provider,intent,ct,bindKnownAlias:true);
-        var byCommand=await TryReadSourceCommand(parent,provider,command,ct);
-        if (byCommand!=null && original?.OperationId!=byCommand.OperationId) throw Error("COMMAND_BINDING_CONFLICT",409);
-        if (original!=null)
+        StockPostingAuthorityV1? observed=null;
+        StockPostingSourceCutV1? observedAddress=null;
+        async Task<ReturnStockResponseV1?> Existing(CancellationToken t)
         {
+            var original=await TryReadSourcePosting(parent,provider,intent,t,bindKnownAlias:true,
+                located:(plan,address)=>(observed,observedAddress)=(plan,address));
+            var byCommand=await TryReadSourceCommand(parent,provider,command,t);
+            if (byCommand!=null && original?.OperationId!=byCommand.OperationId) throw Error("COMMAND_BINDING_CONFLICT",409);
+            if (original==null) return null;
             if (original.Status=="SEALED_NO_EFFECT") throw Error("OPERATION_SEALED_NO_EFFECT",410);
             if (byCommand==null)
                 await StockPostingSourceLedgerV1.RememberCommand(_db,command,new(QuantityOwner,original.OperationId,Digest(original)),
-                    async (o,t)=>await ReadQuantityOriginal(await StockPostingDisclosureV1.StockReader(parent,t),provider,o,t)!=null,ct);
+                    async (o,u)=>await ReadQuantityOriginal(await StockPostingDisclosureV1.StockReader(parent,u),provider,o,u)!=null,t);
             return original;
         }
+        if (await Existing(ct) is { } originalResult) return originalResult;
+        StockMoveBatchV1? move=null;
+        var registered=observed!.Manifest.PostingKind is "MOVE" or "TRANSIT_DISPATCH" or "TRANSIT_RECEIVE"
+            ? provider as IStockMoveOwnerV1 : null;
+        if(registered!=null)
+        {
+            OperationsOwnerV1.RequireStockRoot(_db,parent);
+            StockProfileExecutorV1.TrackReservation(_db);
+        }
         var access=await parent.ActionAsync(OperationsOwnerV1.Stock,"edit",ct);
-        var current=await provider.HoldCurrentAsync(_db,access,intent,ct) ?? throw Error("STOCK_SOURCE_UNAVAILABLE",422);
+        if(registered!=null)
+        {
+            if(purchaseQuality!=null) throw StockProfileRegistryV1.Unproven();
+            await RequirePlanRead(await StockPostingDisclosureV1.StockReader(access,ct),observed!,ct);
+            move=await StockMoveBatchV1.LocateAsync(_db,parent,access,registered,observed!,observedAddress!,Existing,ct);
+            var held=await HoldMoveCoreAsync(parent,provider,intent,registered.Purchase,ct,move);
+            if(move.Recorded!=null) return move.Recorded;
+            if(move.Rejection==null) move.Purchase=held ?? throw StockProfileRegistryV1.Unproven();
+        }
+        var current=move!=null ? move.Held :
+            await provider.HoldCurrentAsync(_db,access,intent,ct) ?? throw Error("STOCK_SOURCE_UNAVAILABLE",422);
+        if(provider is IStockMoveOwnerV1 && current.Manifest.PostingKind!=observed.Manifest.PostingKind)
+            throw StockProfileRegistryV1.Unproven();
         await RequirePostingEnvironment(current.Scope.Environment,ct);
         var cut=StockPostingProviderV1.Validate(_db,access,provider,intent,current);
         async Task<bool> CanRead(StockPostingOriginalV1 prior,CancellationToken token) =>
             await ReadQuantityOriginal(access,provider,prior,token)!=null;
-        var rejection=await provider.HoldFinalRejectionAsync(_db,access,current,ct);
+        var rejection=move!=null ? move.Rejection : await provider.HoldFinalRejectionAsync(_db,access,current,ct);
         if (rejection!=null && (rejection.Intent!=intent || rejection.Decision==null ||
             string.IsNullOrWhiteSpace(rejection.Decision.Owner) || string.IsNullOrWhiteSpace(rejection.Decision.Id) ||
             string.IsNullOrWhiteSpace(rejection.Decision.Version) || rejection.Decision.Digest is not {Length:64} ||
@@ -168,7 +198,7 @@ public partial class StockMovementService
             throw Error("STOCK_SOURCE_REJECTION_UNPROVEN",422);
         var quality = purchaseQuality == null || rejection != null ? null :
             await purchaseQuality.ForPosting(access, current, cut, command, ct);
-        var capacityGroup=rejection==null ? await StockCapacityGroupV1.Collect(_db,access,provider,current,ct) : null;
+        var capacityGroup=rejection==null ? move?.Capacity ?? await StockCapacityGroupV1.Collect(_db,access,provider,current,ct) : null;
         var participant=(await StockPostingSourceLedgerV1.Hold(_db,[cut],CanRead,ct,sealing:rejection!=null)).Single();
         if (participant.Original is {} recorded)
         {
@@ -183,7 +213,8 @@ public partial class StockMovementService
             throw Error("STOCK_QUALITY_NOT_RELEASED",422);
         var effects=StockPostingLegsV1.Plan(current.Manifest,current.Request,current.Conversions);
         var reservationGroupDigest=await Reservations.ReservationUseGateV1.Posting(_db,access,provider,cut.Canonical,current.Manifest.PostingKind,
-            current.Authority,current.Manifest.Scope,current.Lines.SelectMany(x=>x.Claims).ToArray(),ct,effects:effects,transport:cut.Transport);
+            current.Authority,current.Manifest.Scope,current.Lines.SelectMany(x=>x.Claims).ToArray(),ct,effects:effects,
+            transport:cut.Transport,managed:move!=null);
         if (current.Manifest.PostingKind is "SHIP" or "CONSUME")
         {
             var roots = effects.SelectMany(effect => effect.Spans).Select(span => span.RootId)
@@ -199,7 +230,8 @@ public partial class StockMovementService
         var movements=new List<Guid>();
         var id=Guid.NewGuid();
         var committed=capacityGroup==null ? null : await StockCommittedCutV1.Capture(_db,ct);
-        if(capacityGroup!=null) transitions.AddRange(await capacityGroup.Apply(effects,id,committed!,ct));
+        if(capacityGroup!=null) transitions.AddRange(await capacityGroup.Apply(effects,id,committed!,ct,
+            move==null ? null : t=>RecheckMoveBeforeWriteAsync(move,access,provider,current,cut,effects,reservationGroupDigest,participant,id,t)));
         using var inherited=InheritTransactions(access);
         foreach(var effect in effects)
         {
@@ -208,7 +240,7 @@ public partial class StockMovementService
             if (rooted.Length==0)
                 rooted=[new(Guid.NewGuid(),"0",StockDirectMoveValuesV1.Text(StockDirectMoveValuesV1.Number(
                     current.Manifest.Parts.Single(p=>p.ClientLineKey==effect.LineKey).BaseQuantity)))];
-            else
+            else if(move==null)
             {
                 // 整组实收已按同一切点和原执行空间逐段核过持有量，不能再混入其他沙箱的正负腿。
                 if(capacityGroup==null || current.Manifest.PostingKind!="TRANSIT_RECEIVE")
@@ -238,7 +270,7 @@ public partial class StockMovementService
         await _db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_stock_posting_v1.results(tenant_id,owner,terminal_id,intent_id,command_id,actor_id,body,original_intent)
             VALUES({_db.CurrentTenantId},{QuantityOwner},{id},{intent.Id},{command},{access.ActorId},{Encode(response)},
-                {PostingIntent(new { intent,current.Scope.Environment,current.Scope.Mode,current.Scope.Sandbox,current.Request,current.Manifest,current.Authority,Lines=current.Lines },reservationGroupDigest,capacityGroup?.Proof)})
+            {PostingIntent(new { intent,current.Scope.Environment,current.Scope.Mode,current.Scope.Sandbox,current.Request,current.Manifest,current.Authority,Lines=current.Lines },reservationGroupDigest,capacityGroup?.Proof,move?.Original)})
             """,ct);
         var audit=Encode(new { Source=cut.Canonical,Command=command,Intent=intent,Receipt=saved.Receipt,
             Authority=current.Authority,Actor=access.ActorId,Scope=current.Manifest.Scope,SemanticDigest=cut.BusinessDigest,
@@ -254,6 +286,12 @@ public partial class StockMovementService
         await StockPostingDisclosureV1.Require(_db,parent,response,ct,capacityGroup?.Proof);
         access.AtCommit(token=>provider.RequireFinalAsync(_db,access,current,response,token));
         if(capacityGroup!=null) access.AtCommit(capacityGroup.Final);
+        if(move!=null) parent.AtCommit(async t=>
+        {
+            var final=await move.Purchase.CaptureAsync([],t);
+            await move.VerifyAsync(final.Committed,true,t);
+            await final.Check(effects.Select(e=>(e,facts[e.LineKey].Claims)).ToArray(),t);
+        });
         return response;
     }
 
@@ -300,12 +338,14 @@ public partial class StockMovementService
         return await SaveNoEffect(access,provider,plan,cut,holder,command,closure,"SEALED_NO_EFFECT","SEALED_NO_EFFECT",ct);
     }
 
-    private static byte[] PostingIntent(object original,string? reservationGroupDigest,StockCapacityProofV1? capacityGroup=null)
+    private static byte[] PostingIntent(object original,string? reservationGroupDigest,StockCapacityProofV1? capacityGroup=null,
+        object? move=null)
     {
         if(reservationGroupDigest==null && capacityGroup==null)return Encode(original);
         var body=JsonSerializer.SerializeToNode(original,RmaFormalStoreV1.Json)!;
         if(reservationGroupDigest!=null) body["reservationGroupDigest"]=reservationGroupDigest;
         if(capacityGroup!=null) body["capacityGroup"]=JsonSerializer.SerializeToNode(capacityGroup,RmaFormalStoreV1.Json);
+        if(move!=null) body["moveAdmission"]=JsonSerializer.SerializeToNode(move,RmaFormalStoreV1.Json);
         return Encode(body);
     }
 

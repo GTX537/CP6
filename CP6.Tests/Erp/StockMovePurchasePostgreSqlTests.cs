@@ -420,13 +420,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                     ? new(leaf.Population, leaf.Mapping, db.Database.CurrentTransaction!) : null);
         }
 
-        private async Task<MoveFixture> MovePurchases(string mode, bool sameOrder = false)
+        private async Task<MoveFixture> MovePurchases(string mode, bool sameOrder = false, string? singleQuantity = null,
+            IInterceptor[]? additional = null)
         {
             var trace = new MoveLocks();
             var commit = new HoldUseCommit();
             QualityFixture professional = null!;
             var p = await CreatePurchaseFixture(await server.CreateIsolatedDatabaseAsync(), "40", sameOrder ? null : "FX",
-                async host => professional = await fixtures.QualitySetup(host), null, false, false, [trace, commit]);
+                async host => professional = await fixtures.QualitySetup(host), null, false, false, [trace, commit, .. additional ?? []]);
             var h = p.H;
             await EngineeringAction(h, OperationsOwnerV1.InboundQc, "query");
             await EngineeringAction(h, OperationsOwnerV1.Quality, "ground-approve");
@@ -459,12 +460,15 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 order.Supplier, order.Site, DateTimeOffset.UnixEpoch, [new("1", first.Item, "100", first.Unit)]);
             var next = (await p.Gr.RegisterArrivalAsync(Guid.NewGuid(), new(order.Order, arrival), default)).ResourceId;
             GoodsReceiptSliceInputV1 Slice(string from, string to) => new("1", order.Line, order.Schedule, order.Portion, new(from, to));
-            var ids = sameOrder
+            var ids = singleQuantity != null
+                ? new[] { await Register(next, order.Revision, [Slice("0", singleQuantity)]) }
+                : sameOrder
                 ? new[] { await Register(next, order.Revision, [Slice("0", "40")]), await Register(next, order.Revision, [Slice("40", "100")]) }
                 : new[] { await Register(p.Receipt.ArrivalId, p.Receipt.PoRevisionId,
                         [new(first.ArrivalLine, first.PoLineId, first.ScheduleId, first.PortionId, new("40", "100"))]),
                     await Register(next, order.Revision, [Slice("0", "40"), Slice("40", "100")]) };
             p.Professional.RequiresInspection = false;
+            if (singleQuantity == "1") p.Professional.MoveSerial = GrTestRef("SIMULATED-SERIAL", Guid.NewGuid().ToString("D"));
             p.Professional.IqcEvidence = b =>
             {
                 var mapped = policy.FreezeLeaf(b);

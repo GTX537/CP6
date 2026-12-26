@@ -584,6 +584,7 @@ internal sealed partial class CapacityOccupancyStoreV1
             store.Require();
             await using var check=store.Command("SELECT current_setting('cp6.capacity_group_session',true)");
             if(await check.ExecuteScalarAsync(ct) as string!=marker.Id) throw Error("CAPACITY_LOCK_PLAN_ALREADY_OPEN");
+            foreach(var input in ordered) await store.CheckOpening(input,openings[input.Domain],ct);
         }
         var results=new List<ReturnStockCapacityRefV1>();
         foreach(var input in ordered)
@@ -600,7 +601,33 @@ internal sealed partial class CapacityOccupancyStoreV1
         return results.ToArray();
     }
 
-    private async Task<(BigInteger Physical,BigInteger Unreceived)> WriteGroup(GroupInput group,string operation,CancellationToken ct)
+    private async Task CheckOpening(GroupInput group,Snapshot before,CancellationToken ct)
+    {
+        var operation=Hash(Canonical(GroupOperation(group.Canonical,group.Domain)));
+        await using var prior=Command("""
+            SELECT input_bytes FROM cp6_capacity_v1.operations
+            WHERE tenant_id=@t AND environment_id=@e AND sandbox_id=@s AND domain_key=@d AND operation_key=@op
+            """,("d",DomainKey(group.Domain)),("op",operation));
+        if(await prior.ExecuteScalarAsync(ct) is byte[] saved)
+        {
+            if(!saved.SequenceEqual(Canonical(new {action="STOCK_GROUP",input=group}))) throw Error("CAPACITY_OPERATION_INPUT_CONFLICT");
+            return;
+        }
+        var expected=Revision(group.Condition.ExpectedRevision);
+        if(Revision(before.Revision)!=expected) throw Error("CAPACITY_REVISION_CONFLICT");
+        if(expected==long.MaxValue) throw Error("CAPACITY_REVISION_EXHAUSTED");
+        var delta=await WriteGroup(group,operation,ct,checkOnly:true);
+        var physical=Quantity(before.Physical)+delta.Physical;
+        var unreceived=Quantity(before.Unreceived)+delta.Unreceived;
+        QuantityText(physical);
+        QuantityText(unreceived);
+        QuantityText(physical+unreceived);
+        if(group.Condition.Limit!=null && physical+unreceived>Quantity(group.Condition.Limit))
+            throw Error("CAPACITY_LIMIT_EXCEEDED");
+    }
+
+    private async Task<(BigInteger Physical,BigInteger Unreceived)> WriteGroup(GroupInput group,string operation,CancellationToken ct,
+        bool checkOnly=false)
     {
         BigInteger physical=0,unreceived=0;
         foreach(var item in group.Items)
@@ -615,13 +642,18 @@ internal sealed partial class CapacityOccupancyStoreV1
                     throw Error("CAPACITY_SHARE_MISMATCH");
                 CheckRegisteredRate(prior,item);
                 if(!MatchesMeasure(prior,f.PriorRange!,f.MetricQuantity)) throw Error("CAPACITY_SHARE_MISMATCH");
-                var used=await Use(group.Domain,prior,f.PriorRange!,release?"RELEASED":"REALIZED",operation,ct);
+                var used=await Use(group.Domain,prior,f.PriorRange!,release?"RELEASED":"REALIZED",operation,ct,checkOnly);
                 if(release) physical-=used;
                 else unreceived-=used;
             }
             if(item.Added is {} added)
             {
-                await InsertShare(group.Domain,added,operation,ct);
+                if(checkOnly)
+                {
+                    Validate(added);
+                    if(await FindShare(group.Domain,added.Key,ct)!=null) throw Error("CAPACITY_SHARE_ALREADY_REGISTERED");
+                }
+                else await InsertShare(group.Domain,added,operation,ct);
                 physical+=Quantity(added.CapacityQuantity);
             }
         }
