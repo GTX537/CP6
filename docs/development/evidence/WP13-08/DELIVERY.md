@@ -138,7 +138,7 @@
 
 ### 原验收对应
 
-以下按 foundation.json 的 /targets/23 分列。丙段各项均待运行，甲乙段既有记录保留原输入及原状态。
+以下按 foundation.json 的 /targets/23 分列，记录丙段第一步交回时的待测范围。甲乙段既有记录保留原输入及原状态。丙段第二步实测见下方“丙段第二步结果出处”。
 
 |原 AC|本段检查点和剩余出口|
 |---|---|
@@ -172,6 +172,34 @@
 
 R2 /cases/0–2 复用乙段严格修订、最大值和旧号分域用例，3、4、6 用 SpacePubRecovery_，7–8 用 SpacePubFreeze_ 及 SpaceFrozen_。R1 S5 正反回归沿 SpaceS5_、Review1304 和外部主体矩阵。本段不新增外部披露。上文六条直接边、七条传递边均保持原出口。WP13-12 只可消费已提交永久绑定，WP14-07/08/09 保留采用、撤权恢复及迁移回退联验。
 
-### 待测分组
+### 丙段第一步交回时的待测分组
 
-`D:/CP6-test-artifacts/WP13-08/c-20261226T164656Z/run-c.ps1` 只供全量结束后另派。按候选完整 HEAD 逐次传 -Head 和 -Step，先 build，随后 freeze、race、recovery、manifest、preview、gate、publish、validation、permissions、portal、review、migration、space-first、core-first、repeat、s5、activity。每次只进入一次 heavy-guard，独立安装组各用空库。相同候选已成功的组复用，不重复运行。本轮未构建、未运行测试、未启动 PostgreSQL 或排队，未验证生产来源、真实分区和跨仓采用。
+丙段第一步交回时，`D:/CP6-test-artifacts/WP13-08/c-20261226T164656Z/run-c.ps1` 用于后续另派。按候选完整 HEAD 逐次传 -Head 和 -Step，先 build，随后 freeze、race、recovery、manifest、preview、gate、publish、validation、permissions、portal、review、migration、space-first、core-first、repeat、s5、activity。每次只进入一次 heavy-guard，独立安装组各用空库。相同候选已成功的组复用，不重复运行。第一步未构建、未运行测试、未启动 PostgreSQL 或排队，未验证生产来源、真实分区和跨仓采用。
+
+### 丙段第二步结果出处
+
+据本机派工目录 `WP13-08/RECEIPT-C.md:89–170`，丙段第二步最终输入 `ef1786b18332ecb8c6a8f8cd13cb5e2c67a0eb50` 的 17 组发现 287 项，展开执行 334 条，334 通过、0 失败、0 跳过，另有 4 条新库抽测。最初夹具和读取作用域问题及复验见该回执第 130–136 行，逐条验收见第 138–170 行。原件在 `D:/CP6-test-artifacts/WP13-08/c2-20261226T173428Z/` 的 rows.md、summary-c2.json 及对应提交目录。以上仅为丙段历史证据，未计入丁段。
+
+## 丁段　发布管理页的独立封存
+
+在 `/space/publish` 的 SpacePublishManagementView.vue 内加入 SpacePublicationFreeze.vue，独立选择设计版、目标定义、前检与清单类型。模型读权可诊断、翻页、按版查号及读取原件。预留另需 source:publish，新封存还需 model:publish。权限来自现有权限仓，外部主体继续由控制面拒绝。未改路由、授权、旧反向采纳、旧发布动作、批次状态、服务端产品代码或迁移。
+
+页面保留全量问题和阻断数，按服务端逐项区分来源有效、已变化、无法核实及缺失绑定。旧发布号与逐位置修订分列。仅改库位属性的 Excel/CAD 再次导入可能没有新修订，提示设计负责人核实。预留不代表批准。批准来源未配置时明确不能封存。已确认回执显示“已封存，待授权”，仓库采用和运行状态均未知。旧批次完成或部分成功均不能证明完整采用。原件已有目标信封字节及摘要，沿原读门下载，不另建清单入口。
+
+### 改稿与恢复
+
+下列文件除特别标明外位于 `cp6.web/src/views/space/lifecycle/`。usePublicationFreeze.ts 的 invalidate 统一作废序号和重试键。入口包括切站点、模型或现行版本变动、切设计版或内容修订及状态变动、修改仓库、目标、版本、摘要、前检、截点、清单类型及阻断筛选、修改批准编号、批准版本、批准摘要或说明、清空、重新预览、按版查号、权限或身份变动。翻页只沿原预览。改稿作废旧回应，未决原件独立保留。卸载后不应用迟到回应。
+
+发送前将身份戳、规范定位、原键、完整原请求和预期回执写入当前标签的 sessionStorage 并回读。无法保存则不发。刷新优先查原，换身份在组件及 auth/identity.ts 的 clearTabIdentity 清理。明确回滚允许用户同键同体重试，改稿再取新键。未知、原键冲突及回执不符保留原件，只读查回，查无不补发。未提供跨设备或关闭标签后的恢复保证。
+
+|回执比较位置|核对内容|缺字段处理|
+|---|---|---|
+|publicationContract.ts 的 matchesPreview、matchesContext|站点、模型、版、内容、现行指针、清单类型、目标及前检，两侧预览、预留、写门和批准绑定|必需值逐项核自有字段、类型和非空。可空前检须成对。初始指针仅接受明确空值对应 INITIAL。|
+|validPending、matchesResult|身份与原定位、请求、预期发布号和版、内容、验证、模型、前驱、修订和两类清单摘要，另核绑定号、意图及待授权状态|两侧各自先验。缺失、空串、继承属性、非有限数和不安全整数均不能确认。逐位置修订始终为十进制字符串。|
+|matchesOriginal|原发布与版本，已知绑定、修订、摘要、目标、投递号及原文|缺项或错配不展示清单。原文摘要由原件服务核实，页面不重签。|
+
+### 丁段验证状态与剩余出口
+
+已写 SpacePublicationFreeze.spec.ts 和 SpacePublishManagementView.spec.ts 的组件交互，及 CP6.Tests 下 SpacePublicationHttpPostgreSqlTests.cs 和 SpaceDesignControlPlaneSubjectFilterTests.cs 的 SpacePubHttp_。覆盖隐藏同体、撤权、批准不可用、业务零写、原键回放、原件及外部拒绝。外部拒绝用真实过滤器和模拟主体，隔离库批准由夹具提供。前端模拟仅供交互测试。
+
+本轮重锁忙，零等待退出，定向 Vitest 和类型检查未执行。按派工未构建或测试 .NET、未启动 PostgreSQL，未做真实浏览器或生产验证。证据在 `D:/CP6-test-artifacts/WP13-08/d-20261227T082325Z/`。全量后另验上述用例、原丁组、旧页面、真实切换身份与请求丢回包。原 AC 以本页前表和丁段回执逐项对照，前述六条直接及七条间接依赖经 edges.json 复核不变。生产批准、导入后来源修订、运输、仓库采用、运行态和晋升均未在本段交付。

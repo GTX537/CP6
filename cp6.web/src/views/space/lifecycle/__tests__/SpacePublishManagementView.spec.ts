@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
+import { createPinia } from 'pinia'
 import ElementPlus, { ElMessageBox, ElSelect } from 'element-plus'
 import SpacePublishManagementView from '../SpacePublishManagementView.vue'
 import { siteApi } from '@/api/space/site'
@@ -10,6 +11,7 @@ import { publishManagementApi } from '@/api/space/publishManagement'
 const { routeQuery } = vi.hoisted(() => ({ routeQuery: {} as Record<string, string> }))
 
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: routeQuery }) }))
+vi.mock('@/api/http', () => ({ default: { get: vi.fn(), post: vi.fn() } }))
 
 vi.mock('@/api/space/site', () => ({ siteApi: { list: vi.fn() } }))
 vi.mock('@/api/space/publishManagement', () => ({
@@ -58,7 +60,7 @@ const completedAttempt = {
 function mountView() {
   return mount(SpacePublishManagementView, {
     global: {
-      plugins: [createI18n({ legacy: false, locale: 'zh-CN', messages: { 'zh-CN': {} }, missingWarn: false, fallbackWarn: false }), ElementPlus],
+      plugins: [createPinia(), createI18n({ legacy: false, locale: 'zh-CN', messages: { 'zh-CN': {} }, missingWarn: false, fallbackWarn: false }), ElementPlus],
       directives: { permission: { mounted: () => undefined } },
       stubs: { RouterLink: RouterLinkStub },
     },
@@ -91,6 +93,17 @@ describe('SpacePublishManagementView', () => {
   afterEach(() => {
     document.body.innerHTML = ''
     vi.unstubAllGlobals()
+  })
+
+  it('独立封存入口按模型读权显示，旧批次结果不能确认完整采用', async () => {
+    const wrapper = mountView()
+    const { usePermissionStore } = await import('@/stores/permission')
+    expect(wrapper.find('[data-freeze]').exists()).toBe(false)
+    usePermissionStore().applyCurrent(['space:model:read'])
+    await selectSite(wrapper)
+    expect(wrapper.get('[data-freeze]').text()).toContain('旧批次完成或部分成功均不能证明完整采用')
+    expect(wrapper.find('[data-seal]').exists()).toBe(false)
+    wrapper.unmount()
   })
 
   it('完成验证、差异确认并携带稳定幂等键启动发布', async () => {

@@ -111,6 +111,25 @@ public sealed class SpaceDesignControlPlaneSubjectFilterTests
         Assert.Equal(organizationId, denied.Evidence?.OrganizationId);
     }
 
+    [Theory]
+    [InlineData(nameof(SpacePublicationController.Preview))]
+    [InlineData(nameof(SpacePublicationController.Items))]
+    [InlineData(nameof(SpacePublicationController.Reserve))]
+    [InlineData(nameof(SpacePublicationController.Reservation))]
+    [InlineData(nameof(SpacePublicationController.Seal))]
+    [InlineData(nameof(SpacePublicationController.Lookup))]
+    [InlineData(nameof(SpacePublicationController.Original))]
+    public async Task SpacePubHttp_external_subject_denied_before_binding_even_if_audit_fails(string method)
+    {
+        var filter = new SpaceDesignControlPlaneSubjectFilter(
+            new ExecutionContext(Guid.NewGuid(), Guid.NewGuid(), true, Guid.NewGuid()), new ThrowingAuditWriter());
+        var context = ActionContext(typeof(SpacePublicationController), method);
+        var error = await Assert.ThrowsAsync<SpaceProblemException>(() => filter.OnAuthorizationAsync(context));
+        Assert.Equal(StatusCodes.Status403Forbidden, error.StatusCode);
+        Assert.Equal(SpaceErrorCodes.ExternalSubjectDenied, error.Code);
+        Assert.Equal("use-published-portal", error.RecoveryAction);
+    }
+
     [Fact]
     public async Task Internal_subject_continues_to_design_action()
     {

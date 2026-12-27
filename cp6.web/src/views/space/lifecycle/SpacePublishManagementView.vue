@@ -41,6 +41,8 @@
       </div>
     </section>
 
+    <SpacePublicationFreeze :site-id="siteId" :model="model" :versions="versions" />
+
     <CpEmpty v-if="!siteId" :text="tr('space.publishManagement.emptySite', '先选择站点，再开始发布检查。')" />
 
     <template v-else>
@@ -283,6 +285,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import SpacePublicationFreeze from './SpacePublicationFreeze.vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import CpPageShell from '@/components/templates/CpPageShell.vue'
 import CpEmpty from '@/components/base/CpEmpty.vue'
