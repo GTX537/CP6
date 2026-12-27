@@ -239,9 +239,9 @@ R2 的 `WP1060R2_remote_rows_continue_and_check_the_last_original` 改为 `WP106
 
 仓启用、逐笔跨站、准确隔离、REL 分别由强类型来源出具带版本和撤销头的完整批次，包括已证空集。生产默认装配拒绝实现。正向测试签发只在隔离宿主提供。准确隔离只接受技术用途的可随行限制和指定地点，不越过独立 Hold、召回、盘点、冻结和普通质量 Use。WP10-61 可在原事务中复用采购批次的根、Part、任务空位、决定及映射和族摘要与复读函数。当前候选不批准任何需要普通质量 Use 的段。
 
-### 丙二实测与未通过项
+### 丙二实测与复验
 
-十项目 Release 编译通过，318 个警告、0 个错误。隔离 PostgreSQL 18 按每组最后一次结果汇总，23 组发现并执行 121 例，117 例通过，4 例失败，0 跳过。沿用丙二续测 21 组的 115 例，普通角色两组按本轮末次结果计入。用例前缀为 `WP1060C_`，代码位于 `CP6.Tests/Erp/StockMoveTransactionPostgreSqlTests.cs` 和 `StockManagedMove*.cs`。普通角色完整路径仍阻塞交付。
+十项目 Release 编译通过，318 个警告、0 个错误。隔离 PostgreSQL 18 按每例最后一次适用结果汇总，23 组发现并执行 121 例，121 例通过，0 失败，0 跳过。沿用丙二续测 21 组的 115 例，普通角色两组的 6 例按下文分提交取证。用例前缀为 `WP1060C_`，代码位于 `CP6.Tests/Erp/StockMoveTransactionPostgreSqlTests.cs` 和 `StockManagedMove*.cs`。
 
 |验收|用例与记录内容|
 |---|---|
@@ -261,13 +261,17 @@ R2 的 `WP1060R2_remote_rows_continue_and_check_the_last_original` 改为 `WP106
 |STK-TC-043|TargetCountRace，三种活动盘点状态、双连接两种胜序、移动先提交后的回放。|
 |其他保护|NoSourceNoEffect 及 LateCommitAfterCut、HiddenAndReplayAfterRevocation 及 SealAndReject、RosterAndCapacityCannotBypassEachOther、NamedTransitRealSide。|
 |规模|Lines500、Spans2000、Bytes2MiB。三类字节数独立调整并断言 2,097,151、2,097,152、2,097,153，超限须返回 413 且业务零增量。|
-|普通角色|OrdinaryMemberPostsAndReadsBothLegs 两例均失败。MissingHoldOrDomainWriteRollsBack 四例中，site、receipt 通过，domain、movement 失败。|
+|普通角色|OrdinaryMemberPostsAndReadsBothLegs 的直接登录和纯继承均通过。MissingHoldOrDomainWriteRollsBack 的 site、receipt、domain、movement 均命中指定对象，回滚无残留。|
 
 丙二续测的五例均在 `PhysicalSiteIdentityReaderV1.ReadOwnedAsync` 校验 `v.source_json=cp6_physical_site_identity_v1.payload(to_jsonb(s))` 时缺函数 EXECUTE，返回 42501。三个缺权负例也先在此失败。原始失败保留在下述丙二续测目录。
 
-**隔离夹具补授。** 仅在本机隔离库为新建普通登录或其临时组按完整签名授权。保留原 20 项，另补站点 `payload(jsonb)` 和部门映射触发器调用的 `cp6_authentication_v1.bump_admission_revision(uuid,text)`。后者的插入或更新还依赖 `identity_admission_revisions` 三列插入，行版本触发器依赖 `cp6_storage_core.rowversion_v1` 的 USAGE。直接持有组别安装的原生读策略只允许查询，夹具仅为该登录按原租户函数限定库存新增和更新、流水新增及 stock-transaction 映射新增。组继承场景只向组补授。两种场景均使用非特权普通连接，不向 PUBLIC 授权。
+**隔离夹具补授。** 仅在本机隔离库为新建普通登录或其临时组按完整签名授权，含站点 `payload(jsonb)` 和部门映射触发器调用的 `cp6_authentication_v1.bump_admission_revision(uuid,text)`。后者的插入或更新还依赖 `identity_admission_revisions` 三列插入，行版本触发器依赖 `cp6_storage_core.rowversion_v1` 的 USAGE。直接持有组别安装的原生读策略只允许查询，夹具仅为该登录按原租户函数限定库存新增和更新、流水新增及 stock-transaction 映射新增。组继承场景只向组补授。两种场景均使用非特权普通连接，不向 PUBLIC 授权。
 
-**本轮复验。** 首次两种登录均已越过站点，随后位置就绪检查按名称解析触发器时缺 `cp6_space_bin_v1` 的 USAGE。第二次在隔离夹具补齐该架构、库存写门及不可变触发器架构的 USAGE，并为位置列核对补 `Space_Location` 的 TenantId、LocationCode 两列读权。位置检查通过后，两种登录均在 `ControlledDocumentStoreV1.cs:35` 回读免检依据时缺 `cp6_controlled_document_v1.ready()` 的 EXECUTE，返回 42501。尚未实证普通会话提交双腿、余额、部门继承和原命令恢复。故意缺站点或收货函数的两例分别命中 payload、hold_receipt，普通会话无在途事务、无本批移动流水，独立观察连接的业务摘要未变。另两例先缺 ready，未命中 domains 和 T_StockTransaction，未到零残留断言。两次输入及 TRX 见 `D:/CP6-test-artifacts/WP10-60/c2e-20261227T075237Z/c2e-verified.json`，函数调用对照及漏项见同目录 `routines.md`。
+**前轮失败。** C2-E 补齐位置就绪检查所需的 `cp6_space_bin_v1`、库存写门和不可变触发器架构 USAGE，以及 `Space_Location` 的 TenantId、LocationCode 两列读权。随后两种登录均在 `ControlledDocumentStoreV1.cs:35` 回读免检依据时缺 `cp6_controlled_document_v1.ready()` 的 EXECUTE。缺站点、收货函数已命中指定对象，另两例先缺 ready。原件见 `D:/CP6-test-artifacts/WP10-60/c2e-20261227T075237Z/c2e-verified.json`。
+
+**C2-F 调用实测。** 在管理连接上启用 `track_functions='all'`，Final 回滚前从 `pg_stat_xact_user_functions` 取得 46 个签名。同一用例另建新库，提交相同移动、读取双腿及余额并按原键恢复，前后分别刷新 `pg_stat_user_functions`。按 funcid 取签名，增量共 48 项，含只在提交路径出现的 `cp6_capacity_v1.balance_validate()` 和 `cp6_stock_posting_v1.check_pool_write()`。固定名单分为 35 个执行函数和 13 个仅核对的触发器，新增调用按签名报错。移出本场景未走到的三个 PR 函数、工程基线 ready 和外汇 gate。审批子流程按名称核对关系和触发器，补 `cp6_approval_runtime_v2` 的 USAGE。统计不参与授权。
+
+**C2-F 普通会话。** `9bafa9794` 的 role 全组中纯继承通过，直接登录在保存序号时被 `before_write()` 以 42501 STOCK_WRITE_AUTHORITY_REQUIRED 拒绝。围栏要求权限根行版本属于顶层事务，部门继承的审计触发器也会更新该根。`395221eb8` 只将临时直授权登录的 EF 自动保存点设置对齐 `StockMovementWriteContextV1`，由外层整笔回滚，并核该登录直接持有写围栏。该单例复验通过。两种登录均读到 -20/+20 两腿、80/20 余额及源腿部门继承，原键恢复的操作和两腿标识一致，摘要未变。`9bafa9794` 的 missing 四例分别以 42501 命中 payload、hold_receipt、domains、T_StockTransaction，无当前事务及本批移动流水，独立观察连接的业务摘要未变。纯继承和四个负例均不进入末次修改的分支，沿用其成功结果。历次 TRX、统计签名及权限来源见 `D:/CP6-test-artifacts/WP10-60/c2f-20261227T102115Z/` 下的 `c2f-verified.json`、`routines.md` 和 `definition-catalogs.json`。
 
 **部署前另行核对和授权。** Space、IAM 核站点和库位架构 USAGE、heads、versions、Space_Site 的读取和锁、payload 执行权，核主体、范围、原生写围栏、部门继承的组织版本更新与审计写入。采购、入库、工程与仓储核 PR、GR、IN、工程和地点锁函数及原件读权，含 `cp6_pur_gr_v1.hold_receipt(uuid,uuid)`。文档、质量与审批负责人还须核受控文档 ready、availability_ready，文件 ready、workflow_ready，规格 ready，以及评审应用、事实、决定、任务、启动、接收、绑定和流程定义的嵌套检查。核实各层架构 USAGE 和函数 EXECUTE，不能只从表锁推断。容量核 domains 表锁、行锁和 UPDATE，operations、shares、used_ranges 读写。库存核行版本序列、库存与流水、业务序号、过账原件、名册、结果及原键读回。须按正式身份核直接授权、组继承和租户行策略，缺项由对应负责人另行处理。夹具清单不能用作生产授权脚本，本轮未改产品授权或迁移，未核生产 ACL。
 
@@ -275,7 +279,7 @@ R2 的 `WP1060R2_remote_rows_continue_and_check_the_last_original` 改为 `WP106
 
 ## 原验收剩余出口
 
-下表列出丙二隔离库已验内容和下游责任。所有正例仍受上文的普通角色阻塞和四类专业来源限制。丙一历史性能测量未用本轮功能回归替换。
+下表列出丙二隔离库已验内容和下游责任。普通角色结论限于上述隔离配置，四类专业来源仍未在生产证实。丙一历史性能测量未用本轮功能回归替换。
 
 |原验收|已交边界与剩余工作|
 |---|---|
