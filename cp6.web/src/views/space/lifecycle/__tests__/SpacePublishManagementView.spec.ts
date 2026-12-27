@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { createPinia } from 'pinia'
-import ElementPlus, { ElMessageBox, ElSelect } from 'element-plus'
+import ElementPlus, { ElMessageBox, ElSelect, type Action } from 'element-plus'
 import SpacePublishManagementView from '../SpacePublishManagementView.vue'
 import { siteApi } from '@/api/space/site'
 import { publishManagementApi } from '@/api/space/publishManagement'
@@ -213,7 +213,9 @@ describe('SpacePublishManagementView', () => {
   })
 
   it('把 409 冲突作为可恢复业务状态展示，不丢失当前发布幂等键', async () => {
-    const alert = vi.spyOn(ElMessageBox, 'alert').mockResolvedValue('confirm')
+    // 无输入框时弹窗只返回操作名。
+    const dialogs: { alert: (...args: Parameters<typeof ElMessageBox.alert>) => Promise<Action> } = ElMessageBox
+    const alert = vi.spyOn(dialogs, 'alert').mockResolvedValue('confirm')
     vi.mocked(publishManagementApi.createAttempt).mockRejectedValue({ response: { status: 409, data: { code: 'SPACE_VERSION_CONFLICT', detail: '线上版本已经变化', recoveryAction: 'refresh-publish-preview' } } })
     const wrapper = mountView()
     await selectSite(wrapper)
