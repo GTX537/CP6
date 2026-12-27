@@ -5,7 +5,7 @@ import type {
   Action, Candidate, Candidates, Command, LegacyQuote, QuoteBody, QuoteIntent, QuoteReceipt, QuoteReply, Selection, Summary,
 } from './formalQuoteContract'
 import {
-  freezeBasis, historyFor, id, matchesBasis, matchesCommand, validCandidates, validCommand, validReceipt, validSelection, validSummary,
+  freezeBasis, historyFor, id, matchesBasis, matchesCommand, sameQuoteRoot, validCandidates, validCommand, validReceipt, validSelection, validSummary,
 } from './formalQuoteChecks'
 
 export type { LegacyQuote, QuoteIntent, QuoteReceipt } from './formalQuoteContract'
@@ -63,6 +63,12 @@ const errors: Record<string, string> = {
   QUOTE_RATE_CHANGED: '汇率已变更，请重新核对并送审',
   ORIGINAL_OPERATION_INPUT_CONFLICT: '原键与请求不符，请核对原操作',
   OBJECT_FORBIDDEN: '报价不可用',
+}
+
+const sourceActions: Partial<Record<Action, string>> = {
+  SAVE: '此稿已登记来源，请先核对来源和客户，再用“保存并认领要约”',
+  COPY: '此稿已登记来源，请用“预览另号复制”核对新要约号',
+  SEAL: '此稿已登记来源，请用“封存已核对来源的报价”',
 }
 
 export function quoteDiff(before: unknown, after: unknown) {
@@ -180,8 +186,9 @@ export function useFormalQuote(legacy: () => LegacyQuote) {
     } finally { if (current(request)) busy.value = false }
   }
 
-  async function load(version?: number) {
+  async function load(version?: number, expectedOffer?: string) {
     if (!id(root.value) || locked.value) return
+    const original = head.value
     const request = ++sequence
     busy.value = true
     message.value = ''
@@ -192,7 +199,9 @@ export function useFormalQuote(legacy: () => LegacyQuote) {
       const path = `${base}/${id(root.value)}` + (version === undefined ? '' : `?version=${version}`)
       const result = await http.get<never, QuoteReply<QuoteReceipt>>(path)
       if (!current(request)) return
-      if (!validReceipt(result.data, root.value) || result.data.request != null) throw Error()
+      if (!validReceipt(result.data, root.value) || result.data.request != null
+        || expectedOffer != null && result.data.body.offerKey !== expectedOffer
+        || version === undefined && original && !sameQuoteRoot(original, result.data)) throw Error()
       if (version === undefined) show(result.data)
       else {
         const historical = head.value && historyFor(head.value, result.data, version)
@@ -269,7 +278,11 @@ export function useFormalQuote(legacy: () => LegacyQuote) {
     } catch (error) {
       if (!current(request)) return
       const { code, status } = refusal(error)
-      if (!recover && (status === 503 && code === 'QUOTE_SOURCE_UNAVAILABLE' ||
+      const sourceAction = sourceActions[command.action]
+      if (!recover && status === 409 && code === 'SOURCE_OFFER_CLAIM_REQUIRED' && sourceAction) {
+        persist()
+        message.value = sourceAction
+      } else if (!recover && (status === 503 && code === 'QUOTE_SOURCE_UNAVAILABLE' ||
         ['TECHNICAL_RETRY', 'LOCK_BUSY', 'TEMPORARILY_PAUSED'].includes(code))) {
         persist({ ...frozen, status: 'RETRY' })
         message.value = errors[code] ?? '本次已回滚，可用原键重试或修改草稿'

@@ -59,6 +59,14 @@ public sealed partial class FormalQuoteOwnerV1
                     throw Invalid("ORIGINAL_OPERATION_INPUT_CONFLICT", 409);
                 return replay;
             }
+            // 原键仍可恢复。绑定后不能绕过认领与首条发布，旧单不进入来源协议。
+            if (command.Action is "SAVE" or "COPY" or "SEAL" &&
+                await store.Registered(command.CopyFrom ?? command.QuoteId, token))
+            {
+                var target = command.CopyFrom ?? command.QuoteId;
+                await Visible(access, await store.Head(target, token), token);
+                throw QuoteIssueStoreV1.Required();
+            }
             // 操作键和封存业务键只串行去重。命中原件只需当前可读，后续新写另取动作和字段授权。
             if (command.Action == "SEAL")
             {
@@ -156,7 +164,7 @@ public sealed partial class FormalQuoteOwnerV1
     }
 
     private async Task<QuoteStateV1> Transition(OperationsAccessV1 access, FormalQuoteStoreV1 store, QuoteStateV1 state,
-        QuoteCommandV1 command, CancellationToken ct)
+        QuoteCommandV1 command, CancellationToken ct, OfferSealPlan? offer = null)
     {
         if (command.Action == "REVISE" && state.Phase == "SEALED")
             return state with { Phase = "DRAFT", Review = null, Version = null, Editor = access.ActorId,
@@ -207,7 +215,7 @@ public sealed partial class FormalQuoteOwnerV1
         if (!submit && !apply && !(command.Action == "SEAL" && state.Phase == "APPROVED")) throw Invalid("QUOTE_PHASE_CONFLICT", 409);
         if (state.Sources == null || state.Watermark == null) throw Invalid("QUOTE_SOURCES_REQUIRED");
         RequireLiveSelection(access, state.SelectionExpiresAt);
-        var checkedSources = await Prepare(access, state, state.Body, ct);
+        var checkedSources = await Prepare(access, state, state.Body, ct, offer?.Validation);
         if (Digest(checkedSources.Observation.Sources) != Digest(state.Sources) ||
             checkedSources.Observation.Watermark != state.Watermark) throw Invalid("QUOTE_SOURCE_STALE", 412);
         var previous = state.VersionNo == 0 ? null :
@@ -228,6 +236,17 @@ public sealed partial class FormalQuoteOwnerV1
         var content = new QuoteVersionV1(state.QuoteId, number, previous?.Content.VersionNo, state.Body, state.Sources,
             state.Watermark, checkedSources.Totals, state.Review!, technical, held?.Disclosures ?? [], Mode, Now, access.ActorId);
         var digest = Digest(content);
+        if (offer != null)
+        {
+            var candidate = state with { Phase = "SEALED", Revision = state.Revision + 1, ParentDigest = Digest(state),
+                VersionNo = number, Version = new(content, digest, [], []) };
+            var proposed = new FormalQuoteStoreV1.Original(access.ActorId, command,
+                new(command.OperationId, "SEAL", Digest(command), FormalQuoteStoreV1.Tag(candidate), candidate),
+                access.ReadScopeVersion, Now);
+            var chain = await store.Trace(proposed, ct, proposed: true);
+            await approval.RecheckSealed(access, store, chain, candidate, ct);
+            await offer.Verify(technical, ct);
+        }
         var sealedVersion = held == null ? new QuoteSealedV1(content, digest, [], []) :
             await held.Record(content, digest, previous, command, ct);
         return state with { Phase = "SEALED", VersionNo = number, Version = sealedVersion };
