@@ -74,12 +74,12 @@
 
 - 原 `targetDefinitionRef` 可同时增加 `precheckId` 和 `cutDigest`。未指定仍能诊断，缺前检不产生完整清单。只传一个、空 GUID 或摘要格式错误返回 400。隐藏对象保持原读门，附属目标或来源不可见仍为 UNKNOWN。模型不可读、跨租户或不存在沿用相同 404。预览增加 `boundLocations`、`manifestOperations`、`minimumEnvelopeBytes`、`manifestDigest` 和 `memberManifestDigest`。不返回原件、映射决定或受限位置。计算均先于筛选和分页。
 - 用同一 PostgreSQL 事务内的验证原文、设计快照、物理位置、已提交源观察和准确 WMS 前检形成证据。原始观察按租户、站点、逻辑号查最新序号，核登记事务、准确修订、操作原件和来源内容。设计原件与物化父版分别采用原写者的逐位投影。未改克隆沿用原修订。缺位置、设计不符、头已变、越界和读权缺口不算完整。有记录但原版本或位置修订不合法时返回 422 `SOURCE_LOCATION_VERSION_INVALID`，保留原 lineage。严格线型非法返回 400。
-- 复用现有租户 Target 锁和原生证据锁登记。预留仍先锁 Model、Version、heads。准确 Definition、READY/ADOPT、截点和完整库位读门均由 WMS 复查。以设计与原版的位置并集核对全目标，逐项比 S/B/L、正式决定、依赖、父子、别名、能力与前驱。没有正式分区依据不拆目标。FULL 缺项标记 REVIEW_REQUIRED，DELTA 仅对有前驱证据的遗漏项 KEEP，无删除或自造线枚举。首次有明确初始依据才用 INITIAL，后续沿已提交 APPLIED 原回执还原基线。
+- 复用现有租户 Target 锁和原生证据锁登记。预留先取 Target，再锁 Model、Version、heads。准确 Definition、READY/ADOPT、截点和完整库位读门均由 WMS 复查。以设计与原版的位置并集核对全目标，逐项比 S/B/L、正式决定、依赖、父子、别名、能力与前驱。没有正式分区依据不拆目标。FULL 缺项标记 REVIEW_REQUIRED，DELTA 仅对有前驱证据的遗漏项 KEEP，无删除或自造线枚举。首次有明确初始依据才用 INITIAL，后续沿已提交 APPLIED 原回执还原基线。
 - 旧位置发布号和正 int64 修订原值分列。线型采用 `CP6.Space` 与 `space-location-publication`，schemaVersion 为字符串 `1`。完整成员和操作各最多 2000。无批准时只报告已知字段字节下界，不能视为已通过完整信封限额。提供完整输入后按原 WMS Source、Decode 校验规范域、顺序与原字节，完整 UTF-8 信封最大 2097152 字节，技术分包不得绕过。分别保留原件字节、原生 PlanHash 与规则版本、源快照、raw SHA-256、sourceContent、manifest、memberManifest、producer request/intent 与各版本。说明只影响请求，技术前检换键不改变同截点的业务意图。WMS semanticDigest 仍由接收端决定。旧接收端仍对照旧发布号，未证兼容时不交付。
 
 ### 乙段验收覆盖与未覆盖
 
-以下为代码和用例位置，**均未运行**。甲段既有通过记录只证明甲段输入。乙段未构建、未启动数据库、未运行测试或 Actions。
+下表为第一步的实现及待测清单。第二步实测和属性修订复验见下文。
 
 | 原验收 | 本步实现与定向用例 | 仍需核实 |
 |---|---|---|
@@ -91,9 +91,26 @@
 
 本步的隔离用例仅把外部批准和前驱材料用于内存合同核对，不代表生产签发或 WMS 已采用。未确认可用的生产批准或独立分区授权，不补默认值。上列六条直接和七条间接下游全部保持原依赖。
 
-### 全量结束后的定向验证
+### 第一步留存的验证计划
 
-待主总控另派。脚本及项目清单保存在 `D:/CP6-test-artifacts/WP13-08/b-20261226T153008Z/`。用 `run-b.ps1 -Step <组名> -Head <完整候选提交>` 逐次经 heavy-guard 执行。先 `build`，再按 `manifest`、`preview`、`source`、`target`、`adoption`、`writer`、`unit` 分组核对。主测试复用 Release 输出，单作业、隔离 PostgreSQL。无命中、未执行或失败均不算通过。第二步须核对实际候选、发现数与 TRX，并保留失败及修订后的对应证据。
+第一步交回时等待另派。脚本及项目清单保存在 `D:/CP6-test-artifacts/WP13-08/b-20261226T153008Z/`。用 `run-b.ps1 -Step <组名> -Head <完整候选提交>` 逐次经 heavy-guard 执行。先 `build`，再按 `manifest`、`preview`、`source`、`target`、`adoption`、`writer`、`unit` 分组核对。主测试复用 Release 输出，单作业、隔离 PostgreSQL。无命中、未执行或失败均不算通过。第二步须核对实际候选、发现数与 TRX，并保留失败及修订后的对应证据。
+
+### 乙段第二步与属性修订复验
+
+第一步的待测记录保留为历史。第二步证据在 `D:/CP6-test-artifacts/WP13-08/b-20261226T153008Z/`，各组目录以提交全号区分。三个输入各构建一次，均为 Release、316 条警告、0 错误。首轮 `66e32c99c` 的清单组 4/5，夹具误向未激活仓写库位。改用已绑定仓和独立库位后，`14d922b01` 的清单组 5/5。该提交的预览组 0/1，四个并发预留中，首笔注入回滚后又可能连续遇到三次权限根竞争，最后一个请求耗尽四次尝试。
+
+`c7b01ca12` 将预留写从最多四次改为最多五次整笔尝试，含首笔。仅对确认回滚的 40001、40P01 重开事务，重查授权、预览及原件。读仍最多四次。超时和提交未知均不进入此循环，按设计版查回。封存另按丙段的原键协议处理。该输入的预览 1、源身份 18、目标 12、采用 3、改稿 7、单元 18 全过，复用上一输入的清单 5，七组合计 64/64，零失败、零跳过。
+
+独立复核在 `2f913c96d` 重现只新增 `Custom/Temperature=4 C` 时内容和位置摘要都变了，仍把修订 7 计作当前绑定。原件为 `D:/CP6-test-artifacts/WP13-08-VERIFY-B/ReviewVB.cs:413–446`、`probe-events.txt:4` 和 `manifest-probes/results/p001.trx`。本次在 `46f29d163` 合并树上修正，未改写旧提交。
+
+- 设计写者在原事务中把本次属性变更应用到草稿投影，保存后再与实际内容核对。写者、预览与封存共用 `DesignRowsAsync`。按租户、版、Location 和逻辑号取有效行，以 PostgreSQL 的 `C` 排序规则按名称空间、键排序，每项同时保留值和可空单位。属性行号、来源引用和物理顺序不参与比较。空集合拼接空数组，旧 JSON 数组字节和摘要不变。有属性时只比较含属性的摘要。物化父版必须与克隆逐位相同，设计观察还须匹配准确版本、摘要和原生标签。历史原件不回填。
+- 有观察但不匹配时仍展示历史修订，状态为 `STALE`，不能计入绑定。准确前检下报告逐位 `SOURCE_BINDING_MISSING`，筛选楼层不会隐藏缺口。Ready 且验证有效也不能据此取得批准对象，封存返回 422 `SOURCE_MANIFEST_INCOMPLETE`，不写绑定、发布、目标、来源引用、命令、待发记录或审计。没有给 Excel/CAD 新增签发权限。测试以域对象模拟未签发变更，并用原设计写者在隔离库内提交批次，未实跑导入作业。
+- 无前检的预览在 Serializable 快照中沿原读门核验仓站、全仓范围、定义、历史决定和成员，不取租户目标协调锁，仍报 `TARGET_PRECHECK_MISSING`。有前检时在查定义前取锁。预留和封存仍在写根先取锁，旧采用接口仍按原路径取锁。双连接用例让独立事务持有目标锁，带历史映射的预览在释放前完成。旧编辑、旧发布与反向采纳的请求和响应合同未变。
+- 性能留作后续。独立复核对 1980 个位置实测，带前检且每位一条观察为 6574.41 和 6874.37 毫秒，每位八条为 9262.60 毫秒。历史较深时无前检也变慢。见原复核 `probe-events.txt:7–13`。本轮未优化历史查询或重测大样本，不能据此推算生产分位。
+
+本轮复测包括下文丙段的封存、交错和恢复组。代码为 `dbcfc7af386c937fc718f7e38aba5d3b9cc09b01`。证据根为 `D:/CP6-test-artifacts/WP13-08/br1-20261227T032057Z/`。十项目 Release 构建一次，316 条警告、0 错误。七组共发现、执行、通过 **54 条**，失败和跳过均为 0。清单 6、预览 1、源身份 18、改稿写者 7、封存 8、封存交错 9、恢复 5。各组见代码提交号目录下对应的 `.ok`、`summary.json` 和 `results/p001.trx`，汇总及原件摘要见 `verification.txt`。八次交锁前均无端口监听。
+
+`SpacePubManifest_ReviewVB_AttributeOnlyChange_MustNotInheritSourceRevision` 实测原样克隆绑定 1，只加属性后绑定 0，值改、单位改和软删除均给出缺口。恢复原内容仍能核对原观察，写者提交新增、更新和删除后分别取得修订 8、9、10。相同修订异内容由 `SpacePubManifest_whole_scope_mapping_dependencies_aliases_and_predecessors` 拒绝。`SpacePubFreeze_attribute_gap_on_ready_clone_rejects_before_approval_without_writes` 实测拒绝前后写集相等。其余 15 组比对用例源码、主测试脚本和原 TRX，沿用历史 340 条通过记录，见 `reuse-inputs.json`、`reuse-counts.txt`。它们未在本轮重跑，未计入 54 条。
 
 ## 丙段 · 源批准、一次封存与原键查回
 
