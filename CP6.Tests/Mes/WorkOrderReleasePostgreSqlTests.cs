@@ -876,7 +876,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     private async Task<(ReservationFixture Fixture, WorkOrderService WorkOrders, WorkOrderIntakeReceiptV1 First,
-        string AuthorityVersion)> CreateFirstReleaseOrder(Harness h, Func<string, Task> stage, TimeSpan? validity = null)
+        string AuthorityVersion)> CreateFirstReleaseOrder(Harness h, Func<string, Task> stage, TimeSpan? validity = null,
+            TimeSpan? engineeringPolicyValidity = null)
     {
         var fixture = await SignedReservationSource(h, beforeFreeze: async () =>
         {
@@ -888,7 +889,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await EngineeringAction(h, "plm-controlled-document", "availability");
             foreach (var action in new[] { "effect-manage", "effect-activate" })
                 await EngineeringAction(h, "mes-work-center", action);
-        }, validity: validity ?? TimeSpan.FromHours(4));
+        }, validity: validity ?? TimeSpan.FromHours(4), engineeringPolicyValidity: engineeringPolicyValidity);
         await stage("冻结基线和独立许可已签署");
         var intent = await RegisterIntake(h, fixture);
         var reservation = await ReserveIntake(h, fixture, intent);

@@ -11,7 +11,8 @@ namespace CP6.Tests.Erp;
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     private async Task<(EngineeringRevisionOwnerV1, EngineeringRevisionSnapshotV1, EngineeringRoutingSnapshotV1,
-        EngineeringSourceCheckService, OperationsOwnerV1, EngineeringSourceCheckCommandV1, ContentStore)> PrepareToolOperationCheck(Harness h, bool toolFreeSingleOperation = false, bool singleOutput = false)
+        EngineeringSourceCheckService, OperationsOwnerV1, EngineeringSourceCheckCommandV1, ContentStore)> PrepareToolOperationCheck(Harness h, bool toolFreeSingleOperation = false, bool singleOutput = false,
+        TimeSpan? policyValidity = null)
     {
         var f = await OutputSetup(h, async (parent, step) =>
         {
@@ -48,7 +49,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             return step with { Tools = [spec.Specification!.Reference], Resources = [input.Body.Source], ResourceCapabilities = [catalogue.Reference] };
         }, singleOperation: toolFreeSingleOperation, singleOutput: singleOutput);
         var relationOwner = Outputs(h, f.Quality.Files);
-        var relation = await OutputQualified(h, f);
+        var relation = await OutputQualified(h, f, policyValidity);
         var revisionOwner = new EngineeringRevisionOwnerV1(h.Db, OutputAuthority(h), Documents(h, f.Quality.Files), Specifications(h, f.Quality.Files));
         var revision = await revisionOwner.ReadAsync(f.Manufacturing.Body.RevisionOrigin.Id, null);
         var sources = new[] { ("EBOM", f.Manufacturing.Body.EbomRef), ("MBOM", f.Manufacturing.Body.MbomRef), ("ROUTING", f.Manufacturing.Body.RoutingRef) };

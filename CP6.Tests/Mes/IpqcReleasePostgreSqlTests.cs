@@ -26,7 +26,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         foreach (var action in new[] { "ipqc.resolve", "ipqc.bind" })
             await EngineeringAction(h, OperationsOwnerV1.Quality, action);
         await OutputActions(h);
-        var (f, orders, original, _) = await CreateFirstReleaseOrder(h, _ => Task.CompletedTask, TimeSpan.FromHours(36));
+        var (f, orders, original, _) = await CreateFirstReleaseOrder(h, _ => Task.CompletedTask, TimeSpan.FromHours(36),
+            engineeringPolicyValidity: TimeSpan.FromDays(3));
         var snapshot = await orders.ReadManufacturingSnapshotAsync(original.WorkOrderId, original.SnapshotId, default);
         var operation = Assert.Single(snapshot.Operations);
         var id = operation.Operation.OccurrenceId;
