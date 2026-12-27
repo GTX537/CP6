@@ -241,7 +241,7 @@ R2 的 `WP1060R2_remote_rows_continue_and_check_the_last_original` 改为 `WP106
 
 ### 丙二实测与未通过项
 
-十项目 Release 编译通过，318 个警告、0 个错误。隔离 PostgreSQL 18 按每组最后一次结果汇总，23 组发现并执行 120 例，115 例通过，5 例失败，0 跳过。下表中普通角色一行的两项方法均未通过，其余所列用例通过。用例前缀为 `WP1060C_`，代码位于 `CP6.Tests/Erp/StockMoveTransactionPostgreSqlTests.cs` 和 `StockManagedMove*.cs`。普通角色完整路径仍阻塞交付。
+十项目 Release 编译通过，318 个警告、0 个错误。隔离 PostgreSQL 18 按每组最后一次结果汇总，23 组发现并执行 121 例，117 例通过，4 例失败，0 跳过。沿用丙二续测 21 组的 115 例，普通角色两组按本轮末次结果计入。用例前缀为 `WP1060C_`，代码位于 `CP6.Tests/Erp/StockMoveTransactionPostgreSqlTests.cs` 和 `StockManagedMove*.cs`。普通角色完整路径仍阻塞交付。
 
 |验收|用例与记录内容|
 |---|---|
@@ -261,13 +261,15 @@ R2 的 `WP1060R2_remote_rows_continue_and_check_the_last_original` 改为 `WP106
 |STK-TC-043|TargetCountRace，三种活动盘点状态、双连接两种胜序、移动先提交后的回放。|
 |其他保护|NoSourceNoEffect 及 LateCommitAfterCut、HiddenAndReplayAfterRevocation 及 SealAndReject、RosterAndCapacityCannotBypassEachOther、NamedTransitRealSide。|
 |规模|Lines500、Spans2000、Bytes2MiB。三类字节数独立调整并断言 2,097,151、2,097,152、2,097,153，超限须返回 413 且业务零增量。|
-|普通角色|OrdinaryMemberPostsAndReadsBothLegs、MissingHoldOrDomainWriteRollsBack。区分登录角色直接持有和组成员继承。夹具中回滚路径采集的关系和补授仅供测量，不能推断现有迁移权限齐备。|
+|普通角色|OrdinaryMemberPostsAndReadsBothLegs 两例均失败。MissingHoldOrDomainWriteRollsBack 四例中，site、receipt 通过，domain、movement 失败。|
 
 丙二续测的五例均在 `PhysicalSiteIdentityReaderV1.ReadOwnedAsync` 校验 `v.source_json=cp6_physical_site_identity_v1.payload(to_jsonb(s))` 时缺函数 EXECUTE，返回 42501。三个缺权负例也先在此失败。原始失败保留在下述丙二续测目录。
 
 **隔离夹具补授。** 仅在本机隔离库为新建普通登录或其临时组按完整签名授权。保留原 20 项，另补站点 `payload(jsonb)` 和部门映射触发器调用的 `cp6_authentication_v1.bump_admission_revision(uuid,text)`。后者的插入或更新还依赖 `identity_admission_revisions` 三列插入，行版本触发器依赖 `cp6_storage_core.rowversion_v1` 的 USAGE。直接持有组别安装的原生读策略只允许查询，夹具仅为该登录按原租户函数限定库存新增和更新、流水新增及 stock-transaction 映射新增。组继承场景只向组补授。两种场景均使用非特权普通连接，不向 PUBLIC 授权。
 
-**部署前另行核对和授权。** Space、IAM 核站点架构 USAGE、heads、versions、Space_Site 的读取和锁、payload 执行权，核主体、范围、原生写围栏、部门继承的组织版本更新与审计写入。采购、入库、工程与仓储核 PR、GR、IN、工程和地点锁函数及原件读权，含 `cp6_pur_gr_v1.hold_receipt(uuid,uuid)`。容量核 domains 表锁、行锁和 UPDATE，operations、shares、used_ranges 读写。库存核行版本序列、库存与流水、业务序号、过账原件、名册、结果及原键读回。须按正式身份核直接授权、组继承和租户行策略，缺项由对应负责人另行处理。夹具清单不能用作生产授权脚本，本轮未改产品授权或迁移，未核生产 ACL。
+**本轮复验。** 首次两种登录均已越过站点，随后位置就绪检查按名称解析触发器时缺 `cp6_space_bin_v1` 的 USAGE。第二次在隔离夹具补齐该架构、库存写门及不可变触发器架构的 USAGE，并为位置列核对补 `Space_Location` 的 TenantId、LocationCode 两列读权。位置检查通过后，两种登录均在 `ControlledDocumentStoreV1.cs:35` 回读免检依据时缺 `cp6_controlled_document_v1.ready()` 的 EXECUTE，返回 42501。尚未实证普通会话提交双腿、余额、部门继承和原命令恢复。故意缺站点或收货函数的两例分别命中 payload、hold_receipt，普通会话无在途事务、无本批移动流水，独立观察连接的业务摘要未变。另两例先缺 ready，未命中 domains 和 T_StockTransaction，未到零残留断言。两次输入及 TRX 见 `D:/CP6-test-artifacts/WP10-60/c2e-20261227T075237Z/c2e-verified.json`，函数调用对照及漏项见同目录 `routines.md`。
+
+**部署前另行核对和授权。** Space、IAM 核站点和库位架构 USAGE、heads、versions、Space_Site 的读取和锁、payload 执行权，核主体、范围、原生写围栏、部门继承的组织版本更新与审计写入。采购、入库、工程与仓储核 PR、GR、IN、工程和地点锁函数及原件读权，含 `cp6_pur_gr_v1.hold_receipt(uuid,uuid)`。文档、质量与审批负责人还须核受控文档 ready、availability_ready，文件 ready、workflow_ready，规格 ready，以及评审应用、事实、决定、任务、启动、接收、绑定和流程定义的嵌套检查。核实各层架构 USAGE 和函数 EXECUTE，不能只从表锁推断。容量核 domains 表锁、行锁和 UPDATE，operations、shares、used_ranges 读写。库存核行版本序列、库存与流水、业务序号、过账原件、名册、结果及原键读回。须按正式身份核直接授权、组继承和租户行策略，缺项由对应负责人另行处理。夹具清单不能用作生产授权脚本，本轮未改产品授权或迁移，未核生产 ACL。
 
 受管过账先按采购原件裁决需检，再独立核计划质态。名册终检复核同事务新增流水的部门继承及版本变化，仍以当前权限、签发范围和原池读权核准。修正后混合需检、整件串号、具名在途和跨站覆盖复测通过。有归属路径通过回滚预演，普通登录结果如上。逐组输入、历次失败、TRX 及五个新库单例见本机 `D:/CP6-test-artifacts/WP10-60/c2c-20261226T181827Z/` 下的 `c2d-verified.json`、`c2d-table.md`、`c2d-singles.json`。复用前轮编译修正、transaction 和 same，后续仅按改动影响补验。
 
