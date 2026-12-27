@@ -266,6 +266,17 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await ordinary.OpenAsync();
             await using var context = server.ContextForDatabase(control.Database, new TenantContext { CurrentTenantId = h.Tenant });
             context.Database.SetDbConnection(ordinary);
+            if (!inherited)
+            {
+                // 与 StockMovementWriteContextV1 一致，直接持有写围栏的登录由外层整笔回滚。
+                // 审计触发器更新权限根时需保留顶层事务号，供下一腿的 before_write 核对。
+                context.Database.AutoSavepointsEnabled = false;
+                Assert.True(await context.Database.SqlQueryRaw<bool>("""
+                    SELECT EXISTS (SELECT FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) a
+                      WHERE p.oid='cp6_stock_write_fence_v1.acquire(uuid)'::regprocedure
+                        AND a.grantee=session_user::regrole AND a.privilege_type='EXECUTE') AS "Value"
+                    """).SingleAsync());
+            }
             Assert.True(await context.Database.SqlQuery<bool>($"""
                 SELECT session_user={principal} AND current_user=session_user AND NOT rolsuper AND NOT rolbypassrls
                     AND NOT rolcreaterole AS "Value" FROM pg_roles WHERE rolname=session_user
