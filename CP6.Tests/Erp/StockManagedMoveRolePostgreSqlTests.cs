@@ -44,8 +44,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             return (await PrepareMoveAsync(f, plan, claims, metered: true), birth, mapping);
         }
 
-        private sealed record MoveCall(long Id, string Signature, long Calls, string Language, bool IsTrigger,
-            string Catalogs, bool Metadata);
+        private sealed record MoveCall(long Id, string Signature, long Calls, string Language, bool IsTrigger);
 
         private static async Task<MoveCall[]> MoveCallsAsync(CP6Context db, bool inTransaction)
         {
@@ -55,10 +54,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var sql = $"""
                 SELECT s.funcid::bigint AS "Id",
                        format('%I.%I(%s)',s.schemaname,s.funcname,replace(oidvectortypes(p.proargtypes),', ',',')) AS "Signature",
-                       s.calls AS "Calls", l.lanname::text AS "Language", p.prorettype='trigger'::regtype AS "IsTrigger",
-                       ARRAY_TO_STRING(ARRAY(SELECT DISTINCT m[2] FROM regexp_matches(p.prosrc,
-                           'to_reg(class|procedure)\s*\(\s*''(cp6_[a-z0-9_]+)\.', 'gi') m), ',') AS "Catalogs",
-                       p.prosrc ILIKE '%information_schema%' AS "Metadata"
+                       s.calls AS "Calls", l.lanname::text AS "Language", p.prorettype='trigger'::regtype AS "IsTrigger"
                 FROM {view} s JOIN pg_proc p ON p.oid=s.funcid JOIN pg_language l ON l.oid=p.prolang
                 WHERE s.calls>0 ORDER BY 2
                 """;
@@ -67,8 +63,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
         private void RecordCalls(string phase, MoveCall[] calls)
         {
+            output.WriteLine($"函数统计 {phase} 共 {calls.Length} 项。");
             foreach (var call in calls)
-                output.WriteLine($"函数统计 {phase} {call.Id} {call.Signature} {call.Calls} {call.Language} 触发={call.IsTrigger} 目录={call.Catalogs} 元数据={call.Metadata}");
+                output.WriteLine($"函数统计 {phase} {call.Id} {call.Signature} {call.Calls} {call.Language} 触发={call.IsTrigger}");
         }
 
         private static async Task<NpgsqlConnection> TrackMoveAsync(CP6Context db)
@@ -98,7 +95,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var delta = after.Select(x => x with { Calls = x.Calls - baseline.GetValueOrDefault(x.Id) })
                 .Where(x => x.Calls > 0).ToArray();
             RecordCalls("增量", delta);
-            Assert.NotEmpty(delta);
+            Assert.Contains(delta, x => x.Signature == "cp6_capacity_v1.balance_validate()");
+            Assert.Contains(delta, x => x.Signature == "cp6_stock_posting_v1.check_pool_write()");
             return delta;
         }
 
@@ -131,8 +129,45 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.NotEmpty(relations);
             c.Source.Release.Before = null;
             RecordCalls("预演", rehearsal);
-            Assert.NotEmpty(rehearsal);
+            Assert.Contains(rehearsal, x => x.Signature == "cp6_operations_owner_v1.mapping_revision()");
             MoveCall[] committed = !inherited && missing == null ? await CommittedMoveCallsAsync(control.Database) : [];
+            // 固定完整签名。统计只用于核对，不能把运行中新出现的函数自动授给测试角色。
+            const string site = "cp6_physical_site_identity_v1.payload(jsonb)";
+            const string receipt = "cp6_pur_gr_v1.hold_receipt(uuid,uuid)";
+            string[] routines =
+            [
+                "cp6_authentication_v1.acquire()", "cp6_platform_admin_guard_v1.acquire()",
+                "cp6_scope_authorization_v1.writers_ready()", "cp6_authentication_v1.bump_admission_revision(uuid,text)",
+                site, "cp6_location_hierarchy_v1.ready()", "cp6_location_control_v1.ready()",
+                "cp6_location_control_v1.open_blocks(uuid,uuid)", "cp6_location_draft_v1.ready()",
+                "cp6_location_kind_v1.lock_read()", "cp6_pur_gr_v1.hold_arrival(uuid,uuid)", receipt,
+                "cp6_pur_gr_v1.committed_tuple(xid)", "cp6_pur_gr_v1.committed_facts(uuid,uuid,pg_snapshot)",
+                "cp6_inbound_receipt_v1.hold_request(uuid,uuid)", "cp6_inbound_receipt_v1.hold_source(uuid,text)",
+                "cp6_engineering_baseline_v1.hold_source(text)", "cp6_quality_specification_v1.ready()",
+                "cp6_controlled_document_v1.ready()", "cp6_controlled_document_v1.availability_ready()",
+                "cp6_file_content_v1.ready()", "cp6_file_content_v1.workflow_ready()",
+                "cp6_document_review_application_v1.ready()", "cp6_document_review_fact_v1.ready()",
+                "cp6_document_review_v1.ready()", "cp6_approval_decision_v2.ready()",
+                "cp6_approval_decision_v2.ready_before_recovery()", "cp6_approval_tasks_v2.ready()",
+                "cp6_approval_start_v2.ready()", "cp6_approval_start_v2.ready_before_subflows()",
+                "cp6_approval_intake_v2.ready()", "cp6_approval_binding_v2.ready()",
+                "cp6_workflow_authoring_v2.activation_ready()", "cp6_workflow_authoring_v2.publication_ready()",
+                "cp6_workflow_authoring_v2.ready()"
+            ];
+            // 触发器由数据库调用，只检查覆盖，不向登录或组补授触发器入口。
+            string[] triggers =
+            [
+                "cp6_authentication_v1.before_change()", "cp6_operations_owner_v1.mapping_revision()",
+                "cp6_operations_owner_v1.mapping_validate()", "cp6_capacity_v1.balance_validate()",
+                "cp6_capacity_v1.domain_update()", "cp6_capacity_v1.use_validate()",
+                "cp6_privacy_disposition_v1.gate()", "cp6_privacy_security_fields_v1.native_row()",
+                "cp6_stock_move_v1.reject_legacy_writer()", "cp6_stock_ordinary_authority_v1.before_write()",
+                "cp6_stock_posting_v1.check_pool_write()", "cp6_storage_core.set_rowversion_v1()",
+                "cp6_warehouse_draft_v1.use_guard()"
+            ];
+            var unknown = rehearsal.Concat(committed).Where(x => !(x.IsTrigger ? triggers : routines).Contains(x.Signature))
+                .Select(x => x.Signature).Distinct().Order().ToArray();
+            Assert.True(unknown.Length == 0, $"固定名单缺少函数 {string.Join("、", unknown)}");
             var suffix = Guid.NewGuid().ToString("N");
             var principal = "move_user_" + suffix;
             var recipient = inherited ? "move_group_" + suffix : principal;
@@ -165,33 +200,15 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 await command.ExecuteNonQueryAsync();
             }
             if (inherited) await Apply($"CREATE ROLE {recipient} NOLOGIN; GRANT {recipient} TO {principal}");
-            // 固定完整签名，避免把别的架构或同名重载一并授给测试角色。
-            const string site = "cp6_physical_site_identity_v1.payload(jsonb)";
-            const string receipt = "cp6_pur_gr_v1.hold_receipt(uuid,uuid)";
-            string[] routines =
-            [
-                "cp6_authentication_v1.acquire()", "cp6_platform_admin_guard_v1.acquire()",
-                "cp6_scope_authorization_v1.writers_ready()", "cp6_authentication_v1.bump_admission_revision(uuid,text)",
-                site, "cp6_location_hierarchy_v1.ready()", "cp6_location_control_v1.ready()",
-                "cp6_location_control_v1.open_blocks(uuid,uuid)", "cp6_location_draft_v1.ready()",
-                "cp6_location_kind_v1.lock_read()", "cp6_main_owner_v1.pr_hold_receipt_head(uuid,uuid)",
-                "cp6_main_owner_v1.pr_hold_receipt_grant(uuid,uuid)",
-                "cp6_main_owner_v1.pr_receipt_site_for(uuid,uuid,text,text,boolean)",
-                "cp6_pur_gr_v1.hold_arrival(uuid,uuid)", receipt, "cp6_pur_gr_v1.committed_tuple(xid)",
-                "cp6_pur_gr_v1.committed_facts(uuid,uuid,pg_snapshot)",
-                "cp6_inbound_receipt_v1.hold_request(uuid,uuid)", "cp6_inbound_receipt_v1.hold_source(uuid,text)",
-                "cp6_engineering_baseline_v1.hold_source(text)", "cp6_engineering_baseline_v1.ready()",
-                "cp6_fin_fx_v1.gate(uuid)"
-            ];
-            var unknown = rehearsal.Concat(committed).Select(x => x.Signature).Except(routines).Order().ToArray();
-            Assert.True(unknown.Length == 0, $"固定名单缺少函数 {string.Join("、", unknown)}");
             var baseline = await db.Database.SqlQuery<int>($"""
                 SELECT count(*)::int AS "Value" FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
                 JOIN pg_roles r ON r.oid=a.grantee WHERE r.rolname={principal}
                 """).SingleAsync();
             output.WriteLine($"安装后、夹具补授前，登录角色直接关系权限数 {baseline}，纯继承 {inherited}。");
             // ready 和 ReadBindings 按名称解析触发器，不产生对应架构的业务表锁。
-            string[] catalogs = ["cp6_space_bin_v1", "cp6_stock_ordinary_authority_v1", "cp6_rma_formal_v1", "cp6_storage_core"];
+            // 审批启动还按名称检查子流程关系及其触发器。
+            string[] catalogs = ["cp6_space_bin_v1", "cp6_stock_ordinary_authority_v1", "cp6_rma_formal_v1",
+                "cp6_storage_core", "cp6_approval_runtime_v2"];
             foreach (var schema in relations.Select(r => r.SchemaName).Concat(routines.Select(r => r.Split('.')[0]))
                          .Concat(catalogs).Distinct())
                 await Apply($"GRANT USAGE ON SCHEMA {schema} TO {recipient}");
