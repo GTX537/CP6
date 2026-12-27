@@ -120,9 +120,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 JOIN pg_roles r ON r.oid=a.grantee WHERE r.rolname={principal}
                 """).SingleAsync();
             output.WriteLine($"安装后、夹具补授前，登录角色直接关系权限数 {baseline}，纯继承 {inherited}。");
+            // ready 和 ReadBindings 按名称解析触发器，不产生对应架构的业务表锁。
+            string[] catalogs = ["cp6_space_bin_v1", "cp6_stock_ordinary_authority_v1", "cp6_rma_formal_v1", "cp6_storage_core"];
             foreach (var schema in relations.Select(r => r.SchemaName).Concat(routines.Select(r => r.Split('.')[0]))
-                         .Append("cp6_storage_core").Distinct())
+                         .Concat(catalogs).Distinct())
                 await Apply($"GRANT USAGE ON SCHEMA {schema} TO {recipient}");
+            // ready 还从 information_schema.columns 核对仅含位置列的消费者。
+            await Apply($"""GRANT SELECT ("TenantId","LocationCode") ON public."Space_Location" TO {recipient}""");
             foreach (var routine in routines)
             {
                 if ((missing == "receipt" && routine == receipt) || (missing == "site" && routine == site)) continue;
