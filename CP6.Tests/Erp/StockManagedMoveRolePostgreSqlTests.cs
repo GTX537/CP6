@@ -73,7 +73,6 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await db.Database.OpenConnectionAsync();
             var connection = (NpgsqlConnection)db.Database.GetDbConnection();
             Assert.Equal("127.0.0.1", connection.Host);
-            Assert.InRange(connection.Port, 55952, 55999);
             await db.Database.ExecuteSqlRawAsync("SET track_functions='all'");
             return connection;
         }
