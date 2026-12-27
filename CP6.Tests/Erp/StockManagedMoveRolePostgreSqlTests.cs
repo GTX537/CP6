@@ -28,11 +28,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         [InlineData("site")]
         public Task WP1060C_MissingHoldOrDomainWriteRollsBack(string missing) => RoleMoveAsync(true, missing);
 
-        // 仅供隔离库量测。先在回滚的完整业务路径记录实际关系，再对新建角色按表和函数单独补授。
-        // 这里的补授只能说明该组测试权限的效果，不是对迁移原授或生产角色的结论。
-        private async Task RoleMoveAsync(bool inherited, string? missing)
+        private static async Task<(ManagedCase Case, StockPostingLineAuthorityV1 Birth, MappingHarness Mapping)>
+            PrepareRoleMoveAsync(MoveFixture f)
         {
-            await using var f = await MovePurchases("NONE", true, "100");
             var h = f.H;
             var db = h.Db;
             var birth = await BirthAsync(f, f.Roots[0]);
@@ -43,11 +41,82 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var claims = await ClaimsAsync(f, two: true);
             var plan = await MovePlanAsync(f, [new(birth, birth.Places[0], target,
                 [new(f.Roots[0], "0", "20")], Retained(claims))], claims);
-            var c = await PrepareMoveAsync(f, plan, claims, metered: true);
+            return (await PrepareMoveAsync(f, plan, claims, metered: true), birth, mapping);
+        }
+
+        private sealed record MoveCall(long Id, string Signature, long Calls, string Language, bool IsTrigger,
+            string Catalogs, bool Metadata);
+
+        private static async Task<MoveCall[]> MoveCallsAsync(CP6Context db, bool inTransaction)
+        {
+            if (!inTransaction)
+                await db.Database.ExecuteSqlRawAsync("SELECT pg_stat_force_next_flush()");
+            var view = inTransaction ? "pg_stat_xact_user_functions" : "pg_stat_user_functions";
+            var sql = $"""
+                SELECT s.funcid::bigint AS "Id",
+                       format('%I.%I(%s)',s.schemaname,s.funcname,replace(oidvectortypes(p.proargtypes),', ',',')) AS "Signature",
+                       s.calls AS "Calls", l.lanname::text AS "Language", p.prorettype='trigger'::regtype AS "IsTrigger",
+                       ARRAY_TO_STRING(ARRAY(SELECT DISTINCT m[2] FROM regexp_matches(p.prosrc,
+                           'to_reg(class|procedure)\s*\(\s*''(cp6_[a-z0-9_]+)\.', 'gi') m), ',') AS "Catalogs",
+                       p.prosrc ILIKE '%information_schema%' AS "Metadata"
+                FROM {view} s JOIN pg_proc p ON p.oid=s.funcid JOIN pg_language l ON l.oid=p.prolang
+                WHERE s.calls>0 ORDER BY 2
+                """;
+            return await db.Database.SqlQueryRaw<MoveCall>(sql).ToArrayAsync();
+        }
+
+        private void RecordCalls(string phase, MoveCall[] calls)
+        {
+            foreach (var call in calls)
+                output.WriteLine($"函数统计 {phase} {call.Id} {call.Signature} {call.Calls} {call.Language} 触发={call.IsTrigger} 目录={call.Catalogs} 元数据={call.Metadata}");
+        }
+
+        private static async Task<NpgsqlConnection> TrackMoveAsync(CP6Context db)
+        {
+            await db.Database.OpenConnectionAsync();
+            var connection = (NpgsqlConnection)db.Database.GetDbConnection();
+            Assert.Equal("127.0.0.1", connection.Host);
+            Assert.InRange(connection.Port, 55952, 55999);
+            await db.Database.ExecuteSqlRawAsync("SET track_functions='all'");
+            return connection;
+        }
+
+        // 独立新库做同一笔移动，包含提交时的延迟约束、回读和原键恢复，不改变普通登录将要使用的原件。
+        private async Task<MoveCall[]> CommittedMoveCallsAsync(string originalDatabase)
+        {
+            await using var f = await MovePurchases("NONE", true, "100");
+            var (c, birth, mapping) = await PrepareRoleMoveAsync(f);
+            var db = f.H.Db;
+            var connection = await TrackMoveAsync(db);
+            Assert.NotEqual(originalDatabase, connection.Database);
+            var before = await MoveCallsAsync(db, false);
+            await CheckRoleMoveAsync(c, db, birth, mapping);
+            var after = await MoveCallsAsync(db, false);
+            RecordCalls("提交前", before);
+            RecordCalls("恢复后", after);
+            var baseline = before.ToDictionary(x => x.Id, x => x.Calls);
+            var delta = after.Select(x => x with { Calls = x.Calls - baseline.GetValueOrDefault(x.Id) })
+                .Where(x => x.Calls > 0).ToArray();
+            RecordCalls("增量", delta);
+            Assert.NotEmpty(delta);
+            return delta;
+        }
+
+        // 仅供隔离库量测。按回滚预演的关系锁和固定的函数签名分别补授。
+        private async Task RoleMoveAsync(bool inherited, string? missing)
+        {
+            await using var f = await MovePurchases("NONE", true, "100");
+            var (c, birth, mapping) = await PrepareRoleMoveAsync(f);
+            var h = f.H;
+            var db = h.Db;
+            var control = await TrackMoveAsync(db);
             MoveRelation[] relations = [];
+            MoveCall[] rehearsal = [];
             c.Source.Release.Before = async (context, phase) =>
             {
                 if (phase != StockMovePhaseV1.Final) return;
+                Assert.Same(control, context.Database.GetDbConnection());
+                rehearsal = await MoveCallsAsync(context, true);
                 relations = await context.Database.SqlQueryRaw<MoveRelation>("""
                     SELECT n.nspname::text AS "SchemaName",format('%I.%I',n.nspname,c.relname) AS "Relation",
                            string_agg(DISTINCT l.mode,',' ORDER BY l.mode) AS "Modes"
@@ -61,10 +130,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.Equal("LOCK_PLAN_UNPROVEN", (await NoChangeAsync(c)).Message);
             Assert.NotEmpty(relations);
             c.Source.Release.Before = null;
-            await db.Database.OpenConnectionAsync();
-            var control = (NpgsqlConnection)db.Database.GetDbConnection();
-            Assert.Equal("127.0.0.1", control.Host);
-            Assert.InRange(control.Port, 55952, 55999);
+            RecordCalls("预演", rehearsal);
+            Assert.NotEmpty(rehearsal);
+            MoveCall[] committed = !inherited && missing == null ? await CommittedMoveCallsAsync(control.Database) : [];
             var suffix = Guid.NewGuid().ToString("N");
             var principal = "move_user_" + suffix;
             var recipient = inherited ? "move_group_" + suffix : principal;
@@ -115,6 +183,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 "cp6_engineering_baseline_v1.hold_source(text)", "cp6_engineering_baseline_v1.ready()",
                 "cp6_fin_fx_v1.gate(uuid)"
             ];
+            var unknown = rehearsal.Concat(committed).Select(x => x.Signature).Except(routines).Order().ToArray();
+            Assert.True(unknown.Length == 0, $"固定名单缺少函数 {string.Join("、", unknown)}");
             var baseline = await db.Database.SqlQuery<int>($"""
                 SELECT count(*)::int AS "Value" FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
                 JOIN pg_roles r ON r.oid=a.grantee WHERE r.rolname={principal}
@@ -216,11 +286,19 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 output.WriteLine($"普通会话 {denied.SqlState} 命中 {expected}，无移动流水，业务摘要未变。");
                 return;
             }
+            await CheckRoleMoveAsync(current, context, birth, mapping);
+            output.WriteLine("普通会话双腿 -20/+20，余额 80/20，源腿继承部门，原命令回读一致且无新增。");
+        }
+
+        private static async Task CheckRoleMoveAsync(ManagedCase current, CP6Context context,
+            StockPostingLineAuthorityV1 birth, MappingHarness mapping)
+        {
+            var h = current.H;
             var posted = await current.Post();
             var movements = posted.Result!.RelatedMovementIds;
             Assert.Equal(2, movements.Length);
             var committed = await FootprintAsync(h);
-            var recovered = await current.Recover(plan.Intent.Id);
+            var recovered = await current.Recover(current.Plan.Intent.Id);
             Assert.Equal(posted.OperationId, recovered.OperationId);
             Assert.Equal(movements, recovered.Result!.RelatedMovementIds);
             Assert.Equal(committed, await FootprintAsync(h));
@@ -237,7 +315,6 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 AND department_id={mapping.Child} AND enabled
                 """).SingleAsync();
             Assert.Equal(legs["RMA-Q"].Id, inheritedLeg);
-            output.WriteLine("普通会话双腿 -20/+20，余额 80/20，源腿继承部门，原命令回读一致且无新增。");
         }
     }
 }
