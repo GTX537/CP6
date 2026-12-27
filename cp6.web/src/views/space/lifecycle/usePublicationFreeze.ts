@@ -3,7 +3,7 @@ import { AUTH_EVENT, identityStamp, SPACE_FREEZE_RECOVERY_KEY as slot } from '@/
 import { usePermissionStore } from '@/stores/permission'
 import { publicationApi as api, type FreezeContext, type Original, type Preview, type PreviewInput,
   type Reservation, type SealResult } from '@/api/space/publication'
-import { matchesContext, matchesIdentity, matchesOriginal, matchesPreview, matchesResult, prepareSeal, uuid,
+import { matchesContext, matchesIdentity, matchesOriginal, matchesPage, matchesResult, prepareSeal, uuid,
   validInput, validPending, type PendingSeal } from './publicationContract'
 
 export interface Scope {
@@ -16,7 +16,7 @@ const blank = () => ({ versionId: '', warehouseId: '', targetId: '', version: ''
   precheckId: '', cutDigest: '', manifestKind: 'FULL_SNAPSHOT', blockingOnly: false })
 const emptyDecision = () => ({ decisionId: '', decisionVersion: '', decisionDigest: '', reason: '' })
 type Step = 'preview' | 'page' | 'reserve' | 'reservation' | 'seal' | 'lookup' | 'original'
-interface Problem { response?: { status?: number, data?: { code?: string } } }
+interface Problem { response?: { status?: number, data?: { code?: string | number } } }
 const errors: Record<string, string> = {
   SOURCE_APPROVAL_REQUIRED: 'required', SOURCE_APPROVAL_INVALID: 'invalidApproval',
   SOURCE_INTENT_CONFLICT: 'conflict', SOURCE_VERSION_FROZEN: 'frozen', SPACE_PREVIEW_STALE: 'stale',
@@ -26,7 +26,9 @@ const errors: Record<string, string> = {
 }
 function failure(error: unknown, step: Step) {
   const response = (error as Problem | null)?.response
-  const status = response?.status, code = response?.data?.code || ''
+  const status = response?.status, code = response?.data?.code
+  // 写请求收到 401 时，传输层无法确认是否已提交，只能查回原编号。
+  if (status === 401 && step === 'seal') return 'unknown'
   if (status === 401 || status === 403 || status === 404) return 'restricted'
   if (step === 'lookup') return 'unknown'
   if (status === 503 && step === 'seal') {
@@ -36,7 +38,7 @@ function failure(error: unknown, step: Step) {
   if (status === 409 && code === 'REQUEST_CONTENT_CONFLICT') return 'keyConflict'
   if (status === 412) return 'stale'
   if (status && [400, 409, 413, 422].includes(status))
-    return Object.hasOwn(errors, code) ? errors[code]! : status === 409 ? 'conflict' : 'invalid'
+    return typeof code === 'string' && Object.hasOwn(errors, code) ? errors[code]! : status === 409 ? 'conflict' : 'invalid'
   return step === 'seal' ? 'unknown' : step === 'reserve' ? 'reserveUnknown' : 'readFailed'
 }
 
@@ -146,7 +148,7 @@ export function usePublicationFreeze(scope: Scope) {
     if (!validInput(request) || (more && !old?.nextCursor)) { message.value = 'invalid'; return }
     await run(more ? 'page' : 'preview', () => old ? api.page(old.previewId, draft.blockingOnly, old.nextCursor!) :
       api.preview(request, draft.blockingOnly), page => {
-      if (!matchesPreview(request, page) || page.status !== selected.value?.status || page.purpose !== selected.value?.purpose ||
+      if (!matchesPage(request, page, draft.blockingOnly, old) || page.status !== selected.value?.status || page.purpose !== selected.value?.purpose ||
         (old && (page.previewDigest !== old.previewDigest || page.previewId !== old.previewId ||
           page.totalItems !== old.totalItems || page.filteredItems !== old.filteredItems ||
           page.totalIssues !== old.totalIssues || page.blockingCount !== old.blockingCount ||

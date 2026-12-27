@@ -65,7 +65,8 @@ export const messages = { 'zh-CN': language(0), en: language(1) }
 export const issueLabels: Record<string, keyof typeof labels> = {
   SOURCE_STALE: 'STALE', SOURCE_UNKNOWN: 'UNKNOWN', SOURCE_BINDING_MISSING: 'missing', SOURCE_VERSION_FROZEN: 'frozen',
   TARGET_UNKNOWN: 'UNKNOWN', TARGET_STALE: 'outdated', TARGET_PRECHECK_INVALID: 'precheck', TARGET_PRECHECK_STALE: 'precheck',
-  TARGET_PRECHECK_MISSING: 'precheck', VALIDATION_NOT_CURRENT: 'check', DESIGN_NOT_READY: 'Draft', SCENARIO_NOT_ELIGIBLE: 'scenario',
+  TARGET_PRECHECK_MISSING: 'precheck', VALIDATION_NOT_CURRENT: 'check', SOURCE_PLAN_UNPROVEN: 'check',
+  DESIGN_NOT_READY: 'Draft', SCENARIO_NOT_ELIGIBLE: 'scenario',
   NOT_IN_TARGET: 'incomplete', TARGET_MEMBERS_MISSING: 'incomplete', MAPPING_INCOMPLETE: 'incomplete',
   CONTENT_MUTATION_UNRESOLVED: 'unresolved', MANIFEST_TOO_LARGE: 'tooLarge', ENVELOPE_TOO_LARGE: 'tooLarge',
   MISSING_FROM_SNAPSHOT: 'review', SOURCE_REVISION_CONFLICT: 'invalidRevision',

@@ -56,7 +56,7 @@ export interface Preview {
   issues: { code: string, logicalId: string | null, severity: string }[]
   items: PreviewItem[]
   nextCursor: string | null
-  sourceFrontier: { revision: number }
+  sourceFrontier: { revision: number, publicationId: string | null }
 }
 export interface Reservation {
   versionId: string
@@ -79,6 +79,7 @@ export interface FreezeContext {
   expectedWriteGateRevision: string
   approvalBinding: {
     siteId: string, modelId: string, identity: Reservation, contextRef: string, previewDigest: string,
+    frontier: Preview['sourceFrontier'],
     targets: { targetId: string, definitionVersion: string, definitionDigest: string, cutDigest: string }[]
   } | null
 }
@@ -123,13 +124,14 @@ export interface Original {
 export interface Locator { operationKind: string, targetKey: string, operationKey: string }
 
 const root = '/space/publications/v1/'
+export const publicationPageSize = 50
 const config = { handleErrorLocally: true, timeout: 60000 }
 export const publicationApi = {
   preview: (input: PreviewInput, blockingOnly: boolean) =>
-    http.post<unknown, Preview>(root + 'previews', input, { ...config, params: { blockingOnly, limit: 50 } }),
+    http.post<unknown, Preview>(root + 'previews', input, { ...config, params: { blockingOnly, limit: publicationPageSize } }),
   page: (previewId: string, blockingOnly: boolean, cursor: string) =>
     http.get<unknown, Preview>(root + 'previews/' + encodeURIComponent(previewId) + '/items',
-      { ...config, params: { blockingOnly, limit: 50, cursor } }),
+      { ...config, params: { blockingOnly, limit: publicationPageSize, cursor } }),
   reserve: ({ previewId, previewDigest }: Preview) =>
     http.post<unknown, FreezeContext>(root + 'reservations', { previewId, previewDigest }, config),
   reservation: (versionId: string) => http.get<unknown, Reservation>(root + 'versions/' + versionId + '/reservation', config),

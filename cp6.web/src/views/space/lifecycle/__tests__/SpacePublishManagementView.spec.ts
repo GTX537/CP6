@@ -7,6 +7,8 @@ import ElementPlus, { ElMessageBox, ElSelect } from 'element-plus'
 import SpacePublishManagementView from '../SpacePublishManagementView.vue'
 import { siteApi } from '@/api/space/site'
 import { publishManagementApi } from '@/api/space/publishManagement'
+import { SpacePublishAttemptDto, SpacePublishPreviewDto, SpaceValidationRunDto, SpaceVersionDto }
+  from '../../../../../../sdk/typescript/space-design-v1/spaceDesignV1Client'
 
 const { routeQuery } = vi.hoisted(() => ({ routeQuery: {} as Record<string, string> }))
 
@@ -38,11 +40,12 @@ const versions = [
   { id: 'v3', modelId: 'm1', siteId: 's1', versionNo: '3', name: 'Q3 layout', status: 'Ready', purpose: 'Production' },
   { id: 'v1', modelId: 'm1', siteId: 's1', versionNo: '1', name: 'Current', status: 'Published', purpose: 'Production' },
   { id: 'v0', modelId: 'm1', siteId: 's1', versionNo: '0', name: 'Stable history', status: 'Superseded', purpose: 'Production' },
-]
+].map(v => new SpaceVersionDto({ ...v, creationSource: 'Blank', contentRevision: 1, openBlockingCount: 0,
+  createdAtUtc: new Date('2026-08-01T00:00:00Z'), updatedAtUtc: new Date('2026-08-02T00:00:00Z') }))
 const passedValidation = {
   id: 'val1', modelVersionId: 'v3', status: 'Passed', blockingCount: 0, warningCount: 1, infoCount: 2, issues: [],
 }
-const preview = {
+const preview = SpacePublishPreviewDto.fromJS({
   targetVersionId: 'v3', baseVersionId: 'v1', validationRunId: 'val1', validationStatus: 'Passed',
   validationBlockingCount: 0, validationWarningCount: 1,
   warningAcknowledgementHash: 'a'.repeat(64),
@@ -51,11 +54,11 @@ const preview = {
   changes: { createCount: 1, updateMasterCount: 0, updateGeometryOnlyCount: 0, disableCount: 0, restoreCount: 0, noOpCount: 0 },
   wmsImpact: { wmsCreateCount: 1, wmsUpdateCount: 0, wmsDisableCount: 0, wmsRestoreCount: 0, wmsNoOpCount: 0, runtimeOnlyCount: 0, blockingCount: 0 },
   items: [{ sequenceNo: 1, objectType: 'Location', logicalId: 'l1', action: 'Create', afterCode: 'A-01', impactCode: 'WmsCreate', blocking: false }],
-}
-const completedAttempt = {
+})
+const completedAttempt = new SpacePublishAttemptDto({
   id: 'a1', siteId: 's1', targetVersionId: 'v3', status: 'Completed', currentStep: 'Completed',
   summary: 'Published', jobAttemptCount: 1, jobMaxAttempts: 5, batches: [], auditEvents: [], openReconciliationIssueCount: 0,
-}
+})
 
 function mountView() {
   return mount(SpacePublishManagementView, {
@@ -83,7 +86,9 @@ describe('SpacePublishManagementView', () => {
     vi.mocked(publishManagementApi.getModel).mockResolvedValue(model)
     vi.mocked(publishManagementApi.getVersions).mockResolvedValue({ items: versions })
     vi.mocked(publishManagementApi.getActivities).mockResolvedValue({ items: [] })
-    vi.mocked(publishManagementApi.createValidation).mockResolvedValue({ validation: { ...passedValidation, status: 'Queued' }, reused: false })
+    vi.mocked(publishManagementApi.createValidation).mockResolvedValue({
+      validation: new SpaceValidationRunDto({ ...passedValidation, status: 'Queued' }), reused: false,
+    })
     vi.mocked(publishManagementApi.getValidation).mockResolvedValue(passedValidation)
     vi.mocked(publishManagementApi.getPreview).mockResolvedValue(preview)
     vi.mocked(publishManagementApi.createAttempt).mockResolvedValue({ attempt: completedAttempt, idempotentReplay: false })
@@ -193,9 +198,9 @@ describe('SpacePublishManagementView', () => {
     await flushPromises()
     await wrapper.findAll('button').find(button => button.text().includes('人工重试'))!.trigger('click')
     await flushPromises()
-    const textareas = document.body.querySelectorAll('textarea')
-    ;(textareas[0] as HTMLTextAreaElement).value = 'WMS 已恢复'
-    textareas[0].dispatchEvent(new Event('input'))
+    const reason = document.body.querySelector('textarea')!
+    reason.value = 'WMS 已恢复'
+    reason.dispatchEvent(new Event('input'))
     await flushPromises()
     const confirm = Array.from(document.body.querySelectorAll('button')).find(button => button.textContent?.includes('确认重试'))!
     confirm.click()

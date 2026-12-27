@@ -24,6 +24,8 @@ const input = { siteId: id(1), modelId: id(2), versionId, expectedContentRevisio
 const version = { id: versionId, siteId: id(1), modelId: id(2), contentRevision: 6, name: 'A', status: 'Ready', purpose: 'Production' }
 const props = { siteId: id(1), model: { id: id(2), siteId: id(1), currentPublishedVersionId: id(7) }, versions: [version] }
 const row = { logicalId: id(10), objectType: 'Location', action: 'UpdateMaster', sequenceNo: 1,
+  floorLogicalId: id(20), beforeHash: digest(5), afterHash: digest(6), beforeCode: 'A01',
+  masterChanged: true, geometryChanged: false, provenanceChanged: false, wmsChanged: true, impactCode: 'WMS_UPDATE_LOCATION',
   afterCode: 'A01', legacyPublishVersion: '4', sourceLocationVersion: '9007199254740993', versionsDiffer: true,
   sourceState: 'CURRENT', blocking: false, problems: [] as string[] }
 const decision = { owner: 'SPACE-PUB-01', id: id(13), version: '2', digest: digest(9) }
@@ -32,7 +34,8 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 const canonical = (value: unknown) => sha(JSON.stringify(value).replace(/"([a-z])(\w*)":/g,
   (_, first: string, tail: string) => '"' + first.toUpperCase() + tail + '":'))
 const definition = { owner: 'Main.Wms.SpaceTargetDefinition.v1', id: target.targetId, version: target.version, digest: target.digest }
-const members = [row.logicalId], dependencies = [id(20)]
+const members = [row.logicalId], dependencies = ['B:' + row.logicalId, 'DESIGN:' + row.floorLogicalId,
+  'L:' + id(21), 'MODEL:' + input.modelId, 'S:' + row.logicalId, 'SITE:' + input.siteId, 'WAREHOUSE:' + target.warehouseId]
 const items = [{ sourceId: row.logicalId, action: 'UPSERT', revision: row.sourceLocationVersion, code: row.afterCode, path: '[]', attributes: '{}' }]
 const publication = { schemaVersion: '1', tenantId: id(30), system: 'CP6.Space', namespace: 'space-location-publication',
   site: { owner: 'Main.Space.PhysicalSiteIdentity.v1', id: input.siteId, version: '1', digest: digest(1) },
@@ -42,27 +45,41 @@ const publication = { schemaVersion: '1', tenantId: id(30), system: 'CP6.Space',
 const manifestDigest = canonical(items), memberManifestDigest = canonical({ definition, members, dependencies, partition: null })
 const raw = JSON.stringify({ publication, contentDigest: canonical(publication), manifestDigest, memberManifestDigest })
 const targets = [{ targetId: target.targetId, raw: btoa(raw), rawSha: sha(raw), deliveryId: id(14) }]
-const preview = { input, previewId: 'preview-ticket', previewDigest: digest(3), modelRevision: 'revision',
+const preview = { input, previewId: 'preview-ticket', previewDigest: digest(3), modelRevision: 'AQAAAAAAAAA=',
+  versionRevision: 'AgAAAAAAAAA=', ruleSetVersion: '1', adapterId: 'CP6', capabilityHash: digest(5),
+  nativePlanHash: publication.planHash, minimumEnvelopeBytes: 1024, sourceApproval: 'REQUIRED', wmsAdoption: 'UNKNOWN', runtime: 'UNKNOWN',
   writeGateRevision: '4', status: 'Ready', purpose: 'Production', validationRunId: id(11), contentHash: digest(4),
   validationStatus: 'Passed', manifestDigest, memberManifestDigest, targetState: 'CURRENT',
   totalItems: 1, filteredItems: 1, totalIssues: 0, blockingCount: 0, productionEligible: true, designEligible: true,
   issues: [], items: [row], nextCursor: null, targetMembers: 1, boundLocations: 1, manifestOperations: 1,
   sourceFrontier: { revision: 0, publicationId: null }, canPublish: false, requiresSourceApproval: true }
+const first = { ...preview, totalItems: 51, filteredItems: 51, nextCursor: 'page2',
+  items: Array.from({ length: 50 }, (_, i) => ({ ...row, objectType: 'Floor', logicalId: id(20 + i),
+    floorLogicalId: id(20 + i), sequenceNo: i + 1, beforeCode: 'F' + i, afterCode: 'F' + i,
+    wmsChanged: false, impactCode: 'RUNTIME_ONLY', sourceState: null, legacyPublishVersion: null,
+    sourceLocationVersion: null, versionsDiffer: null })) }
 const identity = { versionId, publicationId, publicationRef, publicationVersion: '1', reservationRef: id(9),
   reservationVersion: '1', abandoned: false }
 const targetKey = 'source-version:' + versionId
 const reservation = { identity, contextRef: digest(7), previewDigest: preview.previewDigest, targetKey,
-  expectedContentRevision: 6, expectedPublishedVersionId: id(7), expectedModelRevision: 'revision',
+  contextVersion: '1', requiresSourceApproval: true, canPublish: false,
+  expectedContentRevision: 6, expectedPublishedVersionId: id(7), expectedModelRevision: preview.modelRevision,
   expectedWriteGateRevision: '4', operationKind: 'SOURCE_FREEZE',
   approvalBinding: { identity, siteId: id(1), modelId: id(2), contextRef: digest(7), previewDigest: digest(3),
-    targets: [{ targetId: id(5), definitionVersion: target.version, definitionDigest: target.digest, cutDigest: target.cutDigest }] } }
+    tenantId: publication.tenantId, sourceIntentDigest: digest(5), frontier: preview.sourceFrontier,
+    targets: [{ targetId: id(5), definitionVersion: target.version, definitionDigest: target.digest, cutDigest: target.cutDigest,
+      layout: publication.baseLayout, receiptId: publication.baseReceipt, receiptVersion: '1', receiptDigest: digest(6) }] } }
 const result = { publicationId, publicationRef, publicationVersion: '1', bindingId: id(12), versionId,
   contentRevision: 6, contentHash: digest(4), freezeRevision: 5, sourceRevision: 1, previousCurrent: id(7),
-  expectedModelRevision: 'revision', sealedModelRevision: 'revision-2', validationRunId: id(11),
+  expectedModelRevision: preview.modelRevision, sealedModelRevision: 'AwAAAAAAAAA=', validationRunId: id(11),
   manifestDigest, memberManifestDigest, intentDigest: digest(8), state: 'FROZEN',
   transport: 'AWAITING_DELIVERY_AUTHORIZATION', wmsAdoption: 'UNKNOWN', runtime: 'UNKNOWN', promotion: 'WAITING_OWNER_FACTS' }
+const original = { result, currentEffect: 'FROZEN', targets, currentFrontier: { revision: 1, publicationId },
+  approval: { issuer: 'test', decision, audience: 'SOURCE_FREEZE', binding: reservation.approvalBinding,
+    commitProof: 'test-proof', committedXact: '101', validFrom: '2026-12-01T00:00:00Z', expiresAt: '2027-01-01T00:00:00Z', revoked: false } }
 const keys = ['space:model:read', 'space:source:publish', 'space:model:publish']
-const failure = (status: number, code: string) => ({ response: { status, data: { code } } })
+const failure = (status: number, code: string) => ({ response: { status,
+  data: status === 404 ? { code: 404, message: 'RESOURCE_NOT_FOUND' } : { status, code } } })
 const saved = (): PendingSeal => JSON.parse(sessionStorage.getItem('cp6-space-freeze-v1') || 'null')
 function render(locale = 'zh-CN', permissions = keys, selected = props) {
   const pinia = createPinia()
@@ -114,48 +131,81 @@ describe('完整预览与来源', () => {
     const w = render()
     await fill(w)
     const items = [{ ...row, sourceState: 'STALE', blocking: true, problems: ['SOURCE_STALE', 'SOURCE_BINDING_MISSING'] },
-      { ...row, sequenceNo: 2, logicalId: id(15), afterCode: 'A02', sourceLocationVersion: null, versionsDiffer: null,
+      { ...row, sequenceNo: 2, logicalId: id(15), beforeCode: 'A02', afterCode: 'A02', sourceLocationVersion: null, versionsDiffer: null,
         sourceState: 'UNKNOWN', blocking: true, problems: ['SOURCE_UNKNOWN', 'SOURCE_BINDING_MISSING'] }]
     const issues = items.flatMap(x => x.problems.map(code => ({ code, severity: 'Blocking', logicalId: x.logicalId })))
     post.mockResolvedValueOnce({ ...preview, items, issues, totalItems: 2, filteredItems: 2, targetMembers: 2, boundLocations: 0,
-      manifestDigest: null, memberManifestDigest: null, manifestOperations: null, designEligible: false, blockingCount: 4, totalIssues: 4 })
+      manifestDigest: null, memberManifestDigest: null, manifestOperations: null, minimumEnvelopeBytes: null,
+      designEligible: false, blockingCount: 4, totalIssues: 4 })
     await click(w, 'preview')
     for (const text of ['9007199254740993', '来源已变化', '来源无法核实', '缺少与当前内容匹配的来源修订', 'Excel/CAD'])
       expect(w.text()).toContain(text)
     expect(w.text()).not.toMatch(/SOURCE_|STALE|UNKNOWN/)
     expect(w.find('[data-seal]').exists()).toBe(false)
   })
-  it('仅诊断草稿和情景版，筛选不能隐藏全量阻断', async () => {
-    const w = render('zh-CN', keys, { ...props, versions: [{ ...version, status: 'Draft', purpose: 'Scenario' }] })
+  it.each([['zh-CN', '情景版不能封存', '草稿', '请重新验证设计内容'],
+    ['en', 'Scenarios cannot be sealed', 'Draft', 'Validate the design again']])
+  ('仅诊断草稿和情景版，筛选不能隐藏全量阻断 %s', async (locale, scenario, draft, validate) => {
+    const w = render(locale, keys, { ...props, versions: [{ ...version, status: 'Draft', purpose: 'Scenario' }] })
     await fill(w)
     await w.get('[name=blockingOnly]').setValue(true)
-    const issues = ['SCENARIO_NOT_ELIGIBLE', 'DESIGN_NOT_READY', 'VALIDATION_NOT_CURRENT'].map(code => ({ code, severity: 'Blocking', logicalId: null }))
+    const issues = ['SCENARIO_NOT_ELIGIBLE', 'DESIGN_NOT_READY', 'VALIDATION_NOT_CURRENT', 'SOURCE_PLAN_UNPROVEN'].map(code => ({ code, severity: 'Blocking', logicalId: null }))
     post.mockResolvedValueOnce({ ...preview, status: 'Draft', purpose: 'Scenario', designEligible: false, productionEligible: false,
-      validationStatus: 'UNKNOWN', validationRunId: null, filteredItems: 0, items: [], totalIssues: 3, blockingCount: 3, issues })
+      validationStatus: 'UNKNOWN', validationRunId: null, nativePlanHash: null, manifestDigest: null,
+      memberManifestDigest: null, manifestOperations: null, minimumEnvelopeBytes: null,
+      filteredItems: 0, items: [], totalIssues: issues.length, blockingCount: issues.length, issues })
     await click(w, 'preview')
-    expect(w.text()).toContain('情景版不能封存')
-    expect(w.text()).toContain('草稿')
-    expect(w.text()).toContain('3')
+    for (const label of [scenario, draft, validate]) expect(w.text()).toContain(label)
+    expect(w.text()).not.toMatch(/SCENARIO_NOT_ELIGIBLE|DESIGN_NOT_READY|VALIDATION_NOT_CURRENT|SOURCE_PLAN_UNPROVEN/)
+    expect(w.get('.warning').text()).toContain(String(issues.length))
     expect(w.find('[data-reserve]').exists()).toBe(false)
   })
   it('翻页只接收同一预览，游标失效后重新预览', async () => {
     const w = render()
     await fill(w)
-    const first = { ...preview, totalItems: 51, filteredItems: 51, items: Array.from({ length: 50 }, (_, i) => ({
-      ...row, objectType: 'Floor', logicalId: id(100 + i), sequenceNo: i + 1, sourceState: null,
-      legacyPublishVersion: null, sourceLocationVersion: null, versionsDiffer: null, afterCode: 'F' + i })), nextCursor: 'page2' }
     post.mockResolvedValueOnce(first)
     await click(w, 'preview')
     get.mockResolvedValueOnce({ ...first, nextCursor: null, items: [{ ...row, sequenceNo: 51 }] })
     await click(w, 'more')
     expect(get).toHaveBeenCalledWith(root + 'previews/preview-ticket/items', expect.objectContaining({ params: expect.objectContaining({ cursor: 'page2', limit: 50 }) }))
     expect(w.text()).toContain('A01')
+    post.mockResolvedValueOnce(reservation)
+    await click(w, 'reserve')
+    expect(w.find('[data-seal]').exists()).toBe(true)
     post.mockResolvedValueOnce(first)
     await click(w, 'preview')
     get.mockRejectedValueOnce(failure(412, 'SPACE_PREVIEW_STALE'))
     await click(w, 'more')
     expect(w.text()).toContain('重新预览')
     expect(w.find('[data-reserve]').exists()).toBe(false)
+  })
+  it.each(['重复旧序号', '来源前驱变化'])('续页%s时作废预览和已预留的封存上下文', async mode => {
+    const w = render()
+    await fill(w)
+    post.mockResolvedValueOnce(first).mockResolvedValueOnce(reservation)
+    await click(w, 'preview'); await click(w, 'reserve')
+    expect(w.find('[data-seal]').exists()).toBe(true)
+    get.mockResolvedValueOnce({ ...first, nextCursor: null, ...(mode === '重复旧序号'
+      ? { items: [first.items[0]] }
+      : { items: [{ ...row, sequenceNo: 51 }], sourceFrontier: { revision: 1, publicationId: id(42) } }) })
+    await click(w, 'more')
+    expect(w.find('[data-seal]').exists()).toBe(false)
+    expect(w.text()).not.toContain(publicationRef)
+    expect(w.text()).toContain('返回内容与请求不符')
+  })
+  it.each(['单侧缺失', '双侧缺失', '前驱变化'])('预留与预览的来源前驱%s时禁止封存', async mode => {
+    const w = render()
+    await fill(w)
+    const p = structuredClone(preview), c = structuredClone(reservation)
+    if (mode === '前驱变化') Object.assign(c.approvalBinding.frontier, { revision: 1, publicationId: id(42) })
+    else {
+      Reflect.deleteProperty(c.approvalBinding.frontier, 'publicationId')
+      if (mode === '双侧缺失') Reflect.deleteProperty(p.sourceFrontier, 'publicationId')
+    }
+    post.mockResolvedValueOnce(p).mockResolvedValueOnce(c)
+    await click(w, 'preview'); await click(w, 'reserve')
+    expect(w.find('[data-seal]').exists()).toBe(false)
+    expect(w.text()).toContain('返回内容与请求不符')
   })
   it('模型无读权无入口，只读无预留，撤销发布权不能发送', async () => {
     const denied = render('zh-CN', [])
@@ -216,7 +266,7 @@ describe('封存回执与恢复', () => {
     expect(reloaded.text()).toContain('已封存，待授权')
     expect(reloaded.text()).toContain(result.bindingId)
     expect(reloaded.text()).not.toMatch(/已发布|已上线|已采用/)
-    get.mockResolvedValueOnce({ result, currentEffect: 'FROZEN', targets })
+    get.mockResolvedValueOnce(original)
     await click(reloaded, 'original')
     expect(reloaded.text()).toContain(sha(raw))
     expect(reloaded.get('a[download]').attributes('href')).toBe('data:application/json;base64,' + btoa(raw))
@@ -241,7 +291,7 @@ describe('封存回执与恢复', () => {
     expect(w.text()).toContain(locale === 'en' ? 'Sealed, awaiting authorization' : '已封存，待授权')
   })
   it.each([[409, 'SOURCE_INTENT_CONFLICT', '冲突'], [422, 'SOURCE_APPROVAL_INVALID', '批准无效'],
-    [413, 'SPACE_ADOPTION_TOO_LARGE', '超出'], [404, 'RESOURCE_NOT_FOUND', '受限'], [403, 'SPACE_EXTERNAL_SUBJECT_DENIED', '受限']])
+    [413, 'SPACE_ADOPTION_TOO_LARGE', '超出'], [404, 'RESOURCE_NOT_FOUND', '受限'], [403, 'SPACE_EXTERNAL_SUBJECT_DENIED', '受限']] as const)
   ('明确拒绝按错误码本地化 %s %s', async (status, code, message) => {
     const w = render()
     await ready(w)
@@ -252,12 +302,16 @@ describe('封存回执与恢复', () => {
     expect(w.find('[data-lookup]').exists()).toBe(false)
     expect(w.text()).not.toContain('已封存')
   })
-  it('未知后查无、受限和回执不符均保留原键，只查询不重发', async () => {
+  it.each([[503, 'SPACE_PUBLICATION_UNKNOWN'], [401, 'UNAUTHORIZED']] as const)('未知后查无、受限和回执不符均保留原键，只查询不重发 %s', async (status, code) => {
     const w = render()
     await ready(w)
-    post.mockRejectedValueOnce(failure(503, 'SPACE_PUBLICATION_UNKNOWN'))
+    post.mockRejectedValueOnce(failure(status, code))
     await click(w, 'seal')
     const record = saved()
+    expect(record).toBeTruthy()
+    expect(w.find('[data-seal]').exists()).toBe(false)
+    expect(w.get('[data-preview]').attributes('disabled')).toBeDefined()
+    expect(w.get('[data-reservation]').attributes('disabled')).toBeDefined()
     get.mockRejectedValueOnce(failure(404, 'RESOURCE_NOT_FOUND')).mockResolvedValueOnce({ ...result, publicationId: id(21) })
     for (let i = 0; i < 2; i++) {
       await click(w, 'lookup')
@@ -324,26 +378,28 @@ describe('封存回执与恢复', () => {
     post.mockResolvedValueOnce(result)
     await click(w, 'seal')
     const late = defer()
-    get.mockResolvedValueOnce({ result: { ...result, bindingId: id(32) }, currentEffect: 'FROZEN', targets })
+    get.mockResolvedValueOnce({ ...original, result: { ...result, bindingId: id(32) } })
       .mockReturnValueOnce(late.promise)
     await click(w, 'original')
     expect(w.find('a[download]').exists()).toBe(false)
     await click(w, 'original')
     await w.get('[name=versionId]').setValue('')
-    late.resolve({ result, currentEffect: 'FROZEN', targets })
+    late.resolve(original)
     await flushPromises()
     expect(w.find('a[download]').exists()).toBe(false)
     expect(w.text()).not.toContain(result.bindingId)
   })
-  it('请求无法落盘时不发送', async () => {
+  it.each(['异常', '静默丢失'])('请求无法落盘时不发送 %s', async mode => {
     const w = render()
     await ready(w)
-    const disk = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error() })
+    const disk = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      if (mode === '异常') throw new Error()
+    })
     try { await click(w, 'seal') } finally { disk.mockRestore() }
     expect(post).toHaveBeenCalledTimes(2)
     expect(w.text()).toContain('保存')
   })
-  it.each(['reason', 'decisionId', 'digest', 'versionId', 'blockingOnly', 'manifestKind', 'reset', 'scope'])('改稿或切换 %s 后丢弃迟到回执并保留未决原件', async field => {
+  it.each(['reason', 'decisionId', 'digest', 'versionId', 'blockingOnly', 'manifestKind', 'reset', 'scope', 'site'])('改稿或切换 %s 后丢弃迟到回执并保留未决原件', async field => {
     const w = render()
     await ready(w)
     const blocked = defer()
@@ -351,6 +407,7 @@ describe('封存回执与恢复', () => {
     await click(w, 'seal')
     const pending = saved()
     if (field === 'scope') await w.setProps({ versions: [{ ...version, contentRevision: 7 }] })
+    else if (field === 'site') await w.setProps({ siteId: id(41), model: undefined, versions: [] })
     else if (field === 'reset') await click(w, 'reset')
     else await w.get('[name=' + field + ']').setValue(({ versionId: '', blockingOnly: true, manifestKind: 'DELTA' } as Record<string, string | boolean>)[field] ?? '修改')
     blocked.resolve(result)

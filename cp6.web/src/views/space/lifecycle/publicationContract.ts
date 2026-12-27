@@ -1,4 +1,5 @@
 import type { FreezeContext, Locator, Original, Preview, PreviewInput, Reservation, SealRequest, SealResult, TargetRef } from '@/api/space/publication'
+import { publicationPageSize } from '@/api/space/publication'
 
 export const operationKind = 'SOURCE_FREEZE'
 export const targetKey = (id: string) => 'source-version:' + uuid(id)
@@ -50,9 +51,33 @@ export function matchesPreview(input: PreviewInput, p: Preview) {
     (!p.designEligible || (p.productionEligible && p.status === 'Ready' && p.purpose === 'Production' &&
       p.targetState === 'CURRENT' && p.blockingCount === 0)) &&
     Array.isArray(p.issues) && p.issues.length === p.totalIssues && p.issues.every(i => fields(i, 'code', 'severity')) &&
-    Array.isArray(p.items) && p.items.length <= Math.min(p.filteredItems, 50) &&
+    Array.isArray(p.items) && p.items.length <= p.filteredItems &&
     p.items.every(i => fields(i, 'logicalId', 'objectType', 'action', 'sequenceNo') &&
       uuid(i.logicalId) && Array.isArray(i.problems) && (i.sourceLocationVersion == null || positiveRevision(i.sourceLocationVersion)))
+}
+// 单页上限只用于网络响应。预留和封存复核的是已合并的预览。
+export function matchesPage(input: PreviewInput, page: Preview, blockingOnly: boolean, old?: Preview) {
+  if (!matchesPreview(input, page) || !Object.hasOwn(page, 'nextCursor')) return false
+  if (old && (!Object.hasOwn(old, 'sourceFrontier') || !Object.hasOwn(page, 'sourceFrontier') ||
+    !sameFrontier(old.sourceFrontier, page.sourceFrontier))) return false
+  const offset = old?.items.length ?? 0
+  if (page.items.length !== Math.min(publicationPageSize, page.filteredItems - offset) ||
+    (!blockingOnly && page.filteredItems !== page.totalItems)) return false
+  if (offset + page.items.length < page.filteredItems
+    ? !text(page.nextCursor) || page.nextCursor === old?.nextCursor
+    : page.nextCursor !== null) return false
+  let previous = old?.items.at(-1)?.sequenceNo ?? 0
+  for (const item of page.items) {
+    if (!count(item.sequenceNo) || item.sequenceNo <= previous || item.sequenceNo > page.totalItems ||
+      (blockingOnly ? item.blocking !== true : item.sequenceNo !== previous + 1)) return false
+    previous = item.sequenceNo
+  }
+  return true
+}
+function sameFrontier(a: Preview['sourceFrontier'], b: Preview['sourceFrontier']) {
+  return fields(a, 'revision') && fields(b, 'revision') && count(a.revision) && a.revision === b.revision &&
+    Object.hasOwn(a, 'publicationId') && Object.hasOwn(b, 'publicationId') &&
+    (a.revision === 0 ? a.publicationId === null && b.publicationId === null : equalId(a.publicationId, b.publicationId))
 }
 export function matchesIdentity(version: string, r: Reservation) {
   return fields(r, 'versionId', 'publicationId', 'publicationRef', 'publicationVersion', 'reservationRef', 'reservationVersion') &&
@@ -71,6 +96,7 @@ export function matchesContext(p: Preview, c: FreezeContext) {
   if (!p.designEligible) return c.approvalBinding == null
   const b = c.approvalBinding, target = p.input.targetDefinitionRef
   if (!b || !Object.hasOwn(c, 'approvalBinding') || !Object.hasOwn(b, 'identity') || !Object.hasOwn(b, 'targets') ||
+    !Object.hasOwn(b, 'frontier') || !Object.hasOwn(p, 'sourceFrontier') || !sameFrontier(p.sourceFrontier, b.frontier) ||
     !fields(b, 'siteId', 'modelId', 'contextRef', 'previewDigest') || !matchesIdentity(p.input.versionId, b.identity) ||
     !equalId(b.siteId, p.input.siteId) || !equalId(b.modelId, p.input.modelId) || b.contextRef !== c.contextRef ||
     b.previewDigest !== c.previewDigest || !equalId(b.identity.publicationId, c.identity.publicationId) ||
