@@ -96,7 +96,8 @@ public sealed partial class SpacePublicationParticipant(CP6Context db, Operation
             if (access.ActorId != actor) throw Hidden();
             var reader = await targets.OpenAdoptionReader(access, target.WarehouseId, ct);
             var store = new SpaceTargetDefinitionStoreV1(db);
-            await store.Hold(ct);
+            // 无前检的预览只诊断可串行化快照，不判断截点当前性。预留和封存已在写根先取目标锁。
+            if (target.PrecheckId.HasValue) await store.Hold(ct);
             var reference = new EngineeringSourceRefV1(SpaceTargetDefinitionService.DefinitionOwner,
                 target.TargetId, target.Version, target.Digest);
             var definition = await reader.Definition(reference, ct);

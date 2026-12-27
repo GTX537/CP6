@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using CP6.Core.Services.Space;
 using CP6.Space.Domain;
 using CP6.Tests.Platform;
 using CP6.WebApi.Seed;
@@ -95,7 +96,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         });
         var before = await State();
         var request = Request(version.Id);
-        var first = await Read("previews?limit=1", request);
+        JsonElement first;
+        // 独立连接保持租户目标锁，带历史映射、无前检的诊断须在释放前完成。
+        await using (var blocker = await h.Db.Database.BeginTransactionAsync())
+        {
+            await SpaceSourceIdentityService.HoldTargetAsync(h.Db, default);
+            first = await Read("previews?limit=1", request).WaitAsync(TimeSpan.FromSeconds(20));
+            Assert.Contains(first.GetProperty("issues").EnumerateArray(),
+                x => Text(x, "code") == "TARGET_PRECHECK_MISSING");
+            await blocker.RollbackAsync();
+        }
         Assert.False(first.GetProperty("canPublish").GetBoolean());
         Assert.True(first.GetProperty("requiresSourceApproval").GetBoolean());
         Assert.Equal("Draft", Text(first, "status"));

@@ -327,11 +327,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(baseline, await ManifestWriteSet(h));
     }
 
-    [CurrentPermissionPostgresFact]
-    public async Task SpacePubManifest_preview_cloned_source_exact_cut_hidden_subkeys_and_invalid_lineage()
+    private static async Task<(SpaceModelVersion Old, SpaceModelVersion Draft, PublicationTargetRef Target,
+        SpaceNativeOriginalV1 Origin, SpaceSourceItemV1 Recorded, string WarehouseCode)> SeedManifestClone(
+        Harness h, SpaceContext db, bool maximum)
     {
-        var database = await server.CreateIsolatedDatabaseAsync();
-        await using var h = await SeedForDatabase(database);
         await SpaceAuditPermissionSeed.EnsureSeededAsync(h.Db);
         await GrantSpaceDesignActions(h, "model:read");
         // 同码异 ID 的历史库位只能在既有仓构造，草稿仓禁止直接写入库位。
@@ -367,9 +366,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var origin = new SpaceNativeOriginalV1(Guid.NewGuid(), h.Tenant, site, id, floorId, current.NativeEtag,
             current.ItemDigest, "SIMULATED/SPACE/legacy/7", "57", "9223372036854775807", "9223372036854775806",
             new string('a', 64), Assert.Single(cut.Members).MappingDecision);
-        var maximum = await Identities(h).RecordAsync(origin);
-        var connection = h.Db.Database.GetConnectionString()!;
-        await using var db = SpaceDesignContext(connection, new(h.Tenant, h.User));
+        if (!maximum) origin = origin with { Revision = "7", PreviousRevision = "6" };
+        var recorded = await Identities(h).RecordAsync(origin);
         await db.Database.MigrateAsync();
         var model = SpaceModel.Create(h.Tenant, site);
         var old = SpaceModelVersion.CreateDraft(h.Tenant, model.Id, 3, "模拟父版");
@@ -397,10 +395,22 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         model.ReserveDraft(draft);
         await db.SaveChangesAsync();
         db.ChangeTracker.Clear();
-        await using var host = await AuthenticationApiProcess.Start(connection, SpaceDesignSettings(h.Tenant, site));
-        var actor = await Login(host, h);
         var target = new PublicationTargetRef(warehouse, cut.TargetId, cut.Definition.Version, cut.Definition.Digest)
             { PrecheckId = cut.OperationId, CutDigest = cut.CutDigest };
+        return (old, draft, target, origin, recorded, code);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task SpacePubManifest_preview_cloned_source_exact_cut_hidden_subkeys_and_invalid_lineage()
+    {
+        await using var h = await SeedForDatabase(await server.CreateIsolatedDatabaseAsync());
+        var connection = h.Db.Database.GetConnectionString()!;
+        await using var db = SpaceDesignContext(connection, new(h.Tenant, h.User));
+        var (old, draft, target, origin, maximum, code) = await SeedManifestClone(h, db, maximum: true);
+        var site = origin.SiteId;
+        var id = origin.SourceLocationId;
+        await using var host = await AuthenticationApiProcess.Start(connection, SpaceDesignSettings(h.Tenant, site));
+        var actor = await Login(host, h);
         async Task<string> State() => JsonSerializer.Serialize(new
         {
             native = await ManifestWriteSet(h),
@@ -416,7 +426,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         {
             var before = await State();
             using var result = await host.Send(OperationsRequest(actor, HttpMethod.Post, PublicationPath + "previews",
-                new { siteId = site, modelId = model.Id, versionId = draft.Id.ToString("D").ToUpperInvariant(),
+                new { siteId = site, modelId = draft.ModelId, versionId = draft.Id.ToString("D").ToUpperInvariant(),
                     expectedContentRevision = 0, expectedPublishedVersionId = old.Id.ToString("D").ToUpperInvariant(),
                     targetDefinitionRef = reference, manifestKind = "FULL_SNAPSHOT" }));
             Assert.True(result.StatusCode == status, await OperationsFailure(result));
@@ -437,7 +447,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var missing = target with { PrecheckId = Guid.NewGuid() };
         var concealed = JsonSerializer.Deserialize<JsonElement>(await Preview(missing));
         Assert.Equal("UNKNOWN", concealed.GetProperty("targetState").GetString());
-        h.Db.WmsBins.Add(new() { Id = Guid.NewGuid(), WarehouseCd = code, LocationCode = current.LocationCode!, Version = 3 });
+        h.Db.WmsBins.Add(new() { Id = Guid.NewGuid(), WarehouseCd = code, LocationCode = maximum.LocationCode!, Version = 3 });
         await h.Db.SaveChangesAsync();
         h.Db.ChangeTracker.Clear();
         var duplicate = JsonSerializer.Deserialize<JsonElement>(await Preview(target));

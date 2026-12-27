@@ -108,7 +108,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
     }
 
-    private async Task<SealFixture> PrepareSeal(bool approved = true, int extraLocations = 0, string? member = null)
+    private async Task<SealFixture> PrepareSeal(bool approved = true, int extraLocations = 0, string? member = null,
+        bool attributeGap = false)
     {
         var database = await server.CreateIsolatedDatabaseAsync();
         var h = await SeedForDatabase(database);
@@ -225,6 +226,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         model.MarkVerified(old);
         model.ActivateDesignV1();
         model.ReserveDraft(version);
+        if (attributeGap)
+        {
+            AddTemperature(db, h.Tenant, version.Id, id);
+            version.TouchContent();
+        }
         await db.SaveChangesAsync();
         db.ChangeTracker.Clear();
 
@@ -275,7 +281,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             new(warehouse, cut.TargetId, cut.Definition.Version, cut.Definition.Digest)
                 { PrecheckId = cut.OperationId, CutDigest = cut.CutDigest }, "FULL_SNAPSHOT");
         var preview = await service.PreviewAsync(input, new("Floor", null, null, false, 1, null), null, default);
-        if (extraLocations == 0) Assert.True(preview.DesignEligible, string.Join(",", preview.Issues.Select(x => x.Code)));
+        if (attributeGap)
+        {
+            Assert.Equal("Ready", preview.Status);
+            Assert.Equal(0, preview.BoundLocations);
+            Assert.Contains(preview.Issues, x => x.Code == "SOURCE_BINDING_MISSING" && x.LogicalId == id);
+            Assert.DoesNotContain(preview.Issues, x => x.Code == "VALIDATION_NOT_CURRENT");
+        }
+        else if (extraLocations == 0) Assert.True(preview.DesignEligible, string.Join(",", preview.Issues.Select(x => x.Code)));
         else Assert.Contains(preview.Issues, x => x.Code == (extraLocations >= 2000 ? "MANIFEST_TOO_LARGE" : "NOT_IN_TARGET"));
         var reservation = await service.ReserveAsync(input, preview.PreviewDigest, default);
         var reference = new PublicationDecisionRef("SPACE-PUB-01", Guid.NewGuid(), "1", new string('e', 64));

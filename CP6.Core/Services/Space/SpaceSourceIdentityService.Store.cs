@@ -74,9 +74,10 @@ public sealed partial class SpaceSourceIdentityService
     }
 
     private async Task<SpaceSourceMappingV1> MappingAsync(OperationsAccessV1 access, Guid site, Guid source,
-        EngineeringSourceRefV1 reference, CancellationToken ct)
+        EngineeringSourceRefV1 reference, CancellationToken ct, bool preview = false)
     {
-        var original = await DecisionAsync(access, reference, false, ct) ?? throw Hidden();
+        var original = await (preview ? targets.ReadPreviewDecisionAsync(access, reference, ct)
+            : DecisionAsync(access, reference, false, ct)) ?? throw Hidden();
         if (original.TenantId != Tenant || original.SiteId != site || original.SourceLocationId != source
             || original.Reference != reference || !original.UsesWmsTargetDefinition) throw Hidden();
         // WP10-49 的 SPACE.LOCATION 合同在批准时强制 BinId == SourceLocationId，L 只能取决定中的独立锚。
@@ -84,10 +85,11 @@ public sealed partial class SpaceSourceIdentityService
             original.OperationalLocationId, original.Creation == null ? "REUSE_EXISTING" : "CREATE", original.Reference);
     }
 
-    private async Task DiscloseAsync(OperationsAccessV1 access, SpaceSourceItemV1 item, CancellationToken ct)
+    private async Task DiscloseAsync(OperationsAccessV1 access, SpaceSourceItemV1 item, CancellationToken ct,
+        bool preview = false)
     {
         if (item.Mapping is { } mapping &&
-            await MappingAsync(access, item.Site.Id, item.SourceLocationId, mapping.Decision, ct) != mapping) throw Hidden();
+            await MappingAsync(access, item.Site.Id, item.SourceLocationId, mapping.Decision, ct, preview) != mapping) throw Hidden();
     }
 
     private async Task<SpaceSourceItemV1?> RecoverAsync(OperationsAccessV1 access, Guid site, Guid source,

@@ -40,7 +40,7 @@ public sealed partial class SpaceSourceIdentityService
             var item = Decode(row.Body, site, row.Source);
             if (item.Mapping != null && (visibleMappings == null ||
                 !visibleMappings.TryGetValue(row.Source, out var visible) || visible != item.Mapping))
-                await DiscloseAsync(access, item, ct);
+                await DiscloseAsync(access, item, ct, preview: true);
             if (PublicationRevision(item.SourceLocationRevision) != row.Revision ||
                 item.NativeVersion != head.NativeVersion || item.InvalidNative != null) throw Invalid();
             _ = PublicationRevision(item.NativeVersion);
@@ -64,7 +64,7 @@ public sealed partial class SpaceSourceIdentityService
         {
             if (Positive(item.SourceLocationRevision) is not { } revision || Positive(item.NativeVersion) == null)
             {
-                await DiscloseAsync(access, item, ct);
+                await DiscloseAsync(access, item, ct, preview: true);
                 throw Invalid();
             }
             selected[id] = revision;
@@ -86,7 +86,8 @@ public sealed partial class SpaceSourceIdentityService
             var id = physical.SourceLocationId;
             originals.TryGetValue(id, out var original);
             var item = original?.Item;
-            var state = item == null ? "UNKNOWN" : SameNative(physical, item) ? "CURRENT" : "STALE";
+            // 物理行未变不能证明设计内容仍匹配。历史修订号可供诊断，只有绑定成功才标为当前。
+            var state = item == null ? "UNKNOWN" : "STALE";
             VersionItemBinding? binding = null;
             if (original != null && locations[id].Count() == 1 && current[id].Count() <= 1 && parents[id].Count() <= 1 &&
                 MatchesDesign(design, locations[id].Single(), current[id].SingleOrDefault(), parents[id].SingleOrDefault(),
