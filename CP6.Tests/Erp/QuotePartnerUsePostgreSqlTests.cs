@@ -111,7 +111,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     // 只模拟隔离部署的 CRM 传输、资格及发号机构。入站、保护准备、决定、原件与投票均由产品写入。
-    private sealed class QuoteIntake(MappingOwnerFixture bridge, HttpClient transport) : ICommercialIntakeAuthorityV1
+    private sealed class QuoteIntake(MappingOwnerFixture bridge, HttpClient transport) : ICommercialIntakeAuthorityV1, IQuoteRouteAuthorityV1
     {
         private readonly CommercialProtectionScenario.OwnerDirectory originals = new();
         internal string IntakeNumber = "INTAKE-QTN-40";
@@ -128,6 +128,21 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         internal Guid Observation;
         internal string Semantic = "";
         internal bool Reject;
+        internal bool PublicationAllowed = true;
+        internal CommercialRouteV1? FrozenRoute;
+        internal EngineeringIntakeCallerV1 Caller = null!;
+        internal CommercialSourceHandoffV1 Source => request.Coordinates.Source;
+
+        public Task<CommercialRouteV1?> HoldFrozenRouteAsync(NpgsqlConnection db, NpgsqlTransaction tx,
+            IcRequestLocatorV1 locator, string intakeId, string receiptId, string resultHash, CancellationToken ct)
+        {
+            Assert.Same(db, tx.Connection);
+            Assert.Equal(((IcHandoffSubjectV1)CommercialProtectionV1.Subject(request)).Locator, locator);
+            Assert.Equal(IntakeNumber, intakeId);
+            Assert.Equal("IR-1", receiptId);
+            Assert.Equal(result, resultHash);
+            return Task.FromResult(FrozenRoute);
+        }
         internal bool Supplement;
         internal bool DelayLink;
         internal bool NeedReplacement;
@@ -153,6 +168,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             originals.Owner = new(queue, protection, this, originals);
             Service = new(queue, protection, this);
             var caller = new EngineeringIntakeCallerV1(h.Tenant, "fixture", "crm", Guid.NewGuid(), until);
+            Caller = caller;
             await StageMenuActions(h, "commercial-intake", "query", "result", "decide");
             h.Db.Sys_RoleDataScopes.Add(new() { RoleId = 72, ResourceKey = "commercial-intake", ScopeType = 5 });
             h.Db.CrmServiceTokenRecords.Add(new()
@@ -310,13 +326,18 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         public Task<IcProtectionReadV1> PrepareAsync(IcProtectionPrepareV1 input, CancellationToken ct) =>
             originals.Owner.PrepareAsync(input, ct);
         public Task<IcIssuanceV1> HoldDecisionAsync(NpgsqlConnection db, NpgsqlTransaction tx, IcOperatorV1 actor,
-            CommercialOriginalV1 original, IcDecisionV1 decision, DateTimeOffset now, CancellationToken ct) =>
-            Task.FromResult(new IcIssuanceV1(CommercialOriginalWireTests.FixtureRoute("intake") with
+            CommercialOriginalV1 original, IcDecisionV1 decision, DateTimeOffset now, CancellationToken ct)
+        {
+            if (decision.Outcome == "ACCEPTED")
+                FrozenRoute = CommercialOriginalWireTests.FixtureRoute("quote") with
+                { TenantId = actor.TenantId, LegalEntityKey = DirectLegal };
+            return Task.FromResult(new IcIssuanceV1(CommercialOriginalWireTests.FixtureRoute("intake") with
                 { TenantId = actor.TenantId, LegalEntityKey = DirectLegal },
                 decision.Outcome == "NEEDS_INFO" ? "fixture-needs" : "fixture-accept",
                 decision.Outcome == "NEEDS_INFO" ? "IR-NEEDS" : "IR-1",
                 decision.Outcome == "ACCEPTED" ? IntakeNumber : null,
                 new("MAIN_INTAKE", decision.Outcome == "NEEDS_INFO" ? "needs-v1" : "accept-v1", "1", "")));
+        }
         public IcEvidenceRefV1 Sign(string domain, ReadOnlyMemory<byte> content, IcEvidenceRefV1 evidence) =>
             evidence with { ProofRef = "fixture-signature-" + evidence.Key };
         public Task<IcProtectionReadV1?> ReadGrantAsync(IcParticipantV1 p, string key, IcExecutionRefV1 e, CancellationToken ct) =>
@@ -328,6 +349,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.Same(db, tx.Connection);
             Assert.Equal(request.Route.TenantId, r.TenantId);
             Assert.True(DateTimeOffset.UtcNow < until);
+            if (!PublicationAllowed && r.Action == IcAuthorityActionV1.PublishSource)
+                throw new CommercialProtocolException("FORBIDDEN");
             return Task.CompletedTask;
         }
     }
@@ -832,7 +855,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     // 仅模拟商业目录、组织输入和部署登记。审批走绑定、入站、工作流、实际任务投票及原件应用。
     private async Task<DirectQuote> DirectSeal(Harness h, Func<EstimateSheetPriceFixture, Task<DirectCustomer>>? customer = null,
         DirectFx? fx = null, DirectPath path = DirectPath.Standard, CP6Context? restricted = null,
-        QuoteIntake? intake = null)
+        QuoteIntake? intake = null, Func<DemoQuote, Task<QuoteReceiptV1>>? saveOffer = null,
+        Func<DemoQuote, QuoteReceiptV1, Task<QuoteReceiptV1>>? sealOffer = null)
     {
         var (binding, flows, initial) = await PrepareBinding(h);
         var estimate = await PrepareEstimateSheetPrices(h, materialCount: 1);
@@ -846,6 +870,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var policy = await QuoteWithEstimatePolicy(h, realWithRegisteredScope: true, allowsNoEstimate: customer != null);
         if (intake == null) await EnablePartnerUse(h.Db, h.Tenant, DirectLegal);
         var q = await FormalService(h, estimate, policy, real: true, direct: selected, fx: fx, path: path, intake: intake);
+        if (saveOffer != null || sealOffer != null)
+            foreach (var action in new[] { "version.seal", "create", "copy" })
+                await EngineeringAction(h, FormalQuoteOwnerV1.Resource, action);
         foreach (var action in new[] { "issue", "customer.decide", "command.read", "price.read", "source.read", "costbasis.read" })
             await EngineeringAction(h, FormalQuoteOwnerV1.Resource, action);
         h.Db.Sys_Roles.Add(new() { RoleId = 73, RoleName = "独立报价审批" });
@@ -936,7 +963,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 return await Resubmit(await q.Owner.ExecuteAsync(q.Command(applied, "REVISE")));
             if (restricted != null)
                 q = q with { Owner = DirectOwner(h with { Db = restricted }, new(q, estimate, applied, Approve)) };
-            return await q.Owner.ExecuteAsync(q.Command(applied, "SEAL"));
+            return sealOffer != null ? await sealOffer(q, applied) : await q.Owner.ExecuteAsync(q.Command(applied, "SEAL"));
         }
 
         async Task<QuoteReceiptV1> Resubmit(QuoteReceiptV1 editable)
@@ -946,7 +973,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             return await Approve(await q.Owner.ExecuteAsync(q.Command(saved, "SUBMIT") with { Engineering = q.Technical }));
         }
 
-        var seal = await Approve(await q.Submit());
+        var seal = await Approve(saveOffer == null ? await q.Submit() :
+            await q.Owner.ExecuteAsync(q.Command(await saveOffer(q), "SUBMIT") with { Engineering = q.Technical }));
         if (path == DirectPath.Copy)
         {
             var copy = await q.Owner.ExecuteAsync(new(Guid.NewGuid(), Guid.NewGuid(), "COPY", seal.ETag,

@@ -254,7 +254,8 @@ public sealed partial class CommercialIntakeService
             !body.GetProperty("outcome").ValueEquals("ACCEPTED") || !body.GetProperty("intakeId").ValueEquals(origin.IntakeId) ||
             body.GetProperty("ownerRecordedAt").GetDateTimeOffset() != recorded ||
             body.GetProperty("ownerEvidence").Deserialize<IcEvidenceRefV1>(CommercialCanonicalV1.Json) != audit.OwnerEvidence ||
-            original.Transport.Trust.VerificationRef != audit.OwnerEvidence.ProofRef ||
+            original.Transport.Trust != new IcTrustV1(origin.Owner, t, producer, contract, epoch, producer,
+                audit.OwnerEvidence.ProofRef, recorded) ||
             origin.Digest != QuotePartnerOriginV1.IntakeDigest(FormalQuoteRulesV1.Digest(creation.Receipt.State.Body),
                 row.Wire.BodyHash, result.BodyHash) || await reader.ReadAsync(ct)) throw Failure("ORIGINAL_UNPROVEN");
         await reader.DisposeAsync();

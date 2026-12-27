@@ -75,6 +75,15 @@ internal sealed class FormalQuoteStoreV1(CP6Context db, Guid environment, string
     internal async Task<Original?> Operation(Guid id, CancellationToken ct) =>
         Decode(await Rows().SingleOrDefaultAsync(row => row.Operation == id, ct));
 
+    internal async Task<Original?> Creation(Guid id, CancellationToken ct) =>
+        Decode(await Rows().SingleOrDefaultAsync(row => row.Root == id && row.Revision == 1 && row.Outcome == "COMMITTED", ct));
+
+    internal Task<bool> Registered(Guid id, CancellationToken ct) => db.Database.SqlQuery<bool>($"""
+        SELECT EXISTS(SELECT FROM cp6_main_owner_v1.operations WHERE tenant_id={db.CurrentTenantId}
+            AND owner={QuoteIssueStoreV1.Owner} AND object_ids[1]={id} AND object_ids[2]={environment}
+            AND state='COMMITTED' AND audit_json->>'mode'={mode} AND audit_json->>'Action' IN ('SAVE','COPY')) AS "Value"
+        """).SingleAsync(ct);
+
     internal async Task<Original?> Head(Guid id, CancellationToken ct) =>
         Decode(await Rows().Where(row => row.Root == id && row.Outcome == "COMMITTED")
             .OrderByDescending(row => row.Revision).FirstOrDefaultAsync(ct));
@@ -114,13 +123,14 @@ internal sealed class FormalQuoteStoreV1(CP6Context db, Guid environment, string
         };
 
     // 按真正的父摘要和强标签回溯。版本号只在 SEAL 递增，不能把封存后的号用来找本稿编辑者。
-    internal async Task<Lineage> Trace(Original seal, CancellationToken ct)
+    internal async Task<Lineage> Trace(Original seal, CancellationToken ct, bool proposed = false)
     {
         var state = seal.Receipt.State;
         var rows = await Rows().Where(row => row.Root == state.QuoteId && row.Outcome == "COMMITTED" &&
             row.Revision <= state.Revision).OrderBy(row => row.Revision).ToArrayAsync(ct);
-        if (rows.LongLength != state.Revision || rows.Length < 5) throw Corrupt();
+        if (rows.LongLength + (proposed ? 1 : 0) != state.Revision || rows.Length < 4) throw Corrupt();
         var originals = rows.Select(row => Decode(row)!).ToArray();
+        if (proposed) originals = [.. originals, seal];
         var creation = originals[0];
         if (creation.Command.Action is not ("CREATE" or "COPY") || creation.Receipt.State.ParentDigest != null ||
             creation.Receipt.State.Phase != "DRAFT" || creation.Receipt.State.VersionNo != 0 ||
@@ -167,7 +177,7 @@ internal sealed class FormalQuoteStoreV1(CP6Context db, Guid environment, string
     }
 
     internal async Task<QuoteReceiptV1> Append(OperationsAccessV1 access, QuoteCommandV1 command,
-        QuoteStateV1 state, DateTimeOffset now, CancellationToken ct, bool replay = false)
+        QuoteStateV1 state, DateTimeOffset now, CancellationToken ct, bool replay = false, QuotePartnerOriginV1? copyOrigin = null)
     {
         if (!access.HoldsWriteFence || !access.OwnsContext(db) || state.QuoteId != command.QuoteId ||
             state.TenantId != db.CurrentTenantId || state.EnvironmentId != environment || state.EvidenceMode != mode)
@@ -175,7 +185,7 @@ internal sealed class FormalQuoteStoreV1(CP6Context db, Guid environment, string
         var receipt = new QuoteReceiptV1(command.OperationId, command.Action, Digest(command), Tag(state), state,
             replay ? "NO_CHANGE" : "COMMITTED");
         var original = new Original(access.ActorId, command, receipt, access.ReadScopeVersion, now,
-            command.Action is "CREATE" or "COPY" ? origins?.AtCreation(command.OperationId) : null);
+            copyOrigin ?? (command.Action is "CREATE" or "COPY" ? origins?.AtCreation(command.OperationId) : null));
         var application = command.Action == "APPLY" ? state.Review?.Application : null;
         var result = new ProtectedOriginal(protector.Protect(MainOwnerOperationJournalV1.Encode(original)));
         await new MainOwnerOperationJournalV1(db).Store(Journal, Contract, command.OperationId, access.ActorId,
