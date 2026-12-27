@@ -263,7 +263,11 @@ R2 的 `WP1060R2_remote_rows_continue_and_check_the_last_original` 改为 `WP106
 |规模|Lines500、Spans2000、Bytes2MiB。三类字节数独立调整并断言 2,097,151、2,097,152、2,097,153，超限须返回 413 且业务零增量。|
 |普通角色|OrdinaryMemberPostsAndReadsBothLegs、MissingHoldOrDomainWriteRollsBack。区分登录角色直接持有和组成员继承。夹具中回滚路径采集的关系和补授仅供测量，不能推断现有迁移权限齐备。|
 
-普通登录直接持有与纯组继承两例均在 `PhysicalSiteIdentityReaderV1.ReadOwnedAsync` 读取站点时返回 42501。查询连接 `cp6_physical_site_identity_v1.heads`、`versions` 和 `public."Space_Site"`，校验 `v.source_json=cp6_physical_site_identity_v1.payload(to_jsonb(s))` 时缺函数 EXECUTE。三个缺权负例也先在此失败，未命中预设的 `cp6_pur_gr_v1.hold_receipt` 执行权、`cp6_capacity_v1.domains` 更新权和 `T_StockTransaction` 插入权。须由 Space 和 IAM 核实正式权限来源，再验普通角色的实际双腿、回读、继承和三种拒绝零残留。没有新增授权、迁移或核验生产 ACL。
+丙二续测的五例均在 `PhysicalSiteIdentityReaderV1.ReadOwnedAsync` 校验 `v.source_json=cp6_physical_site_identity_v1.payload(to_jsonb(s))` 时缺函数 EXECUTE，返回 42501。三个缺权负例也先在此失败。原始失败保留在下述丙二续测目录。
+
+**隔离夹具补授。** 仅在本机隔离库为新建普通登录或其临时组按完整签名授权。保留原 20 项，另补站点 `payload(jsonb)` 和部门映射触发器调用的 `cp6_authentication_v1.bump_admission_revision(uuid,text)`。后者的插入或更新还依赖 `identity_admission_revisions` 三列插入，行版本触发器依赖 `cp6_storage_core.rowversion_v1` 的 USAGE。直接持有组别安装的原生读策略只允许查询，夹具仅为该登录按原租户函数限定库存新增和更新、流水新增及 stock-transaction 映射新增。组继承场景只向组补授。两种场景均使用非特权普通连接，不向 PUBLIC 授权。
+
+**部署前另行核对和授权。** Space、IAM 核站点架构 USAGE、heads、versions、Space_Site 的读取和锁、payload 执行权，核主体、范围、原生写围栏、部门继承的组织版本更新与审计写入。采购、入库、工程与仓储核 PR、GR、IN、工程和地点锁函数及原件读权，含 `cp6_pur_gr_v1.hold_receipt(uuid,uuid)`。容量核 domains 表锁、行锁和 UPDATE，operations、shares、used_ranges 读写。库存核行版本序列、库存与流水、业务序号、过账原件、名册、结果及原键读回。须按正式身份核直接授权、组继承和租户行策略，缺项由对应负责人另行处理。夹具清单不能用作生产授权脚本，本轮未改产品授权或迁移，未核生产 ACL。
 
 受管过账先按采购原件裁决需检，再独立核计划质态。名册终检复核同事务新增流水的部门继承及版本变化，仍以当前权限、签发范围和原池读权核准。修正后混合需检、整件串号、具名在途和跨站覆盖复测通过。有归属路径通过回滚预演，普通登录结果如上。逐组输入、历次失败、TRX 及五个新库单例见本机 `D:/CP6-test-artifacts/WP10-60/c2c-20261226T181827Z/` 下的 `c2d-verified.json`、`c2d-table.md`、`c2d-singles.json`。复用前轮编译修正、transaction 和 same，后续仅按改动影响补验。
 

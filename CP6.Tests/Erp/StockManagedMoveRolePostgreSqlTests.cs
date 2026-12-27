@@ -15,7 +15,6 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     public sealed partial class PurchaseReceiptAdmissionPostgreSqlTests
     {
         private sealed record MoveRelation(string SchemaName, string Relation, string Modes);
-        private sealed record MoveRoutine(string SchemaName, string Routine);
 
         [TenantManagementPostgresTheory]
         [InlineData(false)]
@@ -26,6 +25,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         [InlineData("receipt")]
         [InlineData("domain")]
         [InlineData("movement")]
+        [InlineData("site")]
         public Task WP1060C_MissingHoldOrDomainWriteRollsBack(string missing) => RoleMoveAsync(true, missing);
 
         // 仅供隔离库量测。先在回滚的完整业务路径记录实际关系，再对新建角色按表和函数单独补授。
@@ -97,31 +97,55 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 await command.ExecuteNonQueryAsync();
             }
             if (inherited) await Apply($"CREATE ROLE {recipient} NOLOGIN; GRANT {recipient} TO {principal}");
-            var routines = await db.Database.SqlQueryRaw<MoveRoutine>("""
-                SELECT n.nspname::text AS "SchemaName",format('%I.%I(%s)',n.nspname,p.proname,
-                    pg_catalog.oidvectortypes(p.proargtypes)) AS "Routine"
-                FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-                WHERE n.nspname IN ('cp6_authentication_v1','cp6_platform_admin_guard_v1','cp6_scope_authorization_v1',
-                    'cp6_location_hierarchy_v1','cp6_location_control_v1','cp6_location_draft_v1','cp6_location_kind_v1',
-                    'cp6_main_owner_v1','cp6_inbound_receipt_v1','cp6_pur_gr_v1','cp6_engineering_baseline_v1',
-                    'cp6_fin_fx_v1','cp6_wms_iqc_v1','cp6_quality_policy_v1','cp6_wms_ctrl_v3')
-                AND p.proname IN ('acquire','writers_ready','ready','lock_read','open_blocks','hold_arrival','hold_receipt',
-                    'hold_request','hold_source','committed_tuple','committed_facts','gate','pr_hold_receipt_head',
-                    'pr_hold_receipt_grant','pr_receipt_site_for')
-                ORDER BY 1,2
-                """).ToArrayAsync();
+            // 固定完整签名，避免把别的架构或同名重载一并授给测试角色。
+            const string site = "cp6_physical_site_identity_v1.payload(jsonb)";
+            const string receipt = "cp6_pur_gr_v1.hold_receipt(uuid,uuid)";
+            string[] routines =
+            [
+                "cp6_authentication_v1.acquire()", "cp6_platform_admin_guard_v1.acquire()",
+                "cp6_scope_authorization_v1.writers_ready()", "cp6_authentication_v1.bump_admission_revision(uuid,text)",
+                site, "cp6_location_hierarchy_v1.ready()", "cp6_location_control_v1.ready()",
+                "cp6_location_control_v1.open_blocks(uuid,uuid)", "cp6_location_draft_v1.ready()",
+                "cp6_location_kind_v1.lock_read()", "cp6_main_owner_v1.pr_hold_receipt_head(uuid,uuid)",
+                "cp6_main_owner_v1.pr_hold_receipt_grant(uuid,uuid)",
+                "cp6_main_owner_v1.pr_receipt_site_for(uuid,uuid,text,text,boolean)",
+                "cp6_pur_gr_v1.hold_arrival(uuid,uuid)", receipt, "cp6_pur_gr_v1.committed_tuple(xid)",
+                "cp6_pur_gr_v1.committed_facts(uuid,uuid,pg_snapshot)",
+                "cp6_inbound_receipt_v1.hold_request(uuid,uuid)", "cp6_inbound_receipt_v1.hold_source(uuid,text)",
+                "cp6_engineering_baseline_v1.hold_source(text)", "cp6_engineering_baseline_v1.ready()",
+                "cp6_fin_fx_v1.gate(uuid)"
+            ];
             var baseline = await db.Database.SqlQuery<int>($"""
                 SELECT count(*)::int AS "Value" FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
                 JOIN pg_roles r ON r.oid=a.grantee WHERE r.rolname={principal}
                 """).SingleAsync();
             output.WriteLine($"安装后、夹具补授前，登录角色直接关系权限数 {baseline}，纯继承 {inherited}。");
-            foreach (var schema in relations.Select(r => r.SchemaName).Concat(routines.Select(r => r.SchemaName)).Distinct())
+            foreach (var schema in relations.Select(r => r.SchemaName).Concat(routines.Select(r => r.Split('.')[0]))
+                         .Append("cp6_storage_core").Distinct())
                 await Apply($"GRANT USAGE ON SCHEMA {schema} TO {recipient}");
             foreach (var routine in routines)
             {
-                if (missing == "receipt" && routine.Routine.StartsWith("cp6_pur_gr_v1.hold_receipt(")) continue;
-                await Apply($"GRANT EXECUTE ON FUNCTION {routine.Routine} TO {recipient}");
-                output.WriteLine($"夹具补授函数 {routine.Routine}");
+                if ((missing == "receipt" && routine == receipt) || (missing == "site" && routine == site)) continue;
+                await Apply($"GRANT EXECUTE ON FUNCTION {routine} TO {recipient}");
+                output.WriteLine($"夹具补授函数 {routine}");
+            }
+            // 行版本触发器取序列，部门继承触发器按租户插入或更新组织版本。
+            await Apply($"GRANT USAGE ON SEQUENCE cp6_storage_core.rowversion_v1 TO {recipient}");
+            await Apply($"GRANT INSERT (tenant_id,object_key,revision) ON cp6_authentication_v1.identity_admission_revisions TO {recipient}");
+            if (!inherited)
+            {
+                // 直接持有场景安装的租户读策略只允许查询。仅为本隔离登录配置本租户三类写入。
+                await Apply($"""
+                    CREATE POLICY move_insert ON public."T_Stock" FOR INSERT TO {recipient}
+                      WITH CHECK ("TenantId" = (SELECT cp6_tenancy_v1.current_tenant_id()));
+                    CREATE POLICY move_update ON public."T_Stock" FOR UPDATE TO {recipient}
+                      USING ("TenantId" = (SELECT cp6_tenancy_v1.current_tenant_id()))
+                      WITH CHECK ("TenantId" = (SELECT cp6_tenancy_v1.current_tenant_id()));
+                    CREATE POLICY move_insert ON public."T_StockTransaction" FOR INSERT TO {recipient}
+                      WITH CHECK ("TenantId" = (SELECT cp6_tenancy_v1.current_tenant_id()));
+                    CREATE POLICY move_insert ON cp6_operations_owner_v1.department_mappings FOR INSERT TO {recipient}
+                      WITH CHECK (tenant_id = (SELECT cp6_tenancy_v1.current_tenant_id()) AND object_kind='stock-transaction');
+                    """);
             }
             foreach (var table in relations)
             {
@@ -155,6 +179,15 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 SELECT session_user={principal} AND current_user=session_user AND NOT rolsuper AND NOT rolbypassrls
                     AND NOT rolcreaterole AS "Value" FROM pg_roles WHERE rolname=session_user
                 """).SingleAsync());
+            Assert.True(await context.Database.SqlQuery<bool>($"""
+                SELECT has_schema_privilege('cp6_physical_site_identity_v1','USAGE')
+                   AND has_function_privilege({site},'EXECUTE') = {missing != "site"}
+                   AND has_function_privilege({receipt},'EXECUTE') = {missing != "receipt"}
+                   AND EXISTS (SELECT FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) a
+                     WHERE p.oid='cp6_authentication_v1.bump_admission_revision(uuid,text)'::regprocedure
+                       AND a.grantee=current_user::regrole AND a.privilege_type='EXECUTE') = {(!inherited)}
+                   AS "Value"
+                """).SingleAsync());
             var host = h with { Db = context };
             var (stock, iqc, actor) = Participants(f, host);
             var source = new ManagedSource(c.Source.Quantity, iqc, c.Source.Registration!, c.Roster!.At(context).Authority);
@@ -166,23 +199,41 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 Assert.NotNull(failure);
                 var denied = Assert.IsType<PostgresException>(failure.GetBaseException());
                 Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, denied.SqlState);
-                Assert.Contains(missing switch { "receipt" => "hold_receipt", "domain" => "domains",
-                    _ => "T_StockTransaction" }, denied.MessageText);
+                var expected = missing switch
+                {
+                    "receipt" => "hold_receipt", "domain" => "domains", "movement" => "T_StockTransaction",
+                    "site" => "payload", _ => throw new ArgumentOutOfRangeException(nameof(missing))
+                };
+                Assert.Contains(expected, denied.MessageText);
+                Assert.Null(context.Database.CurrentTransaction);
+                Assert.False(await context.StockTransactions.AsNoTracking()
+                    .AnyAsync(t => t.LotNo == birth.LotCode && t.TxnType == "MOVE"));
                 Assert.Equal(before, await FootprintAsync(h));
+                output.WriteLine($"普通会话 {denied.SqlState} 命中 {expected}，无移动流水，业务摘要未变。");
                 return;
             }
             var posted = await current.Post();
-            Assert.Equal(2, posted.Result!.RelatedMovementIds.Length);
-            Assert.Equal(posted.OperationId, (await current.Recover(plan.Intent.Id)).OperationId);
+            var movements = posted.Result!.RelatedMovementIds;
+            Assert.Equal(2, movements.Length);
+            var committed = await FootprintAsync(h);
+            var recovered = await current.Recover(plan.Intent.Id);
+            Assert.Equal(posted.OperationId, recovered.OperationId);
+            Assert.Equal(movements, recovered.Result!.RelatedMovementIds);
+            Assert.Equal(committed, await FootprintAsync(h));
+            var legs = await context.StockTransactions.AsNoTracking()
+                .Where(t => movements.Contains(t.Id) && t.TxnType == "MOVE" && t.LotNo == birth.LotCode)
+                .ToDictionaryAsync(t => t.LocationCd);
+            Assert.Equal((-20m, 20m), (legs["RMA-Q"].Qty, legs["MV-ROLE"].Qty));
             var balances = await context.Stocks.AsNoTracking().Where(s => s.LotNo == birth.LotCode && !s.IsDeleted)
                 .ToDictionaryAsync(s => s.LocationCd, s => s.PhysicalQty);
             Assert.Equal((80m, 20m), (balances["RMA-Q"], balances["MV-ROLE"]));
-            var movements = posted.Result.RelatedMovementIds;
-            Assert.Equal(1, await db.Database.SqlQuery<int>($"""
-                SELECT count(*)::int AS "Value" FROM cp6_operations_owner_v1.department_mappings
+            var inheritedLeg = await context.Database.SqlQuery<Guid>($"""
+                SELECT object_id AS "Value" FROM cp6_operations_owner_v1.department_mappings
                 WHERE tenant_id={h.Tenant} AND object_kind='stock-transaction' AND object_id=ANY({movements})
                 AND department_id={mapping.Child} AND enabled
-                """).SingleAsync());
+                """).SingleAsync();
+            Assert.Equal(legs["RMA-Q"].Id, inheritedLeg);
+            output.WriteLine("普通会话双腿 -20/+20，余额 80/20，源腿继承部门，原命令回读一致且无新增。");
         }
     }
 }
