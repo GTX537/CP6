@@ -1,5 +1,6 @@
 using System.Text.Json;
 using CP6.Core.Services.Plm;
+using CP6.Core.Services.Integration;
 using Npgsql;
 using static CP6.Core.Services.ErpIntegration.CommercialProtectionStoreV1;
 
@@ -90,6 +91,42 @@ public sealed partial class CommercialIntakeService
     public async Task RegisterWithinAsync(NpgsqlConnection db, NpgsqlTransaction tx, CommercialOriginalV1 result,
         IcSourcePublicationV1 publication, CancellationToken ct = default)
     {
+        await WithinSavepointAsync(tx, async () =>
+        {
+            var write = await HoldResult(db, tx, result, publication, false, ct);
+            await write(ct);
+            return true;
+        }, ct);
+    }
+
+    // 受理决定按交接根、目录代次、发布控制的顺序写入。下游登记只先锁同一代次，不提前推进。
+    private static async Task HoldDirectory(NpgsqlConnection db, NpgsqlTransaction tx, Guid tenant, Guid handoff,
+        bool held, CancellationToken ct)
+    {
+        await using var context = await SharedCore(db, tx, tenant, ct);
+        if (!held)
+        {
+            // 同一批可能已持有其他根和代次，不能在这里反向等待另一个交接根。
+            var address = $"ic-handoff/{tenant:D}/CRM_HO/{handoff:D}";
+            await OwnerAdmissionLocksV1.Hold(context, address, async () =>
+            {
+                await using var root = Command(db, tx,
+                    "SELECT pg_try_advisory_xact_lock(hashtextextended(@address,28647837))", ("address", address));
+                if (await root.ExecuteScalarAsync(ct) is not true) throw Failure("LOCK_PLAN_UNPROVEN");
+            }, ct);
+        }
+        await OwnerAdmissionLocksV1.Hold(context, $"ic-generation/{tenant:D}", async () =>
+        {
+            await using var generation = Command(db, tx, """
+                SELECT generation FROM erp_integration.ic_generation_v1 WHERE tenant_id=@t FOR NO KEY UPDATE
+                """, ("t", tenant));
+            if (await generation.ExecuteScalarAsync(ct) is not long) throw Failure("LOCK_PLAN_UNPROVEN");
+        }, ct);
+    }
+
+    private async Task<Func<CancellationToken, Task<IcTrustV1>>> HoldResult(NpgsqlConnection db, NpgsqlTransaction tx,
+        CommercialOriginalV1 result, IcSourcePublicationV1 publication, bool held, CancellationToken ct)
+    {
         await store.RequireNativeAsync(db, tx, ct);
         var route = result.Route;
         var data = result.Coordinates;
@@ -98,46 +135,71 @@ public sealed partial class CommercialIntakeService
         var version = CommercialWireV1.Revision(data.Source.RequestVersion);
         if (route.Contract is not (CommercialOriginalV1.Quote or CommercialOriginalV1.Commercial) ||
             route.Consumer != "CRM_OPP" || route.Authority != publication.ParticipantAuthority) throw Failure("CONTRACT_INVALID");
+        if (!held) await HoldDirectory(db, tx, t, h, false, ct);
+        var row = await Find(db, tx, t, h, version, ct);
+        if (row == null || row.Wire.Coordinates.Source != data.Source || route.LegalEntityKey != row.Locator.LegalEntityKey ||
+            row.Current != version || row.State != "DECIDED") throw Failure("REQUEST_NOT_AVAILABLE");
         using var document = JsonDocument.Parse(result.OriginalBytes());
         var body = document.RootElement;
-        var now = await store.NowAsync(db, tx, ct);
         var timestamp = body.GetProperty("ownerRecordedAt").GetDateTimeOffset();
+        var now = await store.NowAsync(db, tx, ct);
         if (timestamp > now) throw Failure("SOURCE_TIME_INVALID");
-        await WithinSavepointAsync(tx, async () =>
+        await using var intake = Command(db, tx, """
+            SELECT true FROM erp_integration.ic_decision_v1 WHERE tenant_id=@t AND h=@h AND v=@v
+            AND outcome='ACCEPTED' AND recorded_at<=@at
+            """, ("t", t), ("h", h), ("v", version), ("at", timestamp));
+        if (await intake.ExecuteScalarAsync(ct) is not true) throw Failure("ORIGINAL_UNPROVEN");
+        await using var duplicate = Command(db, tx, """
+            SELECT original_cipher FROM erp_integration.ic_result_v1
+            WHERE tenant_id=@t AND contract=@contract AND producer=@producer AND epoch=@epoch AND event_id=@event
+            """, ("t", t), ("contract", route.Contract), ("producer", route.Producer), ("epoch", route.Epoch), ("event", data.EventId));
+        Original? replay = null;
+        if (await duplicate.ExecuteScalarAsync(ct) is byte[] cipher)
         {
-            await Execution.PublishWithinAsync(db, tx, result, publication, ct);
-            await LockRoot(db, tx, t, h, ct);
-            var row = await Find(db, tx, t, h, version, ct);
-            if (row == null || row.Wire.Coordinates.Source != data.Source || route.LegalEntityKey != row.Locator.LegalEntityKey ||
-                row.Current != version || row.State != "DECIDED") throw Failure("REQUEST_NOT_AVAILABLE");
-            await using var intake = Command(db, tx, """
-                SELECT true FROM erp_integration.ic_decision_v1 WHERE tenant_id=@t AND h=@h AND v=@v
-                  AND outcome='ACCEPTED' AND recorded_at<=@at
-                """, ("t", t), ("h", h), ("v", version), ("at", timestamp));
-            if (await intake.ExecuteScalarAsync(ct) is not true) throw Failure("ORIGINAL_UNPROVEN");
+            replay = store.Open<Original>(t, "result", ResultKey(route, data.EventId), cipher);
+            if (replay.Transport.Route != route || !replay.Reopen().OriginalBytes().AsSpan().SequenceEqual(result.OriginalBytes()))
+                throw Failure("CONFLICT");
+        }
+        if (replay == null)
+        {
             await using var previous = Command(db, tx, """
-                SELECT ordinal,business_digest,event_id,body_hash FROM erp_integration.ic_result_v1
-                 WHERE tenant_id=@t AND h=@h AND v=@v AND contract=@contract AND producer=@producer AND epoch=@epoch
-                   AND business_key=@key ORDER BY ordinal DESC LIMIT 1
+                SELECT ordinal,business_digest,original_cipher,event_id,producer,epoch FROM erp_integration.ic_result_v1
+                WHERE tenant_id=@t AND h=@h AND v=@v AND contract=@contract AND business_key=@key
+                AND (@quote OR (producer=@producer AND epoch=@epoch))
+                ORDER BY ordinal DESC LIMIT 1
                 """, ("t", t), ("h", h), ("v", version), ("contract", route.Contract), ("producer", route.Producer),
-                ("epoch", route.Epoch), ("key", data.BusinessKey));
-            await using (var reader = await previous.ExecuteReaderAsync(ct))
+                ("epoch", route.Epoch), ("key", data.BusinessKey), ("quote", route.Contract == CommercialOriginalV1.Quote));
+            await using var reader = await previous.ExecuteReaderAsync(ct);
+            if (await reader.ReadAsync(ct))
             {
-                if (await reader.ReadAsync(ct))
+                if (reader.GetString(4) != route.Producer || reader.GetString(5) != route.Epoch)
+                    throw Failure("RESULT_GENERATION_UNSUPPORTED");
+                var sequence = body.GetProperty("sequence");
+                if (!sequence.GetProperty("previousOrdinal").ValueEquals(Version(reader.GetInt64(0))) ||
+                    !sequence.GetProperty("previousBusinessDigest").ValueEquals(reader.GetString(1)))
+                    throw Failure("PREDECESSOR_CONFLICT");
+                if (route.Contract == CommercialOriginalV1.Quote)
                 {
-                    if (reader.GetString(2) == data.EventId && reader.GetString(3) == result.BodyHash) return false;
-                    var sequence = body.GetProperty("sequence");
-                    if (!sequence.GetProperty("previousOrdinal").ValueEquals(Version(reader.GetInt64(0))) ||
-                        !sequence.GetProperty("previousBusinessDigest").ValueEquals(reader.GetString(1)))
-                        throw Failure("PREDECESSOR_CONFLICT");
+                    var last = store.Open<Original>(t, "result", ResultKey(route, reader.GetString(3)), (byte[])reader[2]).Reopen();
+                    if (last.Route != route || last.Coordinates.BusinessDigest != reader.GetString(1)) throw Failure("INCOMPLETE");
+                    using var prior = JsonDocument.Parse(last.OriginalBytes());
+                    if (prior.RootElement.GetProperty("quoteVersion").ValueEquals(body.GetProperty("quoteVersion").GetString()) &&
+                        !JsonElement.DeepEquals(prior.RootElement.GetProperty("net"), body.GetProperty("net")))
+                        throw Failure("QTN_SAME_VERSION_CONTENT_CONFLICT");
                 }
-                else if (data.Ordinal != "1") throw Failure("PREDECESSOR_CONFLICT");
             }
+            else if (data.Ordinal != "1") throw Failure("PREDECESSOR_CONFLICT");
+        }
+        var publish = await Execution.HoldPublicationAsync(db, tx, result, publication, ct);
+        return async last =>
+        {
+            await publish(last);
+            if (replay != null) return replay.Transport.Trust;
             var proof = new IcEvidenceRefV1(route.Authority, data.EventId, data.Ordinal, "");
-            var trust = SignBound("IC-RESULT-TRUST-1", new { route, result.BodyHash, publication }, proof);
-            await RecordResult(db, tx, result, new(route.Authority, t, route.Producer, route.Contract,
-                route.Epoch, route.Producer, trust.ProofRef, now), ct);
-            return true;
-        }, ct);
+            var signed = SignBound("IC-RESULT-TRUST-1", new { route, result.BodyHash, publication }, proof);
+            var trust = new IcTrustV1(route.Authority, t, route.Producer, route.Contract, route.Epoch, route.Producer, signed.ProofRef, now);
+            await RecordResult(db, tx, result, trust, last);
+            return trust;
+        };
     }
 }
