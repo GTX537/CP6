@@ -243,9 +243,11 @@ public sealed partial class IpqcOwnerV1(CP6Context db, OperationsOwnerV1 owner, 
             var first = await VerifyTask(a, await Store.Read(root, id, false, t), t);
             if (revision == "1") return first;
             var number = long.Parse(revision, System.Globalization.CultureInfo.InvariantCulture);
-            var row = (await Store.History(root, id, t)).SingleOrDefault(x => x.Revision == number) ?? throw Hidden();
+            var history = await Store.History(root, id, t);
+            var row = history.SingleOrDefault(x => x.Revision == number) ?? throw Hidden();
             VerifyIdentity(first, row);
-            var next = first with { State = row.State, Revision = revision, Digest = "" };
+            var next = WithRetests(first, history.TakeWhile(r => r.Revision <= number)) with
+                { State = row.State, Revision = revision, Digest = "" };
             return next with { Digest = Digest(next) };
         }, ct);
 

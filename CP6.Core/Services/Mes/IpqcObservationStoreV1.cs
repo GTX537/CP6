@@ -37,7 +37,7 @@ internal sealed partial class IpqcStoreV1
               AND ((r.writer_xid IS NOT DISTINCT FROM pg_current_xact_id_if_assigned())={staged})
             ORDER BY r.revision
             """).ToArrayAsync(ct);
-        return rows.Select((row, index) =>
+        var history = rows.Select((row, index) =>
         {
             var result = JsonSerializer.Deserialize<IpqcObservationResultV1>(row.Body) ?? throw Unavailable();
             if (result.TaskId != task || result.Revision != row.Revision || !staged && row.Revision != index + 2L ||
@@ -49,6 +49,8 @@ internal sealed partial class IpqcStoreV1
                     .Select(o => o.Reading.SlotId).Order(StringComparer.Ordinal))) throw Unavailable();
             return result;
         }).ToArray();
+        await CheckResults(root, task, history, ct);
+        return history;
     }
 
     internal async Task<IpqcObservationResultV1?> ObservationOriginal(Guid root, Guid task, Guid operation, Guid actor,
@@ -106,6 +108,7 @@ internal sealed partial class IpqcStoreV1
                 VALUES({Tenant},{environment},{mode},{root},{task.Id},{revision},{reference.Id},{version},{Bytes(review)})
                 """, ct);
         }
+        await AppendResult(root, result, ct);
         access.AtCommit(async last =>
         {
             var staged = await History(root, task.Id, last, staged: true);
