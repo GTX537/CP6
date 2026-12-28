@@ -185175,6 +185175,140 @@
       "at": "2026-12-25T21:28:40.811963+00:00",
       "evidence": "https://github.com/GTX537/CP6.AI-Handoff/pull/454",
       "change": "登记 WP04-42 同一客户对应关系续证，从 WP05-20 已完成余额划拨 14400 秒。补齐 WP04-41 写集、迁移和执行说明，WP04-11 增加续证依赖并顺延迁移。保留原范围、正反验收、缺口归属和总预算，目标仍开放。"
+    },
+    {
+      "at": "2026-12-28T12:37:59.027175+00:00",
+      "evidence": "docs/development/evidence/WP10-60/DELIVERY.md",
+      "change": "LEDGER-1228 登记 WP10-60 三次合入后 DONE，WP05-63 查询性能未达标受阻，WP09-05 仅甲段 #1552 合入，WP04-41 只调预算。已交付 228/424，目标 11/125 不变。WP10-10 开工条件为先修复每笔占用都重复复核整笔继承流水的问题，按 cost 三档复验。21×2、50×2、50×10 过账分别为 2.86、4.62、6.31 秒（2859、4615、6312 毫秒）。",
+      "budget_scope": "先按登记前可拨结余降序补齐 WP09-05（28800→37800 秒）和 WP10-60（14400→32400 秒）。WP04-41 已有 21600 秒上限，原额 14400 秒以上按任务定义计缓冲，不重复补拨 7200 秒。再按指定来源分别追加 23400、10200、1800 秒。共划拨 62400 秒，最终上限依次为 61200、42600、23400 秒。既有补卡初拨和 WP10-43 划给 WP10-59 的 3600 秒已扣除。卡池 2052 小时、项目总额 2503.55 小时不变。",
+      "budget_transfers": [
+        {
+          "source_task_id": "WP12-13",
+          "target_task_id": "WP09-05",
+          "seconds": 9000,
+          "source_surplus_before_seconds": 24627.99,
+          "source_surplus_after_seconds": 15627.99,
+          "target_budget_after_seconds": 37800,
+          "basis": "按登记前可拨结余降序补齐原上限差额"
+        },
+        {
+          "source_task_id": "WP12-13",
+          "target_task_id": "WP10-60",
+          "seconds": 15627.99,
+          "source_surplus_before_seconds": 15627.99,
+          "source_surplus_after_seconds": 0,
+          "target_budget_after_seconds": 30027.99,
+          "basis": "按登记前可拨结余降序补齐原上限差额"
+        },
+        {
+          "source_task_id": "WP13-04",
+          "target_task_id": "WP10-60",
+          "seconds": 2372.01,
+          "source_surplus_before_seconds": 22888,
+          "source_surplus_after_seconds": 20515.99,
+          "target_budget_after_seconds": 32400,
+          "basis": "按登记前可拨结余降序补齐原上限差额"
+        },
+        {
+          "source_task_id": "WP11-35",
+          "target_task_id": "WP10-60",
+          "seconds": 3600,
+          "source_surplus_before_seconds": 8330,
+          "source_surplus_after_seconds": 4730,
+          "target_budget_after_seconds": 36000,
+          "basis": "主总控指定"
+        },
+        {
+          "source_task_id": "WP08-05",
+          "target_task_id": "WP10-60",
+          "seconds": 3600,
+          "source_surplus_before_seconds": 7262,
+          "source_surplus_after_seconds": 3662,
+          "target_budget_after_seconds": 39600,
+          "basis": "主总控指定"
+        },
+        {
+          "source_task_id": "WP11-35",
+          "target_task_id": "WP10-60",
+          "seconds": 3000,
+          "source_surplus_before_seconds": 4730,
+          "source_surplus_after_seconds": 1730,
+          "target_budget_after_seconds": 42600,
+          "basis": "主总控指定"
+        },
+        {
+          "source_task_id": "WP10-25",
+          "target_task_id": "WP04-41",
+          "seconds": 1800,
+          "source_surplus_before_seconds": 5495,
+          "source_surplus_after_seconds": 3695,
+          "target_budget_after_seconds": 23400,
+          "basis": "主总控指定"
+        },
+        {
+          "source_task_id": "WP10-43",
+          "target_task_id": "WP09-05",
+          "seconds": 3600,
+          "source_surplus_before_seconds": 7076,
+          "source_surplus_after_seconds": 3476,
+          "target_budget_after_seconds": 41400,
+          "basis": "主总控指定"
+        },
+        {
+          "source_task_id": "WP06-04",
+          "target_task_id": "WP09-05",
+          "seconds": 5400,
+          "source_surplus_before_seconds": 9679,
+          "source_surplus_after_seconds": 4279,
+          "target_budget_after_seconds": 46800,
+          "basis": "主总控指定"
+        },
+        {
+          "source_task_id": "WP06-04",
+          "target_task_id": "WP09-05",
+          "seconds": 1800,
+          "source_surplus_before_seconds": 4279,
+          "source_surplus_after_seconds": 2479,
+          "target_budget_after_seconds": 48600,
+          "basis": "主总控指定"
+        },
+        {
+          "source_task_id": "WP08-05",
+          "target_task_id": "WP09-05",
+          "seconds": 3662,
+          "source_surplus_before_seconds": 3662,
+          "source_surplus_after_seconds": 0,
+          "target_budget_after_seconds": 52262,
+          "basis": "主总控指定"
+        },
+        {
+          "source_task_id": "WP10-43",
+          "target_task_id": "WP09-05",
+          "seconds": 3476,
+          "source_surplus_before_seconds": 3476,
+          "source_surplus_after_seconds": 0,
+          "target_budget_after_seconds": 55738,
+          "basis": "主总控指定"
+        },
+        {
+          "source_task_id": "WP10-25",
+          "target_task_id": "WP09-05",
+          "seconds": 3695,
+          "source_surplus_before_seconds": 3695,
+          "source_surplus_after_seconds": 0,
+          "target_budget_after_seconds": 59433,
+          "basis": "主总控指定"
+        },
+        {
+          "source_task_id": "WP06-04",
+          "target_task_id": "WP09-05",
+          "seconds": 1767,
+          "source_surplus_before_seconds": 2479,
+          "source_surplus_after_seconds": 712,
+          "target_budget_after_seconds": 61200,
+          "basis": "主总控指定"
+        }
+      ]
     }
   ],
   "implementation_assessment": {
@@ -221147,9 +221281,11 @@
       "entry_conditions": [
         "按最新主线复核编号、该卡独立 Handoff 决定、实际划拨余额、直接前置及全部拆分余项 DONE、采用版本和独占写集。未核实前不启动。",
         "核定签发边界、直接消费所用 WP04-40 版本、迁移号与共享目录窗口。确认模板和受理权威按同合同隔离接入，缺源生产拒绝。",
-        "核对三段共用的 21600 秒有效上限与强制拆分线、甲段后重估安排、缓冲核算及迁移空号。WP04-40 采用及完成登记须先核实。"
+        "核对三段共用的 23400 秒有效上限与原强制拆分线、甲段后重估安排、缓冲核算及迁移空号。WP04-40 采用及完成登记须先核实。"
       ],
-      "split_parent": null
+      "split_parent": null,
+      "card_budget_seconds": 23400,
+      "budget_note": "LEDGER-1228 按主总控决定从 WP10-25 调入 1800 秒，三段累计有效上限由 21600 秒调至 23400 秒。任务定义原记 21600 秒，M 档原拨 14400 秒与原超额计缓冲口径保留，不再划拨两者差额。逐笔见 change_log 同名记录。"
     },
     {
       "id": "WP05-01",
@@ -226904,19 +227040,28 @@
         "file:Main:docs/development/evidence/WP05-63/DELIVERY.md"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "BLOCKED",
       "plan_path": "docs/development/task-plans/WP05.md",
       "card_anchor": "wp05-63",
       "entry_gate": "NOT_CHECKED",
       "assignment": null,
-      "blockers": [],
+      "blockers": [
+        "功能与等价性 26 项通过，性能 1 项失败，零跳过。已结束组配对中位耗时增加 120.702%，未达到至少降低 25% 的门槛。在审组降低 1.297%。候选 e787873b9d48f09c1aebcfd87ce3ad5f6c3f7323 仅在本地 codex/wp05-63 留证，未合并。须重新满足两组性能和等价性要求。"
+      ],
       "validation_evidence": [],
       "delivery_evidence": null,
       "entry_conditions": [
         "复核最新 Main、独立补正决定、足额调剂、前置与全部拆分余项 DONE 及实际采用。",
         "确认写集无冲突、主总控分配本机开发席位和隔离重任务窗口。先取旧计划再改 SQL。"
       ],
-      "split_parent": null
+      "split_parent": null,
+      "performance_evidence": {
+        "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP05-63/RECEIPT.md",
+        "sha256": "4f3610bde906677d6499112e4ce74d22ed9252603fa67ac2b77bb85c7670e951",
+        "lines": "3、9、38–51、96、118",
+        "effective_seconds": 2708,
+        "result": "FAIL"
+      }
     },
     {
       "id": "WP06-01",
@@ -227372,7 +227517,12 @@
                 }
               ]
             }
-          ]
+          ],
+          "surplus_balance": {
+            "remaining_seconds": 712,
+            "reference": "change_log / LEDGER-1228 / budget_transfers",
+            "note": "原预算 28800 秒，实用 4721 秒，原已划出 14400 秒（WP10-60 14400 秒），可拨 9679 秒。本次依次划给 WP09-05 5400 秒、WP09-05 1800 秒、WP09-05 1767 秒，余 712 秒。只记余额，不重复扣减。"
+          }
         }
       }
     },
@@ -230694,7 +230844,12 @@
         "accounting_evidence": {
           "path": "D:/CP6-local/dispatch/DEV-2/WP08-05/RECEIPT-INTEGRATE.md",
           "sha256": "0a1f860463964ae8b31d63257b49e5250f2c4cfca2248f73d97ad237e4d1251b",
-          "scope": "据接合回执第 76–77 行，原预检、C1 和同步累计 5324 秒，R1 增 1368 秒至 6692 秒，主线接合增 446 秒，开发有效上界 7138 秒。原额度余 21662 秒，未达 4 小时检查点。复用不重复计费，排队及独立复核不另计开发，原墙钟截止 2026-12-20T09:37:36Z。"
+          "scope": "据接合回执第 76–77 行，原预检、C1 和同步累计 5324 秒，R1 增 1368 秒至 6692 秒，主线接合增 446 秒，开发有效上界 7138 秒。原额度余 21662 秒，未达 4 小时检查点。复用不重复计费，排队及独立复核不另计开发，原墙钟截止 2026-12-20T09:37:36Z。",
+          "surplus_balance": {
+            "remaining_seconds": 0,
+            "reference": "change_log / LEDGER-1228 / budget_transfers",
+            "note": "原预算 28800 秒，实用 7138 秒，原已划出 14400 秒（WP10-61 14400 秒），可拨 7262 秒。本次依次划给 WP10-60 3600 秒、WP09-05 3662 秒，余 0 秒。只记余额，不重复扣减。"
+          }
         },
         "review_accounting": {
           "initial_effective_seconds": 1012,
@@ -234163,7 +234318,21 @@
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
-      ]
+      ],
+      "partial_delivery": {
+        "stage": "甲段",
+        "source_sha": "c2686ba2ea5f22d8e50ea9ee55818563604c91c5",
+        "remote_main_sha": "43d7f19a4ad634d2a7699c2422f13b097f6290c1",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1552",
+        "review": {
+          "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP09-05/VERIFY-A-R8/RECEIPT.md",
+          "sha256": "6db9b3df096bc3760735b5dd8158ed80b32e3be6a547610073610f345ae7e2c2"
+        },
+        "scope": "第 3、7、62–63 行。甲段真实派发、绑定声明、解析、建单和停用后读回按分段证据通过复核并合入，仅确认甲段。",
+        "remaining_scope": "仍缺同一多绑定库先工序 EXEC 后产出 OUTPUT 的一次完整运行，含停用后两任务四位置。乙段测量、更正、独立复核、复测批准与冻结未做。丙段收货映射、缺口补链、页面与旧写者切换未做。整卡和目标保持开放。"
+      },
+      "card_budget_seconds": 61200,
+      "budget_note": "LEDGER-1228 按主总控决定从已完成卡结余调入 32400 秒，整卡累计上限由 28800 秒调至 61200 秒。逐笔见 change_log 同名记录，不重复计入补卡初拨。"
     },
     {
       "id": "WP09-06",
@@ -239982,7 +240151,12 @@
         "accounting_evidence": {
           "path": "D:/CP6-local/dispatch/DEV-4/WP10-25/LEDGER.md",
           "sha256": "0d2de29b5ef0165c7899cf914cd682ae0b255fb767bb40c04abdba1b5789e06d",
-          "scope": "第 8 行按整秒上界。首轮与 C1 合计 5566 秒，R1 为 1690 秒，R2 自动中断前 374 秒、R2-APP 续做 1110 秒，接合主线 165 秒。合计 8905 秒，原上限 28800 秒，余 19895 秒。返工两轮，暂停与接续未增加预算或轮次。原墙钟经主控调整至 2026-12-22T07:30:00Z，本次台账续做截止另见 LEDGER-C1.md。"
+          "scope": "第 8 行按整秒上界。首轮与 C1 合计 5566 秒，R1 为 1690 秒，R2 自动中断前 374 秒、R2-APP 续做 1110 秒，接合主线 165 秒。合计 8905 秒，原上限 28800 秒，余 19895 秒。返工两轮，暂停与接续未增加预算或轮次。原墙钟经主控调整至 2026-12-22T07:30:00Z，本次台账续做截止另见 LEDGER-C1.md。",
+          "surplus_balance": {
+            "remaining_seconds": 0,
+            "reference": "change_log / LEDGER-1228 / budget_transfers",
+            "note": "原预算 28800 秒，实用 8905 秒，原已划出 14400 秒（WP10-58 14400 秒），可拨 5495 秒。本次依次划给 WP04-41 1800 秒、WP09-05 3695 秒，余 0 秒。只记余额，不重复扣减。"
+          }
         },
         "review_accounting": {
           "initial_effective_seconds": 914,
@@ -241960,9 +242134,9 @@
           "integration_finished_at": "2026-12-21T04:32:41.3658842Z",
           "integration_effective_seconds": 120,
           "surplus_balance": {
-            "remaining_seconds": 7076,
-            "reference": "WP10-59.card_execution.accounting_evidence.budget_transfer",
-            "note": "结余 10676 秒，主总控 C5 派工划给 WP10-59 共 3600 秒，余 7076 秒。此处仅记余额，同一笔不重复扣减。"
+            "remaining_seconds": 0,
+            "reference": "change_log / LEDGER-1228 / budget_transfers",
+            "note": "原预算 14400 秒，实用 3724 秒，原已划出 3600 秒（WP10-59 3600 秒），可拨 7076 秒。本次依次划给 WP09-05 3600 秒、WP09-05 3476 秒，余 0 秒。只记余额，不重复扣减。"
           }
         },
         "review_accounting": {
@@ -245168,19 +245342,409 @@
         "file:Main:CP6.Core/Services/Pur/GoodsReceiptProviderV1.Scope.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP10.md",
       "card_anchor": "wp10-60",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-4",
+        "branch": "codex/wp10-60",
+        "worktree": "D:/CP6-worktrees/wave17-dispatch-20261018",
+        "claimed_at": "2026-12-24T17:09:39.291862Z",
+        "baseline_sha": "9e416f90a6df1b1dfbb5dc6957bb8206a014a0d6",
+        "dispatch": {
+          "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-60/a/CARD.md",
+          "sha256": "074766e382ca293f7f3ea9e2d3945cb0cfbf41b14db15d4c0cdd1f62debe1daa"
+        },
+        "precheck": {
+          "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-60/a/PRECHECK.md",
+          "sha256": "e903ad0dafd3cffa438406624db10e1b91e79661b1ab1fe105e1de6c5f1787b8"
+        },
+        "entry_evidence": "docs/development/evidence/WP10-60/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP10-60/DELIVERY.md",
+        "worker_start_received": true,
+        "dispatch_scope": "受管 MOVE 及具名在途实际地点侧在同一 ReadCommitted 事务先查原结果，整批定位、排序预锁、持锁复读并按已提交切点逐段裁决。真实过账保留原根、双腿、名册、容量和恢复。需普通质量 Use 或专业依据不全时整组拒绝。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP10-60/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-60/VERIFY-A/RECEIPT.md",
+          "sha256": "74c071f69a535fb6aa32dbb7d1ddbc170cd59cf1897a6db79f315de8d5db8698",
+          "source_sha": "fed908f71d3595b0d02dc3f0a7e9ba3bd82dff8a",
+          "source_tree": "bbc9f762b33dfc64c6497ebc790e1a32a915c067",
+          "command": "按复核回执第 28–47、68–73 行运行 run-all.ps1 分组及普通角色补验",
+          "environment": "Windows 本机隔离副本，Release，隔离 PostgreSQL，独立复核",
+          "observed_at": "2026-12-25T01:43:31Z",
+          "scope": "甲段 41 项去重通过，含原生锁、切点、双连接、普通角色及旧过账。复核探针初缺架构权限，修夹具后补验。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP10-60/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-60/VERIFY-B-R1/RECEIPT.md",
+          "sha256": "de0efce44a7840aa078939fe947b357c840bfdf9d10123bce3be5bafb2d75326",
+          "source_sha": "db9efc8b9dd93844eee17f90fe8cdad3fa91278d",
+          "source_tree": "1074897600b3dbe991757e5f8360e8c7b0518979",
+          "command": "groups.ps1 分组，--no-build --jobs 1，组时限 900 秒",
+          "environment": "Windows 本机隔离副本，Release，隔离 PostgreSQL，独立复核",
+          "observed_at": "2026-12-25T19:01:25.626948Z",
+          "scope": "乙段 R1 按原根替换失锁批次，保留失效句柄拒绝。增量 15/15，含再次失锁、撤权、作废及 40001 重试终检，另复用 72 项。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP10-60/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-60/VERIFY-C1-R3/RECEIPT.md",
+          "sha256": "006da759e3fbe410a12c2ba8f39f601bef58610f9de4a726824af2df6309d491",
+          "source_sha": "377863f51c35b6b8ca05b9fd1d878a22ffdf7da3",
+          "source_tree": "95cefb62ee0522ad34a2d188860fc7101a076e12",
+          "command": "按复核回执第 25–32 行执行 direct、extra、changed、timing，--jobs 1，组时限 900 秒",
+          "environment": "Windows 本机隔离副本，Release，隔离 PostgreSQL，独立复核",
+          "observed_at": "2026-12-26T16:07:44.581Z",
+          "scope": "丙一 R3 按摘要定位本站腿。执行方曾测得 9.963 倍且 33 项未跑，独立复核 44/44 含补齐的 33 项，十五轮中位比 5.6085 低于 6，原退化未复现、原因未定。50 万写入仍多约 87–99 毫秒。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP10-60/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-60/VERIFY-C2-T/RECEIPT.md",
+          "sha256": "0b7d5a3b4d13276281c975ee3eb60ffdee18681a9db926bfc04918486f0dbd22",
+          "source_sha": "cf237f3fcd166d9690db9a32526af090b33109f7",
+          "source_tree": "1436c097c939308a39b3997e4d273a74ea5c8317",
+          "command": "run-batch.ps1、batch-vc2.py、locked-vc2.py 分组执行，见复核回执第 19–33、83–93 行",
+          "environment": "Windows 本机隔离副本，Release，隔离 PostgreSQL，独立复核",
+          "observed_at": "2026-12-28T06:28:22Z",
+          "scope": "丙二最终接合头离线构建 0 错误，8 组 23/23，无跳过。含组织变更、区间竞争、期限、原路回归、普通角色、缺权、耗时和接合探针。沿用 21 组 115 例的适用结果，重跑 same、role、missing，不重复计数。",
+          "result": "PASS"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP10-60/DELIVERY.md",
+        "source_sha": "cf237f3fcd166d9690db9a32526af090b33109f7",
+        "remote_main_sha": "0f58cd6cedee34bf61f70921edaf91e206b34a5d",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1561",
+        "scope": "受管 MOVE 及具名在途实际地点侧在同一 ReadCommitted 事务先查原结果，整批定位、排序预锁、持锁复读并按已提交切点逐段裁决。真实过账保留原根、双腿、名册、容量和恢复。需普通质量 Use 或专业依据不全时整组拒绝。",
+        "initial_and_purchase": {
+          "source_sha": "db9efc8b9dd93844eee17f90fe8cdad3fa91278d",
+          "remote_main_sha": "6f7b747b34a6280e91bb3ec53f37fa536bb75ed2",
+          "pr_url": "https://github.com/GTX537/CP6/pull/1538"
+        },
+        "cross_site_read": {
+          "source_sha": "377863f51c35b6b8ca05b9fd1d878a22ffdf7da3",
+          "remote_main_sha": "a9fad7bb4bba2e92e6f27ef41398e37f40016822",
+          "pr_url": "https://github.com/GTX537/CP6/pull/1556"
+        },
+        "limitations": "WP10-10 开工条件为先修复每笔占用都重复复核整笔继承流水的问题，按 cost 三档复验。21×2、50×2、50×10 过账分别为 2.86、4.62、6.31 秒（2859、4615、6312 毫秒）。仓启用、逐笔跨站、准确隔离、REL 仅有隔离签发，生产缺证拒绝。未核生产 ACL、仓停用写者独立双向竞争、主线独立副本同请求对照或更大规模耗时。许可在最后切点后至提交前到期仍可能提交，末次读钟待改进。未跑全量回归、真实库、部署或发布。"
+      },
       "entry_conditions": [
         "派工前核对最新 Main、Handoff 决定、唯一来源可拨余额、直接前置及其全部余卡 DONE、实际采用版本、文件与互斥资源。保留未登记入口、原件和当前披露要求。",
         "先按真实过账和采购入库入口核对锁序，固定两个采购根、无需 Use 的合法组及 201 池场景。先验证 59 的域裁决已采用，未实现质量使用时保持拒绝。"
       ],
-      "split_parent": null
+      "split_parent": null,
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP10-60/DELIVERY.md",
+        "started_at": "2026-12-24T17:09:39.291862Z",
+        "official_started_at": "2026-12-24T17:09:39.291862Z",
+        "technical_verified_at": "2026-12-27T14:50:42.8793157Z",
+        "verified_at": "2026-12-28T06:28:22Z",
+        "verification_time_evidence": "甲段预检第 3 行、C2-F 回执第 94、128 行及 VERIFY-C2-T 第 3–17 行。技术验证取执行方分提交汇总时点，最终复核取接合头实跑结束时间。",
+        "effective_seconds": 42161,
+        "size": "M",
+        "budget_seconds": 42600,
+        "mandatory_split_seconds": 21600,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "S01-02",
+          "S01-07",
+          "S02-00",
+          "WP02-03",
+          "WP02-10",
+          "WP02-13",
+          "WP02-13b",
+          "WP10-03",
+          "WP10-04",
+          "WP10-05",
+          "WP10-56",
+          "WP10-59",
+          "WP10-01",
+          "WP10-47",
+          "WP05-12",
+          "WP05-32",
+          "WP07-06",
+          "WP07-16",
+          "WP10-14",
+          "WP10-53",
+          "WP09-02",
+          "WP09-04",
+          "WP10-46"
+        ],
+        "new_product_execution": true,
+        "accounting_evidence": {
+          "round_stages": [
+            "A",
+            "B",
+            "B-R1",
+            "C1",
+            "C1-R1",
+            "C1-R2",
+            "C1-R3",
+            "C2",
+            "C2B",
+            "C2C",
+            "C2D",
+            "C2E",
+            "C2F",
+            "C2G"
+          ],
+          "round_effective_seconds": [
+            2848.942,
+            6620.413,
+            2393.47,
+            3000.702,
+            3306.389,
+            2189.953,
+            1512.027,
+            966.355,
+            3594.69,
+            1415.144,
+            9180.58,
+            2200.837,
+            2743.122,
+            188
+          ],
+          "development_effective_seconds": 42160.624,
+          "as_of": "2026-12-27T15:30:14.809425Z",
+          "original_budget_seconds": 14400,
+          "additional_seconds": [
+            18000,
+            3600,
+            3600,
+            3000
+          ],
+          "remaining_seconds": 439,
+          "note": "按各段回执扣除等待，C2 预检只计一次。至 C2-F 累计 41972.624 秒，C2-G 按回执上取整加 188 秒，合计 42160.624 秒，整卡上取整 42161 秒。保留 M 档原拆分线 21600 秒，主总控分段调额至 32400、36000、39600、42600 秒，未新拆卡。划拨见 LEDGER-1228。独立复核和本次登记不计开发。"
+        },
+        "review_accounting": {
+          "stages": [
+            "A",
+            "B",
+            "B-R1",
+            "C1",
+            "C1-R1",
+            "C1-R2",
+            "C1-R3",
+            "C2",
+            "C2-T"
+          ],
+          "round_effective_seconds": [
+            1539,
+            3866.639,
+            1714.9,
+            4595.42,
+            2232.058,
+            1769.127,
+            1639.917,
+            1090,
+            2310
+          ],
+          "total_effective_seconds": 20757.061,
+          "scope": "按可核回执约计。甲段排除探针卡住时间，丙二静态按起止计 1090 秒，实跑约 2310 秒。未估入中断会话。"
+        },
+        "execution_receipts": [
+          {
+            "stage": "A",
+            "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-60/a/RECEIPT-A.md",
+            "sha256": "245590d4222872f78e4399c9afdf589de0edc75173a695689fee4d70bc816236"
+          },
+          {
+            "stage": "B",
+            "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-60/b/RECEIPT-B.md",
+            "sha256": "dddbcc17da2ab41a627d8f9222aec84f2414e6a2c1b579933c618cf571fdbe39"
+          },
+          {
+            "stage": "B-R1",
+            "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-60/b-r1/RECEIPT-B-R1.md",
+            "sha256": "86e16b57a20ba8ddfc3e923704895cfe0dc0e681b0077f535768e79cb5bb4e70"
+          },
+          {
+            "stage": "C1",
+            "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-60/c1/RECEIPT-C1.md",
+            "sha256": "d9e8e26d8f466a7471fe40d868d73eb0736cbbe93ca5d4ac7429007f93850bc1"
+          },
+          {
+            "stage": "C1-R1",
+            "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-60/c1-r1/RECEIPT-C1-R1.md",
+            "sha256": "f6addf7fb77872c88c05690dcd2ec5dfa29e78d9d335f4376df4dde5911eb250"
+          },
+          {
+            "stage": "C1-R2",
+            "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-60/c1-r2/RECEIPT-C1-R2.md",
+            "sha256": "9f8c350309da72c57a5e0bb0ba22ecc0f0a1ac9e6c5c5617c003b0c457059b1d"
+          },
+          {
+            "stage": "C1-R3",
+            "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-60/c1-r3/RECEIPT-C1-R3.md",
+            "sha256": "884db7015ffb775b4c3022f7ad694f560430e6d2c8e2ab802130a0acfb219efa"
+          },
+          {
+            "stage": "C2",
+            "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-60/c2/RECEIPT-C2.md",
+            "sha256": "c36c38176600b476274512499fefeef4f7cd69d1b460150e52a9ae61b61a6af7"
+          },
+          {
+            "stage": "C2B",
+            "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-60/c2b/RECEIPT-C2B.md",
+            "sha256": "a473249f69263de07c0f889ee8a097a1beae384057b0978befbcb529f6ec63ec"
+          },
+          {
+            "stage": "C2C",
+            "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-60/c2c/RECEIPT-C2C.md",
+            "sha256": "8b02a8600805bef5b361de059bf166ec80dd68067bdee79138e2416f89059205"
+          },
+          {
+            "stage": "C2D",
+            "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-60/c2d/RECEIPT-C2D.md",
+            "sha256": "f0c4b99c4043daa04ece869eedeaa2f29efcb37bfecc427ab0d9a1d95bf3ab7c"
+          },
+          {
+            "stage": "C2E",
+            "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-60/c2e/RECEIPT-C2E.md",
+            "sha256": "c16ca13eec9880f2ed7300e96fe75fff2b1548da6004243131ce851c5e2beef6"
+          },
+          {
+            "stage": "C2F",
+            "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-60/c2f/RECEIPT-C2F.md",
+            "sha256": "a28887b7233afb7414db45fbbf5cab1949311e11a57d57c84cad496d3b20eecf"
+          },
+          {
+            "stage": "C2G",
+            "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-60/c2f/RECEIPT-C2G.md",
+            "sha256": "3a19d0b1e13d0781c52c0ba2799cffebf9200dd9595a215317258f8be04cbb93"
+          }
+        ],
+        "validation_history": [
+          {
+            "stage": "A",
+            "review": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-60/VERIFY-A/RECEIPT.md",
+              "sha256": "74c071f69a535fb6aa32dbb7d1ddbc170cd59cf1897a6db79f315de8d5db8698"
+            },
+            "reviewed_sha": "fed908f71d3595b0d02dc3f0a7e9ba3bd82dff8a",
+            "result": "PASS",
+            "scope": "甲段 41 项去重通过，含原生锁、切点、双连接、普通角色及旧过账。复核探针初缺架构权限，修夹具后补验。"
+          },
+          {
+            "stage": "B",
+            "review": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-60/VERIFY-B/RECEIPT.md",
+              "sha256": "e2e4838797c4a5d431877ae5166c153bf3213eb23d7359a89b635328d9e0a99c"
+            },
+            "reviewed_sha": "35e6f0012866b4bc7ccfe78db18aad0b4c50f276",
+            "result": "FAIL",
+            "scope": "乙段保存点回退后同一库存根重取，旧终检回调仍拒绝提交。原测试首次使用派生读对象，未覆盖该场景。"
+          },
+          {
+            "stage": "B-R1",
+            "review": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-60/VERIFY-B-R1/RECEIPT.md",
+              "sha256": "de0efce44a7840aa078939fe947b357c840bfdf9d10123bce3be5bafb2d75326"
+            },
+            "reviewed_sha": "db9efc8b9dd93844eee17f90fe8cdad3fa91278d",
+            "result": "PASS",
+            "scope": "乙段 R1 按原根替换失锁批次，保留失效句柄拒绝。增量 15/15，含再次失锁、撤权、作废及 40001 重试终检，另复用 72 项。"
+          },
+          {
+            "stage": "C1",
+            "review": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-60/VERIFY-C1/RECEIPT.md",
+              "sha256": "d3f20d427cc8cfe5fd091e4fa387ec6118cf2a2f2d28187e190d19e31a23d382"
+            },
+            "reviewed_sha": "4b38fbfb5c50652e7ab19f9bb28fd1b8755a0c85",
+            "result": "FAIL",
+            "scope": "丙一异站移位历史侵占本池上限，同站冲销反复扫描原件。"
+          },
+          {
+            "stage": "C1-R1",
+            "review": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-60/VERIFY-C1-R1/RECEIPT.md",
+              "sha256": "867101dd6cdfb4aebbff6d7c50cf14a1877612b1f3cd1a69c984aab80ba9d87f"
+            },
+            "reviewed_sha": "ca4e89004cec12f65bdbbeb002e2c99114f026c3",
+            "result": "FAIL",
+            "scope": "丙一 R1 修复额度与逐腿重扫，但数据库等值货号被误判冲突，500 根真实收货超过两倍线，异站历史耗时超线性增长。"
+          },
+          {
+            "stage": "C1-R2",
+            "review": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-60/VERIFY-C1-R2/RECEIPT.md",
+              "sha256": "9c6674f7c8e83bf3c946529c782471c07367c1113ee690e044304951b9bdb2e5"
+            },
+            "reviewed_sha": "444669f52d67cd03c65b3b484a2f323ebc5b0828",
+            "result": "FAIL",
+            "scope": "丙一 R2 修复等值货号等问题，但每 4096 行重扫异站全史，缺统计时按租户与 Owner 反复扫描执行段。"
+          },
+          {
+            "stage": "C1-R3",
+            "review": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-60/VERIFY-C1-R3/RECEIPT.md",
+              "sha256": "006da759e3fbe410a12c2ba8f39f601bef58610f9de4a726824af2df6309d491"
+            },
+            "reviewed_sha": "377863f51c35b6b8ca05b9fd1d878a22ffdf7da3",
+            "result": "PASS",
+            "scope": "丙一 R3 按摘要定位本站腿。执行方曾测得 9.963 倍且 33 项未跑，独立复核 44/44 含补齐的 33 项，十五轮中位比 5.6085 低于 6，原退化未复现、原因未定。50 万写入仍多约 87–99 毫秒。"
+          },
+          {
+            "stage": "C2",
+            "review": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-60/VERIFY-C2/STATIC.md",
+              "sha256": "eeabab6486603b41225f425c8af6387df64b9738a7646ba4b7eac267c847145c"
+            },
+            "reviewed_sha": "057c95316c54cdeb31cfd334e78c67ba115de7a8",
+            "result": "STATIC-OK",
+            "scope": "丙二静态复核无业务必改。C2-G 清除固定端口断言、更正交付摘要，未改产品。"
+          },
+          {
+            "stage": "C2-T",
+            "review": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-60/VERIFY-C2-T/RECEIPT.md",
+              "sha256": "0b7d5a3b4d13276281c975ee3eb60ffdee18681a9db926bfc04918486f0dbd22"
+            },
+            "reviewed_sha": "cf237f3fcd166d9690db9a32526af090b33109f7",
+            "result": "PASS",
+            "scope": "丙二最终接合头离线构建 0 错误，8 组 23/23，无跳过。含组织变更、区间竞争、期限、原路回归、普通角色、缺权、耗时和接合探针。沿用 21 组 115 例的适用结果，重跑 same、role、missing，不重复计数。"
+          }
+        ],
+        "rework_rounds": 4,
+        "conclusion": "乙段 R1 和丙一 R1–R3 共四次退回返工，依次通过甲、乙 R1、丙一 R3、丙二最终复核。丙二续测及静态通过后的两项小改单列，不另算退回。#1538、#1556、#1561 均已合入。",
+        "execution_history": [
+          "甲段混跑有 5 项因菜单夹具冲突失败，分库复验 5/5。乙段初版有编译取值、工程来源围栏、映射、待检混组和旧观测点问题，保留 8 条失败，修正后采用 72 项。乙段 R1 通过 15 项增量独立复验。",
+          "丙一历次退回及补验见独立复核记录。丙二预检交回调额，B 待测、C 修正编译后交回续测。D 修正单件政策、需检裁决顺序、仓号过长、重复部门和继承版本，普通角色缺 payload 权限仍有 5 例失败。E 补隔离授权后缺文档 ready 权限，仍有 4 例失败。",
+          "F 核调用签名，修正隔离授权及直授权登录保存点，分提交汇总 23 组 121/121、无跳过。G 只改测试端口和过期摘要。末次复核重验两种普通身份和四个缺权反例。"
+        ],
+        "original_acceptance": {
+          "path": "docs/development/evidence/WP10-60/DELIVERY.md",
+          "scope": "第 34–47、104–118、227–264、280–301 行，按任务定义三项正向及三项反向核对 14 项原验收，仅登记本卡边界。",
+          "applicable": [
+            "AC-TRANSFER-002、AC-TRANSFER-003、STK-TC-010：同仓与跨仓 80/20，40/60 移 4/6 得 36/54/10、一张回执。两笔 Grant 和原需求逐项核，出生站不变，目标站新签发，准确隔离保留原限制。",
+            "AC-TRANSFER-018、AC-QAP-097：两采购根共批、反序及重复根一次预锁，需 Use 整组阻断。201 池单切点 205 锁，500 收货地址加本次执行 2005 锁。500 行、2000 段、三种 2 MiB 边界独立验证，超限 413 零写。",
+            "STK-TC-008：第二腿故障回滚，保存点失锁重取，确认中止按原键重试，丢确认查回不重做。",
+            "AC-TRANSFER-014、AC-TRANSFER-015、AC-TRANSFER-016、AC-TRANSFER-017、AC-TRANSFER-018、AC-TRANSFER-019、AC-TRANSFER-020：两端和祖先、跨站 Grant、货主、技术用途、隔离、整件串号与跨行交叠均逐项拒错。HiddenAndReplayAfterRevocation 核不存在、撤权、跨租户及错环境同体。",
+            "AC-TRANSFER-018、AC-TRANSFER-087、STK-TC-043：第二根局部 Hold、冻结、召回、用途撤销、许可过期或错段、未知空集、锁后新增和自写解禁均阻断。双向竞争核零残留、历史回放和后续影响。",
+            "缺登记依据、当前来源或适用性不得放行。旧 IN、REP、SHIP、CONSUME、未登记 MOVE 和具名在途回归见丙二 D 回执第 119–136 行。"
+          ]
+        },
+        "direct_successors": [
+          "WP08-06",
+          "WP10-10",
+          "WP10-11",
+          "WP10-18",
+          "WP10-19",
+          "WP10-61"
+        ],
+        "remaining_scope": "WP10-10 开工条件为先修复每笔占用都重复复核整笔继承流水的问题，按 cost 三档复验。21×2、50×2、50×10 过账分别为 2.86、4.62、6.31 秒（2859、4615、6312 毫秒）。交付说明第 280–312 行。WP08-06 接材料责任与 Claim，WP10-10 接 Stage、正式来源、唯一外层和整笔重试，WP10-11 明确在途实收读权及差异处理，WP10-18 接成员树，WP10-19 接暂存，WP10-61 接普通质量 Use、结果、影响索引和撤回。另由 WP10-16 验完整盲盘。WMS-STOCK-01 及原验收状态保持不变。"
+      }
     },
     {
       "id": "WP10-61",
@@ -249056,7 +249620,12 @@
         "accounting_evidence": {
           "path": "D:/CP6-local/dispatch/DEV-4/WP11-35/RECEIPT-INTEGRATE.md",
           "sha256": "abacb9dae7ac97535ed9787bd13e3fab2404106cf86c59b336dd771708840ae4",
-          "scope": "接合回执第 132–136 行。首轮 4065 秒及 R1 1490 秒均为上界，已扣可确认的纯等锁 160 和 10 秒。两轮收尾 14 和 11 秒、主线接合 490 秒已计入，合计上界 6070 秒。原有效额度余 22730 秒，未达 4 小时检查点，原墙钟截止 2026-12-20T13:00:53Z。调度、排队、独立复核及台账不计入开发，重叠工作和复用不重复计费。"
+          "scope": "接合回执第 132–136 行。首轮 4065 秒及 R1 1490 秒均为上界，已扣可确认的纯等锁 160 和 10 秒。两轮收尾 14 和 11 秒、主线接合 490 秒已计入，合计上界 6070 秒。原有效额度余 22730 秒，未达 4 小时检查点，原墙钟截止 2026-12-20T13:00:53Z。调度、排队、独立复核及台账不计入开发，重叠工作和复用不重复计费。",
+          "surplus_balance": {
+            "remaining_seconds": 1730,
+            "reference": "change_log / LEDGER-1228 / budget_transfers",
+            "note": "原预算 28800 秒，实用 6070 秒，原已划出 14400 秒（WP10-59 14400 秒），可拨 8330 秒。本次依次划给 WP10-60 3600 秒、WP10-60 3000 秒，余 1730 秒。只记余额，不重复扣减。"
+          }
         },
         "review_accounting": {
           "initial_effective_seconds": 1211,
@@ -255338,6 +255907,13 @@
           "path": "handoffs/CP6-DEV-20261012/tasks/WP12-13/replies/20261123T025622Z-coord-acceptance-ack/MESSAGE.md",
           "receipt_commit": "68bcfaece7a4600ed0e1ac59fa571de0ce787fe0",
           "receipt_path": "handoffs/CP6-DEV-20261012/tasks/WP12-13/messages/20261123T024747Z-exec-wp02-14b-delivery/MESSAGE.md"
+        },
+        "accounting_evidence": {
+          "surplus_balance": {
+            "remaining_seconds": 0,
+            "reference": "change_log / LEDGER-1228 / budget_transfers",
+            "note": "原预算 28800 秒，实用 4172.01 秒，原已划出 0 秒（无），可拨 24627.99 秒。本次依次划给 WP09-05 9000 秒、WP10-60 15627.99 秒，余 0 秒。只记余额，不重复扣减。"
+          }
         }
       }
     },
@@ -257434,7 +258010,12 @@
           ],
           "development_effective_seconds": 5912,
           "as_of": "2026-12-24T00:55:54.142182Z",
-          "note": "按各轮执行回执累计，effective_seconds 向上取整，复核不计开发。合批接合和台账时间另列于 LAND-20261223/RECEIPT-C1.md，三卡不重复计时。首轮回执净有效 2370 秒，R1、R2 曾以首轮上界 2509 秒累计至 6051 秒。"
+          "note": "按各轮执行回执累计，effective_seconds 向上取整，复核不计开发。合批接合和台账时间另列于 LAND-20261223/RECEIPT-C1.md，三卡不重复计时。首轮回执净有效 2370 秒，R1、R2 曾以首轮上界 2509 秒累计至 6051 秒。",
+          "surplus_balance": {
+            "remaining_seconds": 20515.99,
+            "reference": "change_log / LEDGER-1228 / budget_transfers",
+            "note": "原预算 28800 秒，实用 5912 秒，原已划出 0 秒，可拨 22888 秒。本次划给 WP10-60 2372.01 秒，余 20515.99 秒。只记余额，不重复扣减。"
+          }
         },
         "validation_history": [
           "首轮 FAIL，R1 FAIL，R2 PASS。",
