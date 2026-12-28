@@ -22,7 +22,7 @@ public sealed partial class BusinessPartnerWorkspaceV1
 
     internal sealed record QuoteMapping(BpUseMappingProof Proof, BpUseSourceRef[] References,
         Func<CancellationToken, Task> Verify, string Generation, Func<CancellationToken, Task> RequireHeld,
-        Action<DateTimeOffset> CheckTerms, Guid? RenewalId);
+        Action<DateTimeOffset> CheckTerms, Guid? RenewalId, Func<CancellationToken, Task>? CheckRenewal = null);
 
     private Task<string> QuoteMappingGeneration(CancellationToken ct) =>
         db.Database.SqlQueryRaw<string>("""
@@ -135,7 +135,12 @@ public sealed partial class BusinessPartnerWorkspaceV1
             new(selected.Decision.Authority, signed.DecisionId.ToString("D"), Revision(signed.Position), signed.Digest, DecisionAuthorityPurpose),
             new(DirectoryOwner, original.EventId.ToString("D"), Revision(revision), original.BodyHash, "ACCOUNT_BUSINESS_PARTNER")],
             Verify, generation, RequireHeld, CheckTerms, renewalId);
-        if (renewal != null) mapping = mapping with { References = [.. mapping.References, renewal.Reference] };
+        if (renewal != null)
+        {
+            Task CheckRenewal(CancellationToken last) => RequireConsistentObservations(legal, account, observation, last);
+            await CheckRenewal(ct);
+            mapping = mapping with { References = [.. mapping.References, renewal.Reference], CheckRenewal = CheckRenewal };
+        }
         if (previous != null || renewal != null)
         {
             await VerifyRows(ct);

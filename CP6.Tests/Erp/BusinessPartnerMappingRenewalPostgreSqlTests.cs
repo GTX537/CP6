@@ -55,6 +55,118 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         """).ToArrayAsync();
 
     [CurrentPermissionPostgresFact]
+    public async Task WP0442_R1_Ordinary_observation_bytes_cannot_be_replayed_for_renewal()
+    {
+        await using var h = await Seed();
+        await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+        using var http = new HttpClient();
+        var source = new QuoteIntake(bridge, http);
+        var f = await DirectSeal(h, intake: source);
+        var capture = new RenewalSource(h.Db, source.Mapping);
+        var ws = MappingService(h, h.Db, f.Quote.Protection, capture);
+        await ObserveAccount(ws, source.Account);
+        capture.Replay = true;
+        var error = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => ws.RenewMappingAsync(RenewalFor(f, source)));
+        Assert.Equal((409, "ACCOUNT_ORIGINAL_REPLAYED"), (error.Status, error.Message));
+        Assert.Equal(2, capture.Reads);
+        Assert.Equal(new[] { 0, 0, 0 }, await RenewalCounts(h.Db));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0442_R1_Valid_other_customer_proof_in_same_tenant_cannot_be_selected()
+    {
+        await using var h = await Seed();
+        await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+        using var http = new HttpClient();
+        var source = new QuoteIntake(bridge, http) { NeedReplacement = true };
+        // 两次建联均会推进法人修订，须在工程选版前完成。原报价仍指向第一个客户。
+        var other = new QuoteIntake(bridge, http, Guid.NewGuid());
+        source.AfterLink = async workspace =>
+        {
+            bridge.Account(other.Account, "00004104");
+            other.Observation = await ObserveAccount(workspace, other.Account);
+            var partner = source.Replacement;
+            var linked = await QuoteIntake.Apply(workspace, await other.Preview(h, workspace, "LINK", partner.Id, partner.Code));
+            other.Semantic = linked.GetProperty("receipt").GetProperty("mapping").GetProperty("semanticHash").GetString()!;
+            await other.Guard(h, true);
+        };
+        var f = await DirectSeal(h, intake: source);
+        var ws = MappingService(h, h.Db, f.Quote.Protection, source.Mapping);
+        var proof = await ws.RenewMappingAsync(new(Guid.NewGuid(), DirectLegal, other.Account, source.Replacement.Id, 1, other.Semantic));
+        var own = await ws.RenewMappingAsync(RenewalFor(f, source));
+        Assert.Equal(own.Binding.Tenant, proof.Binding.Tenant);
+        Assert.NotEqual(own.Binding.Command.BpId, proof.Binding.Command.BpId);
+        var cmd = DirectCommand(f, "ACCEPT") with { MappingRenewalId = proof.ProofId };
+        Assert.Equal("OWNER_PARTICIPANT_UNPROVEN", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(
+            () => Consume(f.Quote.Owner, cmd))).Message);
+        Assert.Empty(await QuoteEffects(h.Db, cmd.UseKey));
+        var saved = await Consume(f.Quote.Owner, cmd with { MappingRenewalId = own.ProofId });
+        Assert.Contains(own.Reference, saved.Receipt.DependencyRefs);
+        Assert.DoesNotContain(proof.Reference, saved.Receipt.DependencyRefs);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0442_R1_Foreign_keys_reject_other_slot_tenant_and_swapped_audit()
+    {
+        await using var h = await Seed();
+        await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+        using var http = new HttpClient();
+        var source = new QuoteIntake(bridge, http);
+        var f = await DirectSeal(h, intake: source);
+        var ws = MappingService(h, h.Db, f.Quote.Protection, source.Mapping);
+        var saved = await ws.RenewMappingAsync(RenewalFor(f, source));
+        var tenant = Guid.NewGuid();
+        var wrongSlot = Guid.NewGuid();
+        var foreignSlot = Guid.NewGuid();
+        var db = h.Db.Database;
+        await using var tx = await db.BeginTransactionAsync();
+        await BpUseScopeGate.LockAsync(h.Db, DirectLegal, true, default);
+        await db.ExecuteSqlInterpolatedAsync($"""
+            SELECT main_bp.lock_use_scope({tenant},{DirectLegal},true);
+            INSERT INTO main_bp.scopes VALUES({tenant},{DirectLegal},'另一租户',true,1,'BP-NORM-U15.0-1',true);
+            INSERT INTO main_bp.mapping_slots(tenant_id,legal_entity_key,account_id,scope_identity)
+            VALUES ({h.Tenant},{DirectLegal},{Guid.NewGuid()},{wrongSlot}),({tenant},{DirectLegal},{source.Account},{foreignSlot})
+            """);
+        Task<int> CopyProof(Guid id, Guid slot) => db.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO main_bp.mapping_renewals
+            SELECT tenant_id,{id},legal_entity_key,account_id,bp_id,revision,{slot},decision_position,
+                encode(sha256(uuid_send({id})),'hex'),source_as_of,expires_at,proof_hash,protected_proof
+            FROM main_bp.mapping_renewals WHERE tenant_id={h.Tenant} AND proof_id={saved.ProofId}
+            """);
+        async Task<string?> Failure(Func<Task<int>> insert)
+        {
+            await tx.CreateSavepointAsync("attempt");
+            try { Assert.True(await insert() > 0); return null; }
+            catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.ForeignKeyViolation)
+            {
+                return ex.ConstraintName;
+            }
+            finally { await tx.RollbackToSavepointAsync("attempt"); }
+        }
+        var slotError = await Failure(() => CopyProof(Guid.NewGuid(), wrongSlot));
+        var tenantError = await Failure(() => CopyProof(Guid.NewGuid(), foreignSlot));
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        Assert.Equal(1, await CopyProof(first, saved.Binding.Scope));
+        Assert.Equal(1, await CopyProof(second, saved.Binding.Scope));
+        Assert.Equal(2, await db.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO main_bp.mapping_renewal_commands
+            SELECT tenant_id,{h.User},gen_random_uuid(),legal_entity_key,proof_id,sha256(protected_proof)
+            FROM main_bp.mapping_renewals WHERE tenant_id={h.Tenant} AND proof_id IN ({first},{second})
+            """));
+        var auditError = await Failure(() => db.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO main_bp.mapping_renewal_audit
+            SELECT tenant_id,actor_id,command_id,legal_entity_key,CASE WHEN proof_id={first} THEN {second} ELSE {first} END,
+                now(),repeat('a',64) FROM main_bp.mapping_renewal_commands
+            WHERE tenant_id={h.Tenant} AND proof_id IN ({first},{second})
+            """));
+        await tx.RollbackAsync();
+        Assert.Equal(new[] { "mapping_renewal_slot_fk", "mapping_renewal_slot_fk", "mapping_renewal_audit_command_fk" },
+            new[] { slotError, tenantError, auditError });
+        Assert.Equal(new[] { 1, 1, 1 }, await RenewalCounts(h.Db));
+    }
+
+    [CurrentPermissionPostgresFact]
     public async Task WP0442_Expired_LINKED_renewed_once_selected_exactly_old_ISSUE_restored()
     {
         var clock = new QuoteWriteProbe();

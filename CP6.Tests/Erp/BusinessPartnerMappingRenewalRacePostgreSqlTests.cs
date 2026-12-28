@@ -16,6 +16,131 @@ namespace CP6.Tests.Erp;
 
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
+    private static async Task<Guid> ObserveAccount(BusinessPartnerWorkspaceV1 ws, Guid account)
+    {
+        var observed = await ws.ProbeMappingAccount(UseElement(new { legalEntityKey = DirectLegal, accountId = account }), default);
+        var body = UseElement(observed.Body);
+        Assert.Equal("FOUND", body.GetProperty("availability").GetString());
+        return body.GetProperty("observation").GetProperty("observationId").GetGuid();
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0442_R1_Inactive_observation_commits_between_fetch_and_append()
+    {
+        await using var h = await Seed();
+        await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+        using var http = new HttpClient();
+        var source = new QuoteIntake(bridge, http);
+        var f = await DirectSeal(h, intake: source);
+        var issue = await Consume(f.Quote.Owner, DirectCommand(f));
+        await using var other = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+        await h.Db.Database.OpenConnectionAsync();
+        await other.Database.OpenConnectionAsync();
+        var writer = MappingService(h with { Db = other }, other, f.Quote.Protection, source.Mapping);
+        var capture = new RenewalSource(h.Db, source.Mapping);
+        var ws = MappingService(h, h.Db, f.Quote.Protection, capture);
+        capture.AfterRead = async () =>
+        {
+            bridge.Account(source.Account, "00004103", "INACTIVE");
+            await ObserveAccount(writer, source.Account);
+            // 再来一份一致观察也不能抹掉材料之后发生过的停用。
+            bridge.Account(source.Account, "00004103");
+            await ObserveAccount(writer, source.Account);
+        };
+        var req = RenewalFor(f, source);
+        Assert.Equal("OWNER_PARTICIPANT_UNPROVEN", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(
+            () => ws.RenewMappingAsync(req))).Message);
+        Assert.Equal(1, capture.Reads);
+        Assert.Equal(new[] { 0, 0, 0 }, await RenewalCounts(other));
+        Assert.Equal(Digest(issue), Digest(await f.Quote.Owner.RecoverPartnerAsync(issue.Command.CommandKey)));
+        capture.AfterRead = null;
+        // 同一编号在原拒绝未落账后可用真正更新的材料重试。
+        Assert.Equal(req, (await ws.RenewMappingAsync(req)).Binding.Command);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0442_R1_Changed_business_version_commits_after_proof_before_selection()
+    {
+        await using var h = await Seed();
+        await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+        using var http = new HttpClient();
+        var source = new QuoteIntake(bridge, http);
+        var f = await DirectSeal(h, intake: source);
+        var ws = MappingService(h, h.Db, f.Quote.Protection, source.Mapping);
+        var issue = await Consume(f.Quote.Owner, DirectCommand(f));
+        var req = RenewalFor(f, source);
+        var proof = await ws.RenewMappingAsync(req);
+        await using var other = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+        await h.Db.Database.OpenConnectionAsync();
+        await other.Database.OpenConnectionAsync();
+        var writer = MappingService(h with { Db = other }, other, f.Quote.Protection, source.Mapping);
+        bridge.Account(source.Account, "00004103", revision: "9007199254740994");
+        var later = await ObserveAccount(writer, source.Account);
+        Assert.True(await h.Db.Database.SqlQuery<bool>($"""
+            SELECT source_as_of>{proof.SourceAsOf} AND authority_hash={proof.Binding.AccountAuthorityHash} AS "Value"
+            FROM main_bp.mapping_account_observations WHERE tenant_id={h.Tenant} AND observation_id={later}
+            """).SingleAsync());
+        var cmd = DirectCommand(f, "ACCEPT") with { MappingRenewalId = proof.ProofId };
+        Assert.Equal("OWNER_PARTICIPANT_UNPROVEN", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(
+            () => Consume(f.Quote.Owner, cmd))).Message);
+        Assert.Empty(await QuoteEffects(other, cmd.UseKey));
+        Assert.Equal(1, await UseReceiptCount(h));
+        Assert.Equal(proof, await ws.RecoverMappingRenewalAsync(DirectLegal, req.CommandId));
+        Assert.Equal(proof, await ws.RenewMappingAsync(req));
+        Assert.Equal(Digest(issue), Digest(await f.Quote.Owner.RecoverPartnerAsync(issue.Command.CommandKey)));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0442_R1_Consistent_observation_cannot_extend_proof_and_late_probe_waits_for_selection()
+    {
+        var hold = new HoldUseCommit();
+        var clock = new QuoteWriteProbe();
+        await using var h = await Seed(hold, clock);
+        await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+        using var http = new HttpClient();
+        var source = new QuoteIntake(bridge, http);
+        var f = await DirectSeal(h, intake: source);
+        await using var other = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+        await using var observer = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+        await h.Db.Database.OpenConnectionAsync();
+        await other.Database.OpenConnectionAsync();
+        var capture = new RenewalSource(h.Db, source.Mapping);
+        var writer = MappingService(h with { Db = other }, other, f.Quote.Protection, source.Mapping);
+        capture.AfterRead = () => ObserveAccount(writer, source.Account);
+        var ws = MappingService(h, h.Db, f.Quote.Protection, capture);
+        var proof = await ws.RenewMappingAsync(RenewalFor(f, source));
+        var cmd = DirectCommand(f, "ACCEPT") with { MappingRenewalId = proof.ProofId };
+        clock.FinalClock = proof.ExpiresAt;
+        await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Consume(f.Quote.Owner, cmd));
+        Assert.Equal(1, clock.ClockReads);
+        Assert.Empty(await QuoteEffects(other, cmd.UseKey));
+        clock.FinalClock = null;
+        // 先完成普通观察的短读和锁外取证，再让写事务与已暂写的报价相遇。
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fetched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bridge.Account(source.Account, "00004103", "INACTIVE");
+        var late = new RenewalSource(other, source.Mapping)
+        {
+            AfterRead = () => { fetched.TrySetResult(); return start.Task.WaitAsync(TimeSpan.FromSeconds(15)); }
+        };
+        var observation = ObserveAccount(MappingService(h with { Db = other }, other, f.Quote.Protection, late), source.Account);
+        if (await Task.WhenAny(observation, fetched.Task) == observation) await observation;
+        hold.Enabled = true;
+        var use = Consume(f.Quote.Owner, cmd);
+        try
+        {
+            if (await Task.WhenAny(use, hold.Staged.Task) == use) await use;
+            start.TrySetResult();
+            await WaitForQuoteWriter(observer, ((NpgsqlConnection)h.Db.Database.GetDbConnection()).ProcessID,
+                ((NpgsqlConnection)other.Database.GetDbConnection()).ProcessID, "transactionid");
+        }
+        finally { start.TrySetResult(); hold.Release.TrySetResult(); }
+        var committed = await use;
+        await observation;
+        Assert.Contains(proof.Reference, committed.Receipt.DependencyRefs);
+        Assert.Equal(Digest(committed), Digest(await f.Quote.Owner.RecoverPartnerAsync(cmd.CommandKey)));
+    }
+
     private sealed class RenewalProbe : DbCommandInterceptor
     {
         internal int MappingLocks;

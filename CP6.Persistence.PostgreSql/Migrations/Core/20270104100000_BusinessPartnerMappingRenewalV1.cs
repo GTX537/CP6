@@ -8,16 +8,20 @@ namespace CP6.Persistence.PostgreSql.Migrations.Core;
 public sealed class BusinessPartnerMappingRenewalV1 : Migration
 {
     protected override void Up(MigrationBuilder migration) => migration.Sql("""
+        ALTER TABLE main_bp.mapping_slots ADD CONSTRAINT mapping_slot_scope_uk
+            UNIQUE (tenant_id,legal_entity_key,account_id,scope_identity);
         CREATE TABLE main_bp.mapping_renewals (
             tenant_id uuid NOT NULL, proof_id uuid NOT NULL, legal_entity_key text COLLATE "C" NOT NULL,
             account_id uuid NOT NULL, bp_id uuid NOT NULL, revision bigint NOT NULL,
-            scope_identity uuid NOT NULL REFERENCES main_bp.mapping_slots(scope_identity),
+            scope_identity uuid NOT NULL,
             decision_position bigint NOT NULL, body_hash text COLLATE "C" NOT NULL CHECK (body_hash ~ '^[0-9a-f]{64}$'),
             source_as_of timestamptz NOT NULL, expires_at timestamptz NOT NULL,
             proof_hash text COLLATE "C" NOT NULL CHECK (proof_hash ~ '^[0-9a-f]{64}$'),
             protected_proof bytea NOT NULL CHECK (octet_length(protected_proof)>0),
             PRIMARY KEY (tenant_id,proof_id), UNIQUE (tenant_id,body_hash),
             UNIQUE (tenant_id,legal_entity_key,proof_id),
+            CONSTRAINT mapping_renewal_slot_fk FOREIGN KEY (tenant_id,legal_entity_key,account_id,scope_identity)
+                REFERENCES main_bp.mapping_slots(tenant_id,legal_entity_key,account_id,scope_identity),
             FOREIGN KEY (tenant_id,legal_entity_key,account_id,revision,bp_id)
                 REFERENCES main_bp.mapping_revisions(tenant_id,legal_entity_key,account_id,revision,bp_id),
             FOREIGN KEY (tenant_id,legal_entity_key,account_id,decision_position)
@@ -28,6 +32,7 @@ public sealed class BusinessPartnerMappingRenewalV1 : Migration
             tenant_id uuid NOT NULL, actor_id uuid NOT NULL, command_id uuid NOT NULL,
             legal_entity_key text COLLATE "C" NOT NULL, proof_id uuid NOT NULL, fingerprint bytea NOT NULL CHECK (octet_length(fingerprint)=32),
             PRIMARY KEY (tenant_id,actor_id,command_id), UNIQUE (tenant_id,proof_id),
+            UNIQUE (tenant_id,actor_id,command_id,legal_entity_key,proof_id),
             FOREIGN KEY (tenant_id,legal_entity_key,proof_id)
                 REFERENCES main_bp.mapping_renewals(tenant_id,legal_entity_key,proof_id)
         );
@@ -36,9 +41,8 @@ public sealed class BusinessPartnerMappingRenewalV1 : Migration
             legal_entity_key text COLLATE "C" NOT NULL, proof_id uuid NOT NULL, recorded_at timestamptz NOT NULL,
             authority_digest text COLLATE "C" NOT NULL CHECK (authority_digest ~ '^[0-9a-f]{64}$'),
             PRIMARY KEY (tenant_id,proof_id), UNIQUE (tenant_id,actor_id,command_id),
-            FOREIGN KEY (tenant_id,actor_id,command_id) REFERENCES main_bp.mapping_renewal_commands,
-            FOREIGN KEY (tenant_id,legal_entity_key,proof_id)
-                REFERENCES main_bp.mapping_renewals(tenant_id,legal_entity_key,proof_id)
+            CONSTRAINT mapping_renewal_audit_command_fk FOREIGN KEY (tenant_id,actor_id,command_id,legal_entity_key,proof_id)
+                REFERENCES main_bp.mapping_renewal_commands(tenant_id,actor_id,command_id,legal_entity_key,proof_id)
         );
         -- 不能只提交一份孤立证明。命令与审计都必须在本笔提交中对应到它。
         ALTER TABLE main_bp.mapping_renewals ADD FOREIGN KEY (tenant_id,proof_id)

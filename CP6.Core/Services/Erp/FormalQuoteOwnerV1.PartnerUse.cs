@@ -184,6 +184,7 @@ public sealed partial class FormalQuoteOwnerV1
                 if (expiries.Length != ids.Length) throw Missing();
             }
             if (CheckStaff != null) await CheckStaff(ct);
+            if (Mapping?.CheckRenewal is { } checkRenewal) await checkRenewal(ct);
             var at = await DatabaseTime(ct);
             if (expiries.Any(end => end <= at)) throw Missing();
             SourceTerms?.Invoke(at);

@@ -139,6 +139,19 @@ public sealed partial class BusinessPartnerWorkspaceV1
     private Task<DateTimeOffset> RenewalTime(CancellationToken ct) =>
         db.Database.SqlQueryRaw<DateTimeOffset>("""SELECT pg_catalog.clock_timestamp() AS "Value" """).SingleAsync(ct);
 
+    // 普通观察写入持 IAM 和法人共享门。续证持法人排他门，报价已更新 IAM 根行。
+    // 按来源时刻核全部较新观察，后续一致的观察不能抵消相反事实，也不能改变原期限。
+    private async Task RequireConsistentObservations(string legal, Guid account, MappingAccount material, CancellationToken ct)
+    {
+        if (await db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS(SELECT FROM main_bp.mapping_account_observations
+                WHERE tenant_id={Tenant} AND legal_entity_key={legal} AND account_id={account}
+                  AND authority_hash={material.AuthorityHash} AND source_as_of>{material.SourceAsOf}
+                  AND (account_status<>'ACTIVE' OR identity_version<>{material.IdentityVersion}
+                    OR identity_hash<>{material.IdentityHash} OR account_code<>{material.Code})) AS "Value"
+            """).SingleAsync(ct)) throw BpUseScopeGate.Unproven();
+    }
+
     private static void RenewalTerms(DateTimeOffset at, BpMappingRenewalV1 proof, Selection selected,
         BusinessPartnerMappingAuthorityV1 verifier)
     {
@@ -180,6 +193,7 @@ public sealed partial class BusinessPartnerWorkspaceV1
             observation.Expires, at, Hash(plan.Permission));
         RenewalTerms(at, proof, plan.Selected, mappingAuthority!);
         await RequireRenewalGuards(ct);
+        await RequireConsistentObservations(legal, account, observation, ct);
         var body = Protect("mapping-renewal", id).Protect(Canonical(new RenewalEnvelope(proof, observation)));
         var fingerprint = Sha(Canonical(command));
         if (await db.Database.ExecuteSqlInterpolatedAsync($"""
@@ -209,7 +223,10 @@ public sealed partial class BusinessPartnerWorkspaceV1
             await RequireCurrentMappingRows(plan.Selected, prior, last);
         });
         access.MappingRenewalFinalCheck = async last =>
+        {
+            await RequireConsistentObservations(legal, account, observation, last);
             RenewalTerms(await RenewalTime(last), proof, plan.Selected, mappingAuthority!);
+        };
         return proof;
     }
 
