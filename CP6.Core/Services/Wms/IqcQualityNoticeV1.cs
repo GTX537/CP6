@@ -33,13 +33,14 @@ internal static class IqcQualityNoticeV1
         FulfilmentRefV1 domain, string version) => GoodsReceiptWireV1.Original(scope.PartId, version,
             new { receiptId, scopeTag, scope, domain });
 
-    internal static Pair Create(Guid tenant, IqcFrozenTaskV1 task, IqcPurchaseSourceV1.Held source, IqcPacketV1 packet,
+    internal static Pair Create(Guid tenant, IqcFrozenTaskV1 task, IqcPurchaseSourceV1.Held? source, IqcPacketV1 packet,
         IqcReviewV1 review, QualityFamilyHeadV1 head, IqcDecisionV1? prior, DateTimeOffset at)
     {
-        var leaf = source.Leaf;
+        var corrected = task.Cycle?.Range;
+        if ((source == null) != (corrected != null)) throw Error("IQC_SOURCE_MISMATCH");
         var canonical = GoodsReceiptProviderV1.CanonicalPurchaseSource(task.Source) ?? throw Error("IQC_SOURCE_MISMATCH");
         var family = task.Context.FamilyId!;
-        var original = source.Basis.Population.Source;
+        var original = source?.Basis.Population.Source ?? task.Context.Mapping.Origin!.Source;
         var inspectionSourceRef = new IqcGrRefV1(original.Owner, original.Id.ToString("D"), original.Version);
         if (head.FamilyId != family || original.Id != task.Part) throw Error("IQC_SOURCE_MISMATCH");
         var decisionFamilyRef = prior?.ScopeProof.DecisionFamilyRef ??
@@ -54,15 +55,17 @@ internal static class IqcQualityNoticeV1
         var decision = new EngineeringSourceRefV1(Owner, id, Number(seq),
             IqcEvidenceV1.Digest(new { id, stream, packet, review, replacesDecisionRef, at }));
         var decisionRef = Wire(decision);
-        var scope = EffectiveScope(leaf.ReceiptId, leaf.ScopeTag, leaf.Scope, leaf.Amount.Domain, original.Version);
+        var domain = corrected?.Physical.Domain ?? source!.Leaf.Amount.Domain;
+        var scope = EffectiveScope(task.Receipt, task.ScopeTag, corrected?.Current ?? source!.Leaf.Scope, domain, original.Version);
         var proof = new IqcScopeProofV1(new(Owner, id.ToString("D"), Number(seq), ""), decisionRef,
-            inspectionSourceRef, decisionFamilyRef, scope, leaf.Amount.Domain, "FULL_SCOPE", replacesDecisionRef);
+            inspectionSourceRef, decisionFamilyRef, scope, domain, "FULL_SCOPE", replacesDecisionRef);
         proof = proof with { Ref = proof.Ref with { Digest = IqcEvidenceV1.Digest(new
         {
             proof.DecisionRef, proof.InspectionSourceRef, proof.DecisionFamilyRef, proof.EffectiveScopeRef,
             proof.DomainRef, proof.Coverage, proof.ReplacementOfDecisionRef
         }) } };
-        return Build(task, packet, canonical, source.StockRoot.LineKey, decision, prior?.Reference, streamId, epoch, seq, proof, at);
+        return Build(task, packet, canonical, source?.StockRoot.LineKey ?? task.Part.ToString("D"),
+            decision, prior?.Reference, streamId, epoch, seq, proof, at);
     }
 
     internal static void RequireStockOriginal(Guid tenant, IqcFrozenTaskV1 task, IqcDispositionEventV1 entry,
@@ -86,6 +89,17 @@ internal static class IqcQualityNoticeV1
             GoodsReceiptProviderV1.CanonicalPurchaseSource(task.Source) is not { } canonical)
             throw Error("IQC_APPLICATION_MISMATCH", 409);
         var stream = Position(decision.Stream, decision.Epoch, decision.Sequence);
+        if (task.Cycle is { } cycle)
+        {
+            var proof = decision.ScopeProof;
+            if (proof.InspectionSourceRef != cycle.Previous.ScopeProof.InspectionSourceRef ||
+                proof.DecisionFamilyRef != cycle.Previous.ScopeProof.DecisionFamilyRef ||
+                proof.DomainRef != cycle.Range.Physical.Domain ||
+                proof.EffectiveScopeRef != EffectiveScope(task.Receipt, task.ScopeTag, cycle.Range.Current,
+                    proof.DomainRef, proof.InspectionSourceRef.Version) ||
+                proof.ReplacementOfDecisionRef != (decision.Previous == null ? null : Wire(decision.Previous)))
+                throw Error("IQC_APPLICATION_MISMATCH", 409);
+        }
         var replacesDecisionRef = decision.Previous == null ? null : Wire(decision.Previous);
         var id = GoodsReceiptWireV1.StableId(new { stream, decisionFamilyRef = decision.ScopeProof.DecisionFamilyRef });
         var expected = new EngineeringSourceRefV1(Owner, id, Number(decision.Sequence),

@@ -132,7 +132,7 @@ public sealed partial class IqcInspectionOwnerV1
 
     private async Task<T> ReassessmentTransaction<T>(
         Func<OperationsAccessV1, OperationsOwnerV1.Authority, ScopeAuthorizationLeaseV1, CancellationToken, Task<T>> action,
-        bool write, CancellationToken ct)
+        bool write, CancellationToken ct, Func<CancellationToken, Task>? finalTime = null)
     {
         RequireContext();
         for (var attempt = 1; ; attempt++)
@@ -154,6 +154,7 @@ public sealed partial class IqcInspectionOwnerV1
                     throw;
                 }
                 await owner.ValidateFinalAuthorityAsync(reader, reader.ActorId, ct);
+                if (finalTime != null && result != null) await finalTime(ct);
                 if (!write || result == null) await tx.RollbackAsync(ct);
                 else
                 {
@@ -176,12 +177,12 @@ public sealed partial class IqcInspectionOwnerV1
     }
 
     private sealed record PreparedReassessment(IqcReassessmentOptionsV1 Options, IqcReassessmentVersionV1? Previous,
-        IqcProfessionalCutV1? Qualification);
+        IqcProfessionalCutV1? Qualification, IqcFrozenTaskV1 Task, QualityPolicyOwnerV1.EnlistedPurchaseAdmission Admission);
 
     private static IqcReassessmentVersionV1 NextVersion(PreparedReassessment ready, OperationsAccessV1 reader,
         string state, Guid key, string? tag, IqcReassessmentInputV1 input)
     {
-        var (options, previous, qualification) = ready;
+        var (options, previous, qualification, _, _) = ready;
         var actor = reader.ActorId;
         if (options.Etag != tag || input.ExpectedRevision != options.Revision || input.BasisDigest != options.BasisDigest)
             throw Invalid("IQC_REASSESSMENT_CHANGED", 412);
@@ -231,9 +232,17 @@ public sealed partial class IqcInspectionOwnerV1
         if (gate.Actor.UserId != caller.ActorId) throw Hidden();
         var reader = await caller.SourceAsync(Resource, ct);
         var ready = await PrepareReassessment(reader, gate, lease, task, "VERIFY", null, ct);
+        return await RequireApproved(ready, task, revision, contentDigest, ct);
+    }
+
+    private async Task<IqcReassessmentVersionV1> RequireApproved(PreparedReassessment ready, Guid task, long revision,
+        string contentDigest, CancellationToken ct, bool deciding = false)
+    {
         var version = ready.Previous ?? throw Hidden();
         if (await Reassessments.Read(task, revision, ct) == null) throw Hidden();
         var cut = Required(ready.Qualification);
+        if (deciding && (!cut.EvaluationUsable || cut.Authority != version.Authority))
+            throw Invalid("IQC_PROFESSIONAL_AUTHORITY_REVOKED", 403);
         if (version.Receipt.State != "APPROVED" || version.Receipt.Revision != revision ||
             version.Receipt.ContentDigest != contentDigest || version.Input.BasisDigest != ready.Options.BasisDigest ||
             version.Approver == null || version.Approver == version.Author || cut.ContentAuthor != version.Author ||
@@ -244,7 +253,8 @@ public sealed partial class IqcInspectionOwnerV1
     }
 
     private async Task<PreparedReassessment> PrepareReassessment(OperationsAccessV1 reader, OperationsOwnerV1.Authority gate,
-        ScopeAuthorizationLeaseV1 lease, Guid id, string? action, IqcReassessmentInputV1? input, CancellationToken ct)
+        ScopeAuthorizationLeaseV1 lease, Guid id, string? action, IqcReassessmentInputV1? input, CancellationToken ct,
+        Func<CancellationToken, Task>? qualify = null, bool familyWriter = false, long? activeDirectory = null)
     {
         RequireTaskScope(gate);
         var task = TaskFrom(await Store.TaskAsync(id, ct) ?? throw Hidden());
@@ -255,7 +265,11 @@ public sealed partial class IqcInspectionOwnerV1
         var held = action == null
             ? await purchase.ReadReceiptForReassessmentOptionsAsync(reader, scope, lease, task.Receipt, ct)
             : await purchase.HoldReceiptForAdmissionAsync(reader, scope, lease, task.Receipt, ct);
-        var corrected = await inbound.HoldReassessmentAsync(held, task, ct);
+        var root = task.Cycle == null ? task : TaskFrom(await Store.TaskAsync(task.Cycle.Root, ct) ?? throw Hidden());
+        if (root.Cycle != null || task.Part != root.Part || task.Receipt != root.Receipt || task.StockRoot != root.StockRoot ||
+            task.Environment != root.Environment || task.InboundRequest != root.InboundRequest ||
+            !GoodsReceiptProviderV1.MatchesPurchaseSource(root.Source, task.Source)) throw Hidden();
+        var corrected = await inbound.HoldReassessmentAsync(held, root, ct);
         await EngineeringBaselineSourceFenceV1.Begin(db, ct);
         var snapshot = (await View(reader, task, observed, ct)).Snapshot;
         var history = await ReadDispositionHistory(reader, task, ct);
@@ -280,7 +294,7 @@ public sealed partial class IqcInspectionOwnerV1
 
         IqcReassessmentOptionsV1? options = null;
         IqcProfessionalCutV1? permission = null;
-        await quality.HoldReassessmentPlan(reader, held, corrected, task, directory, async (plan, t) =>
+        var prepared = await quality.HoldReassessmentPlan(reader, held, corrected, root, directory, async (plan, t) =>
         {
             var program = await HoldProgram(reader, plan.Context.Binding, plan.Policy, t);
             var slots = IqcObservationStateV1.CreateSlots(program, plan.Policy, plan.Context)
@@ -301,13 +315,14 @@ public sealed partial class IqcInspectionOwnerV1
             permission = await HoldAction(reader, Request(task, "REASSESS_" + action, null, null,
                 [rule.Rule, program.Reference, ..VerifiedEvidence(snapshot)], previous?.Authority,
                 new { stamp, input, previous = previous?.Receipt, author, approver = previous?.Approver }, author), t);
-        }, ct);
+            if (qualify != null) await qualify(t);
+        }, ct, familyWriter, activeDirectory);
 
         await Store.HoldTask(task.Part, ct);
         await CheckHeads(ct);
         if (await Reassessments.Staged(id, ct)) throw Invalid("IQC_REASSESSMENT_CHANGED", 409);
         reader.AtCommit(CheckHeads);
-        return new(options ?? throw Hidden(), previous, permission);
+        return new(options ?? throw Hidden(), previous, permission, task, prepared.Admission);
 
         async Task CheckHeads(CancellationToken t)
         {
@@ -373,7 +388,8 @@ public sealed partial class IqcInspectionOwnerV1
             var review = entry.CurrentReview!;
             if (slot.MemberRange == null || sample.Id == Guid.Empty || sample.MemberId != slot.MemberId ||
                 sample.Point != slot.Point || sample.MemberEvidence != slot.MemberEvidence ||
-                measured.SlotId != slot.Id || measured.Original.SampleId != sample.Id ||
+                measured.SlotId != (task.Cycle?.Reuse.SingleOrDefault(s => s.Slot.Id == slot.Id)?.Head?.SlotId ?? slot.Id) ||
+                measured.Original.SampleId != sample.Id ||
                 measured.Reference.Owner != Protocol || !Evidence(measured.Reference) || review.Id == Guid.Empty ||
                 measured.Revision != entry.HeadRevision || review.Measurement != measured.Reference ||
                 entry.History.LastOrDefault()?.Reference != measured.Reference ||
@@ -474,6 +490,8 @@ public sealed partial class IqcInspectionOwnerV1
     private static string SlotResult(IqcFrozenTaskV1 task, IqcSlotEntryV1 entry)
     {
         if (entry.History.Length == 1) return entry.Head!.Evaluation;
+        if (task.Cycle?.Reuse.Any(s => s.Slot.Id == entry.Slot.Id) == true)
+            return entry.History.Any(m => m.Evaluation == "FAIL") ? "FAIL" : entry.Head!.Evaluation;
         // 将有更正的槽单独交给原观察内核，避免用全任务的 FAIL 推断单槽，或另写历史判定。
         var observations = new IqcObservationStateV1(task with { BaseSlots = [entry.Slot] },
             [new(Sample: entry.Sample), new(MeasurementBatch: entry.History),
@@ -492,7 +510,7 @@ public sealed partial class IqcInspectionOwnerV1
         var failures = new List<IqcPriorFailureV1>();
         foreach (var prior in entry.History.SkipLast(1).Where(m => m.Evaluation == "FAIL"))
         {
-            if (prior.SlotId != entry.Slot.Id || prior.Original.SampleId != entry.Sample!.Id ||
+            if (prior.SlotId != entry.Head!.SlotId || prior.Original.SampleId != entry.Sample!.Id ||
                 prior.Reference.Owner != Protocol || !Evidence(prior.Reference) ||
                 entry.Reviews.LastOrDefault(r => r.Measurement == prior.Reference) is not { Disposition: "VERIFIED" } review ||
                 review.Id == Guid.Empty)

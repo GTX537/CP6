@@ -122,7 +122,8 @@ internal sealed record IqcProfessionalCutV1(Guid Tenant, Guid Environment, Guid 
 internal sealed record IqcFrozenTaskV1(Guid Id, Guid Actor, Guid Receipt, Guid Part, Guid Environment,
     ReturnStockWireSourceV1 Source, string Site, string Quantity, ReturnStockCodeV1 Unit, string ScopeTag,
     Guid StockOperation, Guid StockRoot, FulfilmentRefV1 InboundRequest, QualityTaskContextV1 Context,
-    QualityPolicyResolutionV1 Policy, IqcObservationProgramV1 Program, IqcSlotV1[] BaseSlots);
+    QualityPolicyResolutionV1 Policy, IqcObservationProgramV1 Program, IqcSlotV1[] BaseSlots,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IqcCycleV1? Cycle = null);
 
 internal sealed record IqcObservationEventV1(IqcSampleV1? Sample = null, IqcMeasurementV1? Measurement = null,
     IqcMeasurementReviewV1? Review = null, IqcEpisodeV1? Episode = null, IqcSlotV1[]? Slots = null,

@@ -231,6 +231,8 @@ internal static class OwnerPermissionRoutes
         ("POST", "/api/wms/qc-inspection/purchase/v1/tasks/{task:guid}/reassessments/validations"),
         ("POST", "/api/wms/qc-inspection/purchase/v1/tasks/{task:guid}/reassessments/freezes"),
         ("POST", "/api/wms/qc-inspection/purchase/v1/tasks/{task:guid}/reassessments/approvals"),
+        ("POST", "/api/wms/qc-inspection/purchase/v1/tasks/{task:guid}/cycles"),
+        ("POST", "/api/wms/qc-inspection/purchase/v1/tasks/{task:guid}/cycles/check"),
         ("GET", "/api/wms/qc-inspection/purchase/v1/tasks/{task:guid}/disposition/stock/{message:guid}"),
         ("POST", "/api/wms/qc-inspection/purchase/v1/tasks/{task:guid}/disposition/stock/{message:guid}/ingest"),
         ("POST", "/api/wms/qc-inspection/purchase/v1/tasks/{task:guid}/disposition/stock/{message:guid}/resume"),

@@ -17,7 +17,7 @@ public sealed partial class IqcInspectionOwnerV1
             var packet = new IqcPacketV1(Guid.NewGuid(), id, reader.ActorId, current.Observations.Revision, input.Kind,
                 input.Reason, current.Snapshot.Digest, current.Task.ScopeTag, IqcEvidenceV1.Digest(current.Task),
                 current.Admission.Family.Revision, Digest(current.Admission.Family), Digest(current.Head),
-                IqcEvidenceV1.Digest(current.Uses), current.History.LastDecision?.Reference, partition,
+                IqcEvidenceV1.Digest(current.Uses), (current.History.LastDecision ?? current.Task.Cycle?.Previous)?.Reference, partition,
                 input.DeclaredRanges, input.Successor, current.Cut.Authority, "",
                 input.Kind == "TRANSFER" ? IqcPartitionV1.TransferScope(current.Head, input.DeclaredRanges) : null);
             packet = packet with { Digest = PacketDigest(packet) };
@@ -50,7 +50,8 @@ public sealed partial class IqcInspectionOwnerV1
                 current.Cut.ContentAuthor != packet.Author || current.Cut.Authority != review.Authority)
                 throw Invalid("IQC_CONTENT_APPROVAL_REQUIRED", 409);
             var notice = packet.Kind == "TRANSFER" ? null : IqcQualityNoticeV1.Create(db.CurrentTenantId,
-                current.Task, current.Held, packet, review, current.Head, current.History.LastDecision, DateTimeOffset.UtcNow);
+                current.Task, current.Held, packet, review, current.Head,
+                current.History.LastDecision ?? current.Task.Cycle?.Previous, DateTimeOffset.UtcNow);
             var state = packet.Kind switch { "WITHDRAW" => "WITHDRAWN", "TRANSFER" => "TRANSFERRED", _ => "DECIDED" };
             return await CommitDisposition(current, reader, key, "DECIDE", bytes, state, packet, review, notice, t);
         }, ct);
@@ -76,6 +77,11 @@ public sealed partial class IqcInspectionOwnerV1
             var decision = notice.Decision;
             await Dispositions.Enqueue(task.Id, decision.Reference.Id, "GR", decision.GrKey, notice.Gr, ct);
             await Dispositions.Enqueue(task.Id, decision.Reference.Id, "STOCK", decision.StockKey, notice.Stock, ct);
+            if (task.Cycle != null)
+                reader.AtCommit(async t =>
+                {
+                    if (!await Dispositions.WrittenPair(item, notice, t)) throw Invalid("IQC_ORIGINAL_UNPROVEN", 503);
+                });
             if (current.History.Current?.Decision is { } prior)
                 await Dispositions.Wake(new(Guid.NewGuid(), task.Id, revision, prior.Reference, packet.Kind,
                     current.Snapshot.Digest, directory!.Value, current.Uses), ct);

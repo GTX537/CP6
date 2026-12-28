@@ -120,8 +120,8 @@ public sealed partial class IqcInspectionOwnerV1
             var locator = TaskFrom(await Store.TaskAsync(taskId, token) ?? throw Hidden());
             var observed = await Store.Read(locator, token);
             RequireTaskScope(gate, locator, observed.Assignee);
-            var held = await Hold(reader, lease, locator.Receipt, locator.Part, token);
-            await EngineeringBaselineSourceFenceV1.Begin(db, token);
+            var held = locator.Cycle == null ? await Hold(reader, lease, locator.Receipt, locator.Part, token) : null;
+            if (held != null) await EngineeringBaselineSourceFenceV1.Begin(db, token);
             _ = await View(reader, locator, observed, token);
             if (action == "START" && observed.Assignee is { } assignee && assignee != reader.ActorId)
                 throw Hidden();
@@ -135,22 +135,29 @@ public sealed partial class IqcInspectionOwnerV1
             var proposed = plan(locator, observed);
             IqcObservationProgramV1? program = null;
             var evidence = new List<IqcProfessionalCutV1>();
-            var context = await Enlist(reader, held, false, async (policy, t) =>
+            async Task Qualify(CancellationToken t)
+            {
+                foreach (var request in proposed.Evidence) evidence.Add(await HoldAction(reader, request, t));
+            }
+            var writer = action is not ("ASSIGN" or "START" or "SUBMIT");
+            var context = held == null ? await HoldCycle(reader, gate, lease, locator, action, writer, Qualify, token)
+                : await Enlist(reader, held, false, async (policy, t) =>
             {
                 if (policy.Mode == "REQUIRED")
                 {
                     program = await HoldProgram(reader, held, policy, t);
-                    foreach (var request in proposed.Evidence) evidence.Add(await HoldAction(reader, request, t));
+                    await Qualify(t);
                 }
-            }, token, familyWriter: action is not ("ASSIGN" or "START" or "SUBMIT"));
+            }, token, familyWriter: writer);
             await Store.HoldTask(locator.Part, token);
             var task = TaskFrom(await Store.TaskAsync(taskId, token) ?? throw Hidden());
             var current = await Store.Read(task, token);
             RequireTaskScope(gate, task, current.Assignee);
-            RequireCurrent(task, held, context, program);
+            if (held != null) RequireCurrent(task, held, context, program);
             if (current.Revision != observed.Revision || tag != Tag(task, current))
                 throw Invalid("IQC_TASK_HEAD_CHANGED", 412);
             var effect = proposed.Apply(current, reader.ActorId, evidence);
+            if (action == "SUBMIT" && task.Cycle != null) IqcPartitionV1.RequireComplete(current.Snapshot());
             if (effect != new IqcObservationEventV1())
             {
                 await Store.Append(taskId, reader.ActorId, key, action == "MEASURE_BATCH" ? "MEASURE" : action,

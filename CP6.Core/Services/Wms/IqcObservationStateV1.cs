@@ -268,6 +268,7 @@ internal sealed class IqcObservationStateV1(IqcFrozenTaskV1 task, IReadOnlyList<
 
     private IqcSlotEntryV1[] Entries()
     {
+        var reused = task.Cycle?.Reuse.ToDictionary(e => e.Slot.Id);
         var samples = events.Select(e => e.Sample).OfType<IqcSampleV1>().ToDictionary(s => (s.MemberId, s.Point));
         var measurements = events.SelectMany(e => e.Measurement != null ? [e.Measurement] : e.MeasurementBatch ?? [])
             .ToLookup(m => m.SlotId);
@@ -277,6 +278,13 @@ internal sealed class IqcObservationStateV1(IqcFrozenTaskV1 task, IReadOnlyList<
             .ThenBy(s => s.Point, StringComparer.Ordinal).ThenBy(s => s.EpisodeId).ThenBy(s => s.Replicate)
             .Select(slot =>
             {
+                // 沿用保留原测量的槽号、时间和完整历史。目标槽与源槽的对应关系由独立批准确定。
+                if (reused != null && reused.TryGetValue(slot.Id, out var prior))
+                {
+                    if (prior.Slot != slot || measurements[slot.Id].Any() || reviews[prior.Head!.Reference.Id].Any())
+                        throw Invalid("IQC_REUSE_IMMUTABLE", 409);
+                    return prior;
+                }
                 var history = measurements[slot.Id].ToArray();
                 var head = history.LastOrDefault();
                 var recorded = head == null ? [] : reviews[head.Reference.Id].ToArray();

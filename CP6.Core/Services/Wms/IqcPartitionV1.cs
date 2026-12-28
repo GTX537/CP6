@@ -18,6 +18,8 @@ internal static class IqcPartitionV1
         var ranges = task.Context.CanonicalRanges;
         var changes = input.Partition.OrderBy(s => Quantity(s.From)).ToArray();
         var original = history.Current?.Decision;
+        if (task.Cycle != null && history.LastDecision == null && input.Kind != "FULL_SNAPSHOT")
+            throw Error("NEW_SCOPE_REQUIRES_FULL_SNAPSHOT");
         if (input.Kind == "TRANSFER")
         {
             if (original != null || input.Successor is not { Length: 64 } successor ||

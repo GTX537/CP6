@@ -159,6 +159,7 @@ public sealed partial class IqcInspectionOwnerV1
         CancellationToken ct)
     {
         RequireContext();
+        for (var attempt = 1; ; attempt++)
         try
         {
             await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
@@ -170,6 +171,12 @@ public sealed partial class IqcInspectionOwnerV1
             await transaction.CommitAsync(ct);
             return result;
         }
+        catch (Exception error) when (error.GetBaseException() is PostgresException { SqlState: "40001" or "40P01" })
+        {
+            ct.ThrowIfCancellationRequested();
+            if (attempt >= 3) throw Invalid("TECHNICAL_RETRY", 503, error);
+        }
+        catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.InsufficientPrivilege) { throw Hidden(); }
         catch (OrderPriceCorrectionException error) when (error.Status is 403 or 404) { throw Hidden(); }
     }
 
@@ -196,12 +203,24 @@ public sealed partial class IqcInspectionOwnerV1
             .Concat(snapshot.Episodes.Select(e => e.Approval))
             .Concat(snapshot.Rulings.SelectMany(r => new[] { r.Approval, r.InvalidityProof }.OfType<EngineeringSourceRefV1>()))
             .Concat(state.Transitions.SelectMany(t => t.Authorities))
+        .Concat(task.Cycle is { } cycle ? [cycle.Authority, cycle.Rule] : Array.Empty<EngineeringSourceRefV1>())
             .Distinct().ToArray();
 
     private async Task<IqcTaskViewV1> View(OperationsAccessV1 reader, IqcFrozenTaskV1 task, IqcObservationStateV1 state,
         CancellationToken ct)
     {
         var snapshot = state.Snapshot();
+        if (task.Cycle is { } cycle)
+        {
+            var prior = TaskFrom(await Store.TaskAsync(cycle.Approval.TaskId, ct) ?? throw Hidden());
+            var gate = await owner.AuthorityAsync(Resource, "query", ct);
+            if (gate.Actor.UserId != reader.ActorId) throw Hidden();
+            RequireTaskScope(gate, prior, (await Store.Read(prior, ct)).Assignee);
+            var approved = await Reassessments.Read(prior.Id, cycle.Approval.Revision, ct) ?? throw Hidden();
+            if (approved.Receipt != cycle.Approval || approved.Authority != cycle.Authority ||
+                approved.Basis.ReuseRule != cycle.Rule) throw Hidden();
+            await RequireVersionReader(reader, prior, approved, ct);
+        }
         var evidence = TaskEvidence(task, state, snapshot);
         if (professional == null || !await professional.CanReadAsync(db, reader.ActorId, task.Environment, evidence, ct))
             throw Hidden();
@@ -241,6 +260,8 @@ public sealed partial class IqcInspectionOwnerV1
                     reader.AtCommit(t => scope.ValidateAsync(lease, t));
                     var result = await apply(reader, gate, lease, bytes, ct);
                     await owner.ValidateFinalAuthorityAsync(reader, subject, ct);
+                    if (task is { } id && TaskFrom(await Store.TaskAsync(id, ct) ?? throw Hidden()).Cycle is { } cycle)
+                        await IqcCycleStoreV1.CheckTime(db, cycle, ct);
                     ct.ThrowIfCancellationRequested();
                     try { await tx.CommitAsync(ct); }
                     catch (Exception error) when (error.GetBaseException() is not PostgresException)
@@ -256,7 +277,8 @@ public sealed partial class IqcInspectionOwnerV1
                 if (attempt >= 3) throw Invalid("TECHNICAL_RETRY", 503, error);
                 continue;
             }
-            catch (OrderPriceCorrectionException error) when (error.Status is 403 or 404) { throw Hidden(); }
+            catch (OrderPriceCorrectionException error) when (error.Status is 403 or 404 &&
+                error.Message != "IQC_PROFESSIONAL_AUTHORITY_REVOKED") { throw Hidden(); }
             return await ReadHistory((reader, gate, t) => Original(key, reader, gate, bytes, t), ct);
         }
     }

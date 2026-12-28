@@ -67,6 +67,7 @@ internal sealed class IqcDispositionHistoryV1(IqcDispositionEventV1[] entries)
             ? item : null;
     internal IqcDispositionEventV1? Find(Guid decision) => entries.SingleOrDefault(e => e.Decision?.Reference.Id == decision);
     internal long Revision => Latest?.Revision ?? 0;
+    internal long? DirectoryRevision => entries.LastOrDefault(e => e.DirectoryRevision != null)?.DirectoryRevision;
     internal string State => Latest?.State ?? "NONE";
     internal IqcPacketV1? Packet => Latest?.Packet;
     internal IqcDecisionV1? LastDecision => entries.LastOrDefault(e => e.Decision != null)?.Decision;
