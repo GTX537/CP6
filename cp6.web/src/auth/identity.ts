@@ -7,6 +7,7 @@ export const IMPERSONATION = 'cp6_shared_impersonation_v1'
 export const ORDER_FX_RECOVERY_PREFIX = 'cp6-order-fx-original:'
 export const LOCATION_DRAFT_RECOVERY_PREFIX = 'cp6_location_draft_v1:'
 export const QUALITY_POLICY_RECOVERY_KEY = 'cp6-quality-policy-originals-v1'
+export const SPACE_FREEZE_RECOVERY_KEY = 'cp6-space-freeze-v1'
 export const SHEET_PRICE_RECOVERY_PREFIX = 'cp6-sheet-price-original-v1:'
 export const FIN_RATE_RECOVERY_PREFIX = 'cp6-fin-rate-command:'
 export const FIN_PERIOD_RECOVERY_KEY = 'cp6-fin-period-command-v1'
@@ -99,6 +100,9 @@ function clearOtherQualityPolicyIdentities(stamp: string): void {
 
 export function clearTabIdentity(): void {
   const stamp = identityStamp()
+  const freeze = readRecoveryRecord(SPACE_FREEZE_RECOVERY_KEY)
+  if (freeze && typeof freeze === 'object' && 'identityStamp' in freeze && freeze.identityStamp !== stamp)
+    sessionStorage.removeItem(SPACE_FREEZE_RECOVERY_KEY)
   clearOtherSubstitutionIdentities(stamp)
   if (!belongsToIdentity(readRecoveryRecord(FIN_PERIOD_RECOVERY_KEY), stamp)) sessionStorage.removeItem(FIN_PERIOD_RECOVERY_KEY)
   clearOtherLocationDraftIdentities(stamp, true)
