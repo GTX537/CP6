@@ -2,12 +2,35 @@ using CP6.Core.Auth;
 using CP6.Core.Services.Erp;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
 
 namespace CP6.WebApi.Controllers.Erp;
 
 [ApiController, Authorize, Route("api/main/v1/quotations")]
-public sealed class QuoteIssueController(FormalQuoteOwnerV1 owner) : ControllerBase
+public sealed class QuoteIssueController(FormalQuoteOwnerV1 owner, IQuoteTemplateSourceV1? templates = null) : ControllerBase
 {
+    // 模型绑定失败会早于 Reply 短路，仍须禁止缓存。
+    private sealed class DocumentNoStoreAttribute : Attribute, IAlwaysRunResultFilter
+    {
+        public void OnResultExecuting(ResultExecutingContext context) => context.HttpContext.Response.Headers.CacheControl = "no-store";
+        public void OnResultExecuted(ResultExecutedContext context) { }
+    }
+
+    [DocumentNoStore]
+    [HttpPost("{id:guid}/document-templates/query"), RequirePermission(FormalQuoteOwnerV1.Resource, "issue", HideDeniedResource = true)]
+    public Task<IActionResult> Templates(Guid id, [FromBody] QuoteTemplateQueryV1 input, CancellationToken ct) =>
+        Reply(() => owner.DocumentTemplates(id, input.VersionNo, Tag(), templates, ct));
+
+    [DocumentNoStore]
+    [HttpPost("{id:guid}/versions/{versionNo:long}/issue-preview"), RequirePermission(FormalQuoteOwnerV1.Resource, "issue", HideDeniedResource = true)]
+    public Task<IActionResult> IssuePreview(Guid id, long versionNo, [FromBody] QuotePreviewInputV1 input, CancellationToken ct) =>
+        Reply(() => owner.PreviewDocument(id, versionNo, input, Headers(), templates, false, ct));
+
+    [DocumentNoStore]
+    [HttpPost("{id:guid}/versions/{versionNo:long}/issue-preview/check"), RequirePermission(FormalQuoteOwnerV1.Resource, "issue", HideDeniedResource = true)]
+    public Task<IActionResult> CheckPreview(Guid id, long versionNo, [FromBody] QuotePreviewInputV1 input, CancellationToken ct) =>
+        Reply(() => owner.PreviewDocument(id, versionNo, input, Headers(), templates, true, ct));
+
     private string Tag()
     {
         var tags = Request.Headers.IfMatch;

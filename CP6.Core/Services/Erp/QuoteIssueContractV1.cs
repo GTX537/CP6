@@ -37,3 +37,32 @@ internal sealed record QuoteOfferInputV1(Guid Tenant, Guid Actor, Guid Key, stri
 
 internal sealed record QuoteSealSubjectV1(Guid Quote, string DraftRevision, string DraftDigest, Guid Submission,
     string Policy, Guid Decision, string DecisionDigest, Guid Application, string? Predecessor, QuoteEstimateV1[] Estimates);
+
+// I16 的适配器必须以同一事务锁住目录和授权空槽，直到外层提交。生产缺省拒绝。
+public interface IQuoteTemplateSourceV1
+{
+    Task<QuoteTemplateOriginalV1[]> ReadAsync(QuoteTemplateScopeV1 scope, Npgsql.NpgsqlTransaction transaction,
+        bool hold, CancellationToken ct);
+}
+
+public sealed record QuoteTemplateScopeV1(Guid Tenant, Guid EnvironmentId, Guid Actor, Guid QuoteId, long VersionNo,
+    string LegalEntity, Guid Customer);
+public sealed record QuoteLayoutV1(int Width, int Height, int Margin, int FontSize, int LineHeight);
+public sealed record QuoteTemplateSpecV1(string TemplateId, string Version, string Locale, string[] Fields,
+    QuoteLayoutV1 Layout, string LayoutDigest, string FontDigest);
+public sealed record QuoteTemplateOriginalV1(QuoteTemplateSpecV1 Spec, string Digest, byte[] Font, DateTimeOffset ExpiresAt);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record QuoteTemplateQueryV1(long VersionNo);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record QuoteTemplateChoiceV1(string TemplateId, string Version, string Locale, string TemplateDigest);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record QuotePreviewInputV1(QuoteTemplateChoiceV1 Template, Guid? PreviousPlanId, [property: JsonRequired] bool SubmitEstimate);
+
+public sealed record QuoteTemplateReadV1(Guid QuoteId, long VersionNo, string IfMatch, string ControlTag,
+    QuoteTemplateChoiceV1[] Templates, Guid? PreviousPlanId, QuotePreviewV1? Latest);
+public sealed record QuotePreviewV1(Guid QuoteId, long VersionNo, string ControlTag, Guid CommandKey,
+    QuotePreviewInputV1 Request, Guid PlanId, string DocumentType, int ByteLength, string Sha256, DateTimeOffset ExpiresAt);
+public sealed record QuotePreviewAttemptV1(Guid QuoteId, long VersionNo, string ControlTag, Guid CommandKey, QuotePreviewInputV1 Request);
+public sealed record QuotePreviewCheckV1(string Knowledge, QuotePreviewV1? Plan, string? Reason = null,
+    QuotePreviewAttemptV1? Attempt = null);

@@ -5,12 +5,16 @@ import QuoteIssuePanel from './QuoteIssuePanel.vue'
 import FormalQuotePanel from './FormalQuotePanel.vue'
 import { matchesQuote } from './formalQuote'
 import { historyFor, validReceipt } from './formalQuoteChecks'
+import { accepts, validCatalog, type Pending } from './quoteDocument'
 import { original, read } from './formalQuoteSamples'
 import type { QuoteIntent, QuoteReceipt } from './formalQuoteContract'
 
-const api = vi.hoisted(() => ({ stamp: '业务甲', post: vi.fn(), get: vi.fn(), put: vi.fn() }))
+const api = vi.hoisted(() => ({ stamp: '业务甲', blocked: false, post: vi.fn(), get: vi.fn(), put: vi.fn() }))
 vi.mock('@/api/http', () => ({ default: api }))
-vi.mock('@/auth/identity', () => ({ AUTH_EVENT: 'cp6-auth-changed', identityStamp: () => api.stamp }))
+vi.mock('@/auth/identity', () => ({ AUTH_EVENT: 'cp6-auth-changed', identityStamp: () => {
+  if (api.blocked) throw new DOMException('存储不可用', 'SecurityError')
+  return api.stamp
+} }))
 const root = '4729c2f0-8b72-4a0e-b601-992e45cca841'
 const approval = '1476ff64-3ccd-4ce5-8ad6-ebe87ee50791'
 const label = '"QTN1:' + root + ':5:' + 'a'.repeat(64) + '"'
@@ -26,6 +30,7 @@ beforeEach(() => {
   localStorage.clear()
   sessionStorage.clear()
   api.stamp = '业务甲'
+  api.blocked = false
   vi.resetAllMocks()
   Object.defineProperty(navigator, 'locks', { configurable: true, value: {
     request: (_: string, fn: () => Promise<void>) => fn(),
@@ -680,5 +685,323 @@ describe('原编号去留', () => {
     expect(panel.find('[data-offer-kind]').exists()).toBe(true)
     expect(localStorage.length).toBe(1)
     panel.unmount()
+  })
+})
+
+describe('报价文件预览', () => {
+  it('封存版可查询获准模板，缺目录时不允许生成', async () => {
+    const sealed = { ...head, phase: 'SEALED', versionNo: 1 }
+    const panel = mount(QuoteIssuePanel, { props: { head: sealed, draft: sealed.body },
+      global: { plugins: [createI18n({ legacy: false, locale: 'zh-CN', missingWarn: false, fallbackWarn: false })] } })
+    api.post.mockRejectedValueOnce({ response: { status: 503, headers: { 'cache-control': 'no-store' } } })
+    await panel.get('[data-template-query]').trigger('click')
+    await flushPromises()
+    expect(panel.find('[data-generate-document]').exists()).toBe(false)
+    panel.unmount()
+  })
+})
+
+describe('报价预览原编号与内容核对', () => {
+  const template = { templateId: 'STANDARD', version: 'v1', locale: 'zh-CN', templateDigest: 'c'.repeat(64) }
+  const controlTag = '"QTN-CONTROL:' + root + ':1:1"'
+  const options = { quoteId: root, versionNo: 1, ifMatch: label, controlTag, templates: [template], previousPlanId: null, latest: null }
+  const sealed = { ...head, phase: 'SEALED', versionNo: 1 }
+  const mountPreview = () => mount(QuoteIssuePanel, { props: { head: sealed, draft: sealed.body },
+    global: { plugins: [createI18n({ legacy: false, locale: 'zh-CN', missingWarn: false, fallbackWarn: false })] } })
+  const stored = () => JSON.parse(localStorage.getItem(localStorage.key(0)!)!)
+  const attempt = () => ({ quoteId: root, versionNo: 1, controlTag, commandKey: stored().key, request: stored().input })
+  const plan = (key: string) => ({ quoteId: root.toUpperCase(), commandKey: key.toUpperCase(), versionNo: 1,
+    controlTag, request: { template: { ...template }, previousPlanId: null, submitEstimate: false },
+    planId: approval, documentType: 'QUOTATION', byteLength: 2315, sha256: 'a'.repeat(64),
+    expiresAt: new Date(Date.now() + 600000).toISOString() })
+  async function selectTemplate() {
+    const panel = mountPreview()
+    api.post.mockResolvedValueOnce({ data: options }).mockResolvedValueOnce({ data: options })
+    await panel.get('[data-template-query]').trigger('click')
+    await flushPromises()
+    await panel.get('[data-template-select]').setValue('0')
+    return panel
+  }
+  async function generate(panel: ReturnType<typeof mountPreview>) {
+    await panel.get('[data-generate-document]').trigger('click')
+    await flushPromises()
+  }
+  it('保存原体后发出，刷新只查回，查回不依赖页面锁', async () => {
+    const panel = await selectTemplate()
+    api.post.mockImplementationOnce(() => new Promise(() => {}))
+    await generate(panel)
+    const original = stored()
+    expect(original.sent).toBe(true)
+    expect(original.status).toBe('UNKNOWN')
+    expect(original.controlTag).toBe(controlTag)
+    expect(original.input.template).toEqual(template)
+    panel.unmount()
+    const next = mountPreview()
+    await flushPromises()
+    expect(api.post).toHaveBeenCalledTimes(3)
+    expect(next.find('[data-generate-document]').exists()).toBe(false)
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: undefined })
+    api.post.mockResolvedValueOnce({ data: { knowledge: 'REGISTERED', plan: plan(original.key) } })
+    await next.get('[data-document-recover]').trigger('click')
+    await flushPromises()
+    expect(next.text()).toContain('预览件，尚未签发')
+    expect(next.text()).toContain('2315')
+    expect(stored()).toEqual(original)
+    expect(api.post.mock.calls.at(-1)![0]).toContain('issue-preview/check')
+    api.stamp = '业务乙'
+    window.dispatchEvent(new Event('cp6-auth-changed'))
+    await flushPromises()
+    expect(next.text()).not.toContain('2315')
+    expect(stored()).toEqual(original)
+    next.unmount()
+  })
+
+  it('拿锁后重查发现其他页已生成，撤销本页新写', async () => {
+    const panel = await selectTemplate()
+    api.post.mockReset().mockResolvedValueOnce({ data: { ...options, previousPlanId: approval, latest: plan(crypto.randomUUID()) } })
+    await generate(panel)
+    expect(api.post).toHaveBeenCalledOnce()
+    expect(localStorage.length).toBe(0)
+    expect(panel.text()).toContain('2315')
+    panel.unmount()
+  })
+
+  it('回包迟到且已换单，不采纳成功或清除原号', async () => {
+    const panel = await selectTemplate()
+    let finish!: (v: unknown) => void
+    api.post.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    await generate(panel)
+    const old = stored()
+    await panel.setProps({ head: { ...sealed, quoteId: approval, eTag: label.replace(root, approval) } })
+    finish({ data: { knowledge: 'REGISTERED', plan: plan(old.key) } })
+    await flushPromises()
+    expect(panel.text()).not.toContain('2315')
+    expect(stored()).toEqual(old)
+    panel.unmount()
+  })
+
+  const cases = [
+    [400, 'QUOTE_COMMAND_INVALID'], [404, 'RESOURCE_NOT_FOUND'], [409, 'COMMAND_KEY_REUSED'],
+    [409, 'LOCK_BUSY'], [409, 'QUOTE_TEMPLATE_CHANGED'], [409, 'QUOTE_PREVIEW_EXPIRED'],
+    [412, 'QUOTE_STALE'], [422, 'QUOTE_FONT_GLYPH_MISSING'], [503, 'TECHNICAL_RETRY'],
+    [503, 'OPERATIONS_OUTCOME_UNKNOWN'], [0, 'NETWORK'],
+  ] as const
+  for (const retry of [false, true]) {
+    it.each(cases)((retry ? '重试' : '首次') + ' %i %s 原编号去留', async (status, code) => {
+      const panel = await selectTemplate()
+      const refusal = { response: { status, headers: { 'cache-control': 'no-store' },
+        data: status === 404 ? { code: 404, message: code } : { code } } }
+      if (retry) {
+        api.post.mockRejectedValueOnce(Error())
+        await generate(panel)
+        const original = stored()
+        api.post.mockResolvedValueOnce({ data: { knowledge: 'NOT_OBSERVED', plan: null, attempt: attempt() } })
+        await panel.get('[data-document-recover]').trigger('click')
+        await flushPromises()
+        api.post.mockResolvedValueOnce({ data: { knowledge: 'NOT_OBSERVED', plan: null, attempt: attempt() } }).mockRejectedValueOnce(refusal)
+        await panel.get('[data-document-retry]').trigger('click')
+        await flushPromises()
+        expect(stored().key).toEqual(original.key)
+        expect(api.post.mock.calls.at(-1)![1]).toEqual(original.input)
+      } else {
+        api.post.mockRejectedValueOnce(refusal)
+        await generate(panel)
+        const clear = [400, 412, 422].includes(status) || ['QUOTE_TEMPLATE_CHANGED', 'QUOTE_PREVIEW_EXPIRED'].includes(code)
+        expect(localStorage.length).toBe(clear ? 0 : 1)
+      }
+      expect(panel.text()).not.toContain('预览件，尚未签发')
+      panel.unmount()
+    })
+  }
+
+  it('拒绝缺少 no-store 时继续保留，核对后由本人结束', async () => {
+    const panel = await selectTemplate()
+    api.post.mockRejectedValueOnce({ response: { status: 422, data: { code: 'QUOTE_FONT_GLYPH_MISSING' } } })
+    await generate(panel)
+    const reject = { data: { knowledge: 'REJECTED', plan: null, reason: 'QUOTE_TEMPLATE_CHANGED', attempt: attempt() } }
+    api.post.mockResolvedValueOnce(reject)
+    await panel.get('[data-document-recover]').trigger('click')
+    await flushPromises()
+    expect(localStorage.length).toBe(1)
+    api.post.mockResolvedValueOnce(reject)
+    await panel.get('[data-document-end]').trigger('click')
+    await flushPromises()
+    expect(localStorage.length).toBe(0)
+    panel.unmount()
+  })
+
+  it('冲突只允许核对结束，再查原号不符或网络中断都不能清除', async () => {
+    const panel = await selectTemplate()
+    api.post.mockRejectedValueOnce(Error())
+    await generate(panel)
+    const conflict = { knowledge: 'CONFLICT', reason: 'COMMAND_KEY_REUSED', attempt: attempt() }
+    for (const mode of ['错号', '断网', '已确认']) {
+      api.post.mockResolvedValueOnce({ data: conflict })
+      await panel.get('[data-document-recover]').trigger('click')
+      await flushPromises()
+      expect(panel.find('[data-document-retry]').exists()).toBe(false)
+      if (mode === '断网') api.post.mockRejectedValueOnce(Error())
+      else api.post.mockResolvedValueOnce({ data: mode === '错号'
+        ? { ...conflict, attempt: { ...attempt(), commandKey: root } } : conflict })
+      await panel.get('[data-document-end]').trigger('click')
+      await flushPromises()
+      expect(localStorage.length).toBe(mode === '已确认' ? 0 : 1)
+    }
+    panel.unmount()
+  })
+
+  it('过期回执不显示成功', async () => {
+    const panel = await selectTemplate()
+    api.post.mockRejectedValueOnce(Error())
+    await generate(panel)
+    const i = stored()
+    const value = { ...plan(i.key), expiresAt: '2020-01-01T00:00:00Z' }
+    api.post.mockResolvedValueOnce({ data: { knowledge: 'EXPIRED', plan: value } })
+    await panel.get('[data-document-recover]').trigger('click')
+    await flushPromises()
+    expect(localStorage.length).toBe(0)
+    expect(panel.text()).toContain('预览已过期')
+    expect(panel.find('[data-document-plan]').exists()).toBe(false)
+    panel.unmount()
+  })
+
+  it('其他标签页替换原号后不采纳迟到答复', async () => {
+    const panel = await selectTemplate()
+    let finish!: (v: unknown) => void
+    api.post.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    await generate(panel)
+    const i = stored()
+    const slot = localStorage.key(0)!
+    localStorage.setItem(slot, JSON.stringify({ ...i, key: approval }))
+    window.dispatchEvent(new StorageEvent('storage', { key: slot }))
+    finish({ data: { knowledge: 'REGISTERED', plan: plan(i.key) } })
+    await flushPromises()
+    expect(panel.text()).toContain(approval)
+    expect(panel.find('[data-document-plan]').exists()).toBe(false)
+    expect(stored().key).toBe(approval)
+    panel.unmount()
+  })
+
+  it.each(['存储', '页面锁', '查询'])('%s 不可用时分开提示且不发写请求', async mode => {
+    const panel = await selectTemplate()
+    if (mode === '存储') vi.spyOn(Storage.prototype, 'getItem').mockImplementationOnce(() => { throw Error() })
+    if (mode === '页面锁') Object.defineProperty(navigator, 'locks', { configurable: true, value: undefined })
+    if (mode === '查询') api.post.mockReset().mockRejectedValueOnce(Error())
+    await generate(panel)
+    expect(panel.text()).toContain(mode)
+    expect(api.post.mock.calls.some(([path]) => path.endsWith('/issue-preview'))).toBe(false)
+    vi.restoreAllMocks()
+    panel.unmount()
+  })
+
+  it('浏览器禁用存储时连身份也不可读，挂载和在途恢复均停止', async () => {
+    api.blocked = true
+    const denied = mountPreview()
+    await flushPromises()
+    expect(denied.text()).toContain('恢复浏览器存储')
+    expect(denied.find('[data-template-query]').exists()).toBe(false)
+    expect(api.post).not.toHaveBeenCalled()
+    denied.unmount()
+    api.blocked = false
+    const panel = await selectTemplate()
+    api.post.mockRejectedValueOnce(Error())
+    await generate(panel)
+    const original = stored()
+    api.blocked = true
+    window.dispatchEvent(new Event('cp6-auth-changed'))
+    await flushPromises()
+    expect(panel.text()).toContain('恢复浏览器存储')
+    expect(panel.text()).not.toContain(original.key)
+    expect(stored()).toEqual(original)
+    panel.unmount()
+  })
+})
+
+// 隔离真实封存版的服务端序列化结果。仅固定到期时间以便离线回归。
+const documentSample = {
+  "options": {
+    "quoteId": "d5ffaeae-836a-4998-98e7-da06f70ac57f",
+    "versionNo": 1,
+    "ifMatch": "\"QTN1:d5ffaeae-836a-4998-98e7-da06f70ac57f:6:fb661343763b8a48421e129707cca02352bcaec0ca3a4cb31cedae2ffa362868\"",
+    "controlTag": "\"QTN-CONTROL:d5ffaeae-836a-4998-98e7-da06f70ac57f:1:1\"",
+    "templates": [
+      {
+        "templateId": "STANDARD",
+        "version": "v1",
+        "locale": "zh-CN",
+        "templateDigest": "c0b4cd37dfc7e5e51e4c9b11944769a8ed4281536505955bd5e21b2d3fdb1def"
+      }
+    ],
+    "previousPlanId": null,
+    "latest": null
+  },
+  "result": {
+    "knowledge": "REGISTERED",
+    "plan": {
+      "quoteId": "d5ffaeae-836a-4998-98e7-da06f70ac57f",
+      "versionNo": 1,
+      "controlTag": "\"QTN-CONTROL:d5ffaeae-836a-4998-98e7-da06f70ac57f:1:1\"",
+      "commandKey": "dd68ddb7-a9de-4bcf-997a-8f1e1a7307d9",
+      "request": {
+        "template": {
+          "templateId": "STANDARD",
+          "version": "v1",
+          "locale": "zh-CN",
+          "templateDigest": "c0b4cd37dfc7e5e51e4c9b11944769a8ed4281536505955bd5e21b2d3fdb1def"
+        },
+        "previousPlanId": null,
+        "submitEstimate": false
+      },
+      "planId": "b82c985e-ea37-4cc9-bf84-f34d253cb2d3",
+      "documentType": "QUOTATION",
+      "byteLength": 38744,
+      "sha256": "ba2837e47d1a885fe1815f4275b8f4c0ab201dba360c45d70eb1e5da01c9b069",
+      "expiresAt": "2099-12-28T14:15:00.000000+00:00"
+    },
+    "reason": null
+  }
+}
+
+describe('对客预览序列化原件', () => {
+  const { options, result } = documentSample
+  const p = result.plan
+  function intent(): Pending {
+    return { quoteId: options.quoteId, versionNo: options.versionNo, stamp: '业务甲', key: p.commandKey,
+      input: structuredClone(p.request), controlTag: options.controlTag, status: 'UNKNOWN', sent: true }
+  }
+  const check = (value: typeof result, i = intent()) => accepts(i, value, '业务甲', options.quoteId, options.versionNo)
+  it('服务端原件可读，目录与最新计划一致', () => {
+    expect(check(result)).toBe(true)
+    expect(validCatalog({ ...options, previousPlanId: p.planId, latest: p }, options.quoteId, 1, options.ifMatch)).toBe(true)
+    expect(validCatalog({ ...options, previousPlanId: root, latest: p }, options.quoteId, 1, options.ifMatch)).toBe(false)
+    expect(check({ ...result, plan: { ...p, commandKey: p.commandKey.toUpperCase() } })).toBe(true)
+  })
+  it.each(['knowledge', 'plan.quoteId', 'plan.commandKey', 'plan.versionNo', 'plan.controlTag',
+    'plan.request.template.templateId', 'plan.request.template.version', 'plan.request.template.locale',
+    'plan.request.template.templateDigest', 'plan.request.submitEstimate', 'plan.planId',
+    'plan.documentType', 'plan.byteLength', 'plan.sha256', 'plan.expiresAt'])('缺少或篡改 %s 时拒绝', path => {
+    for (const bad of [null, undefined, '', NaN, '不符']) {
+      const answer = structuredClone(result)
+      const parts = path.split('.')
+      const last = parts.pop()!
+      const node = parts.reduce<object>((v, field) => Reflect.get(v, field), answer)
+      if (bad === undefined) Reflect.deleteProperty(node, last)
+      else Reflect.set(node, last, bad)
+      expect(check(answer)).toBe(false)
+    }
+  })
+  it.each(['templateId', 'version', 'locale', 'templateDigest'])('模板字段 %s 单侧或双方同缺都不采纳', field => {
+    const i = intent()
+    const answer = structuredClone(result)
+    Reflect.deleteProperty(i.input.template, field)
+    expect(check(answer, i)).toBe(false)
+    Reflect.deleteProperty(answer.plan.request.template, field)
+    expect(check(answer, i)).toBe(false)
+  })
+  it('不同的前序计划或身份失效时保留原号', () => {
+    const i = intent()
+    i.input.previousPlanId = root
+    expect(check(result, i)).toBe(false)
+    expect(accepts(intent(), result, '业务乙', options.quoteId, 1)).toBe(false)
   })
 })

@@ -1,5 +1,6 @@
 <template>
-  <section v-if="visible" class="offer" :aria-label="t('正式报价来源')">
+  <p v-if="blocked" role="status">{{ t('请恢复浏览器存储并刷新页面，原编号将保留') }}</p>
+  <section v-else-if="visible" class="offer" :aria-label="t('正式报价来源')">
     <h4>{{ t('正式报价来源') }}</h4>
     <template v-if="pending">
       <p>{{ t('原操作编号') }} <code>{{ pending.key }}</code></p>
@@ -47,14 +48,17 @@
       {{ t('封存已核对来源的报价') }}
     </button>
     <p v-if="message" role="status">{{ t(message) }}</p>
+    <QuoteDocumentPreview v-if="head.phase === 'SEALED'" :head="head" />
   </section>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AUTH_EVENT, identityStamp } from '@/auth/identity'
+import { AUTH_EVENT } from '@/auth/identity'
+import { useQuoteIdentity } from './quoteDocument'
 import http from '@/api/http'
+import QuoteDocumentPreview from './QuoteDocumentPreview.vue'
 import type { QuoteBody, QuoteReceipt, QuoteReply } from './formalQuoteContract'
 import { id, revisionOf, same, validBody } from './formalQuoteChecks'
 
@@ -88,6 +92,7 @@ const editable = computed(() => ['DRAFT', 'WITHDRAWN', 'REJECTED'].includes(prop
 const api = '/main/v1/quotations'
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value))
 const root = () => id(props.head.quoteId) ?? ''
+const { blocked, identityStamp } = useQuoteIdentity()
 const stamp = identityStamp() || ''
 const slot = () => 'cp6.quote.offer.v1/' + encodeURIComponent(stamp) + '/' + root()
 let generation = 0
@@ -138,7 +143,7 @@ function read() {
 }
 function sync() {
   invalidate()
-  if (stamp !== identityStamp()) { visible.value = false; pending.value = undefined; return }
+  if (stamp !== identityStamp() || blocked.value) { visible.value = false; pending.value = undefined; return }
   try { pending.value = read() } catch { message.value = '本机记录不可用，请恢复浏览器存储并核对原编号' }
 }
 watch(() => props.head.eTag, sync, { flush: 'sync' })

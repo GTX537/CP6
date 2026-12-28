@@ -27,7 +27,8 @@ public sealed partial class FormalQuoteOwnerV1
     private sealed record OfferSealPlan(PartnerValidation Validation, Func<EngineeringQuoteDecisionV1, CancellationToken, Task> Verify);
     private sealed record OfferEvidence(QuoteOfferBindingV1 Binding, CommercialIntakeService.PreparedQuote? Publication);
 
-    private async Task<T> OfferRun<T>(Func<OfferSession, CancellationToken, Task<T>> execute, CancellationToken ct)
+    private async Task<T> OfferRun<T>(Func<OfferSession, CancellationToken, Task<T>> execute, CancellationToken ct,
+        bool document = false)
     {
         if (!authority.Owns(db) || !scope.Owns(db) || Mode != "REAL") throw Unavailable();
         Guid? rolledBack = null;
@@ -45,7 +46,8 @@ public sealed partial class FormalQuoteOwnerV1
                     await EngineeringQuoteStoreV1.RequireCommitted(db, token);
                     var lease = await scope.AcquireAsync(token);
                     access.AtCommit(last => scope.ValidateAsync(lease, last));
-                    await RequireDisclosure(access, null, token);
+                    if (document) await RequireDocumentAccess(access, token);
+                    else await RequireDisclosure(access, null, token);
                     session = new(access, validation, new(db, scope.EnvironmentId, Mode, protection),
                         new(db, scope.EnvironmentId, Mode, protection));
                     return await execute(session, token);
@@ -61,6 +63,9 @@ public sealed partial class FormalQuoteOwnerV1
             }
         }
         try { return await RunOfferAttempts(Attempt, ct); }
+        catch (ScopeAuthorizationExceptionV1 error) when (document && error.Message is
+            "SCOPE_MAPPING_REQUIRED" or "SCOPE_MAPPING_DISABLED" or "SCOPE_AUTHORITY_CHANGED" or "SCOPE_ENVIRONMENT_MISMATCH")
+        { throw Missing(); }
         catch (OrderPriceCorrectionException error) when (rolledBack is Guid key)
         { throw new OfferRolledBack(key, error); }
     }
@@ -485,6 +490,8 @@ public sealed partial class FormalQuoteOwnerV1
                     throw Invalid("COMMAND_KEY_REUSED", 409);
                 return result;
             }
+            if (await QuoteDocumentRegistryV1.Find(db, actor, key, token) != null)
+                throw Invalid("COMMAND_KEY_REUSED", 409);
             session.LockedNewCommand = key;
             refusal?.Throw();
             QuoteReceiptV1 receipt;
