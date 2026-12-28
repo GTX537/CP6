@@ -41,7 +41,7 @@
       </div>
     </section>
 
-    <SpacePublicationFreeze :site-id="siteId" :model="model" :versions="versions" />
+    <SpacePublicationFreeze v-if="!initialScopePending" :site-id="siteId" :model="model" :versions="versions" />
 
     <CpEmpty v-if="!siteId" :text="tr('space.publishManagement.emptySite', '先选择站点，再开始发布检查。')" />
 
@@ -309,6 +309,8 @@ const route = useRoute()
 const requestedSiteId = String(route.query.siteId ?? '')
 const requestedVersionId = String(route.query.versionId ?? '')
 const requestedAction = String(route.query.action ?? '')
+// 深链首次填入站点和模型会重置草稿。等范围就绪再挂载，避免清掉刷新时按原编号查回的结果。
+const initialScopePending = ref(!!requestedSiteId)
 const sites = ref<SiteVO[]>([])
 const siteId = ref('')
 const candidateId = ref('')
@@ -459,6 +461,7 @@ async function refreshScope() {
     model.value = nextModel
     versions.value = versionPage.items || []
     activities.value = activityPage.items || []
+    initialScopePending.value = false
     if (!candidates.value.some(v => v.id === candidateId.value)) {
       candidateId.value = candidates.value.some(v => v.id === requestedVersionId)
         ? requestedVersionId
@@ -477,6 +480,7 @@ async function refreshScope() {
     await showError(error)
   } finally {
     scopeLoading.value = false
+    initialScopePending.value = false
   }
 }
 
@@ -676,6 +680,8 @@ onBeforeUnmount(() => { clearValidationTimer(); clearAttemptTimer(); clearRepubl
 void loadSites().then(() => {
   if (requestedSiteId && sites.value.some(site => site.id === requestedSiteId)) {
     siteId.value = requestedSiteId
+  } else {
+    initialScopePending.value = false
   }
 })
 </script>

@@ -5,6 +5,9 @@ import { createI18n } from 'vue-i18n'
 import { createPinia } from 'pinia'
 import ElementPlus, { ElMessageBox, ElSelect, type Action } from 'element-plus'
 import SpacePublishManagementView from '../SpacePublishManagementView.vue'
+import http from '@/api/http'
+import { identityStamp, SPACE_FREEZE_RECOVERY_KEY } from '@/auth/identity'
+import { usePermissionStore } from '@/stores/permission'
 import { siteApi } from '@/api/space/site'
 import { publishManagementApi } from '@/api/space/publishManagement'
 import { SpacePublishAttemptDto, SpacePublishPreviewDto, SpaceValidationRunDto, SpaceVersionDto }
@@ -102,13 +105,41 @@ describe('SpacePublishManagementView', () => {
 
   it('独立封存入口按模型读权显示，旧批次结果不能确认完整采用', async () => {
     const wrapper = mountView()
-    const { usePermissionStore } = await import('@/stores/permission')
     expect(wrapper.find('[data-freeze]').exists()).toBe(false)
     usePermissionStore().applyCurrent(['space:model:read'])
     await selectSite(wrapper)
     expect(wrapper.get('[data-freeze]').text()).toContain('旧批次完成或部分成功均不能证明完整采用')
     expect(wrapper.find('[data-seal]').exists()).toBe(false)
     wrapper.unmount()
+  })
+
+  it('带站点刷新时，初次加载模型不能清掉原编号的查无结果或触发重发', async () => {
+    routeQuery.siteId = 's1'
+    const id = (n: number) => 'aaaaaaaa-aaaa-4aaa-8aaa-' + String(n).padStart(12, '0')
+    const hash = 'a'.repeat(64)
+    const record = JSON.stringify({
+      identityStamp: identityStamp(), operationKind: 'SOURCE_FREEZE', targetKey: 'source-version:' + id(1), operationKey: 'original',
+      body: { versionId: id(1), previewId: 'ticket', previewDigest: hash, contextRef: hash, expectedContentRevision: 6,
+        expectedWriteGateRevision: '1', reason: '已核对', sourceDecisionRef: { owner: 'SPACE-PUB-01', id: id(2), version: '1', digest: hash } },
+      expected: { publicationId: id(3), publicationRef: 'space:' + id(3), publicationVersion: '1', versionId: id(1),
+        targetId: id(4), contentRevision: 6, contentHash: hash, expectedPublishedVersionId: id(5),
+        expectedModelRevision: 'AQAAAAAAAAA=', sourceRevision: 1, validationRunId: id(6), manifestDigest: hash, memberManifestDigest: hash },
+    })
+    sessionStorage.setItem(SPACE_FREEZE_RECOVERY_KEY, record)
+    vi.mocked(http.get).mockRejectedValueOnce({ response: { status: 404, data: { code: 404, message: 'RESOURCE_NOT_FOUND' } } })
+    const wrapper = mountView()
+    try {
+      usePermissionStore().applyCurrent(['space:model:read'])
+      await flushPromises()
+      expect(publishManagementApi.getModel).toHaveBeenCalledWith('s1')
+      expect(http.get).toHaveBeenCalledTimes(1)
+      expect(wrapper.get('[data-freeze]').text()).toContain('访问受限或找不到记录')
+      expect(sessionStorage.getItem(SPACE_FREEZE_RECOVERY_KEY)).toBe(record)
+      expect(http.post).not.toHaveBeenCalled()
+    } finally {
+      wrapper.unmount()
+      sessionStorage.removeItem(SPACE_FREEZE_RECOVERY_KEY)
+    }
   })
 
   it('完成验证、差异确认并携带稳定幂等键启动发布', async () => {

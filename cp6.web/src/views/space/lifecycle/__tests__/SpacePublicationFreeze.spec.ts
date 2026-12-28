@@ -127,6 +127,36 @@ afterEach(() => {
 })
 
 describe('完整预览与来源', () => {
+  it.each([
+    ['zh-CN', '来源已过时', '不能作为当前绑定', '不能据此封存'],
+    ['en', 'Outdated source', 'cannot serve as the current binding', 'cannot be used to seal'],
+  ])('仅凭行状态也要标明历史修订的使用限制 %s', async (locale, stale, binding, seal) => {
+    const w = render(locale)
+    await fill(w)
+    post.mockResolvedValueOnce({ ...preview, designEligible: false, boundLocations: 0,
+      items: [{ ...row, sourceState: 'STALE', blocking: true, problems: ['SOURCE_BINDING_MISSING'] }],
+      issues: [{ code: 'SOURCE_BINDING_MISSING', severity: 'Blocking', logicalId: row.logicalId }],
+      blockingCount: 1, totalIssues: 1 })
+    await click(w, 'preview')
+    const state = w.get('tbody td:nth-child(6)').text()
+    for (const text of [stale, binding, seal]) expect(state).toContain(text)
+    expect(w.find('[data-seal]').exists()).toBe(false)
+  })
+  it.each([
+    ['zh-CN', '若 Excel/CAD 只改了库位属性', '即使导入成功且验证为 Ready', '缺少匹配的新来源修订就不能封存', '请联系设计负责人核实来源修订后重新预览'],
+    ['en', 'If Excel/CAD changed only location attributes', 'even after a successful import and Ready validation', 'cannot seal without a matching new source revision', 'Ask the designer to verify the source revision, then preview again'],
+  ])('来源绑定缺失时说明属性导入的限制和下一步，不推断导入经历 %s', async (locale, ...tips) => {
+    const w = render(locale)
+    await fill(w)
+    post.mockResolvedValueOnce({ ...preview, designEligible: false, boundLocations: 0,
+      items: [{ ...row, sourceState: 'UNKNOWN', sourceLocationVersion: null, versionsDiffer: null,
+        blocking: true, problems: ['SOURCE_BINDING_MISSING'] }],
+      issues: [{ code: 'SOURCE_BINDING_MISSING', severity: 'Blocking', logicalId: row.logicalId }],
+      blockingCount: 1, totalIssues: 1 })
+    await click(w, 'preview')
+    for (const text of tips) expect(w.get('p.warning').text()).toContain(text)
+    expect(w.find('[data-seal]').exists()).toBe(false)
+  })
   it('按服务端逐项区分历史、未知与缺失，不能把旧编号当作有效来源', async () => {
     const w = render()
     await fill(w)
@@ -138,7 +168,7 @@ describe('完整预览与来源', () => {
       manifestDigest: null, memberManifestDigest: null, manifestOperations: null, minimumEnvelopeBytes: null,
       designEligible: false, blockingCount: 4, totalIssues: 4 })
     await click(w, 'preview')
-    for (const text of ['9007199254740993', '来源已变化', '来源无法核实', '缺少与当前内容匹配的来源修订', 'Excel/CAD'])
+    for (const text of ['9007199254740993', '来源已过时', '来源无法核实', '缺少与当前内容匹配的来源修订', 'Excel/CAD'])
       expect(w.text()).toContain(text)
     expect(w.text()).not.toMatch(/SOURCE_|STALE|UNKNOWN/)
     expect(w.find('[data-seal]').exists()).toBe(false)
@@ -146,11 +176,12 @@ describe('完整预览与来源', () => {
   it.each([['zh-CN', '情景版不能封存', '草稿', '请重新验证设计内容'],
     ['en', 'Scenarios cannot be sealed', 'Draft', 'Validate the design again']])
   ('仅诊断草稿和情景版，筛选不能隐藏全量阻断 %s', async (locale, scenario, draft, validate) => {
-    const w = render(locale, keys, { ...props, versions: [{ ...version, status: 'Draft', purpose: 'Scenario' }] })
+    const w = render(locale, keys, { ...props, versions: [{ ...version, status: 'Draft', purpose: 'PlanningScenario' }] })
+    expect(w.get('[name=versionId]').text()).toContain(locale === 'en' ? 'Scenario' : '情景版')
     await fill(w)
     await w.get('[name=blockingOnly]').setValue(true)
     const issues = ['SCENARIO_NOT_ELIGIBLE', 'DESIGN_NOT_READY', 'VALIDATION_NOT_CURRENT', 'SOURCE_PLAN_UNPROVEN'].map(code => ({ code, severity: 'Blocking', logicalId: null }))
-    post.mockResolvedValueOnce({ ...preview, status: 'Draft', purpose: 'Scenario', designEligible: false, productionEligible: false,
+    post.mockResolvedValueOnce({ ...preview, status: 'Draft', purpose: 'PlanningScenario', designEligible: false, productionEligible: false,
       validationStatus: 'UNKNOWN', validationRunId: null, nativePlanHash: null, manifestDigest: null,
       memberManifestDigest: null, manifestOperations: null, minimumEnvelopeBytes: null,
       filteredItems: 0, items: [], totalIssues: issues.length, blockingCount: issues.length, issues })
