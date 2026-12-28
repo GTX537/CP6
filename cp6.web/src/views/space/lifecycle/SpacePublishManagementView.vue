@@ -41,6 +41,8 @@
       </div>
     </section>
 
+    <SpacePublicationFreeze v-if="!initialScopePending" :site-id="siteId" :model="model" :versions="versions" />
+
     <CpEmpty v-if="!siteId" :text="tr('space.publishManagement.emptySite', '先选择站点，再开始发布检查。')" />
 
     <template v-else>
@@ -281,8 +283,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch, type Ref } from 'vue'
 import { useRoute } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+import { AuthenticationRecoveryRequired } from '@/auth/browserAuthentication'
+import { AuthenticationChangedError } from '@/auth/identity'
+import SpacePublicationFreeze from './SpacePublicationFreeze.vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import CpPageShell from '@/components/templates/CpPageShell.vue'
 import CpEmpty from '@/components/base/CpEmpty.vue'
@@ -302,10 +308,13 @@ import type {
 } from '../../../../../sdk/typescript/space-design-v1/spaceDesignV1Client'
 
 const tr = useTOr()
+const { t } = useI18n()
 const route = useRoute()
 const requestedSiteId = String(route.query.siteId ?? '')
 const requestedVersionId = String(route.query.versionId ?? '')
 const requestedAction = String(route.query.action ?? '')
+// 深链首次填入站点和模型会重置草稿。等范围就绪再挂载，避免清掉刷新时按原编号查回的结果。
+const initialScopePending = ref(!!requestedSiteId)
 const sites = ref<SiteVO[]>([])
 const siteId = ref('')
 const candidateId = ref('')
@@ -334,9 +343,12 @@ const previewFilters = reactive({ objectType: '', action: '', impactCode: '', in
 const objectTypes = ['Floor', 'Zone', 'Aisle', 'Rack', 'Location']
 const actions = ['Create', 'UpdateMaster', 'UpdateGeometryOnly', 'Disable', 'Restore', 'NoOp']
 const impactCodes = ['WmsCreate', 'WmsUpdate', 'WmsDisable', 'WmsRestore', 'WmsNoOp', 'RuntimeOnly', 'Blocking']
-let validationTimer: number | undefined
-let attemptTimer: number | undefined
-let republishTimer: number | undefined
+const siteRequests = latestRequest()
+const scopeRequests = latestRequest()
+const validationRequests = latestRequest()
+const previewRequests = latestRequest()
+const attemptRequests = latestRequest()
+const republishRequests = latestRequest()
 let publishKey = ''
 let retryKey = ''
 let rollbackKey = ''
@@ -414,55 +426,116 @@ function actionTone(action?: string): Tone {
   return 'info'
 }
 
+function errorText(value: unknown) {
+  if (typeof value !== 'string' || !value.trim()) return ''
+  const raw = value.trim()
+  const text = t(raw)
+  // 找不到译文的业务码继续回退，普通说明文字仍可直接显示。
+  return text === raw && /^[A-Z][A-Z0-9]*([_-][A-Z0-9]+)+$/.test(raw) ? '' : text
+}
+
 function errorDetail(error: unknown) {
-  const response = (error as { response?: { status?: number; data?: Record<string, unknown> } })?.response
+  const { config, response } = (error ?? {}) as {
+    config?: { method?: string; handleErrorLocally?: boolean; _retried?: boolean }
+    response?: { status?: number; data?: Record<string, unknown> }
+  }
   const data = response?.data
+  const dialog = response?.status === 409 || response?.status === 422
+  const title = errorText(data?.title)
+  const code = data?.code ? String(data.code) : ''
   return {
     status: response?.status,
-    title: String(data?.title || tr('space.publishManagement.requestFailed', '操作未完成')),
-    detail: String(data?.detail || data?.message || tr('space.publishManagement.tryAgain', '请刷新状态后重试。')),
-    code: data?.code ? String(data.code) : '',
+    handled: config && (!config.handleErrorLocally || config._retried ||
+      (response?.status === 401 && config.method === 'get')),
+    title: title || tr('space.publishManagement.requestFailed', '操作未完成'),
+    detail: errorText(data?.detail) || errorText(data?.message) ||
+      (dialog ? tr('space.publishManagement.tryAgain', '请刷新状态后重试。') : tr(code, '') || title || t('请求失败')),
+    code,
     recovery: data?.recoveryAction ? String(data.recoveryAction) : '',
   }
 }
 
 async function showError(error: unknown) {
+  // 认证恢复失败由共享层提示并跳转。写入的 401 不会重放，仍由当前页面处理。
+  if (error instanceof AuthenticationRecoveryRequired || error instanceof AuthenticationChangedError) return
   const info = errorDetail(error)
   if (info.status === 409 || info.status === 422) {
     await ElMessageBox.alert(`${info.detail}${info.recovery ? `\n\n建议：${info.recovery}` : ''}`, info.code || info.title, { type: info.status === 409 ? 'warning' : 'error' })
-  } else {
+  } else if (!info.handled) {
     ElMessage.error(info.detail)
   }
 }
 
-async function loadSites() {
-  try {
-    const response = await siteApi.list()
-    sites.value = response.data || []
-  } catch (error) {
-    await showError(error)
+type IsCurrent = () => boolean
+type RequestTask = (current: IsCurrent) => Promise<void>
+
+// 同一处展示只接收最后一次请求。切换范围时同步作废回调，包括错误、等待状态和轮询。
+function latestRequest() {
+  let generation = 0
+  let timer: number | undefined
+  let loading: Ref<boolean> | undefined
+
+  function cancel() {
+    generation++
+    window.clearTimeout(timer)
+    timer = undefined
+    if (loading) loading.value = false
+    loading = undefined
   }
+
+  function snapshot() {
+    const seq = generation
+    return () => seq === generation
+  }
+
+  async function run(task: RequestTask, busy?: Ref<boolean>) {
+    cancel()
+    const current = snapshot()
+    loading = busy
+    if (busy) busy.value = true
+    try {
+      await task(current)
+    } catch (error) {
+      if (current()) await showError(error)
+    } finally {
+      if (current() && busy) busy.value = false
+    }
+  }
+
+  function poll(task: RequestTask) {
+    const current = snapshot()
+    timer = window.setTimeout(() => { if (current()) void run(task) }, 1800)
+  }
+
+  onBeforeUnmount(cancel)
+  return { cancel, run, poll, snapshot }
 }
 
-async function refreshScope() {
-  if (!siteId.value) return
-  scopeLoading.value = true
-  try {
-    const [nextModel, versionPage, activityPage] = await Promise.all([
-      publishManagementApi.getModel(siteId.value),
-      publishManagementApi.getVersions(siteId.value, undefined, 100),
-      publishManagementApi.getActivities(siteId.value, undefined, 20),
-    ])
-    model.value = nextModel
-    versions.value = versionPage.items || []
-    activities.value = activityPage.items || []
-    if (!candidates.value.some(v => v.id === candidateId.value)) {
-      candidateId.value = candidates.value.some(v => v.id === requestedVersionId)
-        ? requestedVersionId
-        : candidates.value[0]?.id || ''
+function refreshScope() {
+  const site = siteId.value
+  if (!site) return
+  return scopeRequests.run(async current => {
+    try {
+      const [nextModel, versionPage, activityPage] = await Promise.all([
+        publishManagementApi.getModel(site),
+        publishManagementApi.getVersions(site, undefined, 100),
+        publishManagementApi.getActivities(site, undefined, 20),
+      ])
+      if (!current()) return
+      model.value = nextModel
+      versions.value = versionPage.items || []
+      activities.value = activityPage.items || []
+      if (!candidates.value.some(v => v.id === candidateId.value)) {
+        candidateId.value = candidates.value.some(v => v.id === requestedVersionId)
+          ? requestedVersionId
+          : candidates.value[0]?.id || ''
+      }
+    } finally {
+      if (current()) initialScopePending.value = false
     }
     await nextTick()
     if (
+      current() && (!requestedSiteId || site === requestedSiteId) &&
       !requestedWorkflowHandled &&
       candidateId.value === requestedVersionId &&
       ['validate', 'publish'].includes(requestedAction)
@@ -470,55 +543,40 @@ async function refreshScope() {
       requestedWorkflowHandled = true
       await startValidation()
     }
-  } catch (error) {
-    await showError(error)
-  } finally {
-    scopeLoading.value = false
-  }
+  }, scopeLoading)
 }
 
-function clearValidationTimer() { if (validationTimer) window.clearTimeout(validationTimer); validationTimer = undefined }
-function clearAttemptTimer() { if (attemptTimer) window.clearTimeout(attemptTimer); attemptTimer = undefined }
-function clearRepublishTimer() { if (republishTimer) window.clearTimeout(republishTimer); republishTimer = undefined }
-
-async function startValidation() {
+function startValidation() {
   if (!candidateId.value) return
-  clearValidationTimer()
-  validationLoading.value = true
+  previewRequests.cancel()
+  validation.value = undefined
   preview.value = undefined
   previewItems.value = []
   approvalConfirmed.value = false
   warningsConfirmed.value = false
   publishKey = ''
-  try {
+  return validationRequests.run(async current => {
     const response = await publishManagementApi.createValidation(candidateId.value)
+    if (!current()) return
     validation.value = response.validation
-    if (validation.value?.id) await pollValidation(validation.value.id)
-  } catch (error) {
-    await showError(error)
-  } finally {
-    validationLoading.value = false
+    if (validation.value?.id) await pollValidation(validation.value.id, current)
+  }, validationLoading)
+}
+
+async function pollValidation(id: string, current: IsCurrent) {
+  const next = await publishManagementApi.getValidation(id)
+  if (!current()) return
+  validation.value = next
+  if (next.status === 'Passed') {
+    await loadPreview(false)
+  } else if (['Queued', 'Running'].includes(next.status || '')) {
+    validationRequests.poll(check => pollValidation(id, check))
   }
 }
 
-async function pollValidation(id: string) {
-  clearValidationTimer()
-  try {
-    validation.value = await publishManagementApi.getValidation(id)
-    if (validation.value.status === 'Passed') {
-      await loadPreview(false)
-    } else if (['Queued', 'Running'].includes(validation.value.status || '')) {
-      validationTimer = window.setTimeout(() => void pollValidation(id), 1800)
-    }
-  } catch (error) {
-    await showError(error)
-  }
-}
-
-async function loadPreview(append: boolean) {
+function loadPreview(append: boolean) {
   if (!candidateId.value || validation.value?.status !== 'Passed') return
-  previewLoading.value = true
-  try {
+  return previewRequests.run(async current => {
     const next = await publishManagementApi.getPreview(candidateId.value, {
       objectType: previewFilters.objectType || undefined,
       action: previewFilters.action || undefined,
@@ -527,152 +585,149 @@ async function loadPreview(append: boolean) {
       limit: 100,
       cursor: append ? preview.value?.nextCursor : undefined,
     })
+    if (!current()) return
     previewItems.value = append ? [...previewItems.value, ...(next.items || [])] : (next.items || [])
     if (append && preview.value) preview.value.nextCursor = next.nextCursor
     else preview.value = next
     publishKey = ''
     approvalConfirmed.value = false
     warningsConfirmed.value = false
-  } catch (error) {
-    await showError(error)
-  } finally {
-    previewLoading.value = false
-  }
+  }, previewLoading)
 }
 
-async function startPublish() {
-  if (!canPublish.value || !preview.value?.validationRunId || !preview.value.planHash) return
-  attemptLoading.value = true
+function startPublish() {
+  const { validationRunId, planHash, warningAcknowledgementHash } = preview.value ?? {}
+  if (!canPublish.value || !validationRunId || !planHash) return
   if (!publishKey) publishKey = newKey('space-publish')
-  try {
+  return attemptRequests.run(async current => {
     const response = await publishManagementApi.createAttempt(candidateId.value, {
       expectedPublishedVersionId: model.value?.currentPublishedVersionId,
-      validationRunId: preview.value.validationRunId,
-      planHash: preview.value.planHash,
+      validationRunId, planHash,
       approvalReference: approvalReference.value.trim() || undefined,
-      warningAcknowledgementHash: hasValidationWarnings.value
-        ? preview.value.warningAcknowledgementHash
-        : undefined,
+      warningAcknowledgementHash: hasValidationWarnings.value ? warningAcknowledgementHash : undefined,
     }, publishKey)
+    if (!current()) return
     attempt.value = response.attempt
     if (attempt.value?.id) {
       ElMessage.success(tr('space.publishManagement.publishQueued', '发布已进入队列。'))
-      await pollAttempt(attempt.value.id)
+      await pollAttempt(attempt.value.id, current)
     }
-  } catch (error) {
-    await showError(error)
-  } finally {
-    attemptLoading.value = false
-  }
+  }, attemptLoading)
 }
 
-async function openAttempt(id: string) {
-  clearAttemptTimer()
-  try {
-    attempt.value = await publishManagementApi.getAttempt(id)
-    if (isActiveAttempt(attempt.value.status)) attemptTimer = window.setTimeout(() => void pollAttempt(id), 1800)
-  } catch (error) {
-    await showError(error)
-  }
+function openAttempt(id: string) {
+  return attemptRequests.run(current => pollAttempt(id, current, false))
 }
 
 function isActiveAttempt(status?: string) {
   return ['Requested', 'Preflighting', 'ApplyingWms', 'VerifyingWms', 'ActivatingRuntime', 'WaitingRetry'].includes(status || '')
 }
 
-async function pollAttempt(id: string) {
-  clearAttemptTimer()
-  try {
-    attempt.value = await publishManagementApi.getAttempt(id)
-    if (isActiveAttempt(attempt.value.status)) {
-      attemptTimer = window.setTimeout(() => void pollAttempt(id), 1800)
-    } else {
-      await refreshScope()
-    }
-  } catch (error) {
-    await showError(error)
+async function pollAttempt(id: string, current: IsCurrent, refreshOnFinish = true) {
+  const next = await publishManagementApi.getAttempt(id)
+  if (!current()) return
+  attempt.value = next
+  if (isActiveAttempt(next.status)) {
+    attemptRequests.poll(check => pollAttempt(id, check))
+  } else if (refreshOnFinish) {
+    await refreshScope()
   }
 }
 
-async function retryPublish() {
-  if (!attempt.value?.id || !retryForm.reason.trim()) return
-  retryLoading.value = true
+function retryPublish() {
+  const id = attempt.value?.id
+  if (!id || !retryForm.reason.trim()) return
   if (!retryKey) retryKey = newKey('space-publish-retry')
-  try {
-    const response = await publishManagementApi.retryAttempt(attempt.value.id, {
-      reason: retryForm.reason.trim(), resolution: retryForm.resolution.trim() || undefined,
-    }, retryKey)
+  const key = retryKey
+  const { reason, resolution } = retryForm
+  return attemptRequests.run(async current => {
+    const response = await publishManagementApi.retryAttempt(id, {
+      reason: reason.trim(), resolution: resolution.trim() || undefined,
+    }, key)
+    // 打开其他活动只改变详情的归属，已受理的重试仍须结清原编号和未改动的表单。
+    if (retryKey === key) {
+      retryKey = ''
+      if (retryForm.reason === reason && retryForm.resolution === resolution) {
+        retryForm.reason = ''
+        retryForm.resolution = ''
+      }
+    }
+    if (!current()) return
     attempt.value = response.attempt
     retryVisible.value = false
-    retryForm.reason = ''
-    retryForm.resolution = ''
-    retryKey = ''
     ElMessage.success(tr('space.publishManagement.retryQueued', '重试已进入队列。'))
-    if (attempt.value?.id) await pollAttempt(attempt.value.id)
-  } catch (error) {
-    await showError(error)
-  } finally {
-    retryLoading.value = false
-  }
+    if (attempt.value?.id) await pollAttempt(attempt.value.id, current)
+  }, retryLoading)
 }
 
-async function startRollback() {
-  if (!canRollback.value || !model.value?.currentPublishedVersionId) return
-  rollbackLoading.value = true
+function startRollback() {
+  const expectedPublishedVersionId = model.value?.currentPublishedVersionId
+  if (!canRollback.value || !expectedPublishedVersionId) return
+  const sameAttempt = attemptRequests.snapshot()
   if (!rollbackKey) rollbackKey = newKey('space-republish')
-  try {
+  return republishRequests.run(async current => {
     const response = await publishManagementApi.startRepublish(rollbackForm.historicalVersionId, {
-      expectedPublishedVersionId: model.value.currentPublishedVersionId,
+      expectedPublishedVersionId,
       reason: rollbackForm.reason.trim(),
       approvalReference: rollbackForm.approvalReference.trim() || undefined,
       newVersionName: rollbackForm.newVersionName.trim() || undefined,
     }, rollbackKey)
+    if (!current()) return
     republish.value = response.republish
     rollbackVisible.value = false
     ElMessage.success(tr('space.publishManagement.rollbackQueued', '安全回退已进入队列。'))
-    if (republish.value?.id) await pollRepublish(republish.value.id)
-  } catch (error) {
-    await showError(error)
-  } finally {
-    rollbackLoading.value = false
+    if (republish.value?.id) await pollRepublish(republish.value.id, current, sameAttempt)
+  }, rollbackLoading)
+}
+
+async function pollRepublish(id: string, current: IsCurrent, sameAttempt: IsCurrent) {
+  const next = await publishManagementApi.getRepublish(id)
+  if (!current()) return
+  republish.value = next
+  if (next.publishAttemptId) {
+    if (sameAttempt()) await openAttempt(next.publishAttemptId)
+    if (current()) await refreshScope()
+    return
+  }
+  if (next.status !== 'ValidationBlocked' && !['Failed', 'Cancelled', 'DeadLetter'].includes(next.jobStatus || '')) {
+    republishRequests.poll(check => pollRepublish(id, check, sameAttempt))
   }
 }
 
-async function pollRepublish(id: string) {
-  clearRepublishTimer()
-  try {
-    republish.value = await publishManagementApi.getRepublish(id)
-    if (republish.value.publishAttemptId) {
-      await openAttempt(republish.value.publishAttemptId)
-      await refreshScope()
-      return
-    }
-    if (republish.value.status !== 'ValidationBlocked' && !['Failed', 'Cancelled', 'DeadLetter'].includes(republish.value.jobStatus || '')) {
-      republishTimer = window.setTimeout(() => void pollRepublish(id), 1800)
-    }
-  } catch (error) {
-    await showError(error)
-  }
-}
-
-watch(siteId, async () => {
-  clearValidationTimer(); clearAttemptTimer(); clearRepublishTimer()
-  candidateId.value = ''; model.value = undefined; versions.value = []; activities.value = []
-  validation.value = undefined; preview.value = undefined; previewItems.value = []; attempt.value = undefined; republish.value = undefined
-  await refreshScope()
-})
-
-watch(candidateId, () => {
-  clearValidationTimer()
+function resetCandidate() {
+  validationRequests.cancel()
+  previewRequests.cancel()
+  attemptRequests.cancel()
+  retryVisible.value = false
+  retryForm.reason = ''; retryForm.resolution = ''; retryKey = ''
   validation.value = undefined; preview.value = undefined; previewItems.value = []; attempt.value = undefined
   approvalReference.value = ''; approvalConfirmed.value = false; warningsConfirmed.value = false; publishKey = ''
-})
+}
 
-onBeforeUnmount(() => { clearValidationTimer(); clearAttemptTimer(); clearRepublishTimer() })
+onBeforeUnmount(() => { retryKey = '' })
+watch(candidateId, resetCandidate, { flush: 'sync' })
+watch(siteId, () => {
+  siteRequests.cancel()
+  scopeRequests.cancel()
+  republishRequests.cancel()
+  if (candidateId.value) candidateId.value = ''
+  else resetCandidate()
+  model.value = undefined; versions.value = []; activities.value = []; republish.value = undefined
+  rollbackVisible.value = false
+  rollbackKey = ''
+  Object.assign(rollbackForm, { historicalVersionId: '', reason: '', approvalReference: '', newVersionName: '', confirmed: false })
+  if (siteId.value) void refreshScope()
+  else initialScopePending.value = false
+}, { flush: 'sync' })
 
-void loadSites().then(() => {
-  if (requestedSiteId && sites.value.some(site => site.id === requestedSiteId)) {
-    siteId.value = requestedSiteId
+void siteRequests.run(async current => {
+  try {
+    const response = await siteApi.list()
+    if (!current()) return
+    sites.value = response.data || []
+    if (requestedSiteId && sites.value.some(site => site.id === requestedSiteId)) siteId.value = requestedSiteId
+  } finally {
+    if (current()) initialScopePending.value = false
   }
 })
 </script>
