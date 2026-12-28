@@ -3,9 +3,9 @@
   <div v-else-if="visible" class="issuance">
     <template v-if="pending">
       <p>{{ t('签发请求编号') }} <code>{{ pending.key }}</code></p>
-      <button type="button" data-issue-recover :disabled="busy" @click="recover">{{ t('查回签发结果') }}</button>
-      <button v-if="checked && !conflict && !historical" type="button" data-issue-retry :disabled="busy" @click="resume(false)">{{ t('按原编号重试签发') }}</button>
-      <button v-if="checked" type="button" data-issue-end :disabled="busy" @click="resume(true)">{{ t('再次核对并结束签发请求') }}</button>
+      <button type="button" data-issue-recover :disabled="busy" @click="recover">{{ t(checked ? '再次核对签发结果' : '查回签发结果') }}</button>
+      <button v-if="checked && !terminal && !conflict && !historical" type="button" data-issue-retry :disabled="busy" @click="resume(false)">{{ t('按原编号重试签发') }}</button>
+      <button v-if="checked && terminal" type="button" data-issue-end :disabled="busy" @click="resume(true)">{{ t('再次核对并结束签发请求') }}</button>
     </template>
     <template v-else-if="plan && !published && !historical">
       <p>{{ t('签发后将登记这份报价文件。签发不代表客户接受。') }}</p>
@@ -29,7 +29,8 @@ import type { QuoteReceipt, QuoteReply } from './formalQuoteContract'
 import { id } from './formalQuoteChecks'
 import { acceptsIssue, issueMatches, issuePrefix, quoteOwner, sameIssue, samePrevious, useQuoteIdentity,
   validCatalog, validIssuePending, validPlan, validPublic } from './quoteDocument'
-import type { Catalog, DocumentAccess, IssueCheck, Issued, IssueInput, IssuePending, Preview, PublicDocument } from './quoteDocument'
+import type { Catalog, IssueCheck, Issued, IssueInput, IssuePending, Preview, PublicDocument } from './quoteDocument'
+import { downloadQuote, transformResponse, noStore } from './quoteDownload'
 
 const props = defineProps<{ head: QuoteReceipt; number: number; plan?: Preview; historical: boolean }>()
 const emit = defineEmits<{ issued: [] }>()
@@ -49,6 +50,7 @@ const visible = ref(false)
 const message = ref('')
 const checked = ref(false)
 const conflict = ref(false)
+const terminal = ref(false)
 let generation = 0
 let alive = true
 const current = (seq: number) => alive && visible.value && seq === generation && !!stamp && identityStamp() === stamp
@@ -61,6 +63,8 @@ const reasons: Record<string, string> = {
   QUOTE_TEMPLATE_CHANGED: '模板已变更，请重新生成预览',
   QUOTE_PREVIEW_CHANGED: '预览已变更，请重新核对',
   QUOTE_PREVIEW_EXPIRED: '预览已过期，请重新生成',
+  QUOTE_ISSUE_PLAN_EXPIRED: '预览已过期，原请求无法签发，可再次核对后结束',
+  QUOTE_ISSUE_SUPERSEDED: '该版已签发或已被取代，原请求无法签发，可再次核对后结束',
   QUOTE_STALE: '报价版本或状态已改变，请读取签发历史',
   QUOTE_EXPIRED: '报价已过期，请核对当前版本',
   QUOTE_ENGINEERING_CHANGED: '工程条件已改变，请重新核实工程裁定',
@@ -90,7 +94,7 @@ function sameRecord(i?: IssuePending) {
 function sync() {
   generation++
   pending.value = published.value = undefined
-  checked.value = conflict.value = busy.value = false
+  checked.value = terminal.value = conflict.value = busy.value = false
   message.value = ''
   visible.value = !!owner.value && !!root() && !!stamp && identityStamp() === stamp
   if (!visible.value) return
@@ -120,11 +124,6 @@ async function lock(seq: number, work: () => Promise<void>) {
     })
   } catch { if (current(seq)) message.value = entered ? storageError : lockError }
 }
-const noStore = (v: unknown) => typeof v === 'string' && v.split(',').some(x => x.trim().toLowerCase() === 'no-store')
-function transformResponse(raw: string, headers: Record<string, unknown>) {
-  if (!noStore(headers['cache-control'])) throw Error(unknown)
-  return JSON.parse(raw)
-}
 function failure(error: unknown) {
   const r = (error as { response?: { status: number; headers?: Record<string, unknown>
     data?: { code?: string | number; message?: string; commandKey?: string; noEffectProven?: boolean } } })?.response
@@ -139,7 +138,7 @@ function clear(i: IssuePending) {
   if (!sameRecord(i)) return
   localStorage.removeItem(slot())
   pending.value = undefined
-  checked.value = conflict.value = false
+  checked.value = terminal.value = conflict.value = false
 }
 function show(i: IssuePending, v: Issued) {
   if (!acceptsIssue(i, v, owner.value, root(), props.number)) { message.value = unknown; return false }
@@ -198,18 +197,22 @@ async function check(i: IssuePending, seq: number, mode: 'read' | 'retry' | 'end
     else clear(i)
     return
   }
-  if (!v?.attempt || v.result != null || !issueMatches(i, v.attempt, owner.value, root(), props.number) ||
+  if (!v?.attempt || !Object.hasOwn(v, 'attempt') || !Object.hasOwn(v, 'knowledge') ||
+    v.result != null || !issueMatches(i, v.attempt, owner.value, root(), props.number) ||
     !(v.knowledge === 'NOT_OBSERVED' && v.reason == null || v.knowledge === 'CONFLICT' && v.reason === 'COMMAND_KEY_REUSED' ||
-      v.knowledge === 'REJECTED' && typeof v.reason === 'string' && !!v.reason.trim() && v.reason !== 'COMMAND_KEY_REUSED')) {
+      v.knowledge === 'REJECTED' && Object.hasOwn(v, 'reason') && typeof v.reason === 'string' && !!v.reason.trim() && v.reason !== 'COMMAND_KEY_REUSED')) {
+    checked.value = terminal.value = false
     message.value = unknown
     return
   }
   conflict.value = v.knowledge === 'CONFLICT'
+  terminal.value = v.knowledge === 'REJECTED' &&
+    (v.reason === 'QUOTE_ISSUE_PLAN_EXPIRED' || v.reason === 'QUOTE_ISSUE_SUPERSEDED')
   checked.value = true
-  if (mode === 'end') { clear(i); message.value = '核对时未登记本次签发，已结束本次请求'; return }
+  if (mode === 'end' && terminal.value) { clear(i); message.value = '已确认原请求无法签发，本次请求已结束'; return }
   if (mode === 'retry' && !props.historical && v.knowledge === 'NOT_OBSERVED') { await send(i, seq, false); return }
-  message.value = v.reason ? (Object.hasOwn(reasons, v.reason) ? reason(v.reason) : '本次条件不满足，请核对来源后重试或结束')
-    : '尚未查到签发登记，请按原编号重试或再次核对后结束'
+  message.value = v.reason ? (Object.hasOwn(reasons, v.reason) ? reason(v.reason) : '本次条件不满足，请保留原编号并再次核对')
+    : '尚未查到签发登记，请保留原编号并再次核对'
 }
 function recover() {
   const i = pending.value
@@ -230,7 +233,7 @@ function recover() {
 }
 function resume(end: boolean) {
   const i = pending.value
-  if (i && checked.value) return run(seq => lock(seq, async () => {
+  if (i && checked.value && end === terminal.value && (end || !conflict.value && !props.historical)) return run(seq => lock(seq, async () => {
     if (sameRecord(i)) await check(i, seq, end ? 'end' : 'retry')
   }))
 }
@@ -251,28 +254,8 @@ function download() {
   const item = published.value
   if (!item) return
   return run(async seq => {
-    const address = api() + '/documents/' + item.documentId
     try {
-      const { data } = await http.get<never, QuoteReply<DocumentAccess>>(address, { transformResponse })
-      if (!current(seq) || published.value !== item) return
-      const d = data?.document
-      if (!validPublic(d, root(), props.number) || id(d.documentId) !== id(item.documentId) || d.issuedAt !== item.issuedAt ||
-        d.sha256 !== item.sha256 || d.byteLength !== item.byteLength || typeof data.ticket !== 'string' || !data.ticket.trim() ||
-        !(Date.parse(data.expiresAt) > Date.now())) throw Error()
-      const pdf = await http.post<never, ArrayBuffer>(address + '/download', { ticket: data.ticket }, {
-        responseType: 'arraybuffer', transformResponse: (bytes: ArrayBuffer, headers: Record<string, unknown>) => {
-          if (!noStore(headers['cache-control']) || headers['content-type'] !== 'application/pdf') throw Error()
-          return bytes
-        } })
-      const hash = await crypto.subtle.digest('SHA-256', pdf)
-      const sha = Array.from(new Uint8Array(hash), x => x.toString(16).padStart(2, '0')).join('')
-      if (!current(seq) || published.value !== item) return
-      if (pdf.byteLength !== item.byteLength || sha !== item.sha256) throw Error()
-      const link = document.createElement('a')
-      link.href = URL.createObjectURL(new Blob([pdf], { type: 'application/pdf' }))
-      link.download = '报价单-' + d.documentId + '.pdf'
-      link.click()
-      setTimeout(() => URL.revokeObjectURL(link.href), 30000)
+      await downloadQuote(root(), props.number, item, () => current(seq) && published.value === item)
     } catch (error) {
       if (current(seq)) message.value = failure(error)?.code === 'DOCUMENT_NOT_REGISTERED' ? reason('DOCUMENT_NOT_REGISTERED') : unavailable
     }

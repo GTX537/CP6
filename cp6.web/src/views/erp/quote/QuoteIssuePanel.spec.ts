@@ -793,7 +793,121 @@ describe('报价预览原编号与内容核对', () => {
       panel.unmount()
     }
   })
-  it('丙段 两次核对均有原请求才允许本人结束，核对不依赖页面锁', async () => {
+  it('丙三 首发迟到，两次查空仍保留原号，迟到提交后只查回一次成功', async () => {
+    const first = await issuePage()
+    let commit!: () => void
+    api.post.mockImplementationOnce(() => new Promise(resolve => {
+      const result = { ...attempt(), status: 'ISSUED', documentId: crypto.randomUUID(),
+        issuedAt: new Date().toISOString(), issuedTag: controlTag.replace(':1:1', ':1:2') }
+      commit = () => { api.get.mockResolvedValueOnce({ data: result }); resolve({ data: result }) }
+    }))
+    await first.get('[data-issue]').trigger('click')
+    await flushPromises()
+    const original = stored()
+    first.unmount()
+    const panel = mountPreview()
+    await flushPromises()
+    for (let n = 0; n < 2; n++) {
+      api.get.mockRejectedValueOnce(failure(404, 'RESOURCE_NOT_FOUND'))
+      api.post.mockResolvedValueOnce({ data: { knowledge: 'NOT_OBSERVED', attempt: attempt() } })
+      await panel.get('[data-issue-recover]').trigger('click')
+      await flushPromises()
+      expect(panel.find('[data-issue-retry]').exists()).toBe(true)
+      expect(panel.find('[data-issue-end]').exists()).toBe(false)
+      expect(panel.find('[data-issue]').exists()).toBe(false)
+      expect(stored()).toEqual(original)
+    }
+    commit()
+    await flushPromises()
+    expect(stored()).toEqual(original)
+    await panel.get('[data-issue-recover]').trigger('click')
+    await flushPromises()
+    expect(panel.find('[data-download]').exists()).toBe(true)
+    expect(localStorage.length).toBe(0)
+    expect(api.post.mock.calls.filter(([url]) => url.endsWith('/issues'))).toHaveLength(1)
+    panel.unmount()
+  })
+  it.each(['QUOTE_TEMPLATE_CHANGED', 'QUOTE_PREVIEW_EXPIRED', 'QUOTE_STALE', 'QUOTE_PREVIEW_CHANGED', 'COMMAND_KEY_REUSED'])
+  ('丙三 结束前改答查空或非终局拒绝 %s 不能清号', async reason => {
+    const panel = await issuePage()
+    api.post.mockRejectedValueOnce(Error())
+    await panel.get('[data-issue]').trigger('click')
+    await flushPromises()
+    const original = stored()
+    for (const reply of [{ knowledge: 'NOT_OBSERVED' },
+      { knowledge: reason === 'COMMAND_KEY_REUSED' ? 'CONFLICT' : 'REJECTED', reason }]) {
+      api.get.mockRejectedValueOnce(failure(404, 'RESOURCE_NOT_FOUND'))
+      api.post.mockResolvedValueOnce({ data: { knowledge: 'REJECTED', reason: 'QUOTE_ISSUE_SUPERSEDED', attempt: attempt() } })
+        .mockResolvedValueOnce({ data: { ...reply, attempt: attempt() } })
+      await panel.get('[data-issue-recover]').trigger('click')
+      await flushPromises()
+      await panel.get('[data-issue-end]').trigger('click')
+      await flushPromises()
+      expect(stored()).toEqual(original)
+      expect(panel.find('[data-issue-end]').exists()).toBe(false)
+    }
+    panel.unmount()
+  })
+  it('丙三 签发成功清号后刷新，按版查正式件，不查历史，不持久化取件信息', async () => {
+    const panel = await issuePage()
+    const doc = { quoteId: root.toUpperCase(), versionNo: 1, documentId: crypto.randomUUID(), issuedAt: new Date().toISOString(),
+      byteLength: 2315, sha256: 'a'.repeat(64), offerKey: 'A', currency: 'CNY', net: '8' }
+    api.post.mockImplementationOnce(() => ({ data: { ...attempt(), ...doc, status: 'ISSUED', issuedTag: controlTag.replace(':1:1', ':1:2') } }))
+    await panel.get('[data-issue]').trigger('click')
+    await flushPromises()
+    expect(panel.find('[data-download]').exists()).toBe(true)
+    expect(localStorage.length).toBe(0)
+    panel.unmount()
+    for (const current of [sealed, { ...sealed, versionNo: 2 }, { ...sealed, phase: 'DRAFT' }]) {
+      const back = mountPreview(current)
+      await back.get('[data-file-version]').setValue('1')
+      api.get.mockResolvedValueOnce({ data: doc })
+      await back.get('[data-file-query]').trigger('click')
+      await flushPromises()
+      expect(api.get.mock.calls.at(-1)![0]).toBe('/main/v1/quotations/' + root + '/versions/1/document')
+      expect(back.find('[data-download]').exists()).toBe(true)
+      api.get.mockRejectedValueOnce(failure(404, 'RESOURCE_NOT_FOUND'))
+      await back.get('[data-download]').trigger('click')
+      await flushPromises()
+      expect(back.find('[data-download]').exists()).toBe(false)
+      expect(localStorage.length + sessionStorage.length).toBe(0)
+      back.unmount()
+    }
+    expect(api.post.mock.calls.some(([url]) => url.endsWith('/history/query'))).toBe(false)
+  })
+  it('丙三 仅摘要的读者可查旧版正式件，切版丢弃迟到结果，撤权后不回显', async () => {
+    const panel = mount(FormalQuotePanel, { props: { legacy: { baseCd: 'B', staffCd: 'S', details: [] } },
+      global: { plugins: [createI18n({ legacy: false, locale: 'zh-CN', missingWarn: false, fallbackWarn: false })] } })
+    api.get.mockResolvedValueOnce({ data: { quoteId: root, revision: 8, versionNo: 2, phase: 'SEALED', title: '工时',
+      redactedFields: ['net', 'tax', 'gross'], evidenceMode: 'REAL' } })
+    await panel.get('[data-root]').setValue(root)
+    await panel.get('[data-summary]').trigger('click')
+    await flushPromises()
+    const doc = { quoteId: root, versionNo: 1, documentId: crypto.randomUUID(), issuedAt: new Date().toISOString(),
+      byteLength: 2315, sha256: 'a'.repeat(64), offerKey: 'A', currency: 'CNY', net: '12345' }
+    let late!: () => void
+    api.get.mockImplementationOnce(() => new Promise(resolve => { late = () => resolve({ data: { ...doc, versionNo: 2 } }) }))
+    await panel.get('[data-file-query]').trigger('click')
+    await panel.get('[data-file-version]').setValue('1')
+    late()
+    await flushPromises()
+    expect(panel.find('[data-download]').exists()).toBe(false)
+    for (const value of [{ ...doc, versionNo: 2 }, { ...doc, sha256: '' }, doc]) {
+      api.get.mockResolvedValueOnce({ data: value })
+      await panel.get('[data-file-query]').trigger('click')
+      await flushPromises()
+      expect(panel.find('[data-download]').exists()).toBe(value === doc)
+    }
+    expect(panel.text()).not.toContain('12345')
+    expect(panel.find('[data-issue-history]').exists()).toBe(false)
+    expect(panel.find('[data-title]').exists()).toBe(false)
+    api.get.mockRejectedValueOnce(failure(404, 'RESOURCE_NOT_FOUND'))
+    await panel.get('[data-file-query]').trigger('click')
+    await flushPromises()
+    expect(panel.find('[data-download]').exists()).toBe(false)
+    panel.unmount()
+  })
+  it('丙三 两次核对均有原请求和确定过期才允许本人结束，核对不依赖页面锁', async () => {
     const panel = await issuePage()
     api.post.mockRejectedValueOnce(Error())
     await panel.get('[data-issue]').trigger('click')
@@ -801,7 +915,7 @@ describe('报价预览原编号与内容核对', () => {
     const i = stored()
     const locks = navigator.locks
     Object.defineProperty(navigator, 'locks', { configurable: true, value: undefined })
-    const check = { data: { knowledge: 'REJECTED', reason: 'QUOTE_PREVIEW_EXPIRED', attempt: {
+    const check = { data: { knowledge: 'REJECTED', reason: 'QUOTE_ISSUE_PLAN_EXPIRED', attempt: {
       quoteId: root, commandKey: i.key, controlTag, versionNo: 1, request: i.input } } }
     api.get.mockRejectedValueOnce(failure(404, 'RESOURCE_NOT_FOUND'))
     api.post.mockResolvedValueOnce(check)

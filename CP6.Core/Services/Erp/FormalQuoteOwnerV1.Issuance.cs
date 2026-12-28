@@ -93,12 +93,25 @@ public sealed partial class FormalQuoteOwnerV1
             }
             var hidden = await HiddenCommandCollision(session, key, issuing: true, token);
             session.LockedNewCommand = key;
-            if (refusal != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(refusal);
+            if (!inspect && refusal != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(refusal);
             await RequireDocumentAccess(session.Access, token);
             var target = await DocumentVersion(session, root, number, token);
             var state = target.Receipt.State;
             var validation = session.Validation;
-            CurrentDocument(target, tag, await validation.DatabaseTime(token));
+            var observedAt = await validation.DatabaseTime(token);
+            if (inspect)
+            {
+                // 原号锁内已排除登记。只有不可回退的修订或已过宽限期的固定计划能排除迟到首发。
+                var superseded = target.Control is not { Revision: 1, Status: "DRAFT" } ||
+                    (await Visible(session.Access, await store.Head(root, token), token)).State.Revision > state.Revision;
+                if (superseded || await Documents(session).PastIssueGrace(actor, target.Control, input, observedAt, token))
+                {
+                    await authority.ValidateFinalAuthorityAsync(session.Access, actor, token);
+                    throw Invalid(superseded ? "QUOTE_ISSUE_SUPERSEDED" : "QUOTE_ISSUE_PLAN_EXPIRED", 409);
+                }
+            }
+            if (refusal != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(refusal);
+            CurrentDocument(target, tag, observedAt);
             var command = new QuotePartnerCommandV1(key, root, number, target.Seal.Digest, target.Receipt.ETag,
                 "ISSUE", Guid.NewGuid(), Guid.NewGuid());
             var publisher = new QuoteResultPublisherV1(db, offers);
@@ -212,17 +225,25 @@ public sealed partial class FormalQuoteOwnerV1
         return doc;
     }
 
+    private async Task<QuotePublicDocumentV1?> FindVersionDocument(OperationsAccessV1 access, FormalQuoteStoreV1 store,
+        Guid root, long number, CancellationToken ct)
+    {
+        var receipt = await Visible(access, await store.Version(root, number, ct), ct);
+        await DocumentPermission(access, receipt.State, ct);
+        var vault = new QuoteIssueStoreV1(db, scope.EnvironmentId, Mode, protection);
+        var manifest = await vault.Manifest(root, null, number, ct);
+        if (manifest != null) return await PublicDocument(access, store, manifest, ct);
+        if ((await vault.Control(root, number, false, ct))?.Status == "ISSUED") throw QuoteIssueStoreV1.NotRegistered();
+        return null;
+    }
+
     internal Task<QuotePublicDocumentV1[]> IssueHistory(Guid root, long number, CancellationToken ct) =>
         Run<QuotePublicDocumentV1[]>("audit.read", false, async (access, store, token) =>
-        {
-            var receipt = await Visible(access, await store.Version(root, number, token), token);
-            await DocumentPermission(access, receipt.State, token);
-            var vault = new QuoteIssueStoreV1(db, scope.EnvironmentId, Mode, protection);
-            var manifest = await vault.Manifest(root, null, number, token);
-            if (manifest != null) return [await PublicDocument(access, store, manifest, token)];
-            if ((await vault.Control(root, number, false, token))?.Status == "ISSUED") throw QuoteIssueStoreV1.NotRegistered();
-            return [];
-        }, ct, summaryOnly: true);
+            await FindVersionDocument(access, store, root, number, token) is { } doc ? [doc] : [], ct, summaryOnly: true);
+
+    internal Task<QuotePublicDocumentV1> VersionDocument(Guid root, long number, CancellationToken ct) =>
+        Run("document.read", false, async (access, store, token) =>
+            await FindVersionDocument(access, store, root, number, token) ?? throw Missing(), ct, summaryOnly: true);
 
     internal Task<QuoteDownloadAccessV1> Document(Guid root, Guid id, CancellationToken ct) =>
         Run("document.read", false, async (access, store, token) =>

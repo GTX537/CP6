@@ -97,6 +97,11 @@ public sealed class QuoteIssueController(FormalQuoteOwnerV1 owner, IQuoteTemplat
         Reply(() => owner.IssueHistory(id, input.VersionNo, ct));
 
     [DocumentNoStore]
+    [HttpGet("{id:guid}/versions/{versionNo:long}/document"), RequirePermission(FormalQuoteOwnerV1.Resource, "document.read", HideDeniedResource = true)]
+    public Task<IActionResult> VersionDocument(Guid id, long versionNo, CancellationToken ct) =>
+        Reply(() => owner.VersionDocument(id, versionNo, ct));
+
+    [DocumentNoStore]
     [HttpGet("{id:guid}/documents/{documentId:guid}"), RequirePermission(FormalQuoteOwnerV1.Resource, "document.read", HideDeniedResource = true)]
     public Task<IActionResult> Document(Guid id, Guid documentId, CancellationToken ct) =>
         Reply(() => owner.Document(id, documentId, ct));

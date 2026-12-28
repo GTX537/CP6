@@ -108,6 +108,17 @@ internal sealed class QuoteDocumentRegistryV1(CP6Context db, Guid environment, Q
         finally { CryptographicOperations.ZeroMemory(record.Material); }
     }
 
+    // 原号核对只读本人的固定期限。清理仅释放字节，不删除期限，也不在报价根之前获取计划行锁。
+    internal Task<bool> PastIssueGrace(Guid actor, QuoteControlV1 control, QuoteIssueInputV1 input,
+        DateTimeOffset at, CancellationToken ct) =>
+        db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS(SELECT FROM cp6_quote_v1.document_plans
+              WHERE tenant_id={Tenant} AND environment_id={environment} AND actor_id={actor}
+                AND quote_id={control.QuoteId} AND version_no={control.VersionNo} AND revision={control.Revision}
+                AND plan_id={input.PlanId} AND sha256={input.Sha256} AND byte_length={input.ByteLength}
+                AND expires_at <= {at.AddMinutes(-1)}) AS "Value"
+            """).SingleAsync(ct);
+
     internal async Task<(QuotePreviewV1 Plan, byte[] Bytes)> ForIssue(Guid actor, QuoteControlV1 control,
         QuoteIssueInputV1 request, CancellationToken ct)
     {

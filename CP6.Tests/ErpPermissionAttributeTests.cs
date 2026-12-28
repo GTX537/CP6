@@ -62,6 +62,7 @@ public class ErpPermissionAttributeTests
         [("POST", "{id:guid}/versions/{versionNo:long}/issues")] = "issue",
         [("POST", "{id:guid}/versions/{versionNo:long}/issues/check")] = "command.read",
         [("POST", "{id:guid}/history/query")] = "audit.read",
+        [("GET", "{id:guid}/versions/{versionNo:long}/document")] = "document.read",
         [("GET", "{id:guid}/documents/{documentId:guid}")] = "document.read",
         [("POST", "{id:guid}/documents/{documentId:guid}/download")] = "document.read"
     };

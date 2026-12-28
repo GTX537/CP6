@@ -188,15 +188,15 @@ ui1 为 317 项通过、1 项在重挂更新前读按钮失败，等待 Vue 更�
 
 ### 操作和正式原件
 
-在封存版选定模板并生成预览后，核对计划、模板和有效期，点击“签发报价单”。系统沿用同一计划的 PDF。签发不表示客户接受。只读历史按报价版查询，下载重新核验本人资格。遇到断线先点“查回签发结果”。若尚未登记，可按原编号重试或再次核对并结束。查回和核对不自动重发。文档暂不可用时重取原文件，不另签、不退回草稿。
+在封存版选定模板并生成预览后，核对计划、模板和有效期，点击“签发报价单”。系统沿用同一计划的 PDF。签发不表示客户接受。只读历史按报价版查询，下载重新核验本人资格。遇到断线先点“查回签发结果”。即使连续查空也须保留原编号和原请求，可再次核对，当前版还可按原编号重试。只有服务端确认计划过期已满一分钟，或控制修订已推进、原版已被取代，才可点“再次核对并结束签发请求”。再次核对仍须确认原请求已失效。查回和核对不自动重发。文档暂不可用时重取原文件，不另签、不退回草稿。
 
-- Q17 采用 POST /api/main/v1/quotations/{id}/versions/{versionNo}/issues。原请求含计划号、模板四项、长度和字节摘要。原控制强标签和原编号分头接收。命令含租户、主体、环境、方法、规范路由、前提和正文，以版本化 HMAC 核对，实际头与正文受保护保存。GET /commands/{key} 按原类型返回，POST /issues/check 在对应版本下核对，正常查空走完整路径并回滚。签发、预览和来源写入共用原号互斥。
-- Q18 的文档读取及下载仅需普通可见性和 document.read，按租户、环境、主体、文档号、报价、摘要和两分钟期限验证受保护的下载凭据。凭据在请求体内传递。历史另核 audit.read。仅公开报价号、版号、文档号、签发时刻、报价要约号、币种、净额、文件长度及文件摘要。内部封存摘要、成本和备注不在对客合同内。预览号和未登记标识不给下载。已签发控制缺登记报 DOCUMENT_NOT_REGISTERED，字节丢失或损坏报 UNAVAILABLE。
+- Q17 采用 POST /api/main/v1/quotations/{id}/versions/{versionNo}/issues。原请求含计划号、模板四项、长度和字节摘要。原控制强标签和原编号分头接收。命令含租户、主体、环境、方法、规范路由、前提和正文，以版本化 HMAC 核对，实际头与正文受保护保存。GET /commands/{key} 按原类型返回，POST /issues/check 在对应版本下核对，正常查空走完整路径并回滚。签发、预览、甲段来源写入三类编号互斥。签发还核对独立伙伴原号，只有原件可读才披露冲突。独立伙伴入口与甲段、预览之间尚无双向占号检查。
+- Q18 增加 GET /api/main/v1/quotations/{id}/versions/{versionNo}/document。完整页和摘要页均可输入已知版号，点“查询正式文件”后再点“下载正式报价单”。允许查询已封旧版，不依赖原号存档或审计历史。按版查询只返回已有公开视图，无下载凭据。文档读取及下载仅需普通可见性和 document.read，按租户、环境、主体、文档号、报价、摘要和两分钟期限验证受保护的下载凭据。凭据在请求体内传递。历史另核 audit.read。仅公开报价号、版号、文档号、签发时刻、报价要约号、币种、净额、文件长度及文件摘要。内部封存摘要、成本和备注不在对客合同内。预览号和未登记标识不给下载。已签发控制缺登记报 DOCUMENT_NOT_REGISTERED，字节丢失或损坏报 UNAVAILABLE。
 - 本次仅支持 zh-CN 模板。标准及附条件报价、工程条件的投产前与确认订单前、税型、就近舍入且中点取偶、分批累计差额和尾差均使用中文。有效期按 UTC 显示到分钟，例如“2026年12月31日 23:59（UTC）”。秒及更小单位直接舍去，不延后到期时间。实际校验仍使用封存的精确时刻。未知模式、节点、税型或语言不签出预览。商业数值和封存正文不变。
 
 ### 锁次序与提交
 
-1. 报价外层持一条 PostgreSQL 连接和一个 READ COMMITTED 事务，IAM、租约、当前披露、审批人策略，依次取 offer-command、partner-command 和 offer-business。主体原号锁内先核终态，原件重放仅复核当前读权。独立伙伴路径不取前者或业务范围，甲乙路径不反取伙伴命令。
+1. 报价外层持一条 PostgreSQL 连接和一个 READ COMMITTED 事务，IAM、租约、当前披露、审批人策略，依次取 offer-command、partner-command 和 offer-business。主体原号锁内先核终态，原件重放仅复核当前读权。核对未命中时，在原号锁内只读当前控制、报价头和本人该版计划的固定期限，不提前获取计划行锁。清理保留原期限。明确终局拒绝前再核权限和租约。范围缺失、停用、环境不符和租约变化时，签发、核对、查回、甲段和普通文档读取统一隐藏为 404，响应禁止缓存。独立伙伴路径不取前者或业务范围，甲乙路径不反取伙伴命令。
 2. 来自受理的报价先取 ic-handoff 根及冻结路由，再取租户目录代次、ic-quote-stream、事件及发布控制含空位。外部登记遇已占交接门只尝试，不反向等待。撤销不回取交接根。直接报价跳过该组。伙伴按法人、使用守卫、映射槽、反查、伙伴角色和财务准入，随后运营图、商业、汇率、审批、工程、估算及模板。原有已提交事实与漏锁、反序拒绝仍在首次业务写入前运行。
 3. 报价根下重读谱系、认领、控制、模板和最新计划。计划和清理同取租户、计划号的行锁。清理只取到期 STAGED 行，不再取报价根。正式签发验证原预览受保护命令、版本和控制、计划与模板、实际长度和 SHA-256，随后在同事务写伙伴用途与消费原件、ISSUED 控制修订、文件及清单、命令审计、REFERENCED 状态、适用结果目录及 Outbox。重复持根沿用 OwnerAdmissionLocksV1，保存点回退需重取。
 4. 完成实际写集读回、来源和权限终检后按同一个数据库时刻核伙伴、映射、财务、工程、报价、模板、暂存和适用发布期限。失败整笔回滚，40001 整笔重试，提交回包丢失按原编号查回。CRM 的 ISSUED 承接同版 DRAFT 的流、序号及前驱摘要，固定净额，税额与含税额均为空。直接报价不产生 H06。
@@ -206,9 +206,9 @@ ui1 为 317 项通过、1 项在重挂更新前读按钮失败，等待 Vue 更�
 |入口|对照依据|缺字段处理|
 |---|---|---|
 |原号发出前|已核权租户、环境、本人和代办分槽。持页面锁重读头标签、控制、最新计划、模板、字节摘要、长度、有效期及本机存档。|任一必需字段不完整或存储、页面锁不可用均不发。同步保存 UNKNOWN、sent、原键、原体及控制标签。|
-|首次签发、重试、原号查回|当前请求序号和会话、原编号、报价、版本、原控制、完整签发请求，结果须为 ISSUED 和修订 2。文档号与签发时刻为服务端新值，核 UUID 及 UTC 格式。|双方独立核自有属性、正整数、摘要及有效标识。单侧或两侧同时缺任一必需字段均不清号。|
-|核对、结束|查无登记、冲突、拒绝均核原请求副本及原因。查回无需页面锁，结束或重试须持锁再次核对。|撤权、无 no-store、断线或回包不符均保留。暂时失败可继续查回，异体不能直接重发。|
-|正式件|下载前核当前对象、版本、文档号、签发时间、长度、摘要和短期凭据，收到 PDF 再核实际字节。|不完整、换人、迟返、字节不符均不保存文件。只在内存中使用短期凭据。|
+|首次签发、重试、原号查回|当前请求序号和会话、原编号、报价、版本、原控制、完整签发请求，结果须为 ISSUED 和修订 2。文档号与签发时刻为服务端新值，核 UUID 及 UTC 格式。|双方独立核自有属性、正整数、摘要及有效标识。单侧或两侧同时缺任一必需字段均不清号。首发明确回滚须有原编号和 noEffectProven。未明后重试即使本次回滚也不能代替首发结果。|
+|核对、结束|查空、冲突、拒绝均核原请求副本及原因。NOT_OBSERVED 不排除迟到首发。只接受 REJECTED 且原因是 QUOTE_ISSUE_SUPERSEDED 或 QUOTE_ISSUE_PLAN_EXPIRED，持页面锁二次核对仍满足才结束。预览最长 15 分钟，过期余量按数据库时刻计算，未满 60 秒不开放。|缺原请求、缺原因的拒绝、撤权、无 no-store、断线或回包不符均保留。仅再次查空才按原号重试。普通 QUOTE_STALE、QUOTE_PREVIEW_EXPIRED、模板改变或冲突都不能结束。|
+|按版查询、正式件|按当前会话、序号、报价、版号核公开视图的全部必需字段。切换版号撤下旧结果。下载前再核文档号、签发时间、长度、摘要和短期凭据，收到 PDF 再核实际字节。|不完整、换人、迟返、字节不符均不保存文件。只在内存中使用短期凭据。|
 |换稿、换单、版本变化、刷新、切换身份及跨页存档变化|签发只使用不可编辑的准确预览。改选须重新生成，原编号不转给另一份计划。切换对象作废在途请求，旧版只查回和核对结束。|无稳定身份不读取存档，换人撤下原页面。原号继续按主体保留，不能因另一项操作而清除。|
 
 ### 整卡验收对照与剩余出口
@@ -231,14 +231,92 @@ ui1 为 317 项通过、1 项在重挂更新前读按钮失败，等待 Vue 更�
 |WP02-03、WP02-10、WP02-13、WP02-13b|当前身份、范围、动作、原始请求、审计及提交后查回。签发与文档披露分开。|
 |WP02-14、WP02-14b|报价所有的暂存、原件、受限读取与清理。只前滚 20261231110000_QuoteDocumentIssueV1，按操作原件的直接 ACL 增加正式表读和插入，未授权更新或删除正式件。|
 |WP02-22、WP04-13|实际受理、路由、消息原链、目录、同事务登记和投递重试。运输、外部权威、跨仓消费和生产装配未实联。|
-|WP04-10、WP04-40|原封版、审批、估算及伙伴用途同提交。普通直报签发组需具备前文业务读权，并能锁定伙伴法人、角色、使用守卫及运营图，向 main_bp.use_receipts 和 cp6_main_owner_v1.operations 插入，读写报价控制与新文件、锁定并更新计划状态。受理路径另需本页开头列明的目录与映射读写和行锁能力。只在隔离组验证，未替生产角色补权。|
-|WP04-11|直接后继。复验签发下载，承接客户接受或拒绝、停止、更正、后续控制、SALES_CONFIRM、适用 H06、原接受历史和 F08。|
+|WP04-10、WP04-40|原封版、审批、估算及伙伴用途同提交。直报、受理与含财务依赖查回的普通组要求见下表。仅核对清单和隔离组证据，未替生产角色补权。|
+|WP04-11|直接后继。开工条件为在独立伙伴入口首个调用方接入前，先补其与预览、甲段之间的双向占号检查，并覆盖各自先办和后办两种顺序，以及未占号原路径。目前该入口无对外或产品内调用方。本卡不改该入口。复验签发下载，承接客户接受或拒绝、停止、更正、后续控制、SALES_CONFIRM、适用 H06、原接受历史和 F08。|
 |WP04-42|由 WP04-11 依赖，负责同一映射关系独立续证。本卡沿用现有十分钟证明，到期拒绝，不自动续期。|
 |WP04-12|经 WP04-11 续接转单、数量分配及 H07。签发没有产生客户接受或销售订单。|
+
+### 丙段普通角色权限清单
+
+以下列出 Q17、原号查回和 Q18 在现有 IAM、审批、工程、估算、汇率及商业来源合同之上的用表要求。同一行列出多个对象时，每个对象均需该行标明的能力。各模式需 USAGE。表锁单列，不能按 SELECT 推断已具备 SHARE 或 SHARE ROW EXCLUSIVE。FOR SHARE、FOR UPDATE 和 FOR NO KEY UPDATE 除 SELECT 外还需表中至少一列的 UPDATE 权限，行锁本身不改数据。下列 UPDATE 数据列与行锁所需的列权限分开核对。这里只列能力，不生成 GRANT，也不把隔离夹具的大范围授权当成生产最小授权。
+
+#### 直报签发与空号试办
+
+|对象|读写|锁和执行要求|
+|---|---|---|
+|cp6_platform_admin_guard_v1.root|SELECT|FOR SHARE|
+|cp6_authentication_v1.identity_admission_revisions、cp6_scope_authorization_v1.environment|SELECT|沿用身份门|
+|cp6_scope_authorization_v1.fences|SELECT|WF_AUTH 行 FOR UPDATE，终检再次核租约|
+|cp6_authentication_v1.acquire、cp6_scope_authorization_v1.writers_ready|无表写入要求|函数 EXECUTE|
+|cp6_main_owner_v1.operations|SELECT、INSERT|读取报价、来源与命令，登记伙伴消费和签发命令及其审计|
+|cp6_quote_v1.bindings、cp6_quote_v1.claims|SELECT|读取已认领来源，签发不新建认领|
+|cp6_quote_v1.controls|SELECT、INSERT|按修订追加 ISSUED，不更新原控制|
+|cp6_quote_v1.document_plans|SELECT、UPDATE(state)|计划行 FOR UPDATE，核对过期余量只读。清理另需 UPDATE(payload)，签发不改文件字节|
+|cp6_quote_v1.issued_documents|SELECT、INSERT|登记并复核原件、清单和字节，不更新|
+|public."T_WebBusinessPartner"|SELECT|SHARE 表锁|
+|main_bp.scopes|SELECT|FOR SHARE，隔离组以 UPDATE(revision) 支持行锁|
+|main_bp.use_writer_scopes|SELECT|FOR SHARE，隔离组以 UPDATE(primary_writer) 支持行锁|
+|main_bp.bases、main_bp.base_grants|SELECT|FOR SHARE，隔离组以 UPDATE(base_cd) 支持行锁|
+|public."M_Base"|SELECT|据点权限和用途校验均取 FOR SHARE|
+|public."M_Staff"|SELECT|按员工标识和行版本复核，不更新|
+|main_bp.option_values|SELECT|FOR SHARE，隔离组以 UPDATE(code) 支持行锁|
+|main_bp.heads、main_bp.profile_revisions、main_bp.relations|SELECT|伙伴及依赖角色原件在法人门下读取|
+|cp6_business_partner_identity_v1.heads、cp6_business_partner_identity_v1.versions|SELECT|各取 SHARE 表锁|
+|main_bp.use_receipts|SELECT、INSERT|ROW EXCLUSIVE 表锁，核用途、效果与版本，试办整笔回滚|
+|main_bp.lock_use_scope、main_bp.use_scope_held、main_bp.use_guards_ready|无表写入要求|函数 EXECUTE，法人共享门及覆盖核对|
+|pg_catalog.pg_advisory_xact_lock、pg_catalog.hashtextextended、pg_catalog.set_config、pg_catalog.current_setting、pg_catalog.clock_timestamp、pg_catalog.pg_current_snapshot|无表写入要求|沿用内置函数 EXECUTE，另需读取 pg_locks、pg_trigger、pg_stat_xact_all_tables 等系统目录|
+
+运营图按 OperationsOwnerV1.Quote.cs 的 LockQuotePartnerGraphAsync 及 OperationsOwnerV1.cs 的 GraphTableNames 展开。以下均在 public。表锁不表示本次要向这些表写入。Q18 普通读取走读图，两组均为 SHARE。本人原号命中在进入新交易的运营图之前返回。
+
+|对象|签发时表锁|
+|---|---|
+|T_Order、T_OrderDetail、T_OrderProcess、T_OrderMaterial、T_OrderProcessNote、T_WorkOrder、T_WorkOrderProcess、T_WorkOrderMaterial|SHARE ROW EXCLUSIVE|
+|T_OutboundOrder、T_OutboundOrderDetail、T_Stock、T_StockTransaction、T_WmsSequence、T_MesSequence、T_ShippingPackage、T_MaterialShortage、T_ProductionResult|SHARE ROW EXCLUSIVE|
+|T_InboundOrder、T_InboundOrderDetail、T_InboundReceipt、T_InboundReceiptDetail、T_StockTake、T_StockTakeDetail|SHARE ROW EXCLUSIVE|
+|T_DefectRecord、T_QualityInspection、T_QualityInspectionItem、T_QcInspection、T_QcInspectionItem、M_Machine、T_MachineDowntime、T_OeeDaily|SHARE ROW EXCLUSIVE|
+|T_WmsRoleScope、T_Location、T_Warehouse、T_OutboundRoutingRule、T_ProductProcess、T_ProductMaterial、T_ProductMaster、M_GenericCode、M_DefectCategory、M_InspectionTemplate|SHARE|
+
+若签发的客户或角色还引用财务资料，BusinessPartnerFinanceReferenceReader.EnlistAsync 另按实际链接核验。public."T_WebBusinessPartner"、public."Fin_BankAccount"、cp6_fin_mfg_v1.ledgers、members、contexts 和 cp6_bp_finance_ref_v1.scopes、links、versions、frontiers、guards 需要 SELECT 及 SHARE 表锁（NOWAIT）。财务身份与适用账本根另读 cp6_business_partner_identity_v1.heads、versions 及 cp6_fin_gl_v1.roots。未引用财务资料时不进入该分支。
+
+#### 受理签发的增量
+
+沿用直报签发的报价、伙伴、财务及运营图要求，另核下表。交接根和消息流的事务咨询锁沿用上述函数 EXECUTE。原链分页和运输投递按页首各自角色办理。
+
+|对象|读写|锁和执行要求|
+|---|---|---|
+|erp_integration.ic_inbox_v1、ic_slot_v1、ic_handoff_v1、ic_request_v1、ic_decision_v1、ic_intake_v1、ic_command_v1、ic_execution_v1|SELECT|受理原件、冻结路由与命令核对|
+|main_bp.mapping_slots、main_bp.mapping_reverse_claims、main_bp.mapping_use_guards、main_bp.mapping_authorities|SELECT|各取 FOR SHARE，前两者及使用守卫共同固定当前映射|
+|main_bp.mapping_revisions、main_bp.mapping_account_observations、main_bp.mapping_account_identities、main_bp.mapping_owner_decisions、main_bp.mapping_events|SELECT|核版本、账户、决定和原事件，不推进映射|
+|erp_integration.ic_generation_v1|SELECT、INSERT、UPDATE|FOR NO KEY UPDATE，含已有代次的冲突更新|
+|erp_integration.ic_result_v1、ic_source_publication_v1|SELECT、INSERT|结果与发布原件只追加|
+|erp_integration.ic_source_control_v1|SELECT、INSERT|FOR UPDATE，空位先取咨询锁|
+|cp6_quote_v1.outbox|SELECT、INSERT|校验同版 DRAFT 前驱，登记 ISSUED|
+|cp6_quote_v1.deliveries|INSERT|签发只建待投递行，投递者另需查改租约|
+
+#### 含财务依赖的原号查回
+
+本人原号查回继续核当前身份、范围和披露权。读取 cp6_main_owner_v1.operations、cp6_quote_v1.issued_documents、main_bp.use_receipts、public."T_WebBusinessPartner"、main_bp.heads、main_bp.profile_revisions 均需 SELECT。main_bp.bases、main_bp.base_grants、public."M_Base" 均需 SELECT 和 FOR SHARE，main_bp.scopes 需 SELECT。受理来源再查对应受理原件和映射读权，沿用 main_bp.lock_use_scope 的 EXECUTE 与 main_bp.scopes 的 FOR SHARE。查回不登记新用途、不写目录或消息。
+
+|对象|读写|锁和执行要求|
+|---|---|---|
+|cp6_fin_mfg_v1.ledgers|SELECT|SHARE 表锁 NOWAIT，核账本和法人|
+|cp6_fin_mfg_v1.members|SELECT|SHARE 表锁 NOWAIT，核成员资格|
+|cp6_fin_mfg_v1.contexts|SELECT|SHARE 表锁 NOWAIT，核上下文及最终期限|
+
+依据为 BpUseParticipant.Quote.cs、BusinessPartnerWorkspaceV1.Use.cs 的 QuoteProfile、ReadQuoteFinance、QuoteDependencies、CurrentUseBaseAsync 和 BusinessPartnerWorkspaceV1.Store.cs 的 BasesAsync、ReadOptions。含财务依赖的查回按历史档案核可读字段与引用摘要，不重新执行签发财务准入。Q18 按版或按文档号读取另走普通读门，只对报价原件、控制和正式文件执行 SELECT，不要求伙伴用途查回或 audit.read。
 
 ### 丙段验证记录
 
 - ui-red 复现缺少签发入口。pg-red 两例分别缺签发迁移和附条件中文。pg-green 中迁移、身份目录及对客文字均通过，另有 3 项权限门禁与 1 项目录用例失败。按动词和路由登记五个权限预期并核动作种子，没有增加豁免。原缺序注入被 IC_ORIGINAL_IMMUTABLE 拒绝，改用真实两序面对第三序下界。pg-gates 的四项权限及一项目录复验均通过。pg-partner 的 15 项伙伴参加者和 3 项甲段消息回归全部通过。
-- 首次类型检查发现组件测试用 get 后再调用 exists，改用 find。ui-final 面板 374 项和 type-final 均通过。服务端原样序列化签发结果用于逐字段核对。隔离 Edge 回放使用真实签发样本和 PDF，模拟 HTTP 及断线，1 次签发、1 次查回、1 次下载，42,455 字节逐字节相同，无页面错误。Vite 开始预扫描时未能按物理路径加载两个模拟模块，实际回放按需加载完成，见 browser.log 第 2–31 行。
+- 首次类型检查发现组件测试用 get 后再调用 exists，改用 find。ui-final 面板 374 项和 type-final 均通过。服务端原样序列化签发结果用于逐字段核对。丙段首次隔离 Edge 回放使用真实签发样本和 PDF，模拟 HTTP 及断线，1 次签发、1 次查回、1 次下载，42,455 字节逐字节相同，无页面错误。Vite 开始预扫描时未能按物理路径加载两个模拟模块，实际回放按需加载完成，见 browser.log 第 2–31 行。
 - 旧伙伴独立原号命中时也须完整核实原版、来源、伙伴和用途读权，再按冲突处理。核对接口返回 CONFLICT，写入口不把已占用编号当作查空后拒绝。对应 Partner_only_key_requires_original_read_before_conflict。未改独立伙伴操作、旧报价 DTO 或删除相关权限门禁。
 - 按影响验证，不重复运行未触及的甲乙段、旧发行和全量。未用真实账户、真实来源或生产库，没有部署、发包、跨仓推送或 Actions。外部商业、组织、账户证明、模板、冻结路由、受理签发机构及运输按前述隔离边界模拟。未验证生产接线，未登记完成或关闭整卡。
+
+### 丙段第三轮增量验证
+
+证据目录为 D:/CP6-test-artifacts/WP04-41/c3-20261228T183823Z/。以下只列本轮变化。
+
+- 面板新增及改写的 9 例在旧实现上失败。首发迟到用例补齐重挂等待后，面板共 382 项通过，类型检查通过。新例覆盖两次查空、再次核对改答、确定过期、刷新清号、后继草稿和新版、摘要读者、旧版迟返与撤权。
+- 隔离 Edge 只回放一次签发成功、清号、刷新、按版查询并再次取件。复用 C2 隔离签发样本，HTTP 和身份为模拟。签发、按版查询、下载各一次，42,770 字节与原件一致，本地和会话存储均为空，无页面错误。见 browser.mjs、browser.log。
+- 十项目 Release 构建一次通过。pg/results/p001.trx 的 4 项权限路由和种子门禁全部通过，新增 GET 按动词和模板限定 document.read，未增加豁免。p002.trx 中 Only_terminal_check 通过，两次试办回滚、过期 59 秒与 60 秒边界、后继草稿均已核对。
+- 首次隔离库另两例失败。Version_document 的类型化公开对象一致，二次序列化转义时间偏移符号导致字节比较失败，改为比较完整 JSON 值。Disabled_restored 首次以事务内写入模拟租约变化，得到 409，改为只替换首次租约快照的行版本，由终检读真实行。未改隐藏答复的逐字节断言。两项修正待重新构建并定向复验，未计通过。

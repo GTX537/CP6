@@ -57,6 +57,7 @@
     <QuoteDocumentPreview v-if="head.phase === 'SEALED'" :head="head" />
     <QuoteDocumentPreview v-for="version in previous" :key="version" :head="head" :historical-version="version" />
   </section>
+  <QuoteVersionDocument v-if="visible && head.versionNo > 0" :quote-id="head.quoteId" :max-version="head.versionNo" />
 </template>
 
 <script setup lang="ts">
@@ -66,6 +67,7 @@ import { AUTH_EVENT } from '@/auth/identity'
 import { issuePrefix, previewPrefix, previousPreviews, quoteOwner, useQuoteIdentity } from './quoteDocument'
 import http from '@/api/http'
 import QuoteDocumentPreview from './QuoteDocumentPreview.vue'
+import QuoteVersionDocument from './QuoteVersionDocument.vue'
 import type { QuoteBody, QuoteReceipt, QuoteReply } from './formalQuoteContract'
 import { id, revisionOf, same, validBody } from './formalQuoteChecks'
 

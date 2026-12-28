@@ -63,9 +63,7 @@ public sealed partial class FormalQuoteOwnerV1
             }
         }
         try { return await RunOfferAttempts(Attempt, ct); }
-        catch (ScopeAuthorizationExceptionV1 error) when (document && error.Message is
-            "SCOPE_MAPPING_REQUIRED" or "SCOPE_MAPPING_DISABLED" or "SCOPE_AUTHORITY_CHANGED" or "SCOPE_ENVIRONMENT_MISMATCH")
-        { throw Missing(); }
+        catch (ScopeAuthorizationExceptionV1 error) when (HiddenScope(error)) { throw Missing(); }
         catch (OrderPriceCorrectionException error) when (rolledBack is Guid key)
         { throw new OfferRolledBack(key, error); }
     }
