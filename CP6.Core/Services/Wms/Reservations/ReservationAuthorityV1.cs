@@ -65,8 +65,13 @@ namespace CP6.Core.Services.Wms.Reservations
                 e.Reference!=r.Reference || Digest(e.Request)!=Digest(r.Source))throw Hidden();
         }
 
-        public async Task<RsvInspection?> InspectAsync(CP6Context db,OperationsAccessV1 actor,RsvRequest r,
+    public Task<RsvInspection?> InspectAsync(CP6Context db,OperationsAccessV1 actor,RsvRequest r,
             Guid reservation,Guid claim,string operation,FulfilmentRefV1? decision,RsvUseInput[] uses,bool write,CancellationToken ct)
+        => InspectAtAsync(db, actor, r, reservation, claim, operation, decision, uses, write, ct, null);
+
+    internal async Task<RsvInspection?> InspectAtAsync(CP6Context db,OperationsAccessV1 actor,RsvRequest r,
+        Guid reservation,Guid claim,string operation,FulfilmentRefV1? decision,RsvUseInput[] uses,bool write,CancellationToken ct,
+        StockCommittedCutV1? committed, bool moveFinal=false)
         {
             if(source==null)return null;
             var f=await source.ObserveAsync(db,actor,r,reservation,claim,operation,decision,uses,write,ct);
@@ -77,7 +82,8 @@ namespace CP6.Core.Services.Wms.Reservations
             if(original!.Grant==null || original.Grant!=r.Grant || f.Source.Grant!=r.Grant ||
                 original.Current!=f.Source.Current || original.WriterFence!=f.Source.WriterFence ||
                 Digest(original.Directory)!=Digest(f.Source.Directory))throw Error("SOURCE_CURRENT_UNKNOWN",409);
-            var set=await ReservationRosterV1.Current(db,actor,r,original,ct);
+            var rosterReader=moveFinal ? await actor.MoveRosterFinalAsync(ct) : actor;
+            var set=await ReservationRosterV1.Current(db,rosterReader,r,original,ct,committed);
             return f.Combine(set);
         }
     }
@@ -88,7 +94,8 @@ namespace CP6.Core.Services.Integration
     public sealed partial class OperationsOwnerV1
     {
         // 只接受已读取的不可变登记。返回当前范围判定，不为原主体代发命令。
-        internal async Task<bool> ReservationSignerCurrent(RsvRosterRecord record,CancellationToken ct)
+        internal async Task<bool> ReservationSignerCurrent(RsvRosterRecord record,CancellationToken ct,
+            OperationsAccessV1 rosterReader)
         {
             try
             {
@@ -96,7 +103,14 @@ namespace CP6.Core.Services.Integration
                 var action=ReservationWriterCoverageV1.Action(record.Producer);
                 var current=await AuthorityCoreAsync(Stock,action,stamp.Actor,true,ct);
                 var reader=new OperationsAccessV1(db,this,current);
-                return reader.RosterStamp(action)==stamp && !(current.Source.TenantExpiresAt<=DateTime.Now) &&
+                var expected=reader.RosterStamp(action);
+                if(rosterReader.InheritedRosterVersion is {} transition)
+                {
+                    if(!rosterReader.OwnsContext(db) || db.Database.CurrentTransaction?.TransactionId!=transition.Transaction ||
+                        current.OrganizationVersion!=transition.After)return false;
+                    expected=expected with {PermissionVersion=current.Source.SourcePermissionVersion+"/"+transition.Before};
+                }
+                return expected==stamp && !(current.Source.TenantExpiresAt<=DateTime.Now) &&
                     await reader.CoversRosterRows(record.Proof.Rows,ct);
             }
             catch(OrderPriceCorrectionException e) when(e.Status is 401 or 403 or 404){return false;}
@@ -106,7 +120,22 @@ namespace CP6.Core.Services.Integration
     internal sealed partial class OperationsAccessV1
     {
         internal RsvSigner RosterStamp(string action)=>new(ActorId,action,ReadScopeVersion,authority.Source.RegistryVersion.ToString()!,authority.Scope);
-        internal Task<bool> RosterCurrent(RsvRosterRecord record,CancellationToken ct)=>owner.ReservationSignerCurrent(record,ct);
+        internal (Guid Transaction,string Before,string After)? InheritedRosterVersion {get;private set;}
+        internal Task<bool> RosterCurrent(RsvRosterRecord record,CancellationToken ct)=>
+            owner.ReservationSignerCurrent(record,ct,this);
+
+        // 只在本次受管移动终检使用。逐笔复核原库存与新增流水的部门继承，其他组织变化仍会拒绝。
+        internal async Task<OperationsAccessV1> MoveRosterFinalAsync(CancellationToken ct)
+        {
+            if(stockInheritance==null || stockInheritance.Checkpoint().FinalCount==0)return this;
+            await stockInheritance.ValidateFinalAsync(ct);
+            var after=stockInheritance.Checkpoint().Version;
+            if(!HoldsWriteFence || Authorities.Any(a=>a.OrganizationVersion!=after))
+                throw Error("SOURCE_CURRENT_UNKNOWN",409);
+            var reader=ForStockRead(db);
+            reader.InheritedRosterVersion=(db.Database.CurrentTransaction!.TransactionId,authority.OrganizationVersion,after);
+            return reader;
+        }
         internal async Task<bool> CoversRosterRows(Guid[] rows,CancellationToken ct)
         {
             if(rows.Length==0)return false;

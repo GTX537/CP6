@@ -17,6 +17,12 @@ internal interface IStockCapacityGroupSourceV1
         StockCapacityPhaseV1 phase,CancellationToken ct);
 }
 
+internal interface IStockMoveCapacitySourceV1 : IStockCapacityGroupSourceV1
+{
+    Task<StockCapacityAuthorityV1?> ReadAtAsync(CP6Context db, OperationsAccessV1 access,
+        ReturnStockPlanRefV1 intent, StockCommittedCutV1 committed, CancellationToken ct);
+}
+
 internal sealed record StockCapacityAuthorityV1(StockPostingScopeV1 Scope,ReturnStockPlanRefV1 Intent,
     StockSourceCanonicalV1 Canonical,StockCapacityProofV1 Proof);
 internal sealed record StockCapacityProofV1(Cap.Evidence Approval,StockCapacitySetV1[] Sets,StockCapacityLegV1[] Legs);
@@ -126,6 +132,20 @@ internal sealed class StockCapacityGroupV1
         if(locationStamp!=Stamp(await Locations(ct))) throw Changed();
     }
 
+    internal async Task CheckMoveAsync(StockPostingLineEffectV1[] effects, StockCommittedCutV1 committed,
+        Guid posting, CancellationToken ct)
+    {
+        if (source is not IStockMoveCapacitySourceV1 current ||
+            Cap.GroupDigest(RequireBound(await current.ReadAtAsync(db, access, plan.Intent, committed, ct), plan)) != proofDigest ||
+            locationStamp != Stamp(await Locations(ct))) throw Changed();
+        await CheckDirectory(ct);
+        CheckBindings(await CheckLocations(effects, ct), effects);
+        CheckConversions();
+        if (plan.Manifest.PostingKind == "TRANSIT_RECEIVE" &&
+            !await Cap.CheckTransitReceipts(db, space, Groups(posting, plan.Canonical, Proof), effects, committed, ct))
+            throw Missing();
+    }
+
     private Task<Location[]> Locations(CancellationToken ct)=>db.Locations.AsNoTracking()
         .Where(l=>warehouseCodes.Contains(l.WarehouseCd) && !l.IsDeleted).ToArrayAsync(ct);
 
@@ -135,7 +155,7 @@ internal sealed class StockCapacityGroupV1
             l.CapacityQty,l.ReservedCapacityQty}));
 
     internal async Task<ReturnStockCapacityRefV1[]> Apply(StockPostingLineEffectV1[] effects,Guid posting,
-        StockCommittedCutV1 committed,CancellationToken ct)
+        StockCommittedCutV1 committed,CancellationToken ct,Func<CancellationToken,Task>? beforeWrite=null)
     {
         await CheckSource(StockCapacityPhaseV1.Hold,ct);
         try
@@ -151,7 +171,7 @@ internal sealed class StockCapacityGroupV1
             await CheckDirectory(ct);
             var groups=Groups(posting,plan.Canonical,Proof);
             if(transit && !await Cap.CheckTransitReceipts(db,space,groups,effects,committed,ct,rates)) throw Missing();
-            return await Cap.ApplyGroups(db,space,groups,ct);
+            return await Cap.ApplyGroups(db,space,groups,ct,beforeWrite);
         }
         catch(InvalidOperationException error) when(error.Message is "CAPACITY_REVISION_CONFLICT" or
             "CAPACITY_LIMIT_EXCEEDED" or "CAPACITY_SHARE_RANGE_ALREADY_USED" or "CAPACITY_SHARE_NOT_FOUND" or
