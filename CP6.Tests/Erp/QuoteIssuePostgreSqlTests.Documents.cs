@@ -301,6 +301,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var version = f.Seal.State.Version!;
         var template = TemplateFixture.Create("simhei.ttf");
         await ParseQuotation(QuotePdfV1.Render(version, template), version.Content);
+        var minute = new DateTimeOffset(version.Content.SealedAt.Year + 1, 12, 31, 23, 59, 0, TimeSpan.Zero);
+        foreach (var until in new[] { minute, minute.AddMinutes(1).AddTicks(-1) })
+        {
+            var sample = version.Content with { Body = version.Content.Body with { ValidUntilUtc = until } };
+            await ParseQuotation(QuotePdfV1.Render(version with { Content = sample, Digest = Digest(sample) }, template), sample);
+        }
         var content = version.Content with { Body = version.Content.Body with { Mode = "FUTURE" } };
         Assert.Throws<OrderPriceCorrectionException>(() =>
             QuotePdfV1.Render(version with { Content = content, Digest = Digest(content) }, template));
@@ -382,11 +388,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var old = DocumentController(q, key, plan.ControlTag, source);
         Assert.Equal(plan, DocumentData<QuotePreviewCheckV1>(
             await old.CheckPreview(q.Root, 1, plan.Request, default), old).Plan);
-        async Task<byte[]> Reply(Guid id, int status, bool write = false, bool recover = false)
+        async Task<byte[]> Reply(Guid id, int status, bool write = false, bool recover = false,
+            QuoteOfferRequestV1? body = null)
         {
             var controller = OfferController(q, id, draft.ETag);
             var result = recover ? await controller.Recover(id, default) : write
-                ? await controller.Save(input.QuoteId, input, default) : await controller.Check(id, input, default);
+                ? await controller.Save(input.QuoteId, body ?? input, default) : await controller.Check(id, input, default);
             var response = Assert.IsType<ObjectResult>(result);
             Assert.Equal(status, response.StatusCode);
             Assert.Equal("no-store", controller.Response.Headers.CacheControl.ToString());
@@ -438,8 +445,32 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(404, absent.StatusCode);
         Assert.Equal(missing, JsonSerializer.SerializeToUtf8Bytes(absent.Value));
         var menu = await h.Db.Sys_Menus.SingleAsync(x => x.MenuKey == FormalQuoteOwnerV1.Resource);
-        await h.Db.Sys_RoleActions.Where(a => a.MenuId == menu.MenuId && a.ActionCode == "document.read").ExecuteDeleteAsync();
+        Assert.True(await h.Db.Sys_RoleActions.Where(a => a.MenuId == menu.MenuId && a.ActionCode == "document.read")
+            .ExecuteDeleteAsync() > 0);
+        // 只撤文档读权，重新选源保证稿件本身仍能办理。
+        input = input with { Context = (await q.Owner.LookupOfferAsync(q.Root, draft.ETag, new("MANUAL", q.Body))).Context };
+        var mismatch = input with { Body = q.Body with { Title = "选源后改稿" } };
+        var stale = await Reply(key, 412, write: true, body: mismatch);
+        Assert.Contains("QUOTE_CONTEXT_STALE", System.Text.Encoding.UTF8.GetString(stale));
+        Assert.True(JsonDocument.Parse(stale).RootElement.GetProperty("noEffectProven").GetBoolean());
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_quote_v1.document_plans SET command_key={Guid.NewGuid()} WHERE plan_id={plan.PlanId}
+            """);
+        Assert.Equal(stale, await Reply(key, 412, write: true, body: mismatch));
+        await AssertOfferCheck(q, key, draft.ETag, input, null);
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_quote_v1.document_plans SET command_key={key} WHERE plan_id={plan.PlanId}
+            """);
+        async Task<long> Operations() => await h.Db.Database.SqlQuery<long>($"""
+            SELECT count(*) AS "Value" FROM cp6_main_owner_v1.operations WHERE tenant_id={h.Tenant}
+            """).SingleAsync();
+        var before = await Operations();
         await Hidden();
+        Assert.Equal(before, await Operations());
+        Assert.False(await h.Db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS(SELECT FROM cp6_quote_v1.selections WHERE tenant_id={h.Tenant}
+                AND quote_id={q.Root} AND revision>{draft.State.Revision}) AS "Value"
+            """).SingleAsync());
     }
 
     [CurrentPermissionPostgresFact]
@@ -528,7 +559,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Has(content.Body.Title);
         Has(content.Sources.CustomerDisplay);
         Has(content.Sources.CustomerKey);
-        Has(content.Body.ValidUntilUtc!.Value.ToString("O"));
+        var until = content.Body.ValidUntilUtc!.Value.UtcDateTime;
+        var minute = until.AddTicks(-(until.Ticks % TimeSpan.TicksPerMinute));
+        Has(FormattableString.Invariant($"有效期至 {minute:yyyy年MM月dd日 HH:mm}（UTC）"));
+        Assert.DoesNotContain(content.Body.ValidUntilUtc.Value.ToString("O"), text);
         Has("币种" + content.Body.Currency);
         Has("税率" + content.Sources.TaxRate + "%");
         Has("工程条件");

@@ -428,6 +428,36 @@ public sealed partial class FormalQuoteOwnerV1
 
     private sealed class OfferCheckRollback : InvalidOperationException;
 
+    // 已持有原号锁并排除本入口重放。跨入口占号只有在原件可读时才披露冲突。
+    private async Task<bool> HiddenCommandCollision(OfferSession session, Guid key, bool issuing, CancellationToken ct)
+    {
+        var actor = session.Access.ActorId;
+        try
+        {
+            if (issuing)
+            {
+                if (await session.Offers.Original(actor, key, ct) is { } offer)
+                {
+                    await DiscloseOffer(session, offer.Result, ct);
+                    throw Invalid("COMMAND_KEY_REUSED", 409);
+                }
+            }
+            else if (await session.Offers.OriginalIssue(actor, key, ct) is { } issued)
+            {
+                await DiscloseIssue(session, issued, ct);
+                throw Invalid("COMMAND_KEY_REUSED", 409);
+            }
+        }
+        catch (OrderPriceCorrectionException e) when (e.Status is 401 or 403 or 404 ||
+            e.Message == "OWNER_SCOPE_MAPPING_UNAVAILABLE") { return true; }
+        catch (ScopeAuthorizationExceptionV1 e) when (e.Status is 401 or 403 or 404) { return true; }
+        catch (CommercialProtocolException e) when (e.Code is "FORBIDDEN" or "REQUEST_NOT_AVAILABLE") { return true; }
+
+        if (await QuoteDocumentRegistryV1.Find(db, actor, key, ct) is not { } preview) return false;
+        if (await CanDisclosePreview(session, preview, ct)) throw Invalid("COMMAND_KEY_REUSED", 409);
+        return true;
+    }
+
     internal async Task<QuoteOfferCheckV1> CheckOffer(Guid key, string tag, QuoteOfferRequestV1 request,
         QuoteOfferHeadersV1 headers, CancellationToken ct)
     {
@@ -490,28 +520,7 @@ public sealed partial class FormalQuoteOwnerV1
                     throw Invalid("COMMAND_KEY_REUSED", 409);
                 return result;
             }
-            if (await session.Offers.OriginalIssue(actor, key, token) is { } issued)
-            {
-                try { await DiscloseIssue(session, issued, token); }
-                catch (OrderPriceCorrectionException e) when (e.Status is 401 or 403 or 404)
-                {
-                    if (!inspect) session.LockedNewCommand = key;
-                    throw Missing();
-                }
-                throw Invalid("COMMAND_KEY_REUSED", 409);
-            }
-            if (await QuoteDocumentRegistryV1.Find(db, actor, key, token) is { } preview)
-            {
-                // 占号跨环境互斥。披露冲突须核原预览的权限，不能用本次提交的目标替代。
-                if (await CanDisclosePreview(session, preview, token)) throw Invalid("COMMAND_KEY_REUSED", 409);
-                if (!inspect)
-                {
-                    // 同一原号锁内已排除甲段原件，预览占号也能在成功回滚后证明本次未写入。
-                    session.LockedNewCommand = key;
-                    throw Missing();
-                }
-                // 只读核对的空号会试办并回滚。不可见时沿用该路径，不能用不同的答复暴露占号。
-            }
+            var hidden = await HiddenCommandCollision(session, key, issuing: false, token);
             session.LockedNewCommand = key;
             refusal?.Throw();
             QuoteReceiptV1 receipt;
@@ -523,6 +532,8 @@ public sealed partial class FormalQuoteOwnerV1
             var reply = new QuoteOfferResultV1(key, tag, request, replay ? "NO_CHANGE" : "COMMITTED", receipt.ETag,
                 receipt.State.Revision, receipt.State.VersionNo, control);
             if (inspect) throw new OfferCheckRollback();
+            // 先保留空号办理时的业务拒绝。能通过的写入也须在登记前整笔回滚。
+            if (hidden) throw Missing();
             await session.Offers.Record(full, headers, reply, token);
             session.Access.AtCommit(async last =>
             {

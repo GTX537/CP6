@@ -118,6 +118,63 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     [CurrentPermissionPostgresFact]
+    public async Task WP0441C_Issue_collision_preserves_refusal_and_rolls_back_before_registration()
+    {
+        await using var h = await Seed();
+        var sealKey = Guid.NewGuid();
+        async Task<QuoteReceiptV1> Seal(DemoQuote quote, QuoteReceiptV1 approved)
+        {
+            await quote.Owner.WriteOfferAsync(sealKey, approved.ETag, SealRequest(approved));
+            return await quote.Owner.ReadAsync(quote.Root);
+        }
+        var f = await DirectSeal(h, saveOffer: SaveOffer, sealOffer: Seal);
+        var q = f.Quote;
+        var source = new TemplateFixture();
+        var prior = await PreviewForIssue(h, f, source);
+        var plan = await Generate(f, source, Guid.NewGuid(), await Templates(f, source));
+        var key = prior.CommandKey;
+        var input = IssueInput(plan);
+        async Task<byte[]> Reject(Guid id, QuoteIssueInputV1 request, int status, string code)
+        {
+            var c = DocumentController(q, id, plan.ControlTag, source);
+            var result = Assert.IsType<ObjectResult>(await c.Issue(q.Root, 1, request, default));
+            Assert.Equal(status, result.StatusCode);
+            Assert.Equal("no-store", c.Response.Headers.CacheControl.ToString());
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(result.Value);
+            Assert.Contains(code, System.Text.Encoding.UTF8.GetString(bytes));
+            return bytes;
+        }
+        await Reject(sealKey, input, 409, "COMMAND_KEY_REUSED");
+        await Reject(key, input, 409, "COMMAND_KEY_REUSED");
+        // 只改变前序预览的占号和可见范围，签发目标始终是当前环境的末计划。
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_quote_v1.document_plans SET environment_id={Guid.NewGuid()}, command_key={Guid.NewGuid()}
+            WHERE plan_id={prior.PlanId}
+            """);
+        var changed = input with { ByteLength = input.ByteLength + 1 };
+        var empty = await Reject(key, changed, 409, "QUOTE_PREVIEW_CHANGED");
+        Assert.True(JsonDocument.Parse(empty).RootElement.GetProperty("noEffectProven").GetBoolean());
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_quote_v1.document_plans SET command_key={key} WHERE plan_id={prior.PlanId}
+            """);
+        Assert.Equal(empty, await Reject(key, changed, 409, "QUOTE_PREVIEW_CHANGED"));
+        var check = DocumentController(q, key, plan.ControlTag, source);
+        Assert.Equal("NOT_OBSERVED", DocumentData<QuoteIssueCheckV1>(
+            await check.CheckIssue(q.Root, 1, input, default), check).Knowledge);
+        await Reject(key, input, 404, "RESOURCE_NOT_FOUND");
+        await AssertDraft(h);
+        var issued = await IssueDocument(f, source, plan, Guid.NewGuid());
+        var save = new QuoteOfferRequestV1("SAVE", q.Root, "核对签发编号", q.Body, "invalid");
+        await AssertOfferRejection(q, issued.CommandKey, f.Seal.ETag, save, "COMMAND_KEY_REUSED", 409, false);
+        var menu = await h.Db.Sys_Menus.SingleAsync(x => x.MenuKey == FormalQuoteOwnerV1.Resource);
+        Assert.True(await h.Db.Sys_RoleActions.Where(a => a.MenuId == menu.MenuId && a.ActionCode == "document.read")
+            .ExecuteDeleteAsync() > 0);
+        await AssertOfferRejection(q, issued.CommandKey, f.Seal.ETag, save, "QUOTE_CONTEXT_STALE", 412);
+        await AssertOfferCheck(q, issued.CommandKey, f.Seal.ETag, save, "QUOTE_CONTEXT_STALE");
+        Assert.Equal(1, await UseReceiptCount(h));
+    }
+
+    [CurrentPermissionPostgresFact]
     public async Task WP0441C_Issue_checks_bound_control_latest_template_bytes_and_real_registration()
     {
         var probe = new QuoteWriteProbe();

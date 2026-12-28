@@ -91,16 +91,7 @@ public sealed partial class FormalQuoteOwnerV1
                     throw Invalid("COMMAND_KEY_REUSED", 409);
                 return prior;
             }
-            if (await offers.Original(actor, key, token) is { } old)
-            {
-                await DiscloseOffer(session, old.Result, token);
-                throw Invalid("COMMAND_KEY_REUSED", 409);
-            }
-            if (await QuoteDocumentRegistryV1.Find(db, actor, key, token) is { } preview)
-            {
-                if (!await CanDisclosePreview(session, preview, token)) throw Missing();
-                throw Invalid("COMMAND_KEY_REUSED", 409);
-            }
+            var hidden = await HiddenCommandCollision(session, key, issuing: true, token);
             session.LockedNewCommand = key;
             if (refusal != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(refusal);
             await RequireDocumentAccess(session.Access, token);
@@ -166,6 +157,8 @@ public sealed partial class FormalQuoteOwnerV1
             }
             if (result.Original is not { } use || plan == null || selected == null || bytes == null ||
                 use.Command != command || use.Origin.IsIntake != (publication != null)) throw BpUseScopeGate.Unproven();
+            // 核对仍按空号试办并回滚。实际签发在登记前连同本次伙伴用途一起回滚。
+            if (hidden && !inspect) throw Missing();
             var control = await offers.AppendIssued(target.Control, token);
             var issued = new QuoteIssuedV1(root, number, tag, key, input, control.Status, command.EffectId, control.ETag, use.RecordedAt);
             var document = new QuotePublicDocumentV1(root, number, issued.DocumentId, issued.IssuedAt, plan.Sha256,

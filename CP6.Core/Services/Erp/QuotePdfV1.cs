@@ -110,7 +110,7 @@ internal static class QuotePdfV1
             new("QUOTE", $"报价单 {b.Title}  {b.OfferKey}  第{v.VersionNo}版"),
             new("IDENTITY", $"报价标识 {v.QuoteId:D}  法人 {b.LegalEntityKey}"),
             new("CUSTOMER", $"客户 {s.CustomerDisplay}  {s.CustomerKey}"),
-            new("VALIDITY", $"有效期至 {b.ValidUntilUtc.Value:O}"),
+            new("VALIDITY", FormattableString.Invariant($"有效期至 {b.ValidUntilUtc.Value.UtcDateTime:yyyy年MM月dd日 HH:mm}（UTC）")),
             new("TAX", $"币种 {b.Currency}  税率 {s.TaxRate}%  {tax}"),
         };
         var totals = v.Totals.Lines.ToDictionary(t => t.LineId);
