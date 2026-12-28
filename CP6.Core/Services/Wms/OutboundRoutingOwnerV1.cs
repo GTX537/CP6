@@ -28,14 +28,14 @@ public sealed class OutboundRoutingOwnerV1(CP6Context db,OperationsOwnerV1 owner
             var count=await rows.CountAsync(t);var page=await rows.OrderBy(x=>x.SortOrder).ThenBy(x=>x.Id).Skip((q.Page-1)*q.PageSize).Take(q.PageSize).ToArrayAsync(t);
             var result=new List<RoutingObservationV1>();foreach(var row in page)result.Add(await a.ProjectRoutingRule(row,t));
             return new RoutingPageV1(result,count,q.Page,q.PageSize,legacyResolverEnabled);
-        },ct);
+        },ct,readOnlyAuthorityFence:true);
     }
     public Task<RoutingObservationV1> GetAsync(Guid id,CancellationToken ct=default)
-        =>Owner.ExecuteAsync(OperationsOwnerV1.Routing,"query",false,async(a,t)=>await a.ProjectRoutingRule(await a.RequireRoutingRule(id,t),t),ct);
+        =>Owner.ExecuteAsync(OperationsOwnerV1.Routing,"query",false,async(a,t)=>await a.ProjectRoutingRule(await a.RequireRoutingRule(id,t),t),ct,readOnlyAuthorityFence:true);
     internal Task RejectLegacyAsync(string action,Guid? id=null,CancellationToken ct=default)
         =>Owner.ExecuteAsync<object>(OperationsOwnerV1.Routing,action,false,async(a,t)=>
         {
             if(id.HasValue)await a.RequireRoutingRule(id.Value,t);
             throw new OrderPriceCorrectionException(action=="query"?"OWNER_READ_VERSION_REQUIRED":action=="preview"?"ROUTING_SOURCE_POLICY_ADOPTION_UNPROVEN":"ROUTING_POLICY_WRITE_ADOPTION_UNPROVEN",action=="query"?409:503);
-        },ct);
+        },ct,readOnlyAuthorityFence:true);
 }

@@ -54,16 +54,16 @@ public partial class ProcessCostRateService
         LaborRateWritable = a.RateWritable("LaborRate"), OverheadRateWritable = a.RateWritable("OverheadRate") };
     public Task<List<ProcessCostRate>> ListAsync(string? code) => !_db.Database.IsNpgsql() ? ListCoreAsync(code) :
         Owner.ExecuteAsync(OperationsOwnerV1.ProcessCostRate, "query", false, (a, ct) =>
-        { a.RequireUnmaskedRates(); return Filter(a.ProcessCostRates(), code).OrderBy(x => x.WgCd).ThenByDescending(x => x.ValidFrom).ToListAsync(ct); });
+        { a.RequireUnmaskedRates(); return Filter(a.ProcessCostRates(), code).OrderBy(x => x.WgCd).ThenByDescending(x => x.ValidFrom).ToListAsync(ct); }, readOnlyAuthorityFence: true);
     public Task<ProcessCostRate?> ResolveAsync(string code, DateTime at) => !_db.Database.IsNpgsql() ? ResolveCoreAsync(code, at) :
         Owner.ExecuteAsync(OperationsOwnerV1.ProcessCostRate, "query", false, (a, ct) =>
-        { a.RequireUnmaskedRates(); return ResolveSelectedAsync(code, at, a, ct); });
+        { a.RequireUnmaskedRates(); return ResolveSelectedAsync(code, at, a, ct); }, readOnlyAuthorityFence: true);
     public Task<List<ProcessCostRateOwnerV1>> ListOwnerAsync(string? code) =>
         Owner.ExecuteAsync(OperationsOwnerV1.ProcessCostRate, "query", false, async (a, ct) =>
-            (await Filter(a.ProcessCostRates(), code).OrderBy(x => x.WgCd).ThenByDescending(x => x.ValidFrom).ToListAsync(ct)).Select(x => Project(x, a)).ToList());
+            (await Filter(a.ProcessCostRates(), code).OrderBy(x => x.WgCd).ThenByDescending(x => x.ValidFrom).ToListAsync(ct)).Select(x => Project(x, a)).ToList(), readOnlyAuthorityFence: true);
     public Task<ProcessCostRateOwnerV1?> ResolveOwnerAsync(string code, DateTime at) =>
         Owner.ExecuteAsync<ProcessCostRateOwnerV1?>(OperationsOwnerV1.ProcessCostRate, "query", false, async (a, ct) =>
-            await ResolveSelectedAsync(code, at, a, ct) is { } row ? Project(row, a) : null);
+            await ResolveSelectedAsync(code, at, a, ct) is { } row ? Project(row, a) : null, readOnlyAuthorityFence: true);
     public Task UpsertAsync(ProcessCostRate dto, string? user) => !_db.Database.IsNpgsql() ? UpsertCoreAsync(dto, user) :
         SaveOwnerAsync(new() { Id = dto.Id, RowVersion = dto.RowVersion, WgCd = dto.WgCd, LaborRate = Format(dto.LaborRate),
             OverheadRate = Format(dto.OverheadRate), ValidFrom = dto.ValidFrom, ValidTo = dto.ValidTo });

@@ -418,12 +418,40 @@ public sealed partial class OperationsOwnerV1
         CurrencyPolicy => "erp-currency-policy",
         _ => resource
     };
+    // 每个事务只让路一次；已持有共享锁的事务再等写入会互相等待。
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<System.Data.Common.DbTransaction, object>
+        ReadAuthorityHolders = new();
+    private static readonly TimeSpan ReadAuthorityYieldLimit = TimeSpan.FromSeconds(3);
+
     internal static async Task HoldReadAuthorityFenceAsync(CP6Context context, CancellationToken ct)
     {
-        if (context.Database.CurrentTransaction is null || !await context.Database.SqlQueryRaw<bool>("""
+        if (context.Database.CurrentTransaction is null) throw new CurrentPermissionUnavailableException();
+        var transaction = context.Database.CurrentTransaction.GetDbTransaction();
+        var held = ReadAuthorityHolders.TryGetValue(transaction, out _);
+        if (!held && transaction.IsolationLevel == IsolationLevel.ReadCommitted)
+            await YieldToWaitingAuthorityWriterAsync(context, ct);
+        if (!await context.Database.SqlQueryRaw<bool>("""
             SELECT singleton AS "Value" FROM cp6_platform_admin_guard_v1.root WHERE singleton FOR SHARE
             """).SingleOrDefaultAsync(ct))
             throw new CurrentPermissionUnavailableException();
+        ReadAuthorityHolders.AddOrUpdate(transaction, transaction);
+    }
+
+    /// <summary>
+    /// PostgreSQL 允许新的 FOR SHARE 越过正在等待的写入；读取持续不断时，写入（含停用用户、撤权）会一直等到超时。
+    /// 等待中的写入持有根记录的元组排他锁，因此新读取先等它离开，再取共享锁。
+    /// 等待有上限，只影响先后顺序；读写互斥仍由根记录行锁保证。
+    /// </summary>
+    private static async Task YieldToWaitingAuthorityWriterAsync(CP6Context context, CancellationToken ct)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (clock.Elapsed < ReadAuthorityYieldLimit && await context.Database.SqlQueryRaw<bool>("""
+            SELECT EXISTS(SELECT FROM pg_catalog.pg_locks l
+              WHERE l.locktype='tuple' AND l.mode='ExclusiveLock'
+                AND l.relation='cp6_platform_admin_guard_v1.root'::pg_catalog.regclass
+                AND l.database=(SELECT d.oid FROM pg_catalog.pg_database d WHERE d.datname=pg_catalog.current_database())) AS "Value"
+            """).SingleAsync(ct))
+            await Task.Delay(Random.Shared.Next(5, 16), ct);
     }
 
     internal async Task<OperationsAccessV1> ReadActFileAccessAsync(Guid subject, string action, CancellationToken ct)

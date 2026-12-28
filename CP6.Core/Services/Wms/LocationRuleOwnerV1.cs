@@ -11,7 +11,7 @@ public sealed partial class LocationRuleOwnerV1(CP6Context db,OperationsOwnerV1 
     private async Task Target(OperationsAccessV1 a,Guid location,CancellationToken ct)
     {await a.RequireLocationRuleTarget(location,ct);a.AtCommit(async t=>{await a.RequireLocationRuleTarget(location,t);});}
     public Task<LocationRuleScopeV1> ScopeAsync(Guid location,CancellationToken ct=default)
-        =>Authority.ExecuteAsync(OperationsOwnerV1.LocationRule,"query",false,async(a,t)=>{await Target(a,location,t);return new LocationRuleScopeV1(db.CurrentTenantId,a.ActorId,location);},ct);
+        =>Authority.ExecuteAsync(OperationsOwnerV1.LocationRule,"query",false,async(a,t)=>{await Target(a,location,t);return new LocationRuleScopeV1(db.CurrentTenantId,a.ActorId,location);},ct,readOnlyAuthorityFence:true);
     public Task<LocationRuleContextV1> ContextAsync(Guid location,CancellationToken ct=default)
         =>Authority.ExecuteAsync(OperationsOwnerV1.LocationRule,"query",false,async(a,t)=>
         {

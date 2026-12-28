@@ -14,12 +14,12 @@ public partial class MachineService
     {
         if (!_db.Database.IsNpgsql()) return SearchCoreAsync(query);
         var frozen = OperationsOwnerV1.Freeze(query);
-        return Owner.ExecuteAsync(OperationsOwnerV1.Machine, "query", false, (a, ct) => SearchCoreAsync(frozen, a, ct));
+        return Owner.ExecuteAsync(OperationsOwnerV1.Machine, "query", false, (a, ct) => SearchCoreAsync(frozen, a, ct), readOnlyAuthorityFence: true);
     }
 
     public Task<MachineDto?> GetByCdAsync(string code) => !_db.Database.IsNpgsql() ? GetByCdCoreAsync(code) :
         Owner.ExecuteAsync(OperationsOwnerV1.Machine, "query", false, async (a, ct) =>
-        { await a.RequireMachine(code, ct); return await GetByCdCoreAsync(code); });
+        { await a.RequireMachine(code, ct); return await GetByCdCoreAsync(code); }, readOnlyAuthorityFence: true);
 
     public Task<string> CreateAsync(MachineDto dto, string? userName)
     {
@@ -75,7 +75,7 @@ public partial class MachineService
         if (!_db.Database.IsNpgsql()) return SearchDowntimesCoreAsync(query);
         var frozen = OperationsOwnerV1.Freeze(query);
         return Owner.ExecuteAsync(OperationsOwnerV1.Machine, "query", false,
-            async (a, ct) => await SearchDowntimesCoreAsync(frozen, await a.MachineDowntimes(ct)));
+            async (a, ct) => await SearchDowntimesCoreAsync(frozen, await a.MachineDowntimes(ct)), readOnlyAuthorityFence: true);
     }
 
     public async Task<string> RegisterDowntimeAsync(MachineDowntimeDto dto, string? userName)

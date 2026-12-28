@@ -15,7 +15,7 @@ public partial class ProductionResultService
     {
         if(!_db.Database.IsNpgsql())return SearchCoreAsync(query);
         var frozen=OperationsOwnerV1.Freeze(query);
-        return Owner.ExecuteAsync(OperationsOwnerV1.Production,"query",false,(a,ct)=>SearchCoreAsync(frozen,a.ProductionResults()));
+        return Owner.ExecuteAsync(OperationsOwnerV1.Production,"query",false,(a,ct)=>SearchCoreAsync(frozen,a.ProductionResults()),readOnlyAuthorityFence:true);
     }
     public Task<WorkOrderDto?> GetWorkOrderSummaryAsync(string no)=>!_db.Database.IsNpgsql()?_woService.GetByNoAsync(no):
         Owner.ExecuteAsync(OperationsOwnerV1.Production,"query",false,async(a,ct)=>
@@ -23,7 +23,7 @@ public partial class ProductionResultService
             await a.RequireProductionWorkOrder(no,ct);
             if(_woService is not WorkOrderService service || !service.Owns(_db))throw new OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE",503);
             return await service.ReadProductionSummaryAsync(no,a);
-        });
+        },readOnlyAuthorityFence:true);
     private async Task<string> WriteOwnedAsync(ProductionResultRequest request,string? user,int type)
     {
         if(!_db.Database.IsNpgsql())return await WriteCoreAsync(request,user,type);

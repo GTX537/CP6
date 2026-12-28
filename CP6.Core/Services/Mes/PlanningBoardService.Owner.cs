@@ -23,7 +23,7 @@ public partial class PlanningBoardService
         if (!_db.Database.IsNpgsql()) return GetBarsCoreAsync(query);
         var frozen = FreezeQuery(query);
         return Owner.ExecuteAsync(OperationsOwnerV1.Planning, "query", false,
-            async (a, ct) => await GetBarsCoreAsync(frozen, await a.PlanningOrders(ct), ct));
+            async (a, ct) => await GetBarsCoreAsync(frozen, await a.PlanningOrders(ct), ct), readOnlyAuthorityFence: true);
     }
 
     public async Task<PlanningKpiDto> GetKpiAsync(PlanningBoardQuery query)
@@ -54,7 +54,7 @@ public partial class PlanningBoardService
                     AvgDelayDays = delayed.Length == 0 ? 0m : Math.Round(delayed.Average(w => (decimal)(today - w.PlanEndDate!.Value.Date).Days), 1),
                     CompletionRate = processes.Length == 0 ? 0m : Math.Round(100m * processes.Count(p => p.ProcessStatus == 2) / processes.Length, 2) }
             };
-        });
+        }, readOnlyAuthorityFence: true);
     }
 
     public Task RescheduleAsync(RescheduleRequest request, string? userName)
@@ -73,7 +73,7 @@ public partial class PlanningBoardService
             // Accepted SCHED R2: missing Snapshot/Occurrence is LEGACY_READ_ONLY. A process status or
             // machine code cannot stand in for the complete Root/WO/RES/EXEC adoption and common UoW.
             throw new OrderPriceCorrectionException("SCHED_OWNER_PROTOCOL_NOT_READY", 503);
-        });
+        }, readOnlyAuthorityFence: true);
     }
 
     public Task<int> AutoArrangeAsync(AutoArrangeRequest request, string? userName)
@@ -90,6 +90,6 @@ public partial class PlanningBoardService
                 SELECT work_order_no AS "Value" FROM cp6_scheduling_v1.openings WHERE tenant_id={_db.CurrentTenantId}
                 """).AnyAsync(n=>numbers.Contains(n),ct))throw new OrderPriceCorrectionException("MIGRATED_SCOPE_NEW_FLOW_REQUIRED",409);
             throw new OrderPriceCorrectionException("SCHED_OWNER_PROTOCOL_NOT_READY", 503);
-        });
+        }, readOnlyAuthorityFence: true);
     }
 }

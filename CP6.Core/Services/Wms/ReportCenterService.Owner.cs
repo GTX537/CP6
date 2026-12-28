@@ -10,7 +10,7 @@ public partial class ReportCenterService
 {
     private OperationsOwnerV1 Owner=>_owner?.Owns(_db)==true?_owner:throw Error("AUTHORITY_FENCE_UNAVAILABLE",503);
     private static OrderPriceCorrectionException Error(string code,int status)=>new(code,status);
-    private Task<T> LegacyRead<T>()=>Owner.ExecuteAsync<T>(OperationsOwnerV1.ReportCenter,"query",false,(_,_)=>throw Error("OWNER_READ_VERSION_REQUIRED",409));
+    private Task<T> LegacyRead<T>()=>Owner.ExecuteAsync<T>(OperationsOwnerV1.ReportCenter,"query",false,(_,_)=>throw Error("OWNER_READ_VERSION_REQUIRED",409),readOnlyAuthorityFence:true);
     public Task<List<MonthlyStockReportRow>> MonthlyStockReportAsync(string yearMonth,string? warehouseCd=null)
         =>_db.Database.IsNpgsql()?LegacyRead<List<MonthlyStockReportRow>>():MonthlyStockReportCoreAsync(yearMonth,warehouseCd);
     public Task<List<AbcAnalysisRow>> AbcAnalysisAsync(int analysisDays=90,string? warehouseCd=null)
@@ -22,7 +22,7 @@ public partial class ReportCenterService
     public Task<List<OutboundHistoryRow>> OutboundHistoryAsync(DateTime fromDate,DateTime toDate,string? warehouseCd=null,string? productCd=null)
         =>_db.Database.IsNpgsql()?LegacyRead<List<OutboundHistoryRow>>():OutboundHistoryCoreAsync(fromDate,toDate,warehouseCd,productCd);
     public Task RequireExportOwnerAsync()=>!_db.Database.IsNpgsql()?Task.CompletedTask:
-        Owner.ExecuteAsync<bool>(OperationsOwnerV1.ReportCenter,"export",false,(_,_)=>throw Error("REPORT_SNAPSHOT_ADOPTION_UNPROVEN",503));
+        Owner.ExecuteAsync<bool>(OperationsOwnerV1.ReportCenter,"export",false,(_,_)=>throw Error("REPORT_SNAPSHOT_ADOPTION_UNPROVEN",503),readOnlyAuthorityFence:true);
     public byte[] ExportCsv<T>(IEnumerable<T> rows)
     {
         if(!_db.Database.IsNpgsql())return ExportCsvCore(rows);
@@ -59,7 +59,7 @@ public partial class ReportCenterService
             var items=await rows.OrderBy(x=>x.WarehouseCd).ThenBy(x=>x.LocationCd).ThenBy(x=>x.ProductCd).ThenBy(x=>x.LotNo).ThenBy(x=>x.Id)
                 .Skip((q.Page-1)*q.PageSize).Take(q.PageSize).ToArrayAsync(ct);
             return new ReportPageV1<ReportStockRowV1>{Source="CURRENT_STOCK",Total=total,Page=q.Page,PageSize=q.PageSize,Items=items.Select(a.ReportStock).ToList()};
-        });
+        },readOnlyAuthorityFence:true);
     }
     public Task<ReportPageV1<ReportTransactionRowV1>> SearchTransactionsOwnerAsync(ReportQueryV1 input)
     {
@@ -80,6 +80,6 @@ public partial class ReportCenterService
             var total=await rows.CountAsync(ct);
             var items=await rows.OrderByDescending(x=>x.TxnDateTime).ThenBy(x=>x.Id).Skip((q.Page-1)*q.PageSize).Take(q.PageSize).ToArrayAsync(ct);
             return new ReportPageV1<ReportTransactionRowV1>{Source="CURRENT_TRANSACTION_RECORDS",Total=total,Page=q.Page,PageSize=q.PageSize,Items=items.Select(a.ReportTransaction).ToList()};
-        });
+        },readOnlyAuthorityFence:true);
     }
 }

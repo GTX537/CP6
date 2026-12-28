@@ -30,7 +30,7 @@ public sealed class PackagingOwnerV1(CP6Context db,OperationsOwnerV1 owner)
             var page=await rows.OrderByDescending(x=>x.DepartureTime).ThenBy(x=>x.Id).Skip((q.Page-1)*q.PageSize).Take(q.PageSize)
                 .Select(x=>new{Package=x,OutboundId=db.OutboundOrders.Where(p=>p.OutboundNo==x.OutboundNo&&!p.IsDeleted).Select(p=>p.Id).Single()}).ToArrayAsync(t);
             return new PackagingPageV1(page.Select(x=>a.ProjectPackage(x.Package,x.OutboundId)).ToArray(),total,q.Page,q.PageSize);
-        },ct);
+        },ct,readOnlyAuthorityFence:true);
     }
     public Task<PackagingRecordV1> GetAsync(string number,CancellationToken ct=default)
         =>Owner.ExecuteAsync(OperationsOwnerV1.Packaging,"query",false,async(a,t)=>
@@ -39,12 +39,12 @@ public sealed class PackagingOwnerV1(CP6Context db,OperationsOwnerV1 owner)
                 ??throw new OrderPriceCorrectionException("PACKAGING_NOT_FOUND",404);
             var id=await db.OutboundOrders.Where(p=>p.OutboundNo==row.OutboundNo&&!p.IsDeleted).Select(p=>p.Id).SingleAsync(t);
             return a.ProjectPackage(row,id);
-        },ct);
+        },ct,readOnlyAuthorityFence:true);
     public Task RejectLegacyAsync(string? number=null,CancellationToken ct=default)
         =>Owner.ExecuteAsync<object>(OperationsOwnerV1.Packaging,"query",false,async(a,t)=>
         {
             var rows=await a.ShippingPackages(t);
             if(number!=null&&!await rows.AnyAsync(x=>x.PackageNo==number,t))throw new OrderPriceCorrectionException("PACKAGING_NOT_FOUND",404);
             throw new OrderPriceCorrectionException("OWNER_READ_VERSION_REQUIRED",409);
-        },ct);
+        },ct,readOnlyAuthorityFence:true);
 }

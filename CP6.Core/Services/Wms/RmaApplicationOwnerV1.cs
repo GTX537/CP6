@@ -82,16 +82,16 @@ public sealed class RmaApplicationOwnerV1(CP6Context db, OperationsOwnerV1 owner
         return new(header.Id, header.OutboundNo, header.CustomerCd, header.WebOrderNo, version, lines);
     }
     public Task<RmaApplicationSourceV1> SourceAsync(Guid id, CancellationToken ct = default) =>
-        owner.ExecuteAsync(OperationsOwnerV1.Rma, "query", false, (a, t) => Source(a, id, t), ct);
+        owner.ExecuteAsync(OperationsOwnerV1.Rma, "query", false, (a, t) => Source(a, id, t), ct, readOnlyAuthorityFence: true);
     public Task<OutboundFulfilmentSnapshotV1> FulfilmentAsync(Guid id, CancellationToken ct = default) =>
         owner.ExecuteAsync(OperationsOwnerV1.Rma, "query", false, async (a, t) =>
         {
             if (!await a.Outbounds().AnyAsync(x => x.Id == id, t)) throw Error("OBJECT_FORBIDDEN", 403);
             return await OutboundFulfilmentV1.Read(db, id, t);
-        }, ct);
+        }, ct, readOnlyAuthorityFence: true);
     public Task<MasterOperationScopeV1> ScopeAsync(CancellationToken ct = default) =>
         owner.ExecuteAsync(OperationsOwnerV1.Rma, "query", false,
-            (a, t) => Task.FromResult(new MasterOperationScopeV1(db.CurrentTenantId, a.ActorId)), ct);
+            (a, t) => Task.FromResult(new MasterOperationScopeV1(db.CurrentTenantId, a.ActorId)), ct, readOnlyAuthorityFence: true);
     public Task<RmaApplicationSourceChoiceV1[]> SourcesAsync(string? keyword, int page = 1, CancellationToken ct = default)
     {
         if (page < 1 || page > int.MaxValue / 50 || keyword?.Length > 100) throw Error("RMA_PAGE_INVALID", 400);
@@ -101,7 +101,7 @@ public sealed class RmaApplicationOwnerV1(CP6Context db, OperationsOwnerV1 owner
             if (!string.IsNullOrWhiteSpace(keyword)) rows = rows.Where(x => x.OutboundNo.Contains(keyword) || x.CustomerCd != null && x.CustomerCd.Contains(keyword));
             return rows.OrderBy(x => x.OutboundNo).ThenBy(x => x.Id).Skip((page - 1) * 50).Take(50)
                 .Select(x => new RmaApplicationSourceChoiceV1(x.Id, x.OutboundNo, x.CustomerCd)).ToArrayAsync(t);
-        }, ct);
+        }, ct, readOnlyAuthorityFence: true);
     }
     public Task<RmaApplicationViewV1> ReadAsync(Guid id, int? version = null, CancellationToken ct = default) =>
         owner.ExecuteAsync(OperationsOwnerV1.Rma, "query", false, async (a, t) =>
@@ -112,7 +112,7 @@ public sealed class RmaApplicationOwnerV1(CP6Context db, OperationsOwnerV1 owner
 
             var h = await RequireHead(a, id, t);
             return a.ProjectRmaApplication(await ReadVersion(id, SelectVersion(version, h.Version), t));
-        }, ct);
+        }, ct, readOnlyAuthorityFence: true);
 
     private static async Task<RmaApplicationViewV1> ReadTenantAsync(RmaTenantReadContext storage, OperationsAccessV1 access,
         Guid id, int? version, CancellationToken ct)
@@ -169,7 +169,7 @@ public sealed class RmaApplicationOwnerV1(CP6Context db, OperationsOwnerV1 owner
             var result = new List<RmaApplicationViewV1>();
             foreach (var h in selected) result.Add(a.ProjectRmaApplication(await ReadVersion(h.Id, h.Version, t)));
             return result;
-        }, ct);
+        }, ct, readOnlyAuthorityFence: true);
     }
 
     private static async Task<IReadOnlyList<RmaApplicationViewV1>> ListTenantAsync(RmaTenantReadContext storage,
@@ -406,7 +406,7 @@ public sealed class RmaApplicationOwnerV1(CP6Context db, OperationsOwnerV1 owner
             {
                 var original = await MainOwnerOperationJournalV1.Read(tenantDb, tenantDb.Binding.TenantId, JournalOwner, id, readToken);
                 return await DescribeOriginal(access, id, original, readToken, tenantDb);
-            }, token), ct);
+            }, token), ct, readOnlyAuthorityFence: true);
 
     private Task<RmaApplicationOperationV1> CloseTenantOperation(TenantRmaReadStore storage, Guid id, CancellationToken ct) =>
         owner.ExecuteRmaWriteAsync(storage, RmaWriteEntry.Close, id, async (access, tenantDb, original, token) =>

@@ -14,11 +14,11 @@ public partial class QcInspectionService
         if(!_db.Database.IsNpgsql())return SearchCoreAsync(query);
         var frozen=OperationsOwnerV1.Freeze(query);
         return Owner.ExecuteAsync(OperationsOwnerV1.InboundQc,"query",false,async(a,ct)=>
-            await SearchCoreAsync(frozen,a.InboundInspections(await a.OptionalInboundSource(ct))));
+            await SearchCoreAsync(frozen,a.InboundInspections(await a.OptionalInboundSource(ct))),readOnlyAuthorityFence:true);
     }
     public Task<QcInspectionDto?> GetAsync(string number)=>!_db.Database.IsNpgsql()?GetCoreAsync(number):
         Owner.ExecuteAsync(OperationsOwnerV1.InboundQc,"query",false,async(a,ct)=>
-            await GetCoreAsync(number,a.InboundInspections(await a.OptionalInboundSource(ct))));
+            await GetCoreAsync(number,a.InboundInspections(await a.OptionalInboundSource(ct))),readOnlyAuthorityFence:true);
     public Task<string> CreateFromInboundAsync(string number,string? userName)=>!_db.Database.IsNpgsql()?CreateFromInboundCoreAsync(number,userName):
         Owner.ExecuteAsync(OperationsOwnerV1.InboundQc,"add",true,async(a,ct)=>
         {

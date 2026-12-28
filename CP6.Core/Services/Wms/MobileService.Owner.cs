@@ -25,7 +25,7 @@ public partial class MobileService
             var rows = await GetTasksCoreAsync(frozen, allowed, ct);
             foreach (var row in rows) access.ProjectMobile(row, list: true);
             return rows;
-        });
+        }, readOnlyAuthorityFence: true);
     }
     public Task<MobileTask?> GetAsync(string mobileTaskNo) => !_db.Database.IsNpgsql() ? GetCoreAsync(mobileTaskNo)
         : Owner.ExecuteAsync(OperationsOwnerV1.Mobile, "view", false, async (access, ct) =>
@@ -33,7 +33,7 @@ public partial class MobileService
             var row = await access.MobileTasks().SingleOrDefaultAsync(t => t.MobileTaskNo == mobileTaskNo, ct);
             if (row != null) access.ProjectMobile(row, list: false);
             return row;
-        });
+        }, readOnlyAuthorityFence: true);
 
     private OperationsOwnerV1 Owner => _owner?.Owns(_db) == true ? _owner : throw new OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE", 503);
     private Task<T> RejectMobile<T>(string action, string? number, CancellationToken ct = default) =>
@@ -41,7 +41,7 @@ public partial class MobileService
         {
             if (number != null) await access.RequireMobileTask(number, null, token);
             throw new OrderPriceCorrectionException("MOBILE_OWNER_ADOPTION_UNPROVEN", 503);
-        }, ct);
+        }, ct, readOnlyAuthorityFence: true);
 
     public Task<string> CreateAsync(MobileTaskDto dto, string? userName) => !_db.Database.IsNpgsql()
         ? CreateCoreAsync(dto, userName) : RejectMobile<string>("add", null);

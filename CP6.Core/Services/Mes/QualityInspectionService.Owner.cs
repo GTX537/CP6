@@ -12,18 +12,18 @@ public partial class QualityInspectionService
         ?_owner:throw new OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE",503);
     public Task<QualityInspectionDto?> GetByNoAsync(string number)=>!_db.Database.IsNpgsql()?GetByNoCoreAsync(number):
         Owner.ExecuteAsync(OperationsOwnerV1.Quality,"query",false,async(a,ct)=>
-            await GetByNoCoreAsync(number,a.QualityInspections(await a.SourceAsync(OperationsOwnerV1.Mes,ct))));
+            await GetByNoCoreAsync(number,a.QualityInspections(await a.SourceAsync(OperationsOwnerV1.Mes,ct))),readOnlyAuthorityFence:true);
     public Task<PagedResultDto<QualityInspectionDto>> SearchAsync(QualityInspectionSearchQuery query)
     {
         if(!_db.Database.IsNpgsql())return SearchCoreAsync(query);
         var frozen=OperationsOwnerV1.Freeze(query);
         return Owner.ExecuteAsync(OperationsOwnerV1.Quality,"query",false,async(a,ct)=>
-            await SearchCoreAsync(frozen,a.QualityInspections(await a.SourceAsync(OperationsOwnerV1.Mes,ct))));
+            await SearchCoreAsync(frozen,a.QualityInspections(await a.SourceAsync(OperationsOwnerV1.Mes,ct))),readOnlyAuthorityFence:true);
     }
     public Task<List<InspectionTemplateDto>> GetTemplateAsync(string code)=>!_db.Database.IsNpgsql()?GetTemplateCoreAsync(code):
-        Owner.ExecuteAsync(OperationsOwnerV1.Quality,"query",false,(a,ct)=>GetTemplateCoreAsync(code));
+        Owner.ExecuteAsync(OperationsOwnerV1.Quality,"query",false,(a,ct)=>GetTemplateCoreAsync(code),readOnlyAuthorityFence:true);
     public Task<List<string>> GetAllTemplateCodesAsync()=>!_db.Database.IsNpgsql()?GetAllTemplateCodesCoreAsync():
-        Owner.ExecuteAsync(OperationsOwnerV1.Quality,"query",false,(a,ct)=>GetAllTemplateCodesCoreAsync());
+        Owner.ExecuteAsync(OperationsOwnerV1.Quality,"query",false,(a,ct)=>GetAllTemplateCodesCoreAsync(),readOnlyAuthorityFence:true);
     public Task<string> CreateAsync(QualityInspectionDto dto,string? userName)
     {
         if(!_db.Database.IsNpgsql())return CreateCoreAsync(dto,userName);

@@ -12,7 +12,7 @@ public partial class OutboundService
     {
         if(!_db.Database.IsNpgsql())return SearchOrdersCoreAsync(q);
         var frozen=OperationsOwnerV1.Freeze(q);
-        return Owner.ExecuteAsync(OperationsOwnerV1.Outbound,"query",false,(a,ct)=>SearchOrdersCoreAsync(frozen,a.Outbounds()));
+        return Owner.ExecuteAsync(OperationsOwnerV1.Outbound,"query",false,(a,ct)=>SearchOrdersCoreAsync(frozen,a.Outbounds()),readOnlyAuthorityFence:true);
     }
     public Task<OutboundOrderDto?> GetOrderAsync(string number)=>!_db.Database.IsNpgsql()?GetOrderCoreAsync(number):
         Owner.ExecuteAsync(OperationsOwnerV1.Outbound,"query",false,async (a,ct)=>
@@ -20,7 +20,7 @@ public partial class OutboundService
             await a.RequireOutbound(number,false,ct);var dto=await GetOrderCoreAsync(number);
             if(dto!=null && !a.PriceReadable)foreach(var line in dto.Details)line.UnitPrice=null;
             return dto;
-        });
+        },readOnlyAuthorityFence:true);
     public Task<string> CreateOrderAsync(OutboundOrderDto dto,string? userName)
     {
         if(!_db.Database.IsNpgsql())return CreateOrderCoreAsync(dto,userName);

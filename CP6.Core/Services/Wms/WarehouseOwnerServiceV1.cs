@@ -39,10 +39,10 @@ public sealed class WarehouseOwnerServiceV1(CP6Context db,OperationsOwnerV1 owne
             var total=await rows.CountAsync(t);var page=await rows.OrderBy(x=>x.WarehouseCd).ThenBy(x=>x.Id)
                 .Skip((q.Page-1)*q.PageSize).Take(q.PageSize).ToArrayAsync(t);
             return new MasterPageV1<WarehouseObservationV1>(page.Select(a.ProjectWarehouse).ToArray(),total,q.Page,q.PageSize);
-        },ct);
+        },ct,readOnlyAuthorityFence:true);
     }
     public Task<WarehouseObservationV1> WarehouseAsync(Guid id,CancellationToken ct=default)
-        =>Owner.ExecuteAsync(OperationsOwnerV1.Warehouse,"query",false,async(a,t)=>a.ProjectWarehouse((Warehouse)await a.RequireMaster("warehouses",id,t)),ct);
+        =>Owner.ExecuteAsync(OperationsOwnerV1.Warehouse,"query",false,async(a,t)=>a.ProjectWarehouse((Warehouse)await a.RequireMaster("warehouses",id,t)),ct,readOnlyAuthorityFence:true);
     public Task<MasterPageV1<LocationObservationV1>> LocationsAsync(Guid warehouseId,WarehouseQueryV1 input,CancellationToken ct=default)
     {
         var q=Query(input,true);
@@ -57,10 +57,10 @@ public sealed class WarehouseOwnerServiceV1(CP6Context db,OperationsOwnerV1 owne
                 .Skip((q.Page-1)*q.PageSize).Take(q.PageSize).ToArrayAsync(t);
             var result=new List<LocationObservationV1>();foreach(var row in page)result.Add(await a.ProjectLocation(row,t));
             return new MasterPageV1<LocationObservationV1>(result,total,q.Page,q.PageSize);
-        },ct);
+        },ct,readOnlyAuthorityFence:true);
     }
     public Task<LocationObservationV1> LocationAsync(Guid id,CancellationToken ct=default)
-        =>Owner.ExecuteAsync(OperationsOwnerV1.Location,"query",false,async(a,t)=>await a.ProjectLocation((Location)await a.RequireMaster("locations",id,t),t),ct);
+        =>Owner.ExecuteAsync(OperationsOwnerV1.Location,"query",false,async(a,t)=>await a.ProjectLocation((Location)await a.RequireMaster("locations",id,t),t),ct,readOnlyAuthorityFence:true);
 
     // Legacy entity PUT conflates multiple Owners. Only the new name command can perform a name write.
     public Task RejectLegacyAsync(string kind,string action,string? code=null,bool warehouseReference=false,CancellationToken ct=default)
@@ -81,7 +81,7 @@ public sealed class WarehouseOwnerServiceV1(CP6Context db,OperationsOwnerV1 owne
                 _ when kind=="locations"=>Error("INITIALIZATION_FENCE_UNSUPPORTED",422),
                 _=>Error("MASTER_SITE_DICTIONARY_ADOPTION_UNPROVEN",503)
             };
-        },ct);
+        },ct,readOnlyAuthorityFence:true);
 
     private sealed record NameChange(string Op,string? Value);
     private static NameChange ParseChange(string kind,JsonElement patch)

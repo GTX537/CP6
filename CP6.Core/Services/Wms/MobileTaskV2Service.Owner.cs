@@ -14,7 +14,7 @@ public sealed partial class MobileTaskV2Service
             {
                 // WritesAvailable 仅描述原 V2 路由。新命令必须显式选择独立信封。
                 WorkContract = MobileWorkProtocolV3.Contract
-            }), ct);
+            }), ct, readOnlyAuthorityFence: true);
 
     public Task<PagedResult<MobileTaskV2Dto>> GetTasksAsync(MobileTaskV2Query query, CancellationToken ct = default)
     {
@@ -26,7 +26,7 @@ public sealed partial class MobileTaskV2Service
         {
             access.RequireMobileAssigneeFilter(frozen.AssignedTo);
             return GetTasksCoreAsync(frozen, token, access.MobileTasks(), r => access.ProjectMobile(r, list: true));
-        }, ct);
+        }, ct, readOnlyAuthorityFence: true);
     }
     public Task<MobileTaskV2Dto?> GetAsync(string taskNo, CancellationToken ct = default) => !_db.Database.IsNpgsql() ? GetCoreAsync(taskNo, ct)
         : Owner.ExecuteAsync<MobileTaskV2Dto?>(OperationsOwnerV1.Mobile, "view", false, async (access, token) =>
@@ -34,7 +34,7 @@ public sealed partial class MobileTaskV2Service
             var row = await access.MobileTasks().SingleOrDefaultAsync(t => t.MobileTaskNo == taskNo && t.ContractVersion == 2, token);
             if (row == null) return null;
             access.ProjectMobile(row, list: false); return Map(row);
-        }, ct);
+        }, ct, readOnlyAuthorityFence: true);
 
     public Task<IReadOnlyList<MobileTaskEventDto>> GetEventsAsync(string taskNo, CancellationToken ct = default) => !_db.Database.IsNpgsql()
         ? GetEventsCoreAsync(taskNo, ct)
@@ -45,7 +45,7 @@ public sealed partial class MobileTaskV2Service
             return await _db.MobileTaskEvents.AsNoTracking().Where(e => e.TaskNo == taskNo).OrderBy(e => e.OccurredAt).ThenBy(e => e.Id)
                 .Select(e => new MobileTaskEventDto { TaskNo = e.TaskNo, EventType = e.EventType, OperationId = e.OperationId,
                     ExecutionVersion = e.ExecutionVersion, OccurredAt = e.OccurredAt }).ToArrayAsync(token);
-        }, ct);
+        }, ct, readOnlyAuthorityFence: true);
 
     public Task<TaskScanProfileDto> GetScanProfileAsync(string taskNo, CancellationToken ct = default) => !_db.Database.IsNpgsql()
         ? GetScanProfileCoreAsync(taskNo, ct) : RejectMobile<TaskScanProfileDto>("view", taskNo, ct);
@@ -67,7 +67,7 @@ public sealed partial class MobileTaskV2Service
             if (await allowed.AnyAsync(t => t.ContractVersion == 2 && t.TaskType != MobileTaskType.Move, token))
                 throw new OrderPriceCorrectionException("MOBILE_KIND_READ_UNPROVEN", 503);
             return await GetAnalyticsCoreAsync(frozen, token, allowed);
-        }, ct);
+        }, ct, readOnlyAuthorityFence: true);
     }
 
     private OperationsOwnerV1 Owner => _owner?.Owns(_db) == true ? _owner : throw new OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE", 503);
@@ -76,7 +76,7 @@ public sealed partial class MobileTaskV2Service
         {
             if (number != null) await access.RequireMobileTask(number, 2, token);
             throw new OrderPriceCorrectionException("MOBILE_OWNER_ADOPTION_UNPROVEN", 503);
-        }, ct);
+        }, ct, readOnlyAuthorityFence: true);
 
     public Task<MobileTaskV2Dto> CreateAsync(CreateMoveTaskV2Request request, string? userName, CancellationToken ct = default) => !_db.Database.IsNpgsql()
         ? CreateCoreAsync(request, userName, ct) : RejectMobile<MobileTaskV2Dto>("add", null, ct);

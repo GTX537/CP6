@@ -72,7 +72,7 @@ public sealed partial class LocationDraftOwnerV1(CP6Context db,OperationsOwnerV1
     }
     public Task<LocationDraftScopeV1> ScopeAsync(Guid warehouse,CancellationToken ct=default)
         =>Authority.ExecuteAsync(OperationsOwnerV1.Location,"query",false,async(a,t)=>
-        {await Warehouse(a,warehouse,t);return new LocationDraftScopeV1(db.CurrentTenantId,a.ActorId,warehouse);},ct);
+        {await Warehouse(a,warehouse,t);return new LocationDraftScopeV1(db.CurrentTenantId,a.ActorId,warehouse);},ct,readOnlyAuthorityFence:true);
     public Task<LocationDraftContextV1> ContextAsync(Guid warehouse,CancellationToken ct=default)
         =>Authority.ExecuteAsync(OperationsOwnerV1.Location,"add",false,(a,t)=>ContextOwnedAsync(a,warehouse,t),ct);
 
@@ -103,7 +103,7 @@ public sealed partial class LocationDraftOwnerV1(CP6Context db,OperationsOwnerV1
             parent,m.Parent==null?"ROOT_RECORD":parent!=null?"AUTHORIZED_ORIGINAL_REFERENCE":"SOURCE_DISCLOSURE_UNAVAILABLE",OperationsAccessV1.MasterEtag(x),Rev(m.Revision),w.Site,a.LocationNameReadable,a.LocationNameWritable){ControlRevision=Rev(m.ControlRevision),InitializationProvenance=m.Provenance,InitializationState=m.InitializationState};
     }
     public Task<LocationDraftViewV1> ReadAsync(Guid warehouse,Guid id,CancellationToken ct=default)
-        =>Authority.ExecuteAsync(OperationsOwnerV1.Location,"query",false,(a,t)=>Read(a,warehouse,id,t),ct);
+        =>Authority.ExecuteAsync(OperationsOwnerV1.Location,"query",false,(a,t)=>Read(a,warehouse,id,t),ct,readOnlyAuthorityFence:true);
     public Task<IReadOnlyList<LocationDraftViewV1>> ListAsync(Guid warehouse,int page=1,CancellationToken ct=default)
     {
         if(page<1||page>int.MaxValue/50)throw Error("MASTER_QUERY_INVALID",400);
@@ -113,7 +113,7 @@ public sealed partial class LocationDraftOwnerV1(CP6Context db,OperationsOwnerV1
             var selected=await (await a.MasterLocations(t,true)).Where(x=>ids.Contains(x.Id)).OrderBy(x=>x.LocationCd).ThenBy(x=>x.Id)
                 .Skip((page-1)*50).Take(50).Select(x=>x.Id).ToArrayAsync(t);
             var result=new List<LocationDraftViewV1>();foreach(var id in selected)result.Add(await Read(a,warehouse,id,t));return result;
-        },ct);
+        },ct,readOnlyAuthorityFence:true);
     }
     internal static string Key(string value)=>value.Normalize(NormalizationForm.FormC).Trim().ToUpperInvariant();
     internal static string Code(string value)

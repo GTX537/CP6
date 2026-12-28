@@ -10,7 +10,7 @@ public sealed partial class SchedulingOwnerV1
     public Task<object> WorkContextAsync(CancellationToken ct=default)=>ViewContext("work.read",ct);
     public Task<object> PreviewContextAsync(CancellationToken ct=default)=>ViewContext("preview.read",ct);
     private Task<object> ViewContext(string action,CancellationToken ct)=>Authority.ExecuteAsync<object>(OperationsOwnerV1.Planning,action,false,
-        (a,t)=>Task.FromResult<object>(new{tenantId=db.CurrentTenantId,environmentId=scope.EnvironmentId,actorId=a.ActorId}),ct);
+        (a,t)=>Task.FromResult<object>(new{tenantId=db.CurrentTenantId,environmentId=scope.EnvironmentId,actorId=a.ActorId}),ct,readOnlyAuthorityFence:true);
     public Task<SchedWorkV1> WorkAsync(Guid id,CancellationToken ct=default)=>ReadScheduleWork(id,"work.read",ct);
     // TIME_ONLY has one actual atomic Owner leg. Reconciliation reads its original application; it never submits a plan.
     public Task<SchedWorkV1> ReconcileWorkAsync(Guid id,CancellationToken ct=default)=>ReadScheduleWork(id,"work.reconcile",ct);

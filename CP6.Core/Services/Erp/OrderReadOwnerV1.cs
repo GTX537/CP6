@@ -1,5 +1,6 @@
 using System.Data;
 using CP6.Core.EFDbContext;
+using CP6.Core.Services.Integration;
 using CP6.Core.Services.Sys;
 using CP6.Entity.DomainModels.Erp;
 using Microsoft.AspNetCore.Http;
@@ -114,7 +115,7 @@ public sealed partial class OrderReadOwnerV1
         authority.Source.SourcePermissionVersion + "/" + authority.OrganizationVersion);
 
     internal async Task<T> ReadAsync<T>(string menu, FieldPermissionUseV1 use, bool includeDeleted,
-        Func<Access, CancellationToken, Task<T>> body, CancellationToken ct = default)
+        Func<Access, CancellationToken, Task<T>> body, CancellationToken ct = default, bool readOnlyAuthorityFence = false)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, http.HttpContext?.RequestAborted ?? CancellationToken.None);
         ct = linked.Token;
@@ -124,7 +125,10 @@ public sealed partial class OrderReadOwnerV1
         try
         {
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
-            await AuthenticationCompletionGateV1.AcquireAsync(db, ct);
+            // 只有不写入、不对订单取 FOR UPDATE 的读取可以共享。整单读取会把共享行锁升级为排他行锁，
+            // 并行时会互相等待，须继续使用排他围栏。
+            if (readOnlyAuthorityFence) await OperationsOwnerV1.HoldReadAuthorityFenceAsync(db, ct);
+            else await AuthenticationCompletionGateV1.AcquireAsync(db, ct);
             var result = await ReadCurrentAsync(menu, use, includeDeleted, body, ct);
             await tx.CommitAsync(ct);
             return result;

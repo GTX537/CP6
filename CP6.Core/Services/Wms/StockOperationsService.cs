@@ -29,11 +29,13 @@ public sealed partial class StockOperationsService
             var result = storage is null ? await read(access, token) : await storage.ReadAsync(db, access.ActorId,
                 (context, cancellation) => read(access.ForStockRead(context), cancellation), token);
             return result ?? throw new OrderPriceCorrectionException("OBJECT_FORBIDDEN", 403);
-        }, ct, stockQualitySnapshot: quality && storage is null && restrictions is StockIqcRestrictionsV1);
+        }, ct, stockQualitySnapshot: quality && storage is null && restrictions is StockIqcRestrictionsV1,
+            // 质量与来源切点读取会登记原件并再次取得授权根，不能共享围栏。
+            readOnlyAuthorityFence: !quality);
 
     private OperationsOwnerV1 Owner=>owner?.Owns(db)==true?owner:throw new OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE",503);
     public Task AuthorizeUpdatesAsync(CancellationToken ct=default)
-        =>Owner.ExecuteAsync(OperationsOwnerV1.Stock,"query",false,(a,t)=>Task.FromResult(true),ct);
+        =>Owner.ExecuteAsync(OperationsOwnerV1.Stock,"query",false,(a,t)=>Task.FromResult(true),ct,readOnlyAuthorityFence:true);
 
     public async Task<StockAvailabilityV1> AvailabilityAsync(Guid poolId, CancellationToken ct = default)
     {

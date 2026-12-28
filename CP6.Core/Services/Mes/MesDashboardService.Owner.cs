@@ -37,19 +37,19 @@ public partial class MesDashboardService
         return new(orders,processes,results,defects);
     }
     public Task<MesDashboardSummaryDto> GetSummaryAsync()=>!_db.Database.IsNpgsql()?GetSummaryCoreAsync():
-        Owner.ExecuteAsync(OperationsOwnerV1.MesDashboard,"query",false,async(a,ct)=>await GetSummaryCoreAsync(await Data(a,true,true,false,ct)));
+        Owner.ExecuteAsync(OperationsOwnerV1.MesDashboard,"query",false,async(a,ct)=>await GetSummaryCoreAsync(await Data(a,true,true,false,ct)),readOnlyAuthorityFence:true);
     public Task<List<ProcessProgressDto>> GetProcessProgressAsync()=>!_db.Database.IsNpgsql()?GetProcessProgressCoreAsync():
-        Owner.ExecuteAsync(OperationsOwnerV1.MesDashboard,"query",false,async(a,ct)=>await GetProcessProgressCoreAsync(await Data(a,true,false,false,ct)));
+        Owner.ExecuteAsync(OperationsOwnerV1.MesDashboard,"query",false,async(a,ct)=>await GetProcessProgressCoreAsync(await Data(a,true,false,false,ct)),readOnlyAuthorityFence:true);
     public Task<List<DelayAlertDto>> GetDelayAlertsAsync(int top=50)=>!_db.Database.IsNpgsql()?GetDelayAlertsCoreAsync(top):
-        Owner.ExecuteAsync(OperationsOwnerV1.MesDashboard,"query",false,async(a,ct)=>await GetDelayAlertsCoreAsync(top,await Data(a,true,false,false,ct)));
+        Owner.ExecuteAsync(OperationsOwnerV1.MesDashboard,"query",false,async(a,ct)=>await GetDelayAlertsCoreAsync(top,await Data(a,true,false,false,ct)),readOnlyAuthorityFence:true);
     public Task<List<DailyTrendDto>> GetDailyTrendAsync(int days=30)=>!_db.Database.IsNpgsql()?GetDailyTrendCoreAsync(days):
-        Owner.ExecuteAsync(OperationsOwnerV1.MesDashboard,"query",false,async(a,ct)=>await GetDailyTrendCoreAsync(days,await Data(a,false,true,false,ct)));
+        Owner.ExecuteAsync(OperationsOwnerV1.MesDashboard,"query",false,async(a,ct)=>await GetDailyTrendCoreAsync(days,await Data(a,false,true,false,ct)),readOnlyAuthorityFence:true);
     public Task<List<DefectTop5Dto>> GetDefectTop5Async()=>!_db.Database.IsNpgsql()?GetDefectTop5CoreAsync():
-        Owner.ExecuteAsync(OperationsOwnerV1.MesDashboard,"query",false,async(a,ct)=>await GetDefectTop5CoreAsync(await Data(a,false,false,true,ct)));
+        Owner.ExecuteAsync(OperationsOwnerV1.MesDashboard,"query",false,async(a,ct)=>await GetDefectTop5CoreAsync(await Data(a,false,false,true,ct)),readOnlyAuthorityFence:true);
     public Task<List<RecentCompletedDto>> GetRecentCompletedAsync(int top=10)=>!_db.Database.IsNpgsql()?GetRecentCompletedCoreAsync(top):
-        Owner.ExecuteAsync(OperationsOwnerV1.MesDashboard,"query",false,async(a,ct)=>await GetRecentCompletedCoreAsync(top,await Data(a,true,false,false,ct)));
+        Owner.ExecuteAsync(OperationsOwnerV1.MesDashboard,"query",false,async(a,ct)=>await GetRecentCompletedCoreAsync(top,await Data(a,true,false,false,ct)),readOnlyAuthorityFence:true);
     public Task<List<MachineHeatmapDto>> GetMachineHeatmapAsync(int days=7)=>!_db.Database.IsNpgsql()?GetMachineHeatmapCoreAsync(days):
-        Owner.ExecuteAsync(OperationsOwnerV1.MesDashboard,"query",false,async(a,ct)=>await GetMachineHeatmapCoreAsync(days,await Data(a,false,true,false,ct)));
+        Owner.ExecuteAsync(OperationsOwnerV1.MesDashboard,"query",false,async(a,ct)=>await GetMachineHeatmapCoreAsync(days,await Data(a,false,true,false,ct)),readOnlyAuthorityFence:true);
     // Existing /sp routes retain the database calendar and zero/negative-days anchor, on the Owner's connection.
     private Task<DateTime> DatabaseToday(CancellationToken ct)=>_db.Database.SqlQueryRaw<DateTime>("SELECT clock_timestamp()::date::timestamp AS \"Value\"").SingleAsync(ct);
     internal Task<MesDashboardSummaryDto> GetSummaryPostgreSqlAsync()=>Owner.ExecuteAsync(OperationsOwnerV1.MesDashboard,"query",false,async(a,ct)=>
@@ -63,7 +63,7 @@ public partial class MesDashboardService
                 ELSE 0::numeric(8,2) END AS "Value" FROM totals
             """).SingleAsync(ct);
         return result;
-    });
+    },readOnlyAuthorityFence:true);
     internal Task<List<DailyTrendDto>> GetDailyTrendPostgreSqlAsync(int days)=>Owner.ExecuteAsync(OperationsOwnerV1.MesDashboard,"query",false,async(a,ct)=>
     {
         var data=await Data(a,false,true,false,ct);var today=await DatabaseToday(ct);
@@ -74,5 +74,5 @@ public partial class MesDashboardService
             catch(Exception e) when(e is OverflowException or ArgumentOutOfRangeException){throw new InvalidOperationException("MES daily trend exceeds the stored-procedure date range.",e);}
         }
         return await GetDailyTrendCoreAsync(days,data,today);
-    });
+    },readOnlyAuthorityFence:true);
 }

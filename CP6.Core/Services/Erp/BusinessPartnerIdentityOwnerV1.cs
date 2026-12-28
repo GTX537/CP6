@@ -32,7 +32,7 @@ public sealed class BusinessPartnerIdentityOwnerV1(CP6Context db, OperationsOwne
         RequireOwner(); if (id == Guid.Empty) throw Error("BUSINESS_PARTNER_IDENTITY_INPUT_INVALID", 400);
         var exact = version == null ? (long?)null : Revision(version);
         return authority.ExecuteAsync(OperationsOwnerV1.BusinessPartner, "query", false,
-            (a, t) => ReadOwnedAsync(db, a, id, exact, t), ct);
+            (a, t) => ReadOwnedAsync(db, a, id, exact, t), ct, readOnlyAuthorityFence: true);
     }
     public Task<BusinessPartnerIdentityPageV1> ListAsync(BusinessPartnerIdentityQueryV1 input, CancellationToken ct = default)
     {
@@ -49,7 +49,7 @@ public sealed class BusinessPartnerIdentityOwnerV1(CP6Context db, OperationsOwne
             var items = new List<BusinessPartnerIdentityViewV1>();
             foreach (var id in ids) items.Add(await ReadOwnedAsync(db, a, id, null, t));
             return new BusinessPartnerIdentityPageV1(items.ToArray(), total, q.Page, q.PageSize);
-        }, ct);
+        }, ct, readOnlyAuthorityFence: true);
     }
     private static async Task Fence(CP6Context db, OperationsAccessV1 a, CancellationToken ct)
     {

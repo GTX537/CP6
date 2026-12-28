@@ -58,7 +58,7 @@ public sealed partial class ToolRegistrationOwnerV1
                 result.Add(new(new(value.Reference.Owner,id,value.Reference.Version,value.Reference.Digest),value.Source.GetProperty("bpCd").GetString()!,
                     a.ToolReadableFields.Contains("CustomerName")?value.Source.GetProperty("bpName").GetString():null));}
             return result.ToArray();
-        },ct);
+        },ct,readOnlyAuthorityFence:true);
     }
     public Task<ToolPartyChoiceV1[]> ProductsAsync(string? search,CancellationToken ct=default)
     {
@@ -71,7 +71,7 @@ public sealed partial class ToolRegistrationOwnerV1
             foreach(var row in native){var value=await CommercialProductIdentityReader.ReadOwnedAsync(db,source,row.Id,null,t);
                 result.Add(new(ProductRef(value),row.ProductCd,a.ToolReadableFields.Contains("ProductName")?row.SetProductName:null));}
             return result.ToArray();
-        },ct);
+        },ct,readOnlyAuthorityFence:true);
     }
     private static string NativeVersion(byte[] token)=>token is {Length:8}?Convert.ToBase64String(token):throw Error("MASTER_VERSION_UNAVAILABLE",503);
     private async Task<ToolLocationChoiceV1> LocationSource(OperationsAccessV1 access,Guid id,CancellationToken ct)
@@ -112,7 +112,7 @@ public sealed partial class ToolRegistrationOwnerV1
             if(search!=null)rows=rows.Where(x=>x.LocationCd.Contains(search));
             var ids=await rows.OrderBy(x=>x.LocationCd).ThenBy(x=>x.Id).Take(50).Select(x=>x.Id).ToArrayAsync(t);
             var result=new List<ToolLocationChoiceV1>();foreach(var id in ids)result.Add(await LocationSource(a,id,t));return result.ToArray();
-        },ct);
+        },ct,readOnlyAuthorityFence:true);
     }
     private async Task<ToolRegistrationLinksOriginalV1> ResolveLinks(OperationsAccessV1 a,ToolRegistrationCommandV1 command,ToolRegistrationLinksV1 links,CancellationToken ct)
     {

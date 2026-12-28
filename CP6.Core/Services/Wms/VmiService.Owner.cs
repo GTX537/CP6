@@ -11,7 +11,7 @@ public partial class VmiService
 {
     private OperationsOwnerV1 Owner=>_owner?.Owns(_db)==true?_owner:throw Error("AUTHORITY_FENCE_UNAVAILABLE",503);
     private static OrderPriceCorrectionException Error(string code,int status)=>new(code,status);
-    private Task<T> LegacyRead<T>()=>Owner.ExecuteAsync<T>(OperationsOwnerV1.Vmi,"query",false,(_,_)=>throw Error("OWNER_READ_VERSION_REQUIRED",409));
+    private Task<T> LegacyRead<T>()=>Owner.ExecuteAsync<T>(OperationsOwnerV1.Vmi,"query",false,(_,_)=>throw Error("OWNER_READ_VERSION_REQUIRED",409),readOnlyAuthorityFence:true);
     public Task<List<VmiCustomerSummary>> SearchByCustomerAsync(string? customerCd)=>!_db.Database.IsNpgsql()?SearchByCustomerCoreAsync(customerCd):LegacyRead<List<VmiCustomerSummary>>();
     public Task<List<VmiStockDetail>> GetDetailsAsync(string customerCd)=>!_db.Database.IsNpgsql()?GetDetailsCoreAsync(customerCd):LegacyRead<List<VmiStockDetail>>();
     public Task<List<VmiBilling>> SearchBillingsAsync(string? customerCd,string? yearMonth,bool? confirmed)=>!_db.Database.IsNpgsql()?SearchBillingsCoreAsync(customerCd,yearMonth,confirmed):LegacyRead<List<VmiBilling>>();
@@ -19,7 +19,7 @@ public partial class VmiService
     {
         if(no!=null&&!await a.VmiBillings().AnyAsync(x=>x.BillingNo==no,ct))throw Error("OBJECT_NOT_FOUND",404);
         throw Error("VMI_OWNER_ADOPTION_UNPROVEN",503);
-    });
+    },readOnlyAuthorityFence:true);
     public Task<int> CalculateMonthlyBillingAsync(string yearMonth,decimal dailyStorageRate,string? userName)=>!_db.Database.IsNpgsql()?CalculateMonthlyBillingCoreAsync(yearMonth,dailyStorageRate,userName):RejectUnadopted<int>("calculate");
     public Task ConfirmBillingAsync(string no,string? userName)=>!_db.Database.IsNpgsql()?ConfirmBillingCoreAsync(no,userName):RejectUnadopted<bool>("confirm",no);
     private static void Validate(VmiQueryV1 q,bool billing)
@@ -47,7 +47,7 @@ public partial class VmiService
             var total=await groups.CountAsync(ct);
             var items=await groups.OrderBy(x=>x.CustomerCd).ThenBy(x=>x.UnitCd).Skip((q.Page-1)*q.PageSize).Take(q.PageSize).ToListAsync(ct);
             return new VmiPageV1<VmiCustomerObservationV1>{Source="CURRENT_STOCK_OBSERVATION",Total=total,Page=q.Page,PageSize=q.PageSize,Items=items};
-        });
+        },readOnlyAuthorityFence:true);
     }
     public Task<VmiPageV1<VmiStockObservationV1>> SearchStockOwnerAsync(string customerCd,VmiQueryV1 input)
     {
@@ -61,7 +61,7 @@ public partial class VmiService
             return new VmiPageV1<VmiStockObservationV1>{Source="CURRENT_STOCK_OBSERVATION",Total=total,Page=q.Page,PageSize=q.PageSize,
                 Items=items.Select(x=>new VmiStockObservationV1{Id=x.Id,CustomerCd=x.OwnerCd!,ProductCd=x.ProductCd,LotNo=x.LotNo,WarehouseCd=x.WarehouseCd,LocationCd=x.LocationCd,UnitCd=x.UnitCd,
                     PhysicalQty=InventoryReportValuesV1.Exact(x.PhysicalQty).ToString(),LegacyAllocatedQty=InventoryReportValuesV1.Exact(x.AllocatedQty).ToString(),LegacyAvailableQty=InventoryReportValuesV1.Exact(x.AvailableQty).ToString(),ReceiveDate=x.ReceiveDate,ExpiryDate=x.ExpiryDate}).ToList()};
-        });
+        },readOnlyAuthorityFence:true);
     }
     public Task<VmiPageV1<VmiBillingObservationV1>> SearchBillingsOwnerAsync(VmiQueryV1 input)
     {
@@ -75,6 +75,6 @@ public partial class VmiService
             var total=await rows.CountAsync(ct);var items=await rows.OrderByDescending(x=>x.YearMonth).ThenBy(x=>x.CustomerCd).ThenBy(x=>x.Id).Skip((q.Page-1)*q.PageSize).Take(q.PageSize).ToArrayAsync(ct);
             var reads=await a.VmiSensitiveRead(ct);
             return new VmiPageV1<VmiBillingObservationV1>{Source="HISTORICAL_BILLING_ESTIMATE",Total=total,Page=q.Page,PageSize=q.PageSize,Items=items.Select(x=>a.ProjectVmiBilling(x,reads)).ToList()};
-        });
+        },readOnlyAuthorityFence:true);
     }
 }

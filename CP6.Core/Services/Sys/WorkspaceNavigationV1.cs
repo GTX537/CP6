@@ -21,7 +21,7 @@ public sealed class WorkspaceNavigationV1(CP6Context db, ICurrentPermissionConte
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await db.Database.ExecuteSqlRawAsync("SET LOCAL lock_timeout='10s'", ct);
-        await AuthenticationCompletionGateV1.AcquireAsync(db, ct);
+        await OperationsOwnerV1.HoldReadAuthorityFenceAsync(db, ct);
         var actor = await authority.CurrentSubjectAsync(ct);
         var current = await permissions.GetAsync();
         if (current.UserId != actor) throw new OrderPriceCorrectionException("REAUTH_REQUIRED", 401);

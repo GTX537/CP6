@@ -47,6 +47,6 @@ public partial class ExpiryService
                     UnitPrice = price && s.UnitPrice != null ? InventoryReportValuesV1.Exact(s.UnitPrice.Value).ToString() : null,
                     ReferenceValue = InventoryReportValuesV1.Reference([(s.PhysicalQty, s.UnitPrice)], reference),
                     ExpiryDate = s.ExpiryDate!.Value.Date, DaysUntilExpiry = (s.ExpiryDate.Value.Date - date).Days, UnitCd = s.UnitCd }).ToList() };
-        }, ct);
+        }, ct, readOnlyAuthorityFence: true);
     }
 }

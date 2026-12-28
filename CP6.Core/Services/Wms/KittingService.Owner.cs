@@ -11,13 +11,13 @@ public partial class KittingService
     private OperationsOwnerV1 Owner => _owner?.Owns(_db) == true ? _owner : throw Error("AUTHORITY_FENCE_UNAVAILABLE", 503);
     private static OrderPriceCorrectionException Error(string code, int status) => new(code, status);
     private Task<T> LegacyRead<T>() => Owner.ExecuteAsync<T>(OperationsOwnerV1.Kitting, "query", false,
-        (_, _) => throw Error("OWNER_READ_VERSION_REQUIRED", 409));
+        (_, _) => throw Error("OWNER_READ_VERSION_REQUIRED", 409), readOnlyAuthorityFence: true);
     private Task<T> RejectWrite<T>(string action, string? master = null, string? order = null) => Owner.ExecuteAsync<T>(OperationsOwnerV1.Kitting, action, false, async (a, ct) =>
     {
         if (master != null && !await a.KitMasters().AnyAsync(x => x.KitSku == master, ct)
             || order != null && !await a.KitOrders().AnyAsync(x => x.KitOrderNo == order, ct)) throw Error("OBJECT_NOT_FOUND", 404);
         throw Error("KIT_OWNER_ADOPTION_UNPROVEN", 503);
-    });
+    }, readOnlyAuthorityFence: true);
     public Task<List<KitMaster>> SearchMastersAsync(string? keyword) => !_db.Database.IsNpgsql() ? SearchMastersCoreAsync(keyword) : LegacyRead<List<KitMaster>>();
     public Task<KitMasterDto?> GetMasterAsync(string sku) => !_db.Database.IsNpgsql() ? GetMasterCoreAsync(sku) : LegacyRead<KitMasterDto?>();
     public Task<List<KitOrder>> SearchOrdersAsync(KitOrderSearchQuery q) => !_db.Database.IsNpgsql() ? SearchOrdersCoreAsync(q) : LegacyRead<List<KitOrder>>();
@@ -47,7 +47,7 @@ public partial class KittingService
             var total = await rows.CountAsync(ct);
             var items = await rows.OrderBy(x => x.KitSku).ThenBy(x => x.Id).Skip((q.Page - 1) * q.PageSize).Take(q.PageSize).ToArrayAsync(ct);
             return new KitPageV1<KitMasterObservationV1> { Total = total, Page = q.Page, PageSize = q.PageSize, Items = items.Select(a.ProjectKitMaster).ToList() };
-        });
+        }, readOnlyAuthorityFence: true);
     }
     public Task<KitMasterDetailV1?> GetMasterOwnerAsync(string sku) => Owner.ExecuteAsync<KitMasterDetailV1?>(OperationsOwnerV1.Kitting, "query", false, async (a, ct) =>
     {
@@ -56,7 +56,7 @@ public partial class KittingService
         var components = await _db.KitMasterComponents.AsNoTracking().Where(x => !x.IsDeleted && x.KitSku == row.KitSku)
             .OrderBy(x => x.LineNo).ThenBy(x => x.Id).ToArrayAsync(ct);
         return new(a.ProjectKitMaster(row), components.Select(a.ProjectKitComponent).ToList());
-    });
+    }, readOnlyAuthorityFence: true);
     public Task<KitPageV1<KitOrderObservationV1>> SearchOrdersOwnerAsync(KitQueryV1 input)
     {
         var q = OperationsOwnerV1.Freeze(input);
@@ -71,12 +71,12 @@ public partial class KittingService
             var items = await rows.OrderByDescending(x => x.CreateDate).ThenBy(x => x.Id).Skip((q.Page - 1) * q.PageSize).Take(q.PageSize).ToArrayAsync(ct);
             var projected = new List<KitOrderObservationV1>(); foreach (var x in items) projected.Add(await a.ProjectKitOrder(x, ct));
             return new KitPageV1<KitOrderObservationV1> { Total = total, Page = q.Page, PageSize = q.PageSize, Items = projected };
-        });
+        }, readOnlyAuthorityFence: true);
     }
     public Task<KitOrderObservationV1?> GetOrderOwnerAsync(string no) => Owner.ExecuteAsync<KitOrderObservationV1?>(OperationsOwnerV1.Kitting, "query", false, async (a, ct) =>
     {
         if (string.IsNullOrWhiteSpace(no) || no.Length > 20) throw Error("KIT_QUERY_INVALID", 400);
         var row = await a.KitOrders().SingleOrDefaultAsync(x => x.KitOrderNo == no, ct);
         return row == null ? null : await a.ProjectKitOrder(row, ct);
-    });
+    }, readOnlyAuthorityFence: true);
 }

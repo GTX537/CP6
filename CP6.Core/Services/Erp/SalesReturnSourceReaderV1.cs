@@ -70,5 +70,5 @@ public sealed class SalesReturnSourceReaderV1(CP6Context db, OperationsOwnerV1 o
             var current = await access.ReadHistoricalOrderLine(Guid.Parse(original.OrderRef.Id), Guid.Parse(original.OrderLineId), token);
             return new SalesReturnSourceV1(new(Owner, shipmentLineId.ToString(), stored.Version, stored.Digest), original,
                 current, current == null ? "LINE_MISSING" : current.Terms == original.Terms ? "TERMS_UNCHANGED" : "TERMS_CHANGED");
-        }, ct);
+        }, ct, readOnlyAuthorityFence: true);
 }

@@ -1,5 +1,6 @@
 using System.Data;
 using System.Text.Json;
+using CP6.Core.Services.Integration;
 using CP6.Core.Services.Sys;
 using CP6.Entity.DomainModels.Erp;
 using CP6.Entity.DTOs;
@@ -52,7 +53,7 @@ public sealed partial class OrderPriceCorrectionOwnerV1
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
         try
         {
-            await AuthenticationCompletionGateV1.AcquireAsync(db, ct);
+            await OperationsOwnerV1.HoldReadAuthorityFenceAsync(db, ct);
             var authority = await ReadAuthority(ct, true);
             var result = await body(authority, ct);
             var final = await ReadAuthority(ct, true);
