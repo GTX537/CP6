@@ -42,5 +42,9 @@ public sealed record IpqcReviewRecordV1(Guid ActorId, string Authority, long Tas
 public sealed record IpqcObservationResultV1(Guid OperationId, string Action, Guid ActorId, Guid TaskId, string TaskDigest,
     string PlanId, EngineeringSourceRefV1 Source, EngineeringSourceRefV1 Mapping, long Revision, string State,
     DateTimeOffset RecordedAt, IpqcObservationV1[] Observations, IpqcReviewRecordV1[] Reviews,
-    IpqcReviewRecordV1[] CurrentReviews);
+    IpqcReviewRecordV1[] CurrentReviews,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IpqcPacketV1? Packet = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IpqcEpisodeV1? Episode = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IpqcRulingV1? Ruling = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IpqcResultSetV1? ResultSet = null);
 public sealed record IpqcRegistrationV1(string State, string? Reason, IpqcObservationResultV1? Result);

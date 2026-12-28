@@ -373,15 +373,21 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             """).SingleAsync());
     }
 
-    private async Task<(string Group, string Member)> MigrateObservations(Harness h, string database)
+    private async Task<(string Group, string Member)> MigrateObservations(Harness h, string database, bool results = false)
     {
         await using var db = await server.LocalCluster.OpenOwnerAsync(database);
         var group = "observation_" + Guid.NewGuid().ToString("N")[..12];
         var member = group + "_member";
         async Task Run(string sql) => await new NpgsqlCommand(sql, db).ExecuteNonQueryAsync();
-        async Task<string[]> Snapshots() => (string[])(await new NpgsqlCommand("""
+        var prior = results ? """
+                  SELECT to_jsonb(r)::text AS data FROM cp6_ipqc_v1.task_revisions r UNION ALL
+                  SELECT to_jsonb(o)::text FROM cp6_ipqc_v1.observations o UNION ALL
+                  SELECT to_jsonb(i)::text FROM cp6_ipqc_v1.initial_claims i UNION ALL
+                  SELECT to_jsonb(v)::text FROM cp6_ipqc_v1.reviews v UNION ALL
+            """ : "";
+        async Task<string[]> Snapshots() => (string[])(await new NpgsqlCommand($"""
             SELECT array_agg(encode(sha256(convert_to(data,'UTF8')),'hex') ORDER BY data)
-            FROM (SELECT to_jsonb(t)::text AS data FROM cp6_ipqc_v1.tasks t UNION ALL
+            FROM ({prior} SELECT to_jsonb(t)::text AS data FROM cp6_ipqc_v1.tasks t UNION ALL
                   SELECT to_jsonb(s)::text FROM cp6_ipqc_v1.slots s UNION ALL
                   SELECT to_jsonb(s)::text FROM cp6_ipqc_v1.sources s UNION ALL
                   SELECT to_jsonb(c)::text FROM cp6_ipqc_v1.commands c UNION ALL
@@ -404,8 +410,26 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             GRANT INSERT ON cp6_ipqc_v1.tasks,cp6_ipqc_v1.commands,cp6_ipqc_v1.slots,cp6_main_owner_v1.operations TO {group};
             ALTER DEFAULT PRIVILEGES GRANT SELECT,INSERT ON TABLES TO {member};
             """);
+        if (results)
+            await Run($"""
+                GRANT INSERT ON cp6_ipqc_v1.task_revisions,cp6_ipqc_v1.observations,cp6_ipqc_v1.reviews,
+                    cp6_ipqc_v1.initial_claims TO {group};
+                CREATE ROLE {group}_reader;
+                GRANT USAGE ON SCHEMA cp6_ipqc_v1 TO {group}_reader;
+                GRANT SELECT ON cp6_ipqc_v1.tasks,cp6_ipqc_v1.task_revisions TO {group}_reader;
+                """);
         await h.Db.Database.MigrateAsync();
         Assert.Equal(before, await Snapshots());
+        if (results)
+        {
+            Assert.False(await h.Db.Database.SqlQuery<bool>($"""
+                SELECT has_table_privilege({group + "_reader"},'cp6_ipqc_v1.result_sets','SELECT') AS "Value"
+                """).SingleAsync());
+            Assert.True(await h.Db.Database.SqlQuery<bool>($"""
+                SELECT NOT EXISTS(SELECT FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) a
+                    WHERE p.pronamespace='cp6_ipqc_v1'::regnamespace AND a.grantee IN (0,to_regrole({member}))) AS "Value"
+                """).SingleAsync());
+        }
         Assert.True(await h.Db.Database.SqlQuery<bool>($"""
             SELECT NOT EXISTS(SELECT FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
                 WHERE c.relnamespace='cp6_ipqc_v1'::regnamespace AND a.grantee IN (0,to_regrole({member}))) AS "Value"

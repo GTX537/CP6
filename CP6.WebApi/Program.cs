@@ -1207,6 +1207,7 @@ builder.Services.AddScoped<CP6.Core.Services.Mes.IQualityFamilyChangeSourceV1>(s
 builder.Services.AddScoped<CP6.Core.Services.Mes.IQualityConsumerResultSourceV1>(sp => sp.GetRequiredService<CP6.Core.Services.Mes.IpqcParticipantV1>());
 builder.Services.AddScoped<CP6.Core.Services.Mes.IOutputInspectionSourceV1, CP6.Core.Services.Mes.IpqcOutputPolicyV1>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.IpqcOwnerV1>();
+builder.Services.AddScoped<CP6.Core.Services.Mes.IpqcApprovalV1>();
 builder.Services.AddScoped<CP6.Core.Services.Oa.ApprovalBusinessEvidenceV2>();
 builder.Services.AddScoped<CP6.Core.Services.Wms.FeatureApproval>();
 builder.Services.AddScoped<CP6.Core.Services.Oa.NativeInboxOwnerV2>();
