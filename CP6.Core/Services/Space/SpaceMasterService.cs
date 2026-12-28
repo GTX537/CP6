@@ -140,6 +140,10 @@ public partial class SpaceMasterService : ISpaceMasterService
     {
         var e = await _db.Space_Floors.FirstOrDefaultAsync(x => x.Id == id, token)
                 ?? throw new BizException("E-SPACE-001");
+        var edit = _db.Database.IsNpgsql() && (e.Level != d.Level || e.FloorCode != d.FloorCode)
+            ? await SpaceSourceIdentityService.CaptureDraftAsync(_db, id,
+                await _db.Space_Locations.Where(x => x.FloorId == id).Select(x => x.Id).ToArrayAsync(token), token)
+            : null;
         e.Level           = d.Level;
         e.FloorCode       = d.FloorCode;
         e.FloorName       = d.FloorName;
@@ -153,6 +157,8 @@ public partial class SpaceMasterService : ISpaceMasterService
         e.Modifier        = user;
         e.ModifyDate      = DateTime.Now;
         await _db.SaveChangesAsync(token);
+        if (edit != null)
+            await SpaceSourceIdentityService.RecordDraftSuccessorsAsync(_db, edit, await _topologySession!.CurrentActor(token), token);
     }
 
     public async Task<List<FloorDto>> ListFloorsAsync(Guid siteId) =>
@@ -169,6 +175,8 @@ public partial class SpaceMasterService : ISpaceMasterService
         if (await _db.Space_Zones.AnyAsync(x => x.FloorId == id, token) ||
             await _db.Space_Markers.AnyAsync(x => x.FloorId == id, token))
             throw new BizException("E-SPACE-007");
+        if (_db.Database.IsNpgsql())
+            await CheckTopologyAsync(_db, _db.Space_Locations.Where(x => x.FloorId == id), "E-SPACE-408", token);
         var e = await _db.Space_Floors.FirstOrDefaultAsync(x => x.Id == id, token);
         if (e != null) { _db.Space_Floors.Remove(e); await _db.SaveChangesAsync(token); }
     }
@@ -289,10 +297,9 @@ public partial class SpaceMasterService : ISpaceMasterService
 
         var racks = await _db.Space_Racks.Where(r => r.AisleId == id).ToListAsync(token);
         var rackIds = racks.Select(r => r.Id).ToList();
-        var published = await _db.Space_Locations
-            .Where(l => l.RackId != null && rackIds.Contains(l.RackId.Value) && l.Status == 1)
-            .Select(l => l.Id)
-            .ToListAsync(token);
+        var published = await CheckTopologyAsync(_db,
+            _db.Space_Locations.Where(l => l.RackId != null && rackIds.Contains(l.RackId.Value)),
+            mode == null ? "E-SPACE-402" : null, token);
 
         // 路径B（ch04 §7.2）：改挂目标巷道（null=脱巷道也是 path 变更）→ re-publish → 删。
         // I2：rehome 无论 published 数量都走本分支——「搬走」语义对全草稿同样成立（草稿只改挂不 re-publish）。
@@ -410,6 +417,17 @@ public partial class SpaceMasterService : ISpaceMasterService
                 ?? throw new BizException("E-SPACE-002");
         if (_db.Database.IsNpgsql())
             await RequireCurrentRackAisleAsync(e.ZoneId, d.AisleId, token);
+        if (_db.Database.IsNpgsql() && e.AisleId != d.AisleId)
+            await CheckTopologyAsync(_db, _db.Space_Locations.Where(x => x.RackId == id), "E-SPACE-402", token);
+        if (_db.Database.IsNpgsql() && (d.Cols < e.Cols || d.Levels < e.Levels || d.DepthCount < e.DepthCount))
+        {
+            await CheckTopologyAsync(_db, _db.Space_Locations.Where(x => x.RackId == id &&
+                (x.Col > d.Cols || x.Level > d.Levels || x.Depth > d.DepthCount)), "E-SPACE-403", token);
+        }
+        var edit = _db.Database.IsNpgsql()
+            ? await SpaceSourceIdentityService.CaptureDraftAsync(_db, e.FloorId,
+                await _db.Space_Locations.Where(x => x.RackId == id && x.Placed).Select(x => x.Id).ToArrayAsync(token), token)
+            : null;
         // 乐观并发（真库生效；InMemory 测试跳过冲突）
         _db.Entry(e).Property(x => x.RowVersion).OriginalValue = d.RowVersion;
         e.X          = d.X;
@@ -429,6 +447,8 @@ public partial class SpaceMasterService : ISpaceMasterService
         catch (DbUpdateConcurrencyException) { throw new BizException("E-SPACE-009", 409); }
         // ★ 位姿/尺寸变更后重算其下所有已放置库位的绝对坐标缓存
         await _geo.RecalcRackLocationsAsync(id, token);
+        if (edit != null)
+            await SpaceSourceIdentityService.RecordDraftSuccessorsAsync(_db, edit, await _topologySession!.CurrentActor(token), token);
     }
 
     public async Task<List<RackDto>> ListRacksAsync(Guid zoneId) =>
@@ -450,10 +470,8 @@ public partial class SpaceMasterService : ISpaceMasterService
         if (mode is not (null or "deactivate" or "rehome"))
             throw new BizException("E-SPACE-002");
 
-        var published = await _db.Space_Locations
-            .Where(l => l.RackId == id && l.Status == 1)
-            .Select(l => l.Id)
-            .ToListAsync(token);
+        var published = await CheckTopologyAsync(_db, _db.Space_Locations.Where(l => l.RackId == id),
+            mode == null ? "E-SPACE-403" : null, token);
 
         // 路径B（同规格换架）：C1——目标必须同库区（同 zone ⇒ 同 floor 同 site，
         // WarehouseCd 锚绝不漂移；比照巷道 rehome E-407 先例）；目标网格 ≥ 源、且无自有库位（否则格口冲突）。

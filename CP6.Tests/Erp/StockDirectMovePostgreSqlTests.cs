@@ -222,6 +222,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         internal List<string> Failures { get; } = [];
         internal List<Guid> MembershipTransactions { get; } = [];
         internal Func<Task>? BeforeMembership { get; set; }
+        internal bool ObserveMembership { get; set; }
         internal Action? BeforeRootLock { get; set; }
         public override Task CommandFailedAsync(DbCommand command, CommandErrorEventData data,
             CancellationToken ct = default)
@@ -242,6 +243,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command,
             CommandEventData data, InterceptionResult<int> result,CancellationToken ct=default)
         {
+            if (ObserveMembership) WeeklyObservation.Run("79.membership", () =>
+            {
+                if (command.CommandText.StartsWith("LOCK TABLE cp6_platform_admin_guard_v1.root ", StringComparison.Ordinal))
+                    MembershipTransactions.Add(data.Context!.Database.CurrentTransaction!.TransactionId);
+            });
             if (BeforeMembership != null && command.CommandText.StartsWith("LOCK TABLE cp6_platform_admin_guard_v1.root ",StringComparison.Ordinal))
             {
                 MembershipTransactions.Add(data.Context!.Database.CurrentTransaction!.TransactionId);
@@ -293,6 +299,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         using var time = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         var updateReached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         probe.BeforeRootLock=()=>updateReached.TrySetResult();
+        probe.ObserveMembership = WeeklyObservation.Enabled;
         await using var peer = server.Context(new CP6.Core.Services.Common.TenantContext { CurrentTenantId = h.Tenant });
         async Task HoldRootThenWait()
         {
@@ -315,7 +322,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         finally
         {
             if (!updateReached.Task.IsCompleted) time.Cancel();
-            await waiting;
+            try { await waiting; }
+            finally
+            {
+                WeeklyObservation.Run("79.afterWait", () =>
+                    WeeklyObservation.Record("79.afterWait", new { reached = updateReached.Task.IsCompleted,
+                        cancelled = time.IsCancellationRequested, peerCommitted = waiting.IsCompletedSuccessfully,
+                        failures = probe.Failures.ToArray(), transactions = probe.MembershipTransactions.Distinct().Count() }));
+            }
         }
         Assert.Contains("40P01", probe.Failures);
         Assert.Equal("COMMITTED", (await fixture.Owner.OperationAsync(command.Command.CommandKey)).State);

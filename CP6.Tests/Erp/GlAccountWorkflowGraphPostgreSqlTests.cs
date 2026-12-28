@@ -43,6 +43,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public async Task Gl_owner_scans_child_and_role_intervals_and_rejects_invalid_new_uses()
     {
+        WeeklyObservation.Record("31.start", true);
         await using var h = await Seed();
         var actual = await SeedGlBoard(h, "graph");
         await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, GlHostSettings());

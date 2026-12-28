@@ -44,7 +44,7 @@ public class SpacePermissionAttributeTests
         "space:model:lease:takeover",
         "space:model:provider:manage",
         "space:model:publish", "space:model:rollback",
-        "space:source:upload",
+        "space:source:upload", "space:source:publish",
         "space:model:generate-ai", "space:model:review-ai",
         "space:integration:manage",
         "space:external:read", "space:external:manage",
@@ -78,12 +78,19 @@ public class SpacePermissionAttributeTests
             ["SpaceAuditController.Query"] = "space-audit:read",
             ["SpaceAuditController.Timeline"] = "space-audit:read",
             ["SpaceDesignV1Controller.GetModel"] = "space:model:read",
+            ["SpacePublicationController.Items"] = "space:model:read",
+            ["SpacePublicationController.Reservation"] = "space:model:read",
+            ["SpacePublicationController.Original"] = "space:model:read",
+            ["SpacePublicationController.Lookup"] = "space:model:read",
             ["SpaceDesignV1Controller.GetPublishedScene"] =
                 "space:model:read",
             ["SpaceDesignV1Controller.GetVersions"] = "space:model:read",
             ["SpaceDesignV1Controller.GetVersion"] = "space:model:read",
             ["SpaceDesignV1Controller.GetFloors"] = "space:model:read",
             ["SpaceDesignV1Controller.GetScene"] = "space:model:read",
+            ["SpaceDesignCodingController.ReadCommandContext"] = "space:model:read",
+            ["SpaceDesignCodingController.ReadCommandBatch"] = "space:model:read",
+            ["SpaceDesignCodingController.ReadCommandRegistration"] = "space:model:read",
             ["SpaceEditLeaseController.GetEditLease"] = "space:model:edit",
             ["SpaceCadParseController.GetPreparationStatus"] =
                 "space:source:upload",
@@ -259,7 +266,32 @@ public class SpacePermissionAttributeTests
     public void SpaceControllers_AreDiscovered()
     {
         // 守卫：确保反射确实扫到全部 controller（防命名空间/程序集变动导致「空扫空过」）。
-        Assert.Equal(46, SpaceControllers.Count());
+        Assert.Equal(47, SpaceControllers.Count());
+    }
+
+    [Fact]
+    public void Publication_routes_require_the_exact_actions_and_hide_denials()
+    {
+        var type = typeof(SpacePublicationController);
+        Assert.Equal("api/space/publications/v1", type.GetCustomAttribute<RouteAttribute>()!.Template);
+        var actions = ActionMethods(type).ToArray();
+        Assert.Equal(7, actions.Length);
+        foreach (var method in actions)
+        {
+            var post = method.GetCustomAttribute<HttpPostAttribute>();
+            var route = post?.Template ?? method.GetCustomAttribute<HttpGetAttribute>()!.Template;
+            string[] required = (post is not null, route) switch
+            {
+                (true, "previews") or (false, "previews/{id}/items") or
+                (false, "versions/{versionId:guid}/reservation") or (false, "publications/{id:guid}") or
+                (false, "operations/lookup") or (true, "publications") => new[] { "space:model:read" },
+                (true, "reservations") => ["space:model:read", "space:source:publish"],
+                _ => throw new InvalidOperationException("未登记的发布入口。")
+            };
+            var permissions = method.GetCustomAttributes<RequirePermissionAttribute>().ToArray();
+            Assert.All(permissions, p => Assert.True(p.HideDeniedResource));
+            Assert.Equal(required, permissions.Select(p => p.PermissionKey).Order().ToArray());
+        }
     }
 
     [Fact]
@@ -325,6 +357,31 @@ public class SpacePermissionAttributeTests
         Assert.True(
             offenders.Count == 0,
             "只读端点权限越界:\n" + string.Join("\n", offenders));
+    }
+
+    [Fact]
+    public void Master_registration_body_check_is_read_gated_on_the_exact_post_route()
+    {
+        const string route = "versions/{versionId:guid}/floors/{floorLogicalId:guid}/command-batches/{commandBatchId:guid}/registration";
+        var action = Assert.Single(ActionMethods(typeof(SpaceDesignCodingController)),
+            m => m.GetCustomAttribute<HttpPostAttribute>()?.Template == route);
+        Assert.Equal(("space", "model:read"), ReadPermission(action)!.Value);
+        Assert.True(action.GetCustomAttribute<RequirePermissionAttribute>()!.HideDeniedResource);
+    }
+
+    [Theory]
+    [InlineData("versions/{versionId:guid}/floors/{floorLogicalId:guid}/command-batches/context")]
+    [InlineData("versions/{versionId:guid}/floors/{floorLogicalId:guid}/command-batches/{commandBatchId:guid}")]
+    [InlineData("versions/{versionId:guid}/floors/{floorLogicalId:guid}/command-batches/{commandBatchId:guid}/registration")]
+    public void Master_command_reads_require_current_model_read_on_the_exact_route(string route)
+    {
+        var action = Assert.Single(ActionMethods(typeof(SpaceDesignCodingController))
+            .Where(m => m.GetCustomAttribute<HttpGetAttribute>()?.Template == route));
+        Assert.False(IsMutating(action));
+        var permission = ReadPermission(action);
+        Assert.True(permission.HasValue);
+        Assert.Equal(("space", "model:read"), (permission.Value.menu, permission.Value.action));
+        Assert.True(action.GetCustomAttribute<RequirePermissionAttribute>()!.HideDeniedResource);
     }
 
     [Theory]

@@ -1,5 +1,6 @@
 using CP6.Space.Application;
 using CP6.Space.Contracts;
+using CP6.Space.Infrastructure;
 using CP6.WebApi.Filters;
 using CP6.WebApi.OpenApi;
 using Microsoft.AspNetCore.Authorization;
@@ -51,6 +52,9 @@ namespace CP6.WebApi.Controllers.Space;
 public sealed class SpaceExternalPortalController(
     ISpaceExternalPortalService portal) : ControllerBase
 {
+    internal SpacePortalDisclosure? TakeDisclosure(object? candidate) =>
+        (portal as SpaceExternalPortalService)?.TakeDisclosure(candidate);
+
     [HttpGet("organizations")]
     [SpaceAuditOperation(
         "space.external.portal.session",

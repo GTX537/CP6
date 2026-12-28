@@ -89,6 +89,7 @@ export interface Selection extends SourceReply {
   }
 }
 export interface QuoteReceipt {
+  recoveryScope?: { tenantId: string; environmentId: string; actorId: string; impersonatorId: string } | null
   quoteId: string; operationId: string; action: Action; intentDigest: string; revision: number
   eTag: string; versionNo: number; phase: string; evidenceMode: 'DEMO' | 'REAL'; body: QuoteBody
   totals?: Amounts | null; versionDigest?: string | null; decision?: string | null

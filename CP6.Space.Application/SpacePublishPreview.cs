@@ -280,27 +280,7 @@ public sealed class SpacePublishPlanEngine
         ArgumentNullException.ThrowIfNull(input);
         ValidateInput(input);
 
-        var before = ToObjectMap(input.BaseObjects, nameof(input.BaseObjects));
-        var after = ToObjectMap(
-            input.TargetObjects,
-            nameof(input.TargetObjects));
-        var keys = before.Keys
-            .Concat(after.Keys)
-            .Distinct()
-            .OrderBy(key => key.ObjectType, StringComparer.Ordinal)
-            .ThenBy(key => key.LogicalId)
-            .ToArray();
-        var items = new List<SpacePublishPlanItem>(keys.Length);
-        foreach (var key in keys)
-        {
-            before.TryGetValue(key, out var oldValue);
-            after.TryGetValue(key, out var newValue);
-            items.Add(CreateItem(
-                items.Count + 1,
-                oldValue,
-                newValue,
-                key));
-        }
+        var items = CompareObjects(input.BaseObjects, input.TargetObjects);
 
         var changes = new SpacePublishChangeSummary(
             Count(items, SpacePublishActions.Create),
@@ -322,6 +302,24 @@ public sealed class SpacePublishPlanEngine
             items,
             changes,
             impacts);
+    }
+
+    // 草稿尚未生成验证运行时也可以比较实际对象，不能为此虚构 ValidationRun 或 PlanHash。
+    public static IReadOnlyList<SpacePublishPlanItem> CompareObjects(
+        IReadOnlyList<SpacePublishObjectSnapshot> BaseObjects, IReadOnlyList<SpacePublishObjectSnapshot> TargetObjects)
+    {
+        var before = ToObjectMap(BaseObjects, nameof(BaseObjects));
+        var after = ToObjectMap(TargetObjects, nameof(TargetObjects));
+        var keys = before.Keys.Concat(after.Keys).Distinct()
+            .OrderBy(key => key.ObjectType, StringComparer.Ordinal).ThenBy(key => key.LogicalId);
+        var items = new List<SpacePublishPlanItem>();
+        foreach (var key in keys)
+        {
+            before.TryGetValue(key, out var oldValue);
+            after.TryGetValue(key, out var newValue);
+            items.Add(CreateItem(items.Count + 1, oldValue, newValue, key));
+        }
+        return items;
     }
 
     private static SpacePublishPlanItem CreateItem(

@@ -11,7 +11,8 @@ internal sealed record ApprovalBusinessDecisionProofV2(object FrozenPolicy,int R
 
 /// <summary>Explicit local participants selected by the frozen business Owner. No fallback
 /// to another domain's policy and no caller-supplied evidence provider.</summary>
-public sealed class ApprovalBusinessEvidenceV2(ToolDispositionApprovalOwnerV1 tools,ControlledDocumentReviewOwnerV1? documents=null,RequirementSetReviewOwnerV1? sets=null,IterationReviewOwnerV1? iterations=null,LocationRuleReviewOwnerV1? rules=null,GlApprovalEvidenceV1? gl=null,BudgetApprovalEvidenceV1? budget=null,AssetApprovalEvidenceV1? asset=null,FeatureApproval? feature=null,Erp.QuoteApprovalParticipantV1? quotes=null)
+public sealed class ApprovalBusinessEvidenceV2(ToolDispositionApprovalOwnerV1 tools,ControlledDocumentReviewOwnerV1? documents=null,RequirementSetReviewOwnerV1? sets=null,IterationReviewOwnerV1? iterations=null,LocationRuleReviewOwnerV1? rules=null,GlApprovalEvidenceV1? gl=null,BudgetApprovalEvidenceV1? budget=null,AssetApprovalEvidenceV1? asset=null,FeatureApproval? feature=null,Erp.QuoteApprovalParticipantV1? quotes=null,
+    Mes.IpqcApprovalV1? ipqc=null)
 {
     internal Task<string> Withdrawal(ApprovalSubmitCommandV2 original,ApprovalWithdrawCommandV2 command,bool current,CancellationToken ct)
         =>original.Subject.BusinessOwner == ApprovalBusinessProfileV2.QuoteOwner && quotes != null
@@ -35,6 +36,8 @@ public sealed class ApprovalBusinessEvidenceV2(ToolDispositionApprovalOwnerV1 to
             :throw new ScopeAuthorizationExceptionV1("WITHDRAW_OWNER_NOT_ADOPTED",422);
     internal async Task<ApprovalBusinessIntakeProofV2> Intake(ApprovalSubmissionWireV2.Parsed incoming,CancellationToken ct)
     {
+        if (incoming.Value.Subject.BusinessOwner == Mes.IpqcApprovalV1.Owner && ipqc != null)
+            return await ipqc.Intake(incoming, ct);
         if (incoming.Value.Subject.BusinessOwner == FeatureApproval.BusinessOwner && feature != null)
             return await feature.Intake(incoming,ct);
         if (incoming.Value.Subject.BusinessOwner == ApprovalBusinessProfileV2.QuoteOwner && quotes != null)
@@ -60,6 +63,8 @@ public sealed class ApprovalBusinessEvidenceV2(ToolDispositionApprovalOwnerV1 to
     internal async Task<ApprovalBusinessDecisionProofV2> Decision(ApprovalSubmitCommandV2 original,
         Guid? principal,bool deciding,CancellationToken ct,bool approving=true)
     {
+        if (original.Subject.BusinessOwner == Mes.IpqcApprovalV1.Owner && ipqc != null)
+            return await ipqc.Decision(original, principal, deciding, ct);
         if (original.Subject.BusinessOwner == FeatureApproval.BusinessOwner && feature != null)
             return await feature.Decision(original,principal,deciding,ct);
         if (original.Subject.BusinessOwner == ApprovalBusinessProfileV2.QuoteOwner && quotes != null)
@@ -94,6 +99,8 @@ public sealed class ApprovalBusinessEvidenceV2(ToolDispositionApprovalOwnerV1 to
     internal Task<string[]> Requirements(ApprovalSubmitCommandV2 original,ApprovalBusinessDecisionProofV2 policy,
         ApprovalVoteV2[] votes,bool approved,CancellationToken ct)
     {
+        if (original.Subject.BusinessOwner == Mes.IpqcApprovalV1.Owner && ipqc != null)
+            return Task.FromResult(Mes.IpqcApprovalV1.Requirements(original, votes, approved));
         if (original.Subject.BusinessOwner == FeatureApproval.BusinessOwner && feature != null)
             return Task.FromResult(FeatureApproval.Requirements(original,votes,approved));
         if (original.Subject.BusinessOwner == ApprovalBusinessProfileV2.QuoteOwner && quotes != null)

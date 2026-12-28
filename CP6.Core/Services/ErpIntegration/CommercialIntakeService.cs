@@ -33,12 +33,12 @@ public sealed partial class CommercialIntakeService : ICommercialIntakeV1, IInte
 
     // 当前权限与业务共享连接、原生事务和 IAM 写者共同门。法人登记进一步收窄本租户范围。
     private async Task<Access> HoldAsync(NpgsqlConnection db, NpgsqlTransaction tx, Guid tenant, string action,
-        CancellationToken ct, Guid? actor = null, EngineeringIntakeCallerV1? service = null)
+        CancellationToken ct, Guid? actor = null, EngineeringIntakeCallerV1? service = null, bool iamHeld = false)
     {
         if (tenant == Guid.Empty || (actor == null) == (service == null)) throw Failure("FORBIDDEN");
         await using var core = await SharedCore(db, tx, tenant, ct);
         // 获取锁本身会递增根修订，跨请求只绑定有效权限和登记代次。
-        await AuthenticationCompletionGateV1.AcquireAsync(core, ct);
+        if (!iamHeld) await AuthenticationCompletionGateV1.AcquireAsync(core, ct);
         if (!await core.Database.SqlQueryRaw<bool>("SELECT cp6_scope_authorization_v1.writers_ready() AS \"Value\"").SingleAsync(ct))
             throw Failure("AUTHORITY_FENCE_UNAVAILABLE");
         var now = await store.NowAsync(db, tx, ct);

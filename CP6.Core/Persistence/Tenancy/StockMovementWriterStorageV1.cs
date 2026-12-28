@@ -181,7 +181,8 @@ internal static class StockMovementWriterStorageV1
             GRANT EXECUTE ON FUNCTION cp6_stock_movement_writer_v1.record_department(uuid,uuid,uuid,uuid),
                 cp6_stock_movement_writer_v1.record_audit(uuid,uuid,text,timestamp,timestamp,jsonb) TO {{roles}};
             -- 已核对原库存读权，并在同一安装事务授予移库 schema 的 USAGE。
-            GRANT EXECUTE ON FUNCTION cp6_stock_move_v1.has_pending_purchase_pool(uuid,uuid[],pg_snapshot) TO {{roles}};
+            GRANT EXECUTE ON FUNCTION cp6_stock_move_v1.has_pending_purchase_pool(uuid,uuid[],pg_snapshot),
+                cp6_stock_move_v1.has_reservation_pool(uuid,uuid) TO {{roles}};
             """);
 
         return roles;

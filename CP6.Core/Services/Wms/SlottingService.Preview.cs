@@ -8,7 +8,11 @@ public partial class SlottingService
 {
     // 只在 Owner 内预览不可变输入。旧分析、批准及取消入口继续拒绝未采用的写入。
     internal async Task<SlottingPreviewV1> PreviewSlottingAsync(SlottingInputV1 input,
-        SlottingSelectionV1? selection = null, SlottingDraftV1? previous = null, CancellationToken ct = default)
+        SlottingSelectionV1? selection = null, SlottingDraftV1? previous = null, CancellationToken ct = default) =>
+        await PreviewCoreAsync(input, selection, previous, null, ct);
+
+    private async Task<SlottingPreviewV1> PreviewCoreAsync(SlottingInputV1 input, SlottingSelectionV1? selection,
+        SlottingDraftV1? previous, KindRequest? kinds, CancellationToken ct)
     {
         Task<SlottingPreviewV1> Attempt() => Owner.ExecuteAsync(OperationsOwnerV1.Slotting, "analyze", false,
             async (access, token) =>
@@ -28,6 +32,13 @@ public partial class SlottingService
                     throw Error("SLOT_PREVIEW_INVALID", 400);
 
                 var analysis = SlottingAbcV1.Classify(input);
+                if (kinds != null)
+                    return await ResolveKinds(access, analysis, scope, selection ?? throw Error("SLOT_SELECTION_INVALID", 400),
+                        previous, kinds, token);
+                // 已经绑定正式原件的草稿必须重新走 MASTER，不能降级为隔离输入。
+                if (selection is { Moves.IsDefault: false } && selection.Moves.Any(Formal)
+                    || previous is { Moves.IsDefault: false } && previous.Moves.Any(m => Formal(m.Selection)))
+                    return new SlottingPreviewV1(analysis, null, "UNKNOWN");
                 if (analysis.State != "COMPLETE") return new SlottingPreviewV1(analysis, null, analysis.State);
                 return selection == null ? new SlottingPreviewV1(analysis, null, null)
                     : SlottingProposalV1.Freeze(analysis, selection, previous);
@@ -37,7 +48,8 @@ public partial class SlottingService
         for (var attempt = 0; ; attempt++)
         {
             try { return await Attempt(); }
-            catch (OrderPriceCorrectionException error) when (error.Message == "ACTION_FORBIDDEN")
+            catch (OrderPriceCorrectionException error) when (error.Message == "ACTION_FORBIDDEN"
+                || kinds != null && error.Status is 403 or 404)
             {
                 throw Error("OBJECT_NOT_FOUND", 404);
             }

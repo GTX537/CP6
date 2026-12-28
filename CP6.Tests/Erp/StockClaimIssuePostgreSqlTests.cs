@@ -223,5 +223,6 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             owner.ExecuteAsync(OperationsOwnerV1.Stock,"query",false,
                 (access,ct)=>stock.ReadSourceCommandWithinOwnerAsync(access,provider,correctionCommand,ct),default))).Status);
         Assert.Equal(beforeConsume, duringConsume);
+        await CheckCorrectionHistory(h,dimensions,pool.Id,correction.OriginalMovement);
     }
 }

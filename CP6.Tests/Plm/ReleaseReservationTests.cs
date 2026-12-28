@@ -54,7 +54,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private static ReleaseReservationService Reservations(Harness h, ReservationFixture f) =>
         new(h.Db, ReleaseAuthority(h), ScopeFence(h), ExecutionOwner(h), PermitOwner(h, f.Files, f.Clock));
 
-    private async Task<ReservationFixture> SignedReservationSource(Harness h, Func<Task>? beforeFreeze = null, TimeSpan? validity = null)
+    private async Task<ReservationFixture> SignedReservationSource(Harness h, Func<Task>? beforeFreeze = null, TimeSpan? validity = null,
+        TimeSpan? engineeringPolicyValidity = null)
     {
         // 同一测试会话准备签署来源。各 Owner 仍自行开始并结束事务，竞争方保留独立连接。
         await h.Db.Database.OpenConnectionAsync();
@@ -64,8 +65,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             h.Db.Sys_Users.Add(new() { Id = meterOwner, UserName = "预约计量签认人", Password = "SIMULATED", RoleId = 72 });
             await h.Db.SaveChangesAsync();
             h.Db.ChangeTracker.Clear();
-            var (source, _) = await InternalFreezeSource(h, true, singleOutput: true);
-            var f = await BaselineSetup(h, source: source, additionalProjectMember: meterOwner, beforeCheck: async () =>
+            var (source, _) = await InternalFreezeSource(h, true, singleOutput: true, policyValidity: engineeringPolicyValidity);
+            var f = await BaselineSetup(h, source: source, additionalProjectMember: meterOwner, policyValidity: engineeringPolicyValidity, beforeCheck: async () =>
             {
                 await EngineeringAction(h, "plm-engineering-baseline", "release-request");
                 foreach (var action in new[] { "query", "apply", "policy", "meter", "decide", "control", "reserve" })

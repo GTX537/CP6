@@ -14,6 +14,21 @@ namespace CP6.Core.Services.Integration;
 /// <summary>Current original-session authority for independent manufacturing, reporting, outbound and inbound operations.</summary>
 public sealed partial class OperationsOwnerV1
 {
+    // 只有创建原生写事务的外层能登记。共享主体列表或持有子动作围栏不代表拥有根终检。
+    private sealed record StockRoot(OperationsAccessV1 Parent, Guid Tenant, System.Data.Common.DbTransaction Native);
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IDbContextTransaction, StockRoot> StockRoots = new();
+
+    internal static void RequireStockRoot(CP6Context context, OperationsAccessV1 parent)
+    {
+        if (!parent.OwnsContext(context) || !parent.HoldsWriteFence ||
+            context.Database.CurrentTransaction is not { } tx || !StockRoots.TryGetValue(tx, out var root) ||
+            !ReferenceEquals(root.Parent, parent) || root.Tenant != context.CurrentTenantId ||
+            !ReferenceEquals(tx.GetDbTransaction(), root.Native) ||
+            !ReferenceEquals(root.Native.Connection, context.Database.GetDbConnection()) ||
+            root.Native.IsolationLevel != IsolationLevel.ReadCommitted)
+            throw Wms.StockKernel.StockProfileRegistryV1.NativeRequired();
+    }
+
     internal const string Mes = "mes-work-order", Outbound = "wms-outbound-order",
         Production = "mes-production-result", Inbound = "wms-inbound-order", Receipt = "wms-inbound-receipt",
         Stock = "wms-stock", StockTake = "wms-stocktake", WmsDashboard = "wms-dashboard", MesDashboard = "mes-dashboard", Defect = "mes-defect", MaterialShortage = "wms-material-shortage", LotTrace = "wms-lot-trace", CrossDock = "wms-cross-dock", Slotting = "wms-slotting", Vmi = "wms-vmi", Kitting = "wms-kitting", ReportCenter = "wms-report-center", Warehouse = "wms-warehouse", Location = "wms-location", Routing = "wms-outbound-routing",
@@ -114,6 +129,8 @@ public sealed partial class OperationsOwnerV1
             : throw new OrderPriceCorrectionException("ACTION_FORBIDDEN",403);
     internal Task<Authority> QualityPolicyAuthorityAsync(Guid actor,CancellationToken ct)
         =>AuthorityCoreAsync(QualitySpecification,"review-policy",actor,true,ct);
+    internal Task<Authority> IpqcSubmissionAuthorityAsync(Guid actor, CancellationToken ct)
+        => AuthorityCoreAsync(Quality, "ipqc.propose", actor, true, ct);
     internal Task<Authority> LocationRuleReviewAuthorityAsync(string resource,string action,Guid actor,CancellationToken ct)
         => action=="query" || resource==LocationRule && action is "review-policy" or "review-submit" or "review-decide" or "review-withdraw"
             ? AuthorityCoreAsync(resource,action,actor,true,ct) : throw new OrderPriceCorrectionException("ACTION_FORBIDDEN",403);
@@ -183,13 +200,26 @@ public sealed partial class OperationsOwnerV1
             partnerWrite ? new PartnerWriteGrant(catalogRevision, CanReadProfile()) : null);
     }
 
-    internal async Task<T> ExecuteAsync<T>(string resource,string action,bool write,
+    internal Task<T> ExecuteAsync<T>(string resource,string action,bool write,
         Func<OperationsAccessV1,CancellationToken,Task<T>> body,CancellationToken ct=default, OperationsDelegationV1? delegation=null,
         Func<CancellationToken,Task<string>>? actionAtFence=null,bool readOnlyAuthorityFence=false,
         Func<Guid,CancellationToken,Task<string>>? scopedActionAtFence=null,
         bool partnerExportSnapshot=false, bool retrySerialization=true, bool serializableFinanceWrite=false,
         bool serializablePurchaseReceipt=false, bool resourceFactSnapshot=false,
-        Func<CancellationToken, Task<MesCompletionSessionV1>>? resourceFactSession=null, bool stockQualitySnapshot=false)
+        Func<CancellationToken, Task<MesCompletionSessionV1>>? resourceFactSession=null, bool stockQualitySnapshot=false,
+        bool confirmReportAbort=false) =>
+        ExecuteCoreAsync(resource, action, write, body, ct, delegation, actionAtFence, readOnlyAuthorityFence,
+            scopedActionAtFence, partnerExportSnapshot, retrySerialization, serializableFinanceWrite, serializablePurchaseReceipt,
+            resourceFactSnapshot, resourceFactSession, stockQualitySnapshot, confirmReportAbort);
+
+    private async Task<T> ExecuteCoreAsync<T>(string resource,string action,bool write,
+        Func<OperationsAccessV1,CancellationToken,Task<T>> body,CancellationToken ct=default, OperationsDelegationV1? delegation=null,
+        Func<CancellationToken,Task<string>>? actionAtFence=null,bool readOnlyAuthorityFence=false,
+        Func<Guid,CancellationToken,Task<string>>? scopedActionAtFence=null,
+        bool partnerExportSnapshot=false, bool retrySerialization=true, bool serializableFinanceWrite=false,
+        bool serializablePurchaseReceipt=false, bool resourceFactSnapshot=false,
+        Func<CancellationToken, Task<MesCompletionSessionV1>>? resourceFactSession=null, bool stockQualitySnapshot=false,
+        bool confirmReportAbort=false, FormalQuoteOwnerV1.PartnerValidation? quotePartner=null)
     {
         // 旧重试递归只传既有参数，在分派之前拒绝非法的事实入口组合。
         if (stockQualitySnapshot && (resource != Stock || action != "query" || write || delegation != null)
@@ -244,7 +274,7 @@ public sealed partial class OperationsOwnerV1
             else await AuthenticationCompletionGateV1.AcquireAsync(db,ct);
             if (prefetch is not null && await BpUseScopeGate.IsCutoverAsync(db, ct))
                 throw new OrderPriceCorrectionException("TECHNICAL_RETRY", 503);
-            if (!bpScopeGate) await LockGraph(write,ct,resource);
+            if (!bpScopeGate && quotePartner == null) await LockGraph(write,ct,resource);
             if (resource == EngineeringBaseline)
                 await CP6.Core.Services.Plm.EngineeringBaselineSourceFenceV1.Begin(db, ct);
             if(delegation!=null && (!write || !ReferenceEquals(delegation.Context,db)
@@ -261,7 +291,14 @@ public sealed partial class OperationsOwnerV1
             // 预取只能使旧意图失效。业务体和审计使用锁内重新认证后的权限，提交前仍走完整终检。
             if (prefetch is not null) RequireUnchangedAuthority(prefetch, authority);
             var access=new OperationsAccessV1(db,this,authority,storedSubjectSource:session == null ? null :
-                (related, operation, t) => AuthorityCoreAsync(related, operation, subject, true, t)){HoldsWriteFence=write};
+                (related, operation, t) => AuthorityCoreAsync(related, operation, subject, true, t))
+            {
+                HoldsWriteFence = write,
+                // 专门会话分支不使用类型，也没有整批有效期核对。不提供登记处，误用时明确拒绝。
+                KindWindow = session == null ? new() : null
+            };
+            if (write && resource == Stock && delegation == null)
+                StockRoots.Add(tx, new(access, db.CurrentTenantId, tx.GetDbTransaction()));
             if(delegation!=null)
             {
                 if(authority.Source.SubjectId!=delegation.Subject || authority.Source.SourcePermissionVersion!=delegation.PermissionVersion)
@@ -273,7 +310,7 @@ public sealed partial class OperationsOwnerV1
                 request.Items[AuditEvidenceV1.PermissionVersionItem] = authority.Source.SourcePermissionVersion;
             var result=await body(access,ct);
             if (session == null)
-                await ValidateFinalAuthorityAsync(access,authority.Source.SubjectId,ct);
+                await ValidateRootAuthorityAndKindWindowAsync(access,authority.Source.SubjectId,ct);
             else
             {
                 await access.ValidateFinalAsync(ct);
@@ -281,6 +318,10 @@ public sealed partial class OperationsOwnerV1
                     RequireUnchangedAuthority(initial, await AuthorityCoreAsync(initial.Resource, initial.Action, subject, true, ct));
                 await RequireResourceFactSessionAsync(session, ct);
             }
+            // 报价参加者及当前授权终检都可能等待。最后一次整体期限判断必须在这些等待之后。
+            if (quotePartner != null) await quotePartner.Validate(subject, ct);
+            // 专业事实的有效期必须覆盖最后一次授权等待。
+            if (access.IpqcFinalCheck is { } check) await check(ct);
             ct.ThrowIfCancellationRequested();
             committing = true;
             if (write && resource == BusinessPartner && tx.GetDbTransaction() is Npgsql.NpgsqlTransaction native)
@@ -293,6 +334,12 @@ public sealed partial class OperationsOwnerV1
         {
             Exception? rollback=null;
             if(tx!=null)try{await tx.RollbackAsync(CancellationToken.None);}catch(Exception failure){rollback=failure;}
+            // 仅固定报表选择此协议。只有事务边界知道是否已发出提交及回滚是否成功。
+            if (confirmReportAbort && resource == ReportCenter && tx != null && !committing && rollback == null &&
+                (error is not OrderPriceCorrectionException || error is OrderPriceCorrectionException
+                    { Status: 503, Message: "AUTHORITY_FENCE_UNAVAILABLE" or "TECHNICAL_RETRY" }) &&
+                error.GetBaseException() is Npgsql.PostgresException { SqlState: "40001" or "40P01" })
+                throw new CP6.Core.Services.Wms.StockKernel.StockProfileExecutorV1.PostingConflict(error);
             if ((rollback==null || committing) &&
                 (CP6.Core.Services.Wms.StockKernel.StockProfileExecutorV1.ConfirmedPostingAbort(tx,error) ||
                  (serializablePurchaseReceipt || resource == Replenish && action == "generate" && actionAtFence != null) && write && tx!=null &&

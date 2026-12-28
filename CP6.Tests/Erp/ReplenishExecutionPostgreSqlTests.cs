@@ -135,7 +135,26 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         {var body=await response.Content.ReadAsStringAsync();Assert.True(response.StatusCode==HttpStatusCode.OK,body);order=JsonSerializer.Deserialize<RepOrderV1>(body,RepJson)!;}
         var command=Exec(order);
         using(var response=await host.Send(OperationsRequest(creatorCookies,HttpMethod.Post,path+"/complete",command)))
-        {Assert.Equal(HttpStatusCode.OK,response.StatusCode);order=JsonSerializer.Deserialize<RepOrderV1>(await response.Content.ReadAsStringAsync(),RepJson)!;Assert.Equal("MOVED",order.Lifecycle);Assert.Single(order.StockReceiptRefs);}
+        {
+            await WeeklyObservation.RunAsync("53.complete", async () =>
+            {
+                var code = "NONE";
+                if (!response.IsSuccessStatusCode)
+                {
+                    try
+                    {
+                        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                        code = json.RootElement.ValueKind == JsonValueKind.Object &&
+                            json.RootElement.TryGetProperty("code", out var error) && error.ValueKind == JsonValueKind.String
+                            ? WeeklyObservation.Code(error.GetString()) : "UNCLASSIFIED";
+                    }
+                    catch (JsonException) { code = "NON_JSON"; }
+                }
+                var moves = await h.Db.Database.SqlQuery<int>($"SELECT count(*)::int AS \"Value\" FROM cp6_stock_move_v1.decisions WHERE tenant_id={h.Tenant}").SingleAsync();
+                WeeklyObservation.Record("53.complete", new { status = (int)response.StatusCode, code, moves });
+            });
+            Assert.Equal(HttpStatusCode.OK,response.StatusCode);order=JsonSerializer.Deserialize<RepOrderV1>(await response.Content.ReadAsStringAsync(),RepJson)!;Assert.Equal("MOVED",order.Lifecycle);Assert.Single(order.StockReceiptRefs);
+        }
         using(var response=await host.Send(OperationsRequest(creatorCookies,HttpMethod.Get,"/api/wms/replenish/v1/operations/"+command.Command.CommandKey,null)))
         {Assert.Equal(HttpStatusCode.OK,response.StatusCode);var result=JsonDocument.Parse(await response.Content.ReadAsStringAsync());Assert.Equal("MOVED",result.RootElement.GetProperty("result").GetProperty("lifecycle").GetString());}
     }
@@ -155,7 +174,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await using var h=await Seed();var f=await RepExecutionSetup(h);var order=await IssueExecution(f);var id=Guid.Parse(order.Ref.Id);
         var menu=await h.Db.Sys_Menus.Where(x=>x.MenuKey=="wms-transfer-request").Select(x=>x.MenuId).SingleAsync();
         await h.Db.Sys_RoleActions.Where(x=>x.MenuId==menu&&x.RoleId==72&&x.ActionCode=="approve").ExecuteDeleteAsync();
-        Assert.Equal(403,(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>f.Owner.ExecutionAsync(id,"complete",Exec(order)))).Status);
+        var denied = await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>f.Owner.ExecutionAsync(id,"complete",Exec(order)));
+        WeeklyObservation.Run("54.complete", () =>
+            WeeklyObservation.Record("54.complete", new { denied.Status, code = WeeklyObservation.Code(denied.Message) }));
+        Assert.Equal(403,denied.Status);
         Assert.Equal("TASK_ISSUED",(await f.Owner.OrderAsync(id)).Lifecycle);
         Assert.Equal(0,await h.Db.Database.SqlQuery<int>($"SELECT count(*)::int AS \"Value\" FROM cp6_stock_move_v1.decisions WHERE tenant_id={h.Tenant}").SingleAsync());
     }

@@ -1,5 +1,28 @@
 namespace CP6.Space.Contracts;
 
+public sealed record SpaceMasterCommand(
+    ApplySpaceElementCommandBatchRequest? Elements,
+    ApplySpaceLayoutCommandBatchRequest? Layout,
+    string? ProposalHash = null);
+
+public sealed record SpaceMasterCheck(SpaceMasterCommand? Master, ApplySpaceLocationCodesRequest? Coding);
+
+public readonly record struct SpaceMasterContext(Guid TenantId, Guid ActorId, Guid ModelVersionId, Guid FloorLogicalId,
+    long FloorRevision, long ContentRevision);
+
+public readonly record struct SpaceMasterRegistration(Guid ModelVersionId, Guid FloorLogicalId, Guid CommandBatchId,
+    string Registration, string Assessment, string? Reason = null);
+
+public sealed record SpaceMasterChange(string Kind, Guid LogicalId, string? Before, string After,
+    string? Reference, string? Conflict, bool Published = false);
+
+public sealed record SpaceMasterProposal(Guid ModelVersionId, Guid FloorLogicalId, Guid CommandBatchId,
+    long BaseFloorRevision, long BaseContentRevision, string ProposalHash,
+    IReadOnlyList<SpaceMasterChange> Changes, System.Text.Json.JsonElement Expected)
+{
+    public int PublishedLocationCount => Changes.Count(x => x.Published);
+}
+
 public static class SpaceDesignCodingContract
 {
     public const int SchemaVersion = 1;

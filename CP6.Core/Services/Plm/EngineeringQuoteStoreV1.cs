@@ -9,6 +9,26 @@ using static CP6.Core.Services.Plm.EngineeringProductValuesV1;
 
 namespace CP6.Core.Services.Plm;
 
+public sealed partial class EngineeringQuoteOwnerV1
+{
+    // 只供报价在当前事务中复算 I07。旧工程命令及查询继续使用原时钟。
+    private sealed class AdmissionClock(DateTimeOffset at) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => at;
+    }
+
+    internal async Task<EngineeringQuoteDecisionV1> CheckQuotePartner(CP6Context context, Npgsql.NpgsqlTransaction tx,
+        EngineeringQuoteQueryV1 query, CancellationToken ct)
+    {
+        scope.RequireTransaction();
+        var at = await db.Database.SqlQueryRaw<DateTimeOffset>(
+            """SELECT pg_catalog.clock_timestamp() AS "Value" """).SingleAsync(ct);
+        var reader = new EngineeringQuoteOwnerV1(db, owner, scope, runtime, baselines, sets, new AdmissionClock(at));
+        var seen = await reader.QueryForAdmissionAsync(context, tx, query, ct) ?? throw Error("OBJECT_FORBIDDEN", 404);
+        return await reader.RecheckForAdmissionAsync(context, tx, query, seen, ct);
+    }
+}
+
 internal sealed class EngineeringQuoteStoreV1(CP6Context db, ScopeAuthorizationSnapshotV1 scope, string evidenceMode)
 {
     private readonly Guid environment = scope.EnvironmentId;
@@ -24,14 +44,24 @@ internal sealed class EngineeringQuoteStoreV1(CP6Context db, ScopeAuthorizationS
 
     internal static async Task RequireCommitted(CP6Context context, CancellationToken ct)
     {
-        if (!await context.Database.SqlQueryRaw<bool>("""
-            SELECT pg_catalog.current_setting('track_counts') = 'on' AND NOT EXISTS (
-                SELECT FROM pg_catalog.pg_stat_xact_all_tables AS written
-                WHERE written.relid <> 'cp6_platform_admin_guard_v1.root'::regclass
-                  AND (written.n_tup_ins > 0 OR written.n_tup_upd > 0 OR written.n_tup_del > 0)
-            ) AS "Value"
-            """).SingleAsync(ct)) throw Error("ENGINEERING_QUOTE_UNCOMMITTED", 409);
+        if (await CommittedCut(context, ct) == null) throw Error("ENGINEERING_QUOTE_UNCOMMITTED", 409);
     }
+
+    // 后端尚未上报的计数可跨提交残留。实际 DML 还会持有该关系的 RowExclusiveLock，
+    // 释放保存点时由父事务继承，提交才释放。仅有预锁或仅有旧计数均不能证明自写。
+    internal static Task<string?> CommittedCut(CP6Context context, CancellationToken ct) =>
+        context.Database.SqlQueryRaw<string>("""
+            SELECT pg_catalog.pg_current_snapshot()::text AS "Value"
+            WHERE pg_catalog.current_setting('track_counts') = 'on'
+              AND NOT EXISTS (
+                SELECT FROM pg_catalog.pg_locks held
+                JOIN pg_catalog.pg_stat_xact_all_tables written ON written.relid=held.relation
+                WHERE held.pid=pg_catalog.pg_backend_pid() AND held.granted
+                  AND held.locktype='relation' AND held.mode='RowExclusiveLock'
+                  AND written.relid <> 'cp6_platform_admin_guard_v1.root'::regclass
+                  AND (written.n_tup_ins > 0 OR written.n_tup_upd > 0 OR written.n_tup_del > 0)
+              )
+            """).SingleOrDefaultAsync(ct);
 
     internal Task Hold(string issuer, Guid id, CancellationToken ct)
     {

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using CP6.Entity.DomainModels.Space;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
 namespace CP6.Core.Services.Space.Observability;
@@ -48,12 +49,25 @@ public sealed class SpaceAuditWriter : ISpaceAuditWriter
                 throw new InvalidOperationException(
                     "SPACE_AUDIT_TENANT_CONTEXT_MISMATCH");
 
-            db.SpaceAuditEvents.Add(Materialize(
+            var audit = Materialize(
                 input,
                 executionContext,
                 DateTime.UtcNow,
-                evidence));
+                evidence);
+            var ids = input.PortalBindingIds?.Distinct().ToArray();
+            await using var tx = ids is { Length: > 0 } ? await db.Database.BeginTransactionAsync(ct) : null;
+            db.SpaceAuditEvents.Add(audit);
             await db.SaveChangesAsync(ct);
+            if (tx is not null)
+            {
+                // 原件号来自本次读取。审计事件和全部引用必须一起提交，不能截断站点清单。
+                var inserted = await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    INSERT INTO cp6_space_s5_v1.binding_references(tenant_id,binding_id,reference_id)
+                    SELECT {audit.TenantId},id,{audit.Id} FROM unnest({ids!}) AS u(id)
+                    """, ct);
+                if (inserted != ids!.Length) throw new InvalidOperationException("SPACE_S5_AUDIT_REFERENCE_INCOMPLETE");
+                await tx.CommitAsync(ct);
+            }
             return true;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

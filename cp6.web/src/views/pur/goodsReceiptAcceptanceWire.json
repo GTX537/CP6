@@ -1,0 +1,91 @@
+{
+  "receipt": {
+    "id": "0af20611-8dcf-5740-5237-703832362030",
+    "scopeVersion": "1",
+    "scopeTag": "\u0022GR1:0af20611-8dcf-5740-5237-703832362030:1:3e3e5ec3d6aea33626a254d17546f9983a02b75456ae95d454360201af6dd130\u0022",
+    "physical": "RECEIVED",
+    "amounts": [
+      {
+        "partId": "e0899e96-a051-bbb0-8fda-87014d6aa8d2",
+        "coordinateUnit": {
+          "id": "EA",
+          "version": "1"
+        },
+        "effectiveQuantity": "100.00000000",
+        "originalPhysicalQuantity": "100"
+      }
+    ]
+  },
+  "ready": {
+    "receiptId": "0af20611-8dcf-5740-5237-703832362030",
+    "requiredScope": "1",
+    "projectedScope": null,
+    "scopeTag": "\u0022GR1:0af20611-8dcf-5740-5237-703832362030:1:3e3e5ec3d6aea33626a254d17546f9983a02b75456ae95d454360201af6dd130\u0022",
+    "tag": "\u0022GRA1:0af20611-8dcf-5740-5237-703832362030:1:5fe1199791182e31a01720b31c1591d3ae29b156047c44854c4403ec16573a5d\u0022",
+    "heads": "9801d468abcac2d89a688eafd32aad05548c6e4b2dad1945ef9678dbe00bd001",
+    "applicationId": null,
+    "targetApplicationId": "3ec9af64-1284-bf02-2a43-e7362fbe130b",
+    "professional": "DECIDED",
+    "commercial": "READY",
+    "stock": "APPLIED",
+    "po": "PENDING",
+    "accepted": null,
+    "poAccepted": null,
+    "available": null,
+    "lines": [
+      {
+        "partId": "e0899e96-a051-bbb0-8fda-87014d6aa8d2",
+        "effective": "100.00000000",
+        "unit": "EA",
+        "taskId": "32dbbfa9-1342-444b-bc3b-2650e84bf1a4",
+        "decisionId": "db7a4a1e-4ccf-522a-b967-003dd628ac20",
+        "professional": "DECIDED",
+        "stock": "APPLIED",
+        "accepted": null,
+        "rejected": null,
+        "hold": null,
+        "pending": null
+      }
+    ]
+  },
+  "result": {
+    "requestKey": "6c4a750d-17a1-4bfe-b09c-fef22dc8841a",
+    "receiptId": "0af20611-8dcf-5740-5237-703832362030",
+    "tag": "\u0022GRA1:0af20611-8dcf-5740-5237-703832362030:1:5fe1199791182e31a01720b31c1591d3ae29b156047c44854c4403ec16573a5d\u0022",
+    "heads": "9801d468abcac2d89a688eafd32aad05548c6e4b2dad1945ef9678dbe00bd001",
+    "applicationId": "3ec9af64-1284-bf02-2a43-e7362fbe130b",
+    "state": "COMMITTED"
+  },
+  "applied": {
+    "receiptId": "0af20611-8dcf-5740-5237-703832362030",
+    "requiredScope": "1",
+    "projectedScope": "1",
+    "scopeTag": "\u0022GR1:0af20611-8dcf-5740-5237-703832362030:1:3e3e5ec3d6aea33626a254d17546f9983a02b75456ae95d454360201af6dd130\u0022",
+    "tag": "\u0022GRA1:0af20611-8dcf-5740-5237-703832362030:1:d454edb5e29629bbd9bb03d58aedb2382eed02c48257dc71f4a5b5814a33d4c4\u0022",
+    "heads": "9801d468abcac2d89a688eafd32aad05548c6e4b2dad1945ef9678dbe00bd001",
+    "applicationId": "3ec9af64-1284-bf02-2a43-e7362fbe130b",
+    "targetApplicationId": null,
+    "professional": "DECIDED",
+    "commercial": "APPLIED",
+    "stock": "APPLIED",
+    "po": "APPLIED",
+    "accepted": "90.00000000",
+    "poAccepted": "90.000000",
+    "available": null,
+    "lines": [
+      {
+        "partId": "e0899e96-a051-bbb0-8fda-87014d6aa8d2",
+        "effective": "100.00000000",
+        "unit": "EA",
+        "taskId": "32dbbfa9-1342-444b-bc3b-2650e84bf1a4",
+        "decisionId": "db7a4a1e-4ccf-522a-b967-003dd628ac20",
+        "professional": "DECIDED",
+        "stock": "APPLIED",
+        "accepted": "90.00000000",
+        "rejected": "10.00000000",
+        "hold": "0.00000000",
+        "pending": "0.00000000"
+      }
+    ]
+  }
+}

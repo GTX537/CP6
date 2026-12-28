@@ -2,6 +2,7 @@
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { useTOr } from '@/i18n/tOr'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { sceneApi } from '@/api/space/scene'
 import { useSpaceEditorStore } from '@/stores/spaceEditor'
@@ -31,6 +32,7 @@ import { pointInPolygon } from '@/space-editor/interact/collide/CollisionHint'
 import { parseEditorPolygon } from '@/space-editor/polygon'
 
 const { t, locale } = useI18n()
+const tr = useTOr()
 const route = useRoute()
 const router = useRouter()
 const store = useSpaceEditorStore()
@@ -612,8 +614,11 @@ async function handleSave(): Promise<void> {
     await store.save(floorId.value)
     ElMessage.success(t('保存成功'))
   } catch (err: unknown) {
-    const e = err as { response?: { status?: number } }
-    if (e?.response?.status === 409) {
+    const e = err as { response?: { status?: number; data?: { message?: string; code?: string } } }
+    const data = e?.response?.data
+    if (data?.code === 'SPACE_LOCATION_REFERENCED' || data?.message === 'SPACE_LOCATION_REFERENCED') {
+      ElMessage.error(tr('SPACE_LOCATION_REFERENCED', '库位已有正式引用，不能改码、改挂或删除。请保留原库位并核对来源。'))
+    } else if (e?.response?.status === 409) {
       ElMessage.error(t('该楼层已被他人修改，请刷新后重试'))
     } else {
       ElMessage.error(t('保存失败'))

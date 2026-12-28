@@ -1,4 +1,5 @@
 using System.Globalization;
+using CP6.Core.Services.Erp;
 using CP6.Core.Services.Plm;
 using CP6.Entity.DomainModels.Plm;
 using static CP6.Core.Services.Mes.MaterialValuesV1;
@@ -22,6 +23,7 @@ internal static class ProductionExecutionDecisionV1
                 e.Mode != "NONE" || e.Parts.Length != 0 || Number(e.Good) != 0 || Number(e.Defect) != 0))
             throw Error("ACTUAL_EVIDENCE_UNPROVEN");
         e.Time.Normalize();
+        if (e.Action == "START" && e.ScopeMapping is { } mapping) RequireMapping(scope, mapping);
         var output = e.Action == "COMPLETE" && previous != null && Number(previous.Good) > 0
             ? outputs?.SingleOrDefault(o => o.GeneratingOperationOccurrenceId == scope.OccurrenceId && o.Role == "PRIMARY")
             : null;
@@ -29,6 +31,25 @@ internal static class ProductionExecutionDecisionV1
             scope.ProcessId, scope.WorkOrderNo, e.Generation, e.IdentityDomain, e.ExpectedRevision,
             Digest(e), e.Source, e.Action, e.Mode, Format(Number(e.Good)), Format(Number(e.Defect)), e.Time.Value,
             previous?.Good ?? "0", previous?.Defect ?? "0", output?.OutputOccurrenceId.ToString("D") ?? "NONE", e.Targets);
+    }
+
+    internal static void RequireMapping(ProductionScopeV1 scope, ProductionScopeMappingV1 mapping)
+    {
+        if (!Exact(mapping.Registration, "MES_SITE") || !Version(mapping.Registration.Version) ||
+            !Text(mapping.ScopeId) || !Version(mapping.ScopeVersion) || mapping.Unit != scope.Unit ||
+            mapping.UnitRef is not { Owner: UomProfileValuesV1.Owner } unit || unit.Id == Guid.Empty ||
+            !Version(unit.Version) || !Hex(unit.Digest) || mapping.Portions is not { Length: > 0 })
+            throw Error("EXEC_MAPPING_INVALID");
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        var cursor = Number(scope.From);
+        foreach (var portion in mapping.Portions)
+        {
+            if (portion == null || !Text(portion.PortionId) || !ids.Add(portion.PortionId) ||
+                Number(portion.From) != cursor || Number(portion.To) <= cursor)
+                throw Error("EXEC_MAPPING_INVALID");
+            cursor = Number(portion.To);
+        }
+        if (cursor != Number(scope.To)) throw Error("EXEC_MAPPING_INVALID");
     }
 
     internal static ProductionRegistrationV1 Registration(ProductionEvidenceV1 e) =>
@@ -39,7 +60,8 @@ internal static class ProductionExecutionDecisionV1
         if (prior.Scope != e.Scope || Registration(prior) != Registration(e) ||
             prior.PhysicalFrom != e.PhysicalFrom || prior.PhysicalTo != e.PhysicalTo ||
             prior.Permit != e.Permit || prior.Qualification != e.Qualification || prior.Time.Instant() > e.Time.Instant() ||
-            !Equal(prior.Transfers, e.Transfers) || !Equal(prior.Targets, e.Targets))
+            !Equal(prior.Transfers, e.Transfers) || !Equal(prior.Targets, e.Targets) ||
+            !Equal(prior.ScopeMapping, e.ScopeMapping))
             throw Error("EXEC_BINDING_CHANGED");
     }
 

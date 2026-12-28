@@ -20,7 +20,8 @@ internal sealed partial class OperationsAccessV1
         await scope.RequireStockSnapshot(ct);
         var reader = new OperationsAccessV1(db, owner, authority, Authorities)
         {
-            qualitySnapshot = (scope.EnvironmentId, db.Database.CurrentTransaction!.TransactionId)
+            qualitySnapshot = (scope.EnvironmentId, db.Database.CurrentTransaction!.TransactionId),
+            KindWindow = KindWindow
         };
         AtCommit(reader.ValidateFinalAsync);
         return reader;
@@ -41,13 +42,14 @@ internal sealed partial class OperationsAccessV1
         var access = new OperationsAccessV1(db, owner, source, Authorities, storedSubjectSource)
         {
             IntakeCaller = IntakeCaller, HoldsWriteFence = HoldsWriteFence, engineeringRead = engineeringRead,
-            qualitySnapshot = qualitySnapshot
+            qualitySnapshot = qualitySnapshot, KindWindow = KindWindow
         };
         // Final object checks belong to the root transaction too. Register once per
         // cached source; its checks (and deeper sources) are populated by the caller.
         AtCommit(access.ValidateFinalAsync);
         return sources[key]=access;
     }
+    // 调用方自行核对或复读，本访问器的回调不接入根终检，因此不共用类型有效期。
     internal OperationsAccessV1 ForStockRead(CP6Context storage) => new(storage, owner, authority, Authorities);
 
     internal bool CustomerNameReadable=>authority.Fields.Fields.TryGetValue("CustomerName",out var field) && field.CanRead;
@@ -99,9 +101,9 @@ internal sealed partial class OperationsAccessV1
         // Native master table fences serialize other writers; recheck same-transaction changes too.
         await Check(ct);AtCommit(Check);
     }
-    internal IQueryable<StockTake> StockTakes()
+    internal IQueryable<StockTake> StockTakes(bool includeDeleted=false)
     {
-        var rows=db.StockTakes.AsNoTracking().Where(s=>!s.IsDeleted);
+        var rows=db.StockTakes.AsNoTracking().Where(s=>includeDeleted || !s.IsDeleted);
         var details=db.StockTakeDetails.AsNoTracking();
         if(authority.Scope==1)rows=rows.Where(s=>s.Creator==Actor && !details.Any(d=>d.StockTakeNo==s.StockTakeNo && (d.Creator==null || d.Creator!=Actor)));
         else if(authority.Scope!=5)

@@ -5825,7 +5825,10 @@
       "dependencies": [
         "WP02-10",
         "WP02-13",
-        "WP04-10"
+        "WP04-10",
+        "WP04-40",
+        "WP04-41",
+        "WP04-42"
       ],
       "external_prerequisites": [
         "WP02：Main当前授权、可信scope、共享Owner事务/最终fence、原结果账和持久消息"
@@ -5843,9 +5846,39 @@
         "CP6.Core/Services/ErpIntegration/ErpCommerceAuthority.cs",
         "CP6.Core/Services/ErpIntegration/ErpQuotationOrderFactory.cs",
         "cp6.web/src/views/erp/QuotationView.vue",
-        "CP6.WebApi/Controllers/Erp/QuotationController.cs"
+        "CP6.WebApi/Controllers/Erp/QuotationController.cs",
+        "CP6.Core/Services/Erp/FormalQuoteOwnerV1.cs",
+        "CP6.Core/Services/Erp/FormalQuoteOwnerV1.Commands.cs",
+        "CP6.Core/Services/Erp/FormalQuoteContractV1.cs",
+        "CP6.Core/Services/Erp/FormalQuoteStoreV1.cs",
+        "CP6.Core/Services/Erp/QuotationService.cs",
+        "CP6.Core/Services/Integration/OperationsOwnerV1.cs",
+        "CP6.WebApi/Controllers/Erp/FormalQuoteController.cs",
+        "CP6.WebApi/Program.cs",
+        "CP6.WebApi/Seed/ErpPermissionSeed.cs",
+        "CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json",
+        "cp6.web/src/views/erp/quote/FormalQuotePanel.vue",
+        "cp6.web/src/views/erp/quote/formalQuote.ts",
+        "cp6.web/src/views/erp/quote/formalQuoteChecks.ts",
+        "cp6.web/src/views/erp/quote/formalQuoteContract.ts",
+        "CP6.Tests/Erp/FormalQuotePostgreSqlTests.cs",
+        "CP6.Tests/Erp/CommercialIntakePostgreSqlTests.Recovery.cs"
       ],
-      "new_paths": [],
+      "new_paths": [
+        "CP6.Persistence.PostgreSql/Migrations/Core/20261225130000_QuoteAcceptanceFactV1.cs",
+        "CP6.Core/Services/Erp/FormalQuoteOwnerV1.Acceptance.cs",
+        "CP6.Core/Services/Erp/QuoteAcceptanceContractV1.cs",
+        "CP6.Core/Services/Erp/QuoteAcceptanceStoreV1.cs",
+        "CP6.Core/Services/Erp/QuoteCurrentParticipantV1.cs",
+        "CP6.Core/Services/Erp/QuoteFactImpactV1.cs",
+        "CP6.WebApi/Controllers/Erp/QuoteAcceptanceController.cs",
+        "cp6.web/src/views/erp/quote/QuoteAcceptancePanel.vue",
+        "cp6.web/src/views/erp/quote/quoteAcceptance.ts",
+        "cp6.web/src/views/erp/quote/QuoteAcceptancePanel.spec.ts",
+        "CP6.Tests/Erp/QuoteAcceptancePostgreSqlTests.cs",
+        "CP6.Tests/Erp/QuoteAcceptanceRacePostgreSqlTests.cs",
+        "CP6.Tests/Erp/QuoteAcceptanceMigrationPostgreSqlTests.cs"
+      ],
       "acceptance_positive": [
         "重复原接受命令返回同Fact且不扣订单配额",
         "合法后继客户决定保原接受历史及已采用责任"
@@ -5859,9 +5892,45 @@
         "file:Main:CP6.Core/Services/ErpIntegration/ErpCommerceAuthority.cs",
         "file:Main:CP6.Core/Services/ErpIntegration/ErpQuotationOrderFactory.cs",
         "file:Main:cp6.web/src/views/erp/QuotationView.vue",
-        "file:Main:CP6.WebApi/Controllers/Erp/QuotationController.cs"
+        "file:Main:CP6.WebApi/Controllers/Erp/QuotationController.cs",
+        "Main:owner-unit-of-work",
+        "Main:commercial-contract",
+        "Main:dependency-injection",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteOwnerV1.Commands.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteContractV1.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteStoreV1.cs",
+        "file:Main:CP6.Core/Services/Erp/QuotationService.cs",
+        "file:Main:CP6.Core/Services/Integration/OperationsOwnerV1.cs",
+        "file:Main:CP6.WebApi/Controllers/Erp/FormalQuoteController.cs",
+        "file:Main:CP6.WebApi/Program.cs",
+        "file:Main:CP6.WebApi/Seed/ErpPermissionSeed.cs",
+        "file:Main:CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json",
+        "file:Main:cp6.web/src/views/erp/quote/FormalQuotePanel.vue",
+        "file:Main:cp6.web/src/views/erp/quote/formalQuote.ts",
+        "file:Main:cp6.web/src/views/erp/quote/formalQuoteChecks.ts",
+        "file:Main:cp6.web/src/views/erp/quote/formalQuoteContract.ts",
+        "file:Main:CP6.Tests/Erp/FormalQuotePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/CommercialIntakePostgreSqlTests.Recovery.cs",
+        "file:Main:CP6.Persistence.PostgreSql/Migrations/Core/20261225130000_QuoteAcceptanceFactV1.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteOwnerV1.Acceptance.cs",
+        "file:Main:CP6.Core/Services/Erp/QuoteAcceptanceContractV1.cs",
+        "file:Main:CP6.Core/Services/Erp/QuoteAcceptanceStoreV1.cs",
+        "file:Main:CP6.Core/Services/Erp/QuoteCurrentParticipantV1.cs",
+        "file:Main:CP6.Core/Services/Erp/QuoteFactImpactV1.cs",
+        "file:Main:CP6.WebApi/Controllers/Erp/QuoteAcceptanceController.cs",
+        "file:Main:cp6.web/src/views/erp/quote/QuoteAcceptancePanel.vue",
+        "file:Main:cp6.web/src/views/erp/quote/quoteAcceptance.ts",
+        "file:Main:cp6.web/src/views/erp/quote/QuoteAcceptancePanel.spec.ts",
+        "file:Main:CP6.Tests/Erp/QuoteAcceptancePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/QuoteAcceptanceRacePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/QuoteAcceptanceMigrationPostgreSqlTests.cs",
+        "file:Main:CP6.Core/Services/Erp/QuoteIssueStoreV1.cs",
+        "file:Main:CP6.Core/Services/Erp/QuoteResultPublisherV1.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteOwnerV1.Issue.cs",
+        "file:Main:cp6.web/src/views/erp/quote/QuoteIssuePanel.vue"
       ],
-      "notes": "Main规划基线312cde1577e073fa7ce0d317431edabf5d8dd18b，源码差异复用已固定评估。原设计SQLServer写法不照搬；S02-00只决定布局，不授权迁移。旧账/原键/Owner身份及TenantId保留。 设计入口：docs/design-handbook/modules/ERP-QTN-01.md。 本任务负责所改入口的旧writer适配/共同门、schema约束与本地迁移验证；真实数据迁移、环境切换和PrimaryWriter启用由WP14独立任务授权执行。",
+      "notes": "Main规划基线312cde1577e073fa7ce0d317431edabf5d8dd18b，源码差异复用已固定评估。原设计SQLServer写法不照搬；S02-00只决定布局，不授权迁移。旧账/原键/Owner身份及TenantId保留。 设计入口：docs/design-handbook/modules/ERP-QTN-01.md。 本任务负责所改入口的旧writer适配/共同门、schema约束与本地迁移验证；真实数据迁移、环境切换和PrimaryWriter启用由WP14独立任务授权执行。 保留全部原范围与原验收。按同一产品现有 Vue 工作区交付。WP04-40 负责两用途真实参加，WP04-41 负责来源、签发、文档和 H06 共用入口，本卡复核完整签发链、实接接受和停止、更正及恢复并牵头 F08，真实 H07 由 WP04-12 续接。 原范围中的 React 为历史表述。WP04-41 的 QuoteIssueStoreV1.cs、QuoteResultPublisherV1.cs、FormalQuoteOwnerV1.Issue.cs、QuoteIssuePanel.vue 先保留文件互斥，待实际采用后再列入已有入口。F08 固定原选率并复核真实版本，引用读不能代替 F09 交易冻结。 WP04-42 提供同一关系的独立续证。由本卡牵头复验签发数日后客户接受的完整流程，分别核签发、接受的准确用途与回执，原证失效、关系改变、冲突、停用、签认无效或报价到期不得凭旧证接受。保留原范围、正反验收、停止、更正、恢复及 F08。迁移晚于 WP04-41、WP04-42 实际采用版本。",
       "prerequisite_bindings": [
         {
           "requirement": "所属仓库的可信租户、当前授权、同事务原结果及审计基础",
@@ -5871,6 +5940,30 @@
           ],
           "mode": "TASK_DELIVERY",
           "condition": "该仓真实Owner写入前交付；不能以接口存在代替采用。"
+        },
+        {
+          "requirement": "正式报价的两类伙伴用途同事务参加",
+          "task_ids": [
+            "WP04-40"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "Q17 和 Q20 ACCEPT 必须分别走 Main.QTN 的已持门登记，和各自完整业务效果一次提交。停止、补证、历史及当前读不新增用途。不得借用后继 Sales 凭证。"
+        },
+        {
+          "requirement": "已签发文档、版本控制及 H06 同事务参加",
+          "task_ids": [
+            "WP04-41"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "复验 Q17 和原件下载。Q20、Q21、Q44 实接相同的当前版控制与 H06 参加者，保留首版、后继、原链、直报零事件和全部原验收。"
+        },
+        {
+          "requirement": "客户对应关系续证与接受时持锁复验",
+          "task_ids": [
+            "WP04-42"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "在 WP04-41 真实签发后跨日办理 Q20 ACCEPT。原观察过期且只有 CONFIRM 时拒绝，重新取得同一关系的有效证明后，在报价仍有效且客户证据和所有当前门满足时持锁复验，独立登记 SALES_CONFIRM。核验决定位置、账户业务版本、权威、失效与并发，保留历史、原键、全部原验收及 F08。"
         }
       ],
       "source_refs": [
@@ -7415,11 +7508,12 @@
         "WP02-13",
         "WP04-28",
         "WP11-33",
-        "WP11-64"
+        "WP11-64",
+        "WP11-69"
       ],
       "external_prerequisites": [
         "WP02：Main当前授权、可信scope、共享Owner事务/最终fence、原结果账和持久消息",
-        "WP02：完整原资金来源目录与永久fence"
+        "WP11-69 提供真实资金来源完整目录和受保护终态依据，WP11-33 负责真实退款链，WP02 提供公共机制。"
       ],
       "scope": [
         "REFUND_AUTHORIZATION同bundle CREDIT且cap≤gross；当前5S/right/currency/lineage目录",
@@ -7452,7 +7546,7 @@
         "file:Main:cp6.web/src/views/erp/CreditNoteListView.vue",
         "file:Main:CP6.WebApi/Controllers/Erp/CreditNoteController.cs"
       ],
-      "notes": "Main规划基线312cde1577e073fa7ce0d317431edabf5d8dd18b，源码差异复用已固定评估。原设计SQLServer写法不照搬；S02-00只决定布局，不授权迁移。旧账/原键/Owner身份及TenantId保留。 设计入口：docs/design-handbook/modules/ERP-CREDIT-01.md。 本任务负责所改入口的旧writer适配/共同门、schema约束与本地迁移验证；真实数据迁移、环境切换和PrimaryWriter启用由WP14独立任务授权执行。",
+      "notes": "Main规划基线312cde1577e073fa7ce0d317431edabf5d8dd18b，源码差异复用已固定评估。原设计SQLServer写法不照搬；S02-00只决定布局，不授权迁移。旧账/原键/Owner身份及TenantId保留。 设计入口：docs/design-handbook/modules/ERP-CREDIT-01.md。 本任务负责所改入口的旧writer适配/共同门、schema约束与本地迁移验证；真实数据迁移、环境切换和PrimaryWriter启用由WP14独立任务授权执行。 仅真实 REFUND_CASH 证明可显示已退，原授权、全别名、在途与永久关闭须有原 Owner 证据。WP02 只供共同机制。 保留 WP11-64 并增等 WP11-69，模拟不能核销真源验收，不授权启用生产。",
       "prerequisite_bindings": [
         {
           "requirement": "所属仓库的可信租户、当前授权、同事务原结果及审计基础",
@@ -7464,12 +7558,20 @@
           "condition": "该仓真实Owner写入前交付；不能以接口存在代替采用。"
         },
         {
-          "requirement": "退款恢复核对完整真实Funds目录/原执行证据。",
+          "requirement": "资金证据合同及缺源拒绝",
           "task_ids": [
             "WP11-64"
           ],
           "mode": "TASK_DELIVERY",
-          "condition": "提供者先交付，消费者固定已交付准确版本。"
+          "condition": "采用 WP11-64 的实际产品端口、精确身份、完整目录判据、共同门和原键恢复。模拟仅限标记的隔离验证，生产缺源 UNAVAILABLE，不能认定真实资金。"
+        },
+        {
+          "requirement": "真实资金来源、全目录与最终控制",
+          "task_ids": [
+            "WP11-69"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "仅真实 REFUND_CASH 证明可显示已退，原授权、全别名、在途与永久关闭须有原 Owner 证据。WP02 只供共同机制。"
         }
       ],
       "source_refs": [
@@ -8304,6 +8406,376 @@
         "commit": "bf469ca177ceb00927949aeb9140a279efa79bed",
         "path": "handoffs/CP6-DEV-20261012/tasks/WP03-06/replies/20261122T120526Z-coord-main-c03-compat-authorization/MESSAGE.md",
         "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/396"
+      }
+    },
+    {
+      "id": "WP04-40",
+      "package_id": "WP04",
+      "title": "正式报价签发与接受的伙伴用途预锁、同事务登记及真实消费",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "ERP-BP-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "WP02-03",
+        "WP02-10",
+        "WP02-13",
+        "WP04-01",
+        "WP04-02",
+        "WP04-03",
+        "WP11-65",
+        "WP11-03",
+        "WP02-22",
+        "WP04-13",
+        "WP04-09",
+        "WP05-62",
+        "WP11-10",
+        "WP12-07",
+        "WP04-10"
+      ],
+      "external_prerequisites": [],
+      "scope": [
+        "商务伙伴 Owner 为 Main.QTN 新增受限的同连接 ReadCommitted 写参加合同。签发限 SALES_NEW_SOURCE，接受限 SALES_CONFIRM。用途键与消费者版本绑定，不冒用 Main.Sales 或 Main.Pur，不改变旧 EnlistAsync。",
+        "仅在正式报价专用入口于运营图锁前完成身份、范围、原键和终态判断。先取伙伴法人门、适用映射和全部角色、据点及财务门，只交事务内准备结果。无 CRM 与准确 LINKED 两路均需真实权威原件，缺证拒绝。",
+        "正式报价 Owner 读取真实封存版本，在最后一把锁后再核工程、估算、商业来源、审批及报价。用已持门只登记一次，和本域受保护的消费原件、审计、原操作一起提交。逐写者证明互斥，整笔恢复，禁止单独签发用途或开放客户端写口。"
+      ],
+      "outputs": [
+        "交付真实报价消费方法、限定预锁入口、准备与完成方法、准确映射同事务读及报价用途原件恢复。复用现有用途表和 Main 原件账，无迁移。",
+        "交付隔离 PostgreSQL 中两种用途乘两种来源、权限、冻结与更正竞争、锁次数、晚失败和失联恢复证据。附全部写者对照、C03、采购及信用旧口回归和未覆盖出口。"
+      ],
+      "code_paths": [
+        "CP6.Core/Services/Erp/BpUseParticipant.cs",
+        "CP6.Core/Services/Erp/BpUseScopeGate.cs",
+        "CP6.Core/Services/Erp/BusinessPartnerWorkspaceV1.Use.cs",
+        "CP6.Core/Services/Erp/BusinessPartnerWorkspaceV1.Query.cs",
+        "CP6.Core/Services/ErpIntegration/ErpOrderAuthoritativePartnerUseSource.cs",
+        "CP6.Core/Services/ErpIntegration/CommercialIntakeService.cs",
+        "CP6.Core/Services/Integration/OperationsOwnerV1.cs",
+        "CP6.Core/Services/Integration/OperationsOwnerV1.Quote.cs",
+        "CP6.Core/Services/Erp/FormalQuoteOwnerV1.cs",
+        "CP6.Core/Services/Erp/FormalQuoteStoreV1.cs",
+        "CP6.Core/Services/Erp/FormalQuoteEstimateV1.cs",
+        "CP6.Core/Services/Erp/QuoteApprovalParticipantV1.cs",
+        "CP6.WebApi/Seed/ErpPermissionSeed.cs",
+        "CP6.WebApi/Program.cs",
+        "CP6.Tests/Erp/FormalQuotePostgreSqlTests.cs",
+        "CP6.Tests/Erp/BusinessPartnerUseOrderPostgreSqlTests.cs",
+        "CP6.Tests/Erp/BusinessPartnerMappingC03PostgreSqlTests.cs"
+      ],
+      "new_paths": [
+        "CP6.Core/Services/Erp/BpUseParticipant.Quote.cs",
+        "CP6.Core/Services/Erp/FormalQuoteOwnerV1.PartnerUse.cs",
+        "CP6.Core/Services/Erp/QuotePartnerUseContractV1.cs",
+        "CP6.Core/Services/ErpIntegration/CommercialIntakeService.QuoteSource.cs",
+        "CP6.Tests/Erp/QuotePartnerUsePostgreSqlTests.cs",
+        "CP6.Tests/Erp/QuotePartnerUseRacePostgreSqlTests.cs"
+      ],
+      "acceptance_positive": [
+        "ERP-BP-01 AC031、AC045，AC-QTN-060、AC-QTN-071、AC-QTN-119、AC-QTN-152。由正式报价 Owner 对真实封存版分别提交两种用途，直报与准确映射各验一次。真实外层业务原件与用途共一提交，冻结后可按当前读权恢复一次，回执不可复用。整例签发、接受和 H06 留后续联验。",
+        "AC-QTN-075、AC-QTN-084、AC-QTN-162。并发原键、确认冲突后整笔恢复、提交回包丢失及撤写留读均按原件对照，确认无第二笔用途。核同根一次、保存点回滚后重取和来源修订精确值。"
+      ],
+      "acceptance_negative": [
+        "ERP-BP-01 AC030、AC038、AC040，AC-QTN-061、AC-QTN-063、AC-QTN-081、AC-QTN-168。冻结先赢、非客户、第二依赖冻结、错误映射、跨法人、财务失证、工程失败、估算撤回或终检失权均零新用途及业务效果。",
+        "ERP-BP-01 AC032、AC043、AC044，AC-QTN-167、AC-QTN-173。拒冒名、同键异体、同业务换键、错误连接、反序、漏锁、失效准备及本事务先写证据。纯查不补登记。旧 C03、采购和信用的身份、隔离、错误与原件逐项对照。",
+        "AC-QTN-128、AC-QTN-168。封存首版和后继版均按实际送审稿的编辑人与投票人重查分离和当前资格，缺送审前驱、应用错绑、替换审批人或只查封存后的工作头均拒绝。不得将本次封存版本号回填成送审稿的编辑历史。"
+      ],
+      "exclusive_resources": [
+        "Main:erp-bp-owner",
+        "Main:erp-qtn-owner",
+        "Main:owner-unit-of-work",
+        "Main:commercial-contract",
+        "Main:dependency-injection",
+        "file:Main:CP6.Core/Services/Erp/BpUseParticipant.cs",
+        "file:Main:CP6.Core/Services/Erp/BpUseScopeGate.cs",
+        "file:Main:CP6.Core/Services/Erp/BusinessPartnerWorkspaceV1.Use.cs",
+        "file:Main:CP6.Core/Services/Erp/BusinessPartnerWorkspaceV1.Query.cs",
+        "file:Main:CP6.Core/Services/ErpIntegration/ErpOrderAuthoritativePartnerUseSource.cs",
+        "file:Main:CP6.Core/Services/ErpIntegration/CommercialIntakeService.cs",
+        "file:Main:CP6.Core/Services/Integration/OperationsOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Integration/OperationsOwnerV1.Quote.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteStoreV1.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteEstimateV1.cs",
+        "file:Main:CP6.Core/Services/Erp/QuoteApprovalParticipantV1.cs",
+        "file:Main:CP6.WebApi/Seed/ErpPermissionSeed.cs",
+        "file:Main:CP6.WebApi/Program.cs",
+        "file:Main:CP6.Tests/Erp/FormalQuotePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/BusinessPartnerUseOrderPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/BusinessPartnerMappingC03PostgreSqlTests.cs",
+        "file:Main:CP6.Core/Services/Erp/BpUseParticipant.Quote.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteOwnerV1.PartnerUse.cs",
+        "file:Main:CP6.Core/Services/Erp/QuotePartnerUseContractV1.cs",
+        "file:Main:CP6.Core/Services/ErpIntegration/CommercialIntakeService.QuoteSource.cs",
+        "file:Main:CP6.Tests/Erp/QuotePartnerUsePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/QuotePartnerUseRacePostgreSqlTests.cs"
+      ],
+      "notes": "QUOTE-BP-USE。商务伙伴拥有用途，正式报价拥有业务与外层提交。仅本次登记的专用路径可写。不得将准入读决定扩为通用写许可。只有真实消费通过才可交付，完整 Q17、Q20 及 H07 各自验收。",
+      "prerequisite_bindings": [
+        {
+          "requirement": "当前权限、原生事务和原件审计",
+          "task_ids": [
+            "WP02-03",
+            "WP02-10",
+            "WP02-13"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "在 Main 外层完成可信主体、字段、范围租约、原命令、最终复核和审计。含 WP02-13b，参加者不得另开事务。"
+        },
+        {
+          "requirement": "伙伴资格、用途和账户映射",
+          "task_ids": [
+            "WP04-01",
+            "WP04-02",
+            "WP04-03"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "复用法人主写者、资格闭包、原用途账、映射当前槽、反向认领和 Owner 决定。保持原调用者的隔离及错误行为。"
+        },
+        {
+          "requirement": "财务引用和已登记银行原件",
+          "task_ids": [
+            "WP11-65",
+            "WP11-03"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "按真实引用逐项保护账套、当前银行或信用原件及权限。银行映射读取与付款采用分开。"
+        },
+        {
+          "requirement": "有来源时准确受理原件",
+          "task_ids": [
+            "WP02-22",
+            "WP04-13"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "在同库核对真实已接受交接、租户、法人、账户及来源坐标。无来源须有独立依据。此处不发布 H06。"
+        },
+        {
+          "requirement": "封存版的估算、工程、汇率、审批及真实调用方",
+          "task_ids": [
+            "WP04-09",
+            "WP05-62",
+            "WP11-10",
+            "WP12-07",
+            "WP04-10"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "复核准确 SEAL 版、已应用审批、当前投票资格、I07 本次用途、原 EST 采用与必要选率。由正式报价 Owner 真实调用。"
+        }
+      ],
+      "source_refs": [
+        "docs/design-handbook/modules/ERP-BP-01.md",
+        "docs/design-handbook/modules/ERP-QTN-01.md",
+        "docs/design-handbook/modules/ERP-EST-01.md",
+        "docs/design-handbook/modules/ERP-ORD-01.md",
+        "docs/design-handbook/modules/FIN-FX-01.md",
+        "docs/development/assessments/20261011/catalogs/commercial-finance.json",
+        "docs/development/08-postgresql-baseline.md",
+        "docs/development/decisions/DECISION-20261210-cross-owner-rc-admission.md",
+        "docs/development/verification-by-impact.md",
+        "docs/development/evidence/WP04-10/DELIVERY.md",
+        "docs/development/evidence/WP04-13/DELIVERY.md",
+        "docs/development/evidence/WP04-02/DELIVERY.md",
+        "docs/development/evidence/WP04-03/DELIVERY.md",
+        "docs/development/evidence/WP05-62/DELIVERY.md"
+      ],
+      "split_parent": null,
+      "supplemental_authorization": {
+        "commit": "2a5d3c6b8beb497dc34b20d2b59a99138fd4fb98",
+        "path": "handoffs/CP6-DEV-20261012/tasks/WP04-40/replies/20261224T062728Z-coord-supplement-authorization/MESSAGE.md",
+        "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/452"
+      }
+    },
+    {
+      "id": "WP04-41",
+      "package_id": "WP04",
+      "title": "正式报价来源认领、文档签发与 H06 原件发布",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "ERP-QTN-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "WP02-03",
+        "WP02-10",
+        "WP02-13",
+        "WP02-14",
+        "WP02-22",
+        "WP04-13",
+        "WP04-10",
+        "WP04-40"
+      ],
+      "external_prerequisites": [],
+      "scope": [
+        "在正式报价的有来源保存、复制、封存路径绑定真实已受理交接、唯一 SourceClaim 及冻结路由。原封存同提交生成首版控制，禁止不明历史或未证旧承诺被替代。直报保持无 H06。",
+        "交付 Q41、Q16、Q17、Q18 及签发原键、历史和 Vue 操作。核模板、实际 PDF 字节、准许的估算披露、清理和下载。以真实已封版本和当前权限把 Manifest、签发原件、伙伴用途、ISSUED、命令及适用 H06 一次提交。",
+        "交付可由 WP04-11 沿用的控制、命令与 H06 发布参加方法。封存和签发真实消费，覆盖锁前收集、锁后完整核验、消息原链、重投和旧入口分流。客户决定与接受更正保持在 WP04-11。"
+      ],
+      "outputs": [
+        "交付受限来源与签发 API、Vue 工作区、报价自有文档登记、原件下载、控制及 H06 Outbox、I13 原链读取和同事务结果登记。",
+        "仅前滚 20261225110000_QuoteIssueAndSourceV1 并同步 Core 身份目录。交付旧原件保真、访问隔离、双连接竞争、真实签发和消息重放的隔离证据。"
+      ],
+      "code_paths": [
+        "CP6.Core/Services/Erp/FormalQuoteOwnerV1.Commands.cs",
+        "CP6.Core/Services/Erp/FormalQuoteOwnerV1.cs",
+        "CP6.Core/Services/Erp/FormalQuoteContractV1.cs",
+        "CP6.Core/Services/Erp/FormalQuoteRulesV1.cs",
+        "CP6.Core/Services/Erp/FormalQuoteStoreV1.cs",
+        "CP6.Core/Services/Erp/QuotationService.cs",
+        "CP6.Core/Services/ErpIntegration/ErpCommerceAuthority.cs",
+        "CP6.Core/Services/ErpIntegration/ErpQuotationOrderFactory.cs",
+        "CP6.Core/Services/ErpIntegration/CommercialIntakeService.Work.cs",
+        "CP6.Core/Services/ErpIntegration/CommercialIntakeService.Directory.cs",
+        "CP6.Core/Services/ErpIntegration/CommercialProtectionOwnerV1.Source.cs",
+        "CP6.Core/Services/ErpIntegration/CommercialProtectionStoreV1.cs",
+        "CP6.Core/Services/Integration/OperationsOwnerV1.cs",
+        "CP6.WebApi/Controllers/Erp/FormalQuoteController.cs",
+        "CP6.WebApi/Controllers/Erp/QuotationController.cs",
+        "CP6.WebApi/Program.cs",
+        "CP6.WebApi/Seed/ErpPermissionSeed.cs",
+        "CP6.WebApi/Configuration/ErpIntegrationConfiguration.cs",
+        "CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json",
+        "cp6.web/src/views/erp/quote/FormalQuotePanel.vue",
+        "cp6.web/src/views/erp/quote/formalQuote.ts",
+        "cp6.web/src/views/erp/quote/formalQuoteChecks.ts",
+        "CP6.Tests/Erp/FormalQuotePostgreSqlTests.cs",
+        "CP6.Tests/Erp/CommercialIntakePostgreSqlTests.Recovery.cs",
+        "CP6.Core/Services/Erp/FormalQuoteOwnerV1.PartnerUse.cs",
+        "CP6.Core/Services/Integration/OperationsOwnerV1.Quote.cs",
+        "CP6.Core/Services/ErpIntegration/CommercialIntakeService.QuoteSource.cs",
+        "CP6.Core/Services/Erp/QuotePartnerUseContractV1.cs"
+      ],
+      "new_paths": [
+        "CP6.Persistence.PostgreSql/Migrations/Core/20261225110000_QuoteIssueAndSourceV1.cs",
+        "CP6.Core/Services/Erp/FormalQuoteOwnerV1.Issue.cs",
+        "CP6.Core/Services/Erp/QuoteIssueContractV1.cs",
+        "CP6.Core/Services/Erp/QuoteIssueStoreV1.cs",
+        "CP6.Core/Services/Erp/QuoteDocumentRegistryV1.cs",
+        "CP6.Core/Services/Erp/QuoteResultPublisherV1.cs",
+        "CP6.Core/Services/ErpIntegration/CommercialIntakeService.QuotePublication.cs",
+        "CP6.WebApi/Controllers/Erp/QuoteIssueController.cs",
+        "cp6.web/src/views/erp/quote/QuoteIssuePanel.vue",
+        "cp6.web/src/views/erp/quote/QuoteIssuePanel.spec.ts",
+        "CP6.Tests/Erp/QuoteIssuePostgreSqlTests.cs",
+        "CP6.Tests/Erp/QuoteIssueMigrationPostgreSqlTests.cs",
+        "CP6.Tests/Erp/QuoteIssuePublicationPostgreSqlTests.cs"
+      ],
+      "acceptance_positive": [
+        "AC-QTN-060、AC-QTN-066、AC-QTN-068、AC-QTN-117、AC-QTN-140、AC-QTN-152。真实签发产生恰一份正式报价文件和用途。CRM 路径按序产生 DRAFT、ISSUED 并能重投原字节，直报零 H06，暂存过期不损已登记原件。",
+        "AC-QTN-111、AC-QTN-135、AC-QTN-165、AC-QTN-182。原键和同业务封存重放不增版本与消息，投影缺前驱可查原链。文档授权与私有披露分离。"
+      ],
+      "acceptance_negative": [
+        "AC-QTN-054、AC-QTN-056、AC-QTN-061、AC-QTN-063、AC-QTN-064、AC-QTN-131、AC-QTN-132。缺认领、同版异价、工程或估算失效、只有文件名、登记失败或结果目录拒绝，均无部分新效果。",
+        "AC-QTN-112、AC-QTN-138、AC-QTN-139、AC-QTN-167、AC-QTN-168。缺商业行、暂存清理抢先、权限撤回、漏锁和同事件异体均不放行。旧 DTO、旧档、原件字节和未登记动作保持原行为。"
+      ],
+      "exclusive_resources": [
+        "Main:erp-qtn-owner",
+        "Main:commercial-contract",
+        "Main:owner-unit-of-work",
+        "Main:dependency-injection",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteOwnerV1.Commands.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteContractV1.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteRulesV1.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteStoreV1.cs",
+        "file:Main:CP6.Core/Services/Erp/QuotationService.cs",
+        "file:Main:CP6.Core/Services/ErpIntegration/ErpCommerceAuthority.cs",
+        "file:Main:CP6.Core/Services/ErpIntegration/ErpQuotationOrderFactory.cs",
+        "file:Main:CP6.Core/Services/ErpIntegration/CommercialIntakeService.Work.cs",
+        "file:Main:CP6.Core/Services/ErpIntegration/CommercialIntakeService.Directory.cs",
+        "file:Main:CP6.Core/Services/ErpIntegration/CommercialProtectionOwnerV1.Source.cs",
+        "file:Main:CP6.Core/Services/ErpIntegration/CommercialProtectionStoreV1.cs",
+        "file:Main:CP6.Core/Services/Integration/OperationsOwnerV1.cs",
+        "file:Main:CP6.WebApi/Controllers/Erp/FormalQuoteController.cs",
+        "file:Main:CP6.WebApi/Controllers/Erp/QuotationController.cs",
+        "file:Main:CP6.WebApi/Program.cs",
+        "file:Main:CP6.WebApi/Seed/ErpPermissionSeed.cs",
+        "file:Main:CP6.WebApi/Configuration/ErpIntegrationConfiguration.cs",
+        "file:Main:CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json",
+        "file:Main:cp6.web/src/views/erp/quote/FormalQuotePanel.vue",
+        "file:Main:cp6.web/src/views/erp/quote/formalQuote.ts",
+        "file:Main:cp6.web/src/views/erp/quote/formalQuoteChecks.ts",
+        "file:Main:CP6.Tests/Erp/FormalQuotePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/CommercialIntakePostgreSqlTests.Recovery.cs",
+        "file:Main:CP6.Persistence.PostgreSql/Migrations/Core/20261225110000_QuoteIssueAndSourceV1.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteOwnerV1.Issue.cs",
+        "file:Main:CP6.Core/Services/Erp/QuoteIssueContractV1.cs",
+        "file:Main:CP6.Core/Services/Erp/QuoteIssueStoreV1.cs",
+        "file:Main:CP6.Core/Services/Erp/QuoteDocumentRegistryV1.cs",
+        "file:Main:CP6.Core/Services/Erp/QuoteResultPublisherV1.cs",
+        "file:Main:CP6.Core/Services/ErpIntegration/CommercialIntakeService.QuotePublication.cs",
+        "file:Main:CP6.WebApi/Controllers/Erp/QuoteIssueController.cs",
+        "file:Main:cp6.web/src/views/erp/quote/QuoteIssuePanel.vue",
+        "file:Main:cp6.web/src/views/erp/quote/QuoteIssuePanel.spec.ts",
+        "file:Main:CP6.Tests/Erp/QuoteIssuePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/QuoteIssueMigrationPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/QuoteIssuePublicationPostgreSqlTests.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteOwnerV1.PartnerUse.cs",
+        "file:Main:CP6.Core/Services/Integration/OperationsOwnerV1.Quote.cs",
+        "file:Main:CP6.Core/Services/ErpIntegration/CommercialIntakeService.QuoteSource.cs",
+        "file:Main:CP6.Core/Services/Erp/QuotePartnerUseContractV1.cs"
+      ],
+      "notes": "按 Handoff #452 独立补正。只补签发链和可复用共同门。保留 WP04-11 的全部原定义和最终联验，后续客户行为与更正由该卡负责，H07 归 WP04-12。 新流程在首次核实真实受理来源时原子绑定，已有可靠证据的 COPY 另占要约号，旧单保持原行为，历史缺证不补认。报价模块在同一 PostgreSQL 库保管正式 PDF，沿用 Vue 工作区。模板目录、受理签发机构等外部来源只在隔离库按合同模拟，生产缺适用来源拒绝。真实 CRM 来源仅按受理时冻结的报价路由发布 H06，缺路由拒签，直报零 H06。WP04-41 不依赖 WP04-42，原映射证明到期即拒签，不宣称跨日接受已解决。甲段来源、封存与首次发布，乙段模板、PDF、暂存与清理，丙段签发、下载与恢复。整卡累计有效上限 21600 秒，达到即按强制拆分线停，甲段交回后重估，预计超过先提拆分。保持 M 档原额 14400 秒和原划拨，超原额部分按单卡规则计缓冲，分段不重置工时与返工轮次。",
+      "prerequisite_bindings": [
+        {
+          "requirement": "授权、同提交原结果及审计",
+          "task_ids": [
+            "WP02-03",
+            "WP02-10",
+            "WP02-13"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "沿用实际身份租约与最终门。覆盖 WP02-13b，分开授权当前文档、私有来源、历史与回放。"
+        },
+        {
+          "requirement": "文档内容与引用保护",
+          "task_ids": [
+            "WP02-14"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "含 WP02-14b。核对不可变字节、正式引用、下载再授权与清理围栏。不得用独立上传成功代表报价已登记。"
+        },
+        {
+          "requirement": "交接权威原件、发布与目录",
+          "task_ids": [
+            "WP02-22",
+            "WP04-13"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "从锁住的已受理原件取得固定路由，补齐发布预锁和整组重读。在同一连接登记结果，按序读回真实前驱和原字节。"
+        },
+        {
+          "requirement": "原封存与伙伴共同事务",
+          "task_ids": [
+            "WP04-10",
+            "WP04-40"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "保留 QTN-STATE/1 和真实审批、工程、估算采用。Q17 实接 Main.QTN 的签发用途，终态重查先于新动作。"
+        }
+      ],
+      "source_refs": [
+        "docs/design-handbook/modules/ERP-BP-01.md",
+        "docs/design-handbook/modules/ERP-QTN-01.md",
+        "docs/design-handbook/modules/ERP-EST-01.md",
+        "docs/design-handbook/modules/ERP-ORD-01.md",
+        "docs/design-handbook/modules/FIN-FX-01.md",
+        "docs/development/assessments/20261011/catalogs/commercial-finance.json",
+        "docs/development/08-postgresql-baseline.md",
+        "docs/development/decisions/DECISION-20261210-cross-owner-rc-admission.md",
+        "docs/development/verification-by-impact.md",
+        "docs/development/evidence/WP04-10/DELIVERY.md",
+        "docs/development/evidence/WP04-13/DELIVERY.md",
+        "docs/development/evidence/WP02-14b/DELIVERY.md",
+        "docs/development/evidence/WP02-22/DELIVERY.md"
+      ],
+      "split_parent": null,
+      "supplemental_authorization": {
+        "commit": "2a5d3c6b8beb497dc34b20d2b59a99138fd4fb98",
+        "path": "handoffs/CP6-DEV-20261012/tasks/WP04-41/replies/20261224T062728Z-coord-supplement-authorization/MESSAGE.md",
+        "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/452"
       }
     },
     {
@@ -12406,6 +12878,133 @@
       }
     },
     {
+      "id": "WP05-63",
+      "package_id": "WP05",
+      "title": "工程修订在审查询等价提速与可见性回归",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "ENG-REV-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "S01-02",
+        "S01-07",
+        "S02-00",
+        "WP02-10",
+        "WP02-13",
+        "WP05-03",
+        "WP05-11",
+        "WP05-12",
+        "WP05-19",
+        "WP05-20",
+        "WP05-39"
+      ],
+      "external_prerequisites": [
+        "本卡独立补正决定及足额调剂已登记。由主总控确认隔离 PostgreSQL、端口、重任务窗口及最新基线。"
+      ],
+      "scope": [
+        "只改 EngineeringRevisionStoreV1.InReview 普通读，按原租户、迭代头版、阶段和当前提交过滤后，再展开评审包。先用计划证实成本，保持单语句和参数化。",
+        "保留冻结优先、同候选的修订 ID 与版本文本配对、同事务自写、保存点恢复、固定切点与最终复核。InReviewAtCut 只作回归。",
+        "只增隔离 PostgreSQL 差分、可见性与限时对照用例。不改 API、权限、锁序、调用链、迁移、索引、缓存或测试基础设施。"
+      ],
+      "outputs": [
+        "普通读最小 SQL 变更和新旧结果逐行差分用例。",
+        "同数据前后计划及计时、事务和并发证据、定向回归与未覆盖出口，汇入 docs/development/evidence/WP05-63/DELIVERY.md。"
+      ],
+      "code_paths": [
+        "CP6.Core/Services/Plm/EngineeringRevisionStoreV1.cs"
+      ],
+      "new_paths": [
+        "CP6.Tests/Erp/EngineeringRevisionInReviewPostgreSqlTests.cs",
+        "docs/development/evidence/WP05-63/DELIVERY.md"
+      ],
+      "acceptance_positive": [
+        "同数据逐行及完整响应零差异。当前轮精确命中为 IN_REVIEW，冻结短路，普通读可见本事务写入，切点只见约定版本。",
+        "隔离库双连接与保存点验证通过，授权、原件、来源指纹和最终复核保留。",
+        "30 分钟内完成同夹具交替对照，列计划、样本、调用数、数据库耗时和客户端分位数。新旧结果逐行一致，已结束组中位耗时至少降低 25%，在审组退化不超过 5%。任一条件未达标，不得合并。"
+      ],
+      "acceptance_negative": [
+        "撤回、结束、迟到旧轮、错版、跨候选拼接、跨租户均不得误命中。不得从切点后的提交、本事务写者或回滚数据推断切点状态。",
+        "禁止跳过提交点重读、替换为缓存或更改授权与对外错误。差分不为零、缺证、超时或无稳定收益不计通过，不以速度换语义。"
+      ],
+      "exclusive_resources": [
+        "Main:engineering-baseline",
+        "Main:engineering-iteration",
+        "file:Main:CP6.Core/Services/Plm/EngineeringRevisionStoreV1.cs",
+        "file:Main:CP6.Tests/Erp/EngineeringRevisionInReviewPostgreSqlTests.cs",
+        "file:Main:docs/development/evidence/WP05-63/DELIVERY.md"
+      ],
+      "notes": "独立补正，非拆分。仅承担查询等价与性能证据，原 AC、必需修订、内部制造大原件联验和正式质量长流程均保留原归属。",
+      "prerequisite_bindings": [
+        {
+          "requirement": "结构、引用与 PostgreSQL 租户布局",
+          "task_ids": [
+            "S01-02",
+            "S01-07",
+            "S02-00"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "保持包内原生引用、文本路径、租户约束与可见性。"
+        },
+        {
+          "requirement": "共同事务、授权与审计",
+          "task_ids": [
+            "WP02-10",
+            "WP02-13"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "连同 WP02-13b 复核采用，保留最终决定点、保存点和回滚语义。"
+        },
+        {
+          "requirement": "修订快照、来源复核与冻结",
+          "task_ids": [
+            "WP05-03",
+            "WP05-11",
+            "WP05-12"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "沿用精确版本、原件校验、最终指纹复核和冻结优先。"
+        },
+        {
+          "requirement": "评审包和决定轮次",
+          "task_ids": [
+            "WP05-19",
+            "WP05-20"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "按当前阶段和提交匹配，核实撤回、结束及再次送审。"
+        },
+        {
+          "requirement": "固定切点",
+          "task_ids": [
+            "WP05-39"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "保留原快照与写者判定，覆盖旧行、本事务及切点后提交。"
+        }
+      ],
+      "source_refs": [
+        "docs/design-handbook/modules/ENG-REV-01.md",
+        "docs/design-handbook/modules/PLM-ITER-01.md",
+        "docs/development/08-postgresql-baseline.md",
+        "docs/development/verification-by-impact.md",
+        "docs/development/assessments/20261011/catalogs/engineering-oa.json",
+        "docs/development/evidence/WP05-03/DELIVERY.md",
+        "docs/development/evidence/WP05-11/DELIVERY.md",
+        "docs/development/evidence/WP05-12/DELIVERY.md",
+        "docs/development/evidence/WP05-19/DELIVERY.md",
+        "docs/development/evidence/WP05-20/DELIVERY.md",
+        "docs/development/evidence/WP05-39/DELIVERY.md"
+      ],
+      "split_parent": null,
+      "supplemental_authorization": {
+        "commit": "bf3b1f21af96239b46e544ab125c24577f67c557",
+        "path": "handoffs/CP6-DEV-20261012/tasks/WP05-63/replies/20261225T193332Z-coord-supplement-authorization/MESSAGE.md",
+        "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/453"
+      }
+    },
+    {
       "id": "WP06-01",
       "package_id": "WP06",
       "title": "版本化计划策略与正式解析",
@@ -13236,7 +13835,8 @@
         "WP06-10",
         "WP07-01",
         "WP08-03",
-        "WP10-10"
+        "WP10-10",
+        "WP10-63"
       ],
       "external_prerequisites": [
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。"
@@ -13287,6 +13887,14 @@
           ],
           "mode": "TASK_DELIVERY",
           "condition": "该仓真实Owner写入前交付；不能以接口存在代替采用。"
+        },
+        {
+          "requirement": "CP22 原创建槽与四证",
+          "task_ids": [
+            "WP10-63"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "真实转换采用 WMS 创建、纯查、当前观察及四证，未知不得重发。"
         }
       ],
       "source_refs": [
@@ -14456,7 +15064,8 @@
         "WP07-04",
         "WP10-08",
         "WP10-10",
-        "WP12-07"
+        "WP12-07",
+        "WP10-63"
       ],
       "external_prerequisites": [
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。",
@@ -14522,6 +15131,14 @@
           ],
           "mode": "TASK_DELIVERY",
           "condition": "提供者先交付，消费者固定已交付准确版本。"
+        },
+        {
+          "requirement": "委外来源完整交接",
+          "task_ids": [
+            "WP10-63"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "原调拨来源和实际腿回执均可核对，准备不能认作移交。"
         }
       ],
       "source_refs": [
@@ -15437,7 +16054,10 @@
         "WP08-04",
         "WP08-05",
         "WP10-03",
-        "WP10-08"
+        "WP10-08",
+        "WP10-60",
+        "WP10-61",
+        "WP10-62"
       ],
       "external_prerequisites": [
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。"
@@ -15488,6 +16108,30 @@
           ],
           "mode": "TASK_DELIVERY",
           "condition": "该仓真实Owner写入前交付；不能以接口存在代替采用。"
+        },
+        {
+          "requirement": "领退料实物移动的逐段限制",
+          "task_ids": [
+            "WP10-60"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "提供两端、所有腿、来源及每个 Grant 的范围与当前依据，复用同一批锁后限制裁决。MAT 自有 MOVE 保留材料责任和原 Claim，CONSUME 另走原动作，不经 Transfer 二次记量。"
+        },
+        {
+          "requirement": "领退料实物移动的质量使用",
+          "task_ids": [
+            "WP10-61"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "按实际根段复核质量并绑定原库存结果，撤回、重试与全部 Use 同组核验。MAT 自有 MOVE 保留材料责任和原 Claim，CONSUME 另走原动作，不经 Transfer 二次记量。"
+        },
+        {
+          "requirement": "领退料与反冲的生产方登记",
+          "task_ids": [
+            "WP10-62"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "MAT 对真实执行和别名负责，领料、消费及退料按原动作核使用与渠道围栏。"
         }
       ],
       "source_refs": [
@@ -18925,7 +19569,8 @@
         "WP10-04",
         "WP10-08",
         "WP10-10",
-        "WP10-25"
+        "WP10-25",
+        "WP10-63"
       ],
       "external_prerequisites": [
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。",
@@ -18985,6 +19630,14 @@
           ],
           "mode": "CONDITIONAL_CONSUMER",
           "condition": "待停止/恢复库位的完整OwnerSet含活动SPACE映射、源控制或可能迟到SPACE writer时，SPACE/WMS适配和源冻结门必须已真实纳管，缺一个继续PENDING。"
+        },
+        {
+          "requirement": "库位控制的完整来源范围",
+          "task_ids": [
+            "WP10-63"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "停用和恢复覆盖原创建槽、活动来源绑定及全部未明路径，不能漏掉迟到创建。"
         }
       ],
       "source_refs": [
@@ -19246,7 +19899,11 @@
         "WP10-03",
         "WP10-08",
         "WP10-09",
-        "WP10-56"
+        "WP10-56",
+        "WP10-59",
+        "WP10-60",
+        "WP10-61",
+        "WP10-62"
       ],
       "external_prerequisites": [
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。"
@@ -19254,17 +19911,33 @@
       "scope": [
         "建立SourceDemand、Request/Stage和准确来源/目的/在途三个坐标",
         "签发有权现场指令并绑定完整Selection、全部RSV Use和StockPrepareCall",
-        "本地MOVE整组同Stock/来源/容量/质量UoW，提供CP22/SLOT/REP原创建/查询/永久关闭"
+        "本地 MOVE 与 Stock、来源、容量和质量在同一工作单元内整组提交。交付本地 T04 同槽创建、原 201 与别名锁、批准、原准备、执行、Stop、恢复、MAT 分流及核心接口。CP22、SLOT、REP 来源适配、原创建槽纯查与永久关闭及本地页面转 WP10-63。"
       ],
       "outputs": [
-        "调拨Request/Stage、来源预算与本地移动Owner的实际Owner服务、持久状态、原结果与相关页面/接口",
+        "交付调拨核心服务、持久状态、原结果与本地接口。三坐标、真实指令、批准、完整选择、预留全组、原准备和双腿同提交均须实证。保留 63 采用的统一创建锁和原始响应，外部写入在适配完成前受阻。",
         "本任务适用原验收及R1修订映射、PostgreSQL定向验证与采用证据；旧入口按准确scope列入写者台账"
       ],
       "code_paths": [
         "CP6.Core/Services/Wms/StockMovementService.cs",
         "CP6.WebApi/Controllers/Wms/MobileTasksV2Controller.cs",
         "cp6.web/src/views/wms/MobileTaskView.vue",
-        "CP6.Tests/WmsProductionSqlServerTests.cs"
+        "CP6.Tests/WmsProductionSqlServerTests.cs",
+        "CP6.Core/Services/Integration/OperationsOwnerV1.cs",
+        "CP6.Core/Services/Wms/Transfer/TransferRequestOwnerV1.cs",
+        "CP6.Core/Services/Wms/Transfer/TransferRequestOwnerV1.Sources.cs",
+        "CP6.Core/Services/Wms/Transfer/TransferRequestOwnerV1.Actions.cs",
+        "CP6.Core/Services/Wms/Transfer/TransferRequestOwnerV1.Stages.cs",
+        "CP6.Core/Services/Wms/Transfer/TransferDemandBudgetV1.cs",
+        "CP6.Core/Services/Wms/Transfer/TransferRequestStoreV1.cs",
+        "CP6.Core/Services/Wms/Reservations/ReservationUseRegistrationControlV1.cs",
+        "CP6.Core/Services/Wms/Reservations/ReservationUsesV1.cs",
+        "CP6.Core/Services/Wms/StockMovementService.SourcePosting.cs",
+        "CP6.WebApi/Controllers/Wms/TransferRequestController.cs",
+        "CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json",
+        "CP6.WebApi/Program.cs",
+        "CP6.Tests/Erp/ReservationUseGroupsPostgreSqlTests.cs",
+        "CP6.Tests/Erp/TransferStagePostgreSqlTests.cs",
+        "CP6.Tests/Erp/TransferRequestPostgreSqlTests.cs"
       ],
       "new_paths": [],
       "acceptance_positive": [
@@ -19281,9 +19954,29 @@
         "file:Main:CP6.Core/Services/Wms/StockMovementService.cs",
         "file:Main:CP6.WebApi/Controllers/Wms/MobileTasksV2Controller.cs",
         "file:Main:cp6.web/src/views/wms/MobileTaskView.vue",
-        "file:Main:CP6.Tests/WmsProductionSqlServerTests.cs"
+        "file:Main:CP6.Tests/WmsProductionSqlServerTests.cs",
+        "Main:owner-unit-of-work",
+        "Main:reservation-owner",
+        "Main:dependency-injection",
+        "Main:inventory-source-adapters",
+        "file:Main:CP6.Core/Services/Integration/OperationsOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferRequestOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferRequestOwnerV1.Sources.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferRequestOwnerV1.Actions.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferRequestOwnerV1.Stages.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferDemandBudgetV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferRequestStoreV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationUseRegistrationControlV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationUsesV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockMovementService.SourcePosting.cs",
+        "file:Main:CP6.WebApi/Controllers/Wms/TransferRequestController.cs",
+        "file:Main:CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json",
+        "file:Main:CP6.WebApi/Program.cs",
+        "file:Main:CP6.Tests/Erp/ReservationUseGroupsPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/TransferStagePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/TransferRequestPostgreSqlTests.cs"
       ],
-      "notes": "仅本任务边界交付；类型/计算/提供者合同通过不等真实消费者已采用，原目标须全部责任任务及完整原验收通过。 后续数据库只面向PostgreSQL；依S02-00落存储/锁/隔离，不移植SQL Server锁提示，不删除TenantId；既有来源、摘要、历史和Owner身份保留。 新效果涉及的serialization failure/死锁重试使用原意图键并核未知commit；共用文件/注册与迁移按exclusive_resources串行集成。",
+      "notes": "仅本任务边界交付；类型/计算/提供者合同通过不等真实消费者已采用，原目标须全部责任任务及完整原验收通过。 后续数据库只面向PostgreSQL；依S02-00落存储/锁/隔离，不移植SQL Server锁提示，不删除TenantId；既有来源、摘要、历史和Owner身份保留。 新效果涉及的serialization failure/死锁重试使用原意图键并核未知commit；共用文件/注册与迁移按exclusive_resources串行集成。 本卡只按重新划定的本地核心出口验收 DONE。原正反验收全部保留。WP10-63 承接具名来源、原槽纯查及永久关闭、本地页面与受控导出。原 17 个直接后继同时等两卡及其余卡，目标不得提前关闭。",
       "prerequisite_bindings": [
         {
           "requirement": "所属仓库的可信租户、当前授权、同事务原结果及审计基础",
@@ -19301,6 +19994,38 @@
           ],
           "mode": "TASK_DELIVERY",
           "condition": "先核齐每个 Claim 的全部腿与 RU01 回执，外发前全组进入 EXECUTION_UNKNOWN。联验原键查询、缺席永久关闭、同组 MOVE 及 RU02 补投。"
+        },
+        {
+          "requirement": "本地整组 MOVE 共享域裁决",
+          "task_ids": [
+            "WP10-59"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "T12/T13 提供两端当前完整集合及逐根依据。正式多根、预留组和旧容量双门在一次 Stock 调用内验净额、回执和回滚。"
+        },
+        {
+          "requirement": "本地整组调拨的逐段限制",
+          "task_ids": [
+            "WP10-60"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "提供两端、所有腿、来源及每个 Grant 的范围与当前依据，复用同一批锁后限制裁决。T12 预核，T13 才有数量效果，Stage、Stock 和双方回执同成同败。"
+        },
+        {
+          "requirement": "本地整组调拨的质量使用",
+          "task_ids": [
+            "WP10-61"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "按实际根段复核质量并绑定原库存结果，撤回、重试与全部 Use 同组核验。T12 预核，T13 才有数量效果，Stage、Stock 和双方回执同成同败。"
+        },
+        {
+          "requirement": "整组 Stage 的真实名册",
+          "task_ids": [
+            "WP10-62"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "Transfer 仅签本域 Stage 和逐笔事实。RU01 至 T13、RU02 与关闭均由同一聚合器重查名册及原 Grant，首笔缺席不冒充无占用。"
         }
       ],
       "source_refs": [
@@ -19327,7 +20052,12 @@
         "S02-00",
         "WP02-10",
         "WP02-13",
-        "WP10-10"
+        "WP10-10",
+        "WP10-59",
+        "WP10-60",
+        "WP10-61",
+        "WP10-62",
+        "WP10-63"
       ],
       "external_prerequisites": [
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。"
@@ -19373,6 +20103,46 @@
           ],
           "mode": "TASK_DELIVERY",
           "condition": "该仓真实Owner写入前交付；不能以接口存在代替采用。"
+        },
+        {
+          "requirement": "在途发出与接收的地点侧容量",
+          "task_ids": [
+            "WP10-59"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "各阶段只汇总本次实际地点端，按原 Root 与准确义务关系交接。不得将未到货提前计作目的实物。"
+        },
+        {
+          "requirement": "具名在途阶段的逐段限制",
+          "task_ids": [
+            "WP10-60"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "提供两端、所有腿、来源及每个 Grant 的范围与当前依据，复用同一批锁后限制裁决。按原发出及实际地点区分发出、收到和召回，重核目的，不将收到当新根或重复出库使用。"
+        },
+        {
+          "requirement": "具名在途阶段的质量使用",
+          "task_ids": [
+            "WP10-61"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "按实际根段复核质量并绑定原库存结果，撤回、重试与全部 Use 同组核验。按原发出及实际地点区分发出、收到和召回，重核目的，不将收到当新根或重复出库使用。"
+        },
+        {
+          "requirement": "在途与后继使用",
+          "task_ids": [
+            "WP10-62"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "发出、收到、召回及处置按原执行查全渠道，未明在途或实物处置不齐不得释放。"
+        },
+        {
+          "requirement": "来源、历史与页面接续",
+          "task_ids": [
+            "WP10-63"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "采用原来源及闭合引用，补在途、分收、差异、纠正观察和全路径恢复的实际接口页面。"
         }
       ],
       "source_refs": [
@@ -19404,7 +20174,8 @@
         "WP10-10",
         "WP10-14",
         "WP10-15",
-        "WP10-19"
+        "WP10-19",
+        "WP10-63"
       ],
       "external_prerequisites": [
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。"
@@ -19451,6 +20222,14 @@
           ],
           "mode": "TASK_DELIVERY",
           "condition": "该仓真实Owner写入前交付；不能以接口存在代替采用。"
+        },
+        {
+          "requirement": "移动任务原来源恢复",
+          "task_ids": [
+            "WP10-63"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "按原作业与准确身份接通 Transfer，禁止经旧任务入口绕过原槽。"
         }
       ],
       "source_refs": [
@@ -19856,7 +20635,12 @@
         "WP05-02",
         "WP10-10",
         "WP10-17",
-        "WP10-47"
+        "WP10-47",
+        "WP10-59",
+        "WP10-60",
+        "WP10-61",
+        "WP10-62",
+        "WP10-63"
       ],
       "external_prerequisites": [
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。",
@@ -19923,6 +20707,46 @@
           ],
           "mode": "TASK_DELIVERY",
           "condition": "按已交付准确合同和当前授权采用。"
+        },
+        {
+          "requirement": "整树移动的唯一 Stock 容量参加者",
+          "task_ids": [
+            "WP10-59"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "按完整成员和全部桶一次申报，组内逐域裁决，第二桶失败整树回滚。"
+        },
+        {
+          "requirement": "整树实际移动的逐段限制",
+          "task_ids": [
+            "WP10-60"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "提供两端、所有腿、来源及每个 Grant 的范围与当前依据，复用同一批锁后限制裁决。按成员树各桶一次交齐，任一成员不合格则全树零新增。"
+        },
+        {
+          "requirement": "整树实际移动的质量使用",
+          "task_ids": [
+            "WP10-61"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "按实际根段复核质量并绑定原库存结果，撤回、重试与全部 Use 同组核验。按成员树各桶一次交齐，任一成员不合格则全树零新增。"
+        },
+        {
+          "requirement": "整树携带的使用保护",
+          "task_ids": [
+            "WP10-62"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "保留 Claim 的整树移动由原 RSV 核名册和实际全部成员，一桶未明不得漏报。"
+        },
+        {
+          "requirement": "整树动作的调拨来源",
+          "task_ids": [
+            "WP10-63"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "引用准确 Request、来源和全组原结果，整树重放不得重建来源或移动。"
         }
       ],
       "source_refs": [
@@ -19952,7 +20776,11 @@
         "WP06-13",
         "WP07-10",
         "WP10-03",
-        "WP10-08"
+        "WP10-08",
+        "WP10-59",
+        "WP10-60",
+        "WP10-61",
+        "WP10-62"
       ],
       "external_prerequisites": [
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。",
@@ -20010,6 +20838,38 @@
           ],
           "mode": "TASK_DELIVERY",
           "condition": "提供者先交付，消费者固定已交付准确版本。"
+        },
+        {
+          "requirement": "出库暂存位置移动的容量参加者",
+          "task_ids": [
+            "WP10-59"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "真实暂存 MOVE 按全部腿及保留 Claim 核共享域。发运 SHIP 仍按原来源释放，暂存不算发运。"
+        },
+        {
+          "requirement": "出库暂存移动的逐段限制",
+          "task_ids": [
+            "WP10-60"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "提供两端、所有腿、来源及每个 Grant 的范围与当前依据，复用同一批锁后限制裁决。仅暂存 MOVE 按新门执行，拣货与 SHIP 保持各自准入及原结果。"
+        },
+        {
+          "requirement": "出库暂存移动的质量使用",
+          "task_ids": [
+            "WP10-61"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "按实际根段复核质量并绑定原库存结果，撤回、重试与全部 Use 同组核验。仅暂存 MOVE 按新门执行，拣货与 SHIP 保持各自准入及原结果。"
+        },
+        {
+          "requirement": "拣配、暂存和发运",
+          "task_ids": [
+            "WP10-62"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "登记 OUT 实际写者及旧拣配排除证据，按各实际动作复核名册。"
         }
       ],
       "source_refs": [
@@ -20052,7 +20912,8 @@
         "S02-00",
         "WP02-10",
         "WP02-13",
-        "WP10-19"
+        "WP10-19",
+        "WP10-62"
       ],
       "external_prerequisites": [
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。"
@@ -20099,6 +20960,14 @@
           ],
           "mode": "TASK_DELIVERY",
           "condition": "该仓真实Owner写入前交付；不能以接口存在代替采用。"
+        },
+        {
+          "requirement": "取消的全使用封止",
+          "task_ids": [
+            "WP10-62"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "取消剩余份额先以当前名册和全别名封住未来使用，已发不抹除，未知不解除。"
         }
       ],
       "source_refs": [
@@ -20643,7 +21512,8 @@
         "WP05-42",
         "WP10-04",
         "WP10-08",
-        "WP10-26"
+        "WP10-26",
+        "WP10-62"
       ],
       "external_prerequisites": [
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。"
@@ -20695,6 +21565,14 @@
           ],
           "mode": "TASK_DELIVERY",
           "condition": "提供者先交付，消费者固定已交付准确版本。"
+        },
+        {
+          "requirement": "组成中的预留使用",
+          "task_ids": [
+            "WP10-62"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "组件实际消费有预留时由原 RSV 核全渠道和对应 Use，不能以套件批准代替。"
         }
       ],
       "source_refs": [
@@ -20723,11 +21601,12 @@
         "WP05-02",
         "WP10-01",
         "WP10-05",
-        "WP10-47"
+        "WP10-47",
+        "WP10-58"
       ],
       "external_prerequisites": [
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。",
-        "WP12：独立Proposal批准；WP05：正式LocationKind/UOM/物料技术"
+        "独立 Proposal 批准由 WP12 提供。WMS-MASTER 的 WP10-58 提供正式 LocationKind，WP10-01 提供库位身份和初始化边界，WP10-47 提供 UOM 与容量量纲，WP05-02 提供产品与物料技术映射。"
       ],
       "scope": [
         "从真实出库发生固定cut按SLOT前缀累计算法形成可解释ABC",
@@ -20773,14 +21652,22 @@
           "condition": "该仓真实Owner写入前交付；不能以接口存在代替采用。"
         },
         {
-          "requirement": "SLOT分析读正式LocationKind、单位和物料身份；分析不等待新工程发布，也不授搬运许可。",
+          "requirement": "SLOT 分析读稳定作业库位身份、单位与物料技术映射。分析不等待新工程发布，也不授搬运许可。",
           "task_ids": [
             "WP10-01",
             "WP10-47",
             "WP05-02"
           ],
           "mode": "TASK_DELIVERY",
-          "condition": "提供者先交付，消费者固定已交付准确版本。"
+          "condition": "固定 WP10-01 的地点及初始化状态、WP10-47 的单位和容量维度、WP05-02 的产品与物料映射准确版本。类型另按 MASTER 正式原件读取。"
+        },
+        {
+          "requirement": "MASTER 正式作业库位类型与当前复核",
+          "task_ids": [
+            "WP10-58"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "分析及拟移选择按准确仓、Site 和 L 读取源与目的 KindRef。保存、提交和批准前复核同版有效性，失效须重选。名称仅辅助搜索，条件、容量和审批仍须各自原件。"
         }
       ],
       "source_refs": [
@@ -20812,7 +21699,8 @@
         "WP02-10",
         "WP02-13",
         "WP10-10",
-        "WP10-28"
+        "WP10-28",
+        "WP10-63"
       ],
       "external_prerequisites": [
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。"
@@ -20860,6 +21748,14 @@
           ],
           "mode": "TASK_DELIVERY",
           "condition": "该仓真实Owner写入前交付；不能以接口存在代替采用。"
+        },
+        {
+          "requirement": "SLOT 逐行派发",
+          "task_ids": [
+            "WP10-63"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "按双方确认的 Proposal 行映射走原槽，实证 OPS-IF-018 正反例及旧路排除。"
         }
       ],
       "source_refs": [
@@ -20962,7 +21858,8 @@
         "WP02-10",
         "WP02-13",
         "WP10-10",
-        "WP10-30"
+        "WP10-30",
+        "WP10-63"
       ],
       "external_prerequisites": [
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。"
@@ -21008,6 +21905,14 @@
           ],
           "mode": "TASK_DELIVERY",
           "condition": "该仓真实Owner写入前交付；不能以接口存在代替采用。"
+        },
+        {
+          "requirement": "REP 拆分派发",
+          "task_ids": [
+            "WP10-63"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "按 Order split、原 businessKey、准确映射和全部 Stage 续办，验 OPS-IF-018 双向。"
         }
       ],
       "source_refs": [
@@ -21037,7 +21942,8 @@
         "WP10-08",
         "WP10-14",
         "WP10-15",
-        "WP10-19"
+        "WP10-19",
+        "WP10-62"
       ],
       "external_prerequisites": [
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。"
@@ -21080,6 +21986,14 @@
           ],
           "mode": "TASK_DELIVERY",
           "condition": "该仓真实Owner写入前交付；不能以接口存在代替采用。"
+        },
+        {
+          "requirement": "越库使用与交接",
+          "task_ids": [
+            "WP10-62"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "对已绑定 RSV 份额核对 IN 和 OUT 对应登记及后继保护，收发不得重耗。"
         }
       ],
       "source_refs": [
@@ -21278,7 +22192,8 @@
         "WP02-13",
         "WP08-06",
         "WP10-05",
-        "WP10-08"
+        "WP10-08",
+        "WP10-62"
       ],
       "external_prerequisites": [
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。"
@@ -21321,6 +22236,14 @@
           ],
           "mode": "TASK_DELIVERY",
           "condition": "该仓真实Owner写入前交付；不能以接口存在代替采用。"
+        },
+        {
+          "requirement": "余料预留释放",
+          "task_ids": [
+            "WP10-62"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "复用当前名册、NoFurtherUse 和原有权处置，消费沿 MAT 原结果。"
         }
       ],
       "source_refs": [
@@ -21351,7 +22274,8 @@
         "WP05-42",
         "WP10-10",
         "WP10-24",
-        "WP10-48"
+        "WP10-48",
+        "WP10-63"
       ],
       "external_prerequisites": [
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。",
@@ -21411,6 +22335,14 @@
           ],
           "mode": "TASK_DELIVERY",
           "condition": "提供者先交付，消费者固定已交付准确版本。"
+        },
+        {
+          "requirement": "版模搬位来源",
+          "task_ids": [
+            "WP10-63"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "搬位按原需求和实际 Owner 回执恢复，技术身份不漂移。"
         }
       ],
       "source_refs": [
@@ -21762,7 +22694,8 @@
         "WP02-10",
         "WP02-13",
         "WP10-05",
-        "WP10-10"
+        "WP10-10",
+        "WP10-63"
       ],
       "external_prerequisites": [
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。",
@@ -21806,6 +22739,14 @@
           ],
           "mode": "TASK_DELIVERY",
           "condition": "该仓真实Owner写入前交付；不能以接口存在代替采用。"
+        },
+        {
+          "requirement": "样品保管的原来源",
+          "task_ids": [
+            "WP10-63"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "保留借还轮次、真实根及作业引用，未知不换槽重建。"
         }
       ],
       "source_refs": [
@@ -22857,7 +23798,8 @@
         "WP10-03",
         "WP10-04",
         "WP10-07",
-        "WP10-08"
+        "WP10-08",
+        "WP10-62"
       ],
       "external_prerequisites": [],
       "scope": [
@@ -22958,6 +23900,14 @@
           ],
           "mode": "TASK_DELIVERY",
           "condition": "核全腿、原 Owner 执行键、UseFence 与 NoFurtherUse 原件，任一未明则保留保护。"
+        },
+        {
+          "requirement": "重绑定的完整参加者",
+          "task_ids": [
+            "WP10-62"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "执行 REBIND 前核同一名册、旧占用全部腿、NoFurtherUse 与实际处置。"
         }
       ],
       "source_refs": [
@@ -23002,7 +23952,8 @@
         "WP10-04",
         "WP10-07",
         "WP10-08",
-        "WP10-54"
+        "WP10-54",
+        "WP10-62"
       ],
       "external_prerequisites": [],
       "scope": [
@@ -23141,6 +24092,14 @@
           ],
           "mode": "TASK_DELIVERY",
           "condition": "修复投影时核实真实 Selector 版本，续办重绑定只读原决定与围栏后继，不再换量。"
+        },
+        {
+          "requirement": "原操作封闭与续办",
+          "task_ids": [
+            "WP10-62"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "恢复先读原决定，涉及新封闭时重核当前全部渠道，不能用过期证明代替。"
         }
       ],
       "source_refs": [
@@ -23452,6 +24411,1034 @@
         "commit": "5c6826c59147ad783dedb52984d5733451afab63",
         "path": "handoffs/CP6-DEV-20261012/tasks/WP10-57/replies/20261222T144231Z-coord-supplement-authorization/MESSAGE.md",
         "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/448"
+      }
+    },
+    {
+      "id": "WP10-58",
+      "package_id": "WP10",
+      "title": "正式作业库位类型的版本原件、撤销与当前复核",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "WMS-MASTER-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "S01-02",
+        "S01-07",
+        "S02-00",
+        "WP02-03",
+        "WP02-10",
+        "WP02-13",
+        "WP10-01",
+        "WP10-47",
+        "WP10-25",
+        "WP10-49"
+      ],
+      "external_prerequisites": [],
+      "scope": [
+        "在 WMS-MASTER 受限内部入口登记已批准的正式 LocationKind 原件。绑定可信租户、环境和沙箱、Site、仓库、稳定作业库位 L、类型及字典版本、批准决定与来源摘要、有效窗、操作键和明确前驱。沿原授权及控制门追加不可变版本，按预期当前头原子换版或撤销。无来源不自动推断，旧记录不回填。",
+        "提供同一连接和事务内的准确版本读取、当前资格及最终复核。复用普通主数据对象和字段读权，锁定控制、当前头以及首次空位。核验已提交来源、生命周期、仓与位置层级、启用、隔离及有效性。区分未知、明确不可选、失权和历史版本。原命令和审计随外层事务提交，未知提交按原键恢复。",
+        "将真实类型读取接入现有 SLOT 内部预览，源和目标分别核准确 LocationRef 与 KindRef，保留独立 ConditionRef、原库存观察和容量证据。类型变版或撤销阻止旧选择继续用作当前依据。仅提供类型原件和采用证明，不办理建位、启用、方案审批、预占或搬运。"
+      ],
+      "outputs": [
+        "交付 MASTER 内部登记、撤销、按版读取、当前复核和原键查询，前滚建立版本与当前头，更新 Core 身份目录。保留既有 T_Location、控制、层级、旧接口及历史原件。",
+        "交付 SLOT 真实内部预览消费路径与隔离 PostgreSQL 证据，按两端列出类型、条件及容量来源，提供并发、回滚、读权、撤销和旧路径对照。明确 WP10-28 的真实来源及正式审批剩余出口。"
+      ],
+      "code_paths": [
+        "CP6.Core/Services/Integration/OperationsAccessV1.Warehouse.cs",
+        "CP6.Core/Services/Integration/OperationsAccessV1.Slotting.cs",
+        "CP6.Core/Services/Wms/SpaceTargetDefinitionService.cs",
+        "CP6.Core/Services/Wms/LocationControlOwnerV1.cs",
+        "CP6.Core/Services/Wms/SlottingService.Preview.cs",
+        "CP6.Core/Services/Wms/SlottingPlanningContractV1.cs",
+        "CP6.Core/Services/Wms/SlottingProposalV1.cs",
+        "CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json",
+        "CP6.Tests/Erp/SlottingPlanningPostgreSqlTests.cs",
+        "CP6.Tests/Erp/SlottingOwnerPostgreSqlTests.cs"
+      ],
+      "new_paths": [
+        "CP6.Core/Services/Wms/LocationKindContractV1.cs",
+        "CP6.Core/Services/Wms/LocationKindOwnerV1.cs",
+        "CP6.Core/Services/Wms/LocationKindStoreV1.cs",
+        "CP6.Core/Services/Wms/SlottingService.LocationKind.cs",
+        "CP6.Persistence.PostgreSql/Migrations/Core/20261224000000_LocationKindEvidenceV1.cs",
+        "CP6.Tests/Erp/LocationKindPostgreSqlTests.cs",
+        "CP6.Tests/Erp/LocationKindMigrationPostgreSqlTests.cs",
+        "CP6.Tests/Erp/SlottingLocationKindPostgreSqlTests.cs"
+      ],
+      "acceptance_positive": [
+        "SLOT-04 正向对照。两个无 PIK/RES 前缀的正式 L 在获批、有效、可读、范围和其他条件齐备时均解析出本身的准确 KindRef。真实内部预览把两端原件固定在草稿摘要中。更名不产生类型变更，准确旧版在当前有权时可追溯。",
+        "MD-TC-009、MD-TC-011 的适用边界。批准换版或撤销与当前头、原操作、审计同成同败。同键同体回原结果，提交回包丢失原键恢复，已确认回滚可整笔重试。类型读取不授执行权，预览后库存、预占、命令派发、任务及 Proposal 批准数不变。",
+        "MD-TC-019、MD-TC-020 回归。手工或 SPACE 新 L 仍为隔离草稿，复用旧 L 保留旧量、控制和规则。前滚前后既有原件逐份摘要不变。按对应原件直接持有角色授权，合法组成员可用，撤组失权，PUBLIC 和纯成员无直授。"
+      ],
+      "acceptance_negative": [
+        "SLOT-04、MD-TC-006。仅有 PIK 前缀、可拣、库区、SPACE 映射、补货读本或 READY_TYPED 都不产生正式类型。跨仓错绑、错 Site、失效、歧义、未核批准或模拟送生产均不得取得有效类型。已封锁或隔离不得选，缺依据保持 UNKNOWN，类型齐全仍不得补造条件与容量。",
+        "SLOT-06 的前提变更和 MD-TC-002 的并发边界。撤销或换版与预览竞争，旧引用不得通过当前复核。错误前驱、另一库位同版标签、同键异体、并发首版、同事务自写批准及保存点暂存事实均不得误采。第二端失败或最终撤权整笔回滚，不残留头、回执或审计成功记录。",
+        "SLOT-14。目的仓可读但源仓无权、跨租户、跨环境、字段撤权、无可读范围时，复核现权后拒绝披露。原键和指定版本的不可读与不存在同体 404。旧未登记写者和旧批准读取原样，禁止把旧 Approved 或新类型当作 MOVED。"
+      ],
+      "exclusive_resources": [
+        "Main:WMS-MASTER-01",
+        "Main:warehouse-master",
+        "Main:WMS-SLOT-01",
+        "file:Main:CP6.Core/Services/Integration/OperationsAccessV1.Warehouse.cs",
+        "file:Main:CP6.Core/Services/Integration/OperationsAccessV1.Slotting.cs",
+        "file:Main:CP6.Core/Services/Wms/SpaceTargetDefinitionService.cs",
+        "file:Main:CP6.Core/Services/Wms/LocationControlOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Wms/SlottingService.Preview.cs",
+        "file:Main:CP6.Core/Services/Wms/SlottingPlanningContractV1.cs",
+        "file:Main:CP6.Core/Services/Wms/SlottingProposalV1.cs",
+        "file:Main:CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json",
+        "file:Main:CP6.Tests/Erp/SlottingPlanningPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/SlottingOwnerPostgreSqlTests.cs",
+        "file:Main:CP6.Core/Services/Wms/LocationKindContractV1.cs",
+        "file:Main:CP6.Core/Services/Wms/LocationKindOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Wms/LocationKindStoreV1.cs",
+        "file:Main:CP6.Core/Services/Wms/SlottingService.LocationKind.cs",
+        "file:Main:CP6.Persistence.PostgreSql/Migrations/Core/20261224000000_LocationKindEvidenceV1.cs",
+        "file:Main:CP6.Tests/Erp/LocationKindPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/LocationKindMigrationPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/SlottingLocationKindPostgreSqlTests.cs"
+      ],
+      "notes": "正式作业库位类型由 MASTER 负责。仅接已批准类型，专业批准输入须可核验。外部实例未确认时保持未证。WP10-28 继续负责真实 OUT 发生、正式条件容量、持久 Proposal 和独立批准，WP10-29 负责转调拨及停止。不得从名称、布尔值、旧任务或空间映射自行签发。",
+      "prerequisite_bindings": [
+        {
+          "requirement": "封闭输入、原生身份与数据库边界",
+          "task_ids": [
+            "S01-02",
+            "S01-07",
+            "S02-00"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "严格区分缺失、空值和未知。保留稳定原生标识、可信租户及环境，以 PostgreSQL 原生事务参加。"
+        },
+        {
+          "requirement": "当前授权、原命令及审计",
+          "task_ids": [
+            "WP02-03",
+            "WP02-10",
+            "WP02-13"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "普通读门、写入授权、原键回执、审计及最终撤权复核采用已交付版本，含拆分余卡。"
+        },
+        {
+          "requirement": "正式作业位置与目录",
+          "task_ids": [
+            "WP10-01",
+            "WP10-47"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "沿用稳定 L、仓库、层级、Site 和原目录身份及隔离，不从类型推断已启用、容量或计量许可。"
+        },
+        {
+          "requirement": "仓库范围与源映射",
+          "task_ids": [
+            "WP10-25",
+            "WP10-49"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "按当前仓库和库区授权、唯一 Site 关系以及准确运营锚读取。区分 SPACE 来源、目录和 L，不要求已有库位先做 SPACE 新采用。"
+        }
+      ],
+      "source_refs": [
+        "docs/design-handbook/modules/WMS-MASTER-01.md",
+        "docs/design-handbook/modules/WMS-SLOT-01.md",
+        "docs/development/assessments/20261011/catalogs/operations.json",
+        "docs/development/08-postgresql-baseline.md",
+        "docs/development/decisions/DECISION-20261210-cross-owner-rc-admission.md",
+        "docs/development/evidence/WP10-01/DELIVERY.md",
+        "docs/development/evidence/WP10-28/DELIVERY.md",
+        "docs/development/evidence/WP10-47/DELIVERY.md",
+        "docs/development/evidence/WP10-49/DELIVERY.md",
+        "docs/development/evidence/WP12-12/DELIVERY.md"
+      ],
+      "split_parent": null,
+      "supplemental_authorization": {
+        "commit": "ceecfc510818d6a2a5bea426b0dd8fe10257fb2c",
+        "path": "handoffs/CP6-DEV-20261012/tasks/WP10-58/replies/20261223T172604Z-coord-supplement-authorization/MESSAGE.md",
+        "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/450"
+      }
+    },
+    {
+      "id": "WP10-59",
+      "package_id": "WP10",
+      "title": "库存整组移动的共享容量域净额裁决与原件",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "WMS-STOCK-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "S01-02",
+        "S01-07",
+        "S02-00",
+        "WP02-03",
+        "WP02-10",
+        "WP02-13",
+        "WP10-01",
+        "WP10-47",
+        "WP10-02",
+        "WP10-03",
+        "WP10-04",
+        "WP10-56"
+      ],
+      "external_prerequisites": [],
+      "scope": [
+        "在 Stock 来源过账内部为受权整组 MOVE 及 TRANSIT_DISPATCH、TRANSIT_RECEIVE 的实际 LOCATION 侧提供一次容量裁决。按真实来源预收全部端点、祖先、版本化 MetricSet、规则和共享域映射，与每行每腿及 Root 片段双向核齐。按原事务次序锁后复读，拒漏项、未知、变版或无证空集。不得按单一 LocationId 推断域成员或只信请求自报。",
+        "按原份额区间、关系及有理换算精确求每根变化，再按同一物理域归并。每域只计一次期初，分别核最终实物、未收、总量和上限，净零也只产生一项操作和一次升版。实际地点分别减增。已证明的整组同步按旧数量上限和预占核最终净额，保留位置、Claim、冻结及所有来源准入。",
+        "在同一真实外层事务写逐段份额和使用明细、域结果、库存关联、原件与事件。操作键、明细身份及原文可核对，可按原键重放。仅对 used_ranges 主键前滚追加 range_from，容纳同操作同份额的多个不相交段。保留历史身份、触发器、授权和原回执读取，更新身份目录。"
+      ],
+      "outputs": [
+        "交付 Stock 内部全组映射核验、精确域结算、逐片结果关联和读权复核，真实 PostSourceWithinOwnerAsync 作为首个消费者。保留旧单片接口和外部报文。",
+        "交付前滚迁移、Core 目录及 PostgreSQL 隔离联验。留存三探针前后原件、逐域操作和更新计数、旧入口对照、并发与回滚证据及消费边表。"
+      ],
+      "code_paths": [
+        "CP6.Core/Services/Wms/StockMovementService.SourcePosting.cs",
+        "CP6.Core/Services/Wms/StockKernel/StockPostingCapacityV1.cs",
+        "CP6.Core/Services/Wms/StockKernel/StockPostingProviderV1.cs",
+        "CP6.Core/Services/Wms/StockKernel/StockPostingDisclosureV1.cs",
+        "CP6.Core/Services/Wms/CapacityOccupancyStoreV1.cs",
+        "CP6.Core/Services/Wms/CapacityOccupancyStoreV1.Contracts.cs",
+        "CP6.Core/Services/Wms/CapacityOccupancyStoreV1.Shares.cs",
+        "CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json",
+        "CP6.Tests/Erp/StockSourcePostingPostgreSqlTests.cs",
+        "CP6.Tests/Erp/ReservationDispositionStockPostgreSqlTests.cs",
+        "CP6.Tests/Erp/ReservationUseGroupsPostgreSqlTests.cs",
+        "CP6.Tests/Erp/CapacityOccupancyPostgreSqlTests.cs"
+      ],
+      "new_paths": [
+        "CP6.Core/Services/Wms/CapacityOccupancyStoreV1.Group.cs",
+        "CP6.Core/Services/Wms/StockKernel/StockCapacityGroupV1.cs",
+        "CP6.Persistence.PostgreSql/Migrations/Core/20261224010000_StockCapacityGroupRangesV1.cs",
+        "CP6.Tests/Erp/StockCapacityGroupPostgreSqlTests.cs",
+        "CP6.Tests/Erp/StockCapacityGroupMigrationPostgreSqlTests.cs"
+      ],
+      "acceptance_positive": [
+        "AC-TRANSFER-010、AC-TRANSFER-101。原双腿 10 出 10 入及两根 4×2＋6×1 同域仅计 14。复演 WP1010Probe_shared_domain_both_legs、WP1010Probe_two_full_locations_zero_net、WP1010Probe_two_locations_high_limit_control。共同 88、独立 44 和 200 上限均成功，各域数量不变、修订只加一、操作只增一、每处去向正确。交换行序同结果。另证旧数量正上限满载净零。",
+        "AC-TRANSFER-002、AC-TRANSFER-003、AC-TRANSFER-008、AC-TRANSFER-009、AC-TRANSFER-013。多根两源一回执，真实 RU01/02、完整选择与 Claim 随行不二扣。来源单减仍锁域，目的逐根 KNOWN_NONE 不动未收。有证空集、真实共享父域、同一旧份额多段含间隙、无预留组和有预留组均核实际位置与原键查回。",
+        "STK-TC-104、STK-TC-105。跨产品争同上限至多合法份额成功。入库 60＋40 转 70＋30，独立新增不借用义务。回归 SHIP、CONSUME、补货、RSV/UNRSV、旧 MOVE 与未登记路径。迁移前后逐份旧摘要与直接权限不变，重放不升版，新份额可用原定位再次准确释放。"
+      ],
+      "acceptance_negative": [
+        "AC-TRANSFER-011、AC-TRANSFER-012、AC-TRANSFER-100、AC-TRANSFER-102、AC-TRANSFER-103、AC-TRANSFER-104。有限 0 后余 14 拒、全离开后 0 仅容量子门可过。父限更严、无证旧零、空目录冒无限、错锚、漏第二地点、漏指标、过期规则、转换失真或未知均拒全组。显式无限也核覆盖、占用和位置。",
+        "AC-TRANSFER-005、STK-TC-008。原份额重复、重叠、跨根、缺 Claim、错选择、同键异体、错租户或环境、读权撤销、末域不足、第二腿或最终门失败均无部分新增。伪造提交前事实不能准入，历史原件不得因新入口改写。",
+        "双连接核同头竞争与规则变更，保存点回滚后不得复用失效锁。40001、40P01 只在确认整笔中止后原意图重试，提交确认丢失按原键查回。核实际写集、Outbox、审计及所有域同成同败，恢复时不可读与不存在同体。"
+      ],
+      "exclusive_resources": [
+        "Main:WMS-STOCK-01",
+        "Main:inventory-mutation",
+        "file:Main:CP6.Core/Services/Wms/StockMovementService.SourcePosting.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockPostingCapacityV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockPostingProviderV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockPostingDisclosureV1.cs",
+        "file:Main:CP6.Core/Services/Wms/CapacityOccupancyStoreV1.cs",
+        "file:Main:CP6.Core/Services/Wms/CapacityOccupancyStoreV1.Contracts.cs",
+        "file:Main:CP6.Core/Services/Wms/CapacityOccupancyStoreV1.Shares.cs",
+        "file:Main:CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json",
+        "file:Main:CP6.Tests/Erp/StockSourcePostingPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/ReservationDispositionStockPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/ReservationUseGroupsPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/CapacityOccupancyPostgreSqlTests.cs",
+        "file:Main:CP6.Core/Services/Wms/CapacityOccupancyStoreV1.Group.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockCapacityGroupV1.cs",
+        "file:Main:CP6.Persistence.PostgreSql/Migrations/Core/20261224010000_StockCapacityGroupRangesV1.cs",
+        "file:Main:CP6.Tests/Erp/StockCapacityGroupPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/StockCapacityGroupMigrationPostgreSqlTests.cs"
+      ],
+      "notes": "仅补库存数量参加者。WP10-10 负责正式来源、准备、现场指令和整组编排。WP10-11、18、19 分别采用在途、整树和暂存移动。保留旧 REP 及入出库入口，组合生产、主数据签发、调拨页面和真实部署不在本卡。专业来源无证保持阻断。",
+      "prerequisite_bindings": [
+        {
+          "requirement": "封闭合同、原生身份与数据库边界",
+          "task_ids": [
+            "S01-02",
+            "S01-07",
+            "S02-00"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "使用封闭结构、可信租户和环境、原生 Ref 与 Scope，按 PostgreSQL 精确数值及同连接事务实现。"
+        },
+        {
+          "requirement": "当前权、外层提交与审计",
+          "task_ids": [
+            "WP02-03",
+            "WP02-10",
+            "WP02-13"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "当前授权、原键恢复、最终撤权、审计及 Outbox 随唯一外层提交，包含拆分余卡。"
+        },
+        {
+          "requirement": "地点、规则与原始量纲",
+          "task_ids": [
+            "WP10-01",
+            "WP10-47"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "复用正式库位层级和初始化隔离，核对原指标、单位、版本及严格换算。缺少当前映射与覆盖时阻止执行。"
+        },
+        {
+          "requirement": "唯一数量过账和占用约束",
+          "task_ids": [
+            "WP10-02",
+            "WP10-03",
+            "WP10-04"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "复用来源锁、已提交位置、两腿、份额、限制、Claim 及库存原结果，严禁第二条库存写路。"
+        },
+        {
+          "requirement": "完整预留组与真实调用",
+          "task_ids": [
+            "WP10-56"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "沿现有多笔使用登记、保护与过账最后门验证全部腿，未预留部分不得反推为已占用。"
+        }
+      ],
+      "source_refs": [
+        "docs/design-handbook/modules/WMS-STOCK-01.md",
+        "docs/design-handbook/modules/WMS-TRANSFER-01.md",
+        "docs/design-handbook/modules/WMS-MASTER-01.md",
+        "docs/design-handbook/modules/WMS-TRACE-01.md",
+        "docs/design-handbook/modules/WMS-OUT-01.md",
+        "docs/development/assessments/20261011/catalogs/operations.json",
+        "docs/development/08-postgresql-baseline.md",
+        "docs/development/decisions/DECISION-20261210-cross-owner-rc-admission.md",
+        "docs/development/evidence/WP10-03/AC.md",
+        "docs/development/evidence/WP10-56/DELIVERY.md"
+      ],
+      "split_parent": null,
+      "supplemental_authorization": {
+        "commit": "ceecfc510818d6a2a5bea426b0dd8fe10257fb2c",
+        "path": "handoffs/CP6-DEV-20261012/tasks/WP10-59/replies/20261223T172604Z-coord-supplement-authorization/MESSAGE.md",
+        "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/450"
+      }
+    },
+    {
+      "id": "WP10-60",
+      "package_id": "WP10",
+      "title": "库存移动逐段资格的批量定位、预锁与当前限制裁决",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "WMS-STOCK-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "S01-02",
+        "S01-07",
+        "S02-00",
+        "WP02-03",
+        "WP02-10",
+        "WP02-13",
+        "WP10-03",
+        "WP10-04",
+        "WP10-05",
+        "WP10-56",
+        "WP10-59",
+        "WP10-01",
+        "WP10-47",
+        "WP05-12",
+        "WP05-32",
+        "WP07-06",
+        "WP07-16",
+        "WP10-14",
+        "WP10-53",
+        "WP09-02",
+        "WP09-04",
+        "WP10-46"
+      ],
+      "external_prerequisites": [],
+      "scope": [
+        "在真实 PostSourceWithinOwnerAsync 的受管 MOVE 和具名在途实际地点侧加入同一 ReadCommitted 事务的批量定位和预锁。按可信登记确定适用性，原结果优先。一次收齐执行、全部收货原叶、规范键、别名、控制、根段、地点、Claim、额度、质量和容量锁，去重排序后持锁重读。新增成员或锁次序变化整笔退回。",
+        "各 Owner 以专用准入入口核对两端 Site、仓祖先、位置、产品技术版、原用途、需求及所有随行 Grant、召回、盘点、Hold、质量适用性和准确隔离许可。以同一已提交切点逐段核限制并集、当前头和空集依据，另核拟写控制。读权、许可、期限及覆盖在最终决定点复验。无证或未知不得授权。",
+        "把结果用于真实库存新效果。仅有完整依据且无需普通质量 Use 的合法段可过账。应写质量 Use 的段在后续接通前整组拒绝。保留既有来源、容量、预留、原根、已提交回放、旧接口和隔离合同。隔离许可不得豁免独立硬限制、改写技术或清除 Hold。"
+      ],
+      "outputs": [
+        "交付批量地址与锁集合、各来源持锁复读、逐段裁决和 Stock 实际接线。向 WP10-61 交同事务内的任务、根段、决定与当前版本，不签可脱离事务使用的放行票。",
+        "交付隔离 PostgreSQL 的锁序、一次预锁与失锁重取、限制写者竞争、合法双腿及拒绝零写证据，列明消费方与未证专业来源。"
+      ],
+      "code_paths": [
+        "CP6.Core/Services/Wms/StockMovementService.SourcePosting.cs",
+        "CP6.Core/Services/Wms/StockMovementService.cs",
+        "CP6.Core/Services/Wms/IqcPurchaseSourceV1.cs",
+        "CP6.Core/Services/Wms/InboundReceiptProtocolV1.PurchaseAdmission.cs",
+        "CP6.Core/Services/Wms/IqcInspectionOwnerV1.Disposition.cs",
+        "CP6.Core/Services/Wms/StockKernel/StockPostingSourceLedgerV1.cs",
+        "CP6.Core/Services/Wms/StockKernel/StockProfileExecutorV1.Posting.cs",
+        "CP6.Core/Services/Wms/StockKernel/StockPostingProviderV1.cs",
+        "CP6.Core/Services/Wms/StockKernel/StockControlRangesV1.cs",
+        "CP6.Core/Services/Wms/StockKernel/StockIqcRestrictionsV1.cs",
+        "CP6.Core/Services/Wms/StockKernel/StockAvailabilityV1.cs",
+        "CP6.Core/Services/Wms/StockKernel/StockPostingCapacityV1.cs",
+        "CP6.Core/Services/Pur/GoodsReceiptProviderV1.Inbound.cs",
+        "CP6.Core/Services/Pur/GoodsReceiptProviderV1.QualityAdmission.cs",
+        "CP6.Tests/Erp/StockSourcePostingPostgreSqlTests.cs",
+        "CP6.Tests/Erp/StockIqcApplicationPostgreSqlTests.cs",
+        "CP6.Tests/Erp/ReservationUseGroupsPostgreSqlTests.cs",
+        "CP6.Core/Services/Pur/GoodsReceiptProviderV1.Scope.cs"
+      ],
+      "new_paths": [
+        "CP6.Core/Services/Wms/StockKernel/StockMoveAdmissionV1.cs",
+        "CP6.Core/Services/Wms/StockKernel/StockMoveRestrictionsV1.cs",
+        "CP6.Core/Services/Wms/StockKernel/StockMoveLockPlanV1.cs",
+        "CP6.Core/Services/Wms/InboundReceiptProtocolV1.MoveAdmission.cs",
+        "CP6.Core/Services/Wms/IqcInspectionOwnerV1.MoveAdmission.cs",
+        "CP6.Core/Services/Pur/GoodsReceiptProviderV1.MoveAdmission.cs",
+        "CP6.Tests/Erp/StockMoveAdmissionPostgreSqlTests.cs",
+        "CP6.Tests/Erp/StockMoveLockPlanPostgreSqlTests.cs"
+      ],
+      "acceptance_positive": [
+        "AC-TRANSFER-002、AC-TRANSFER-003、STK-TC-010。已证无需质量 Use 的两位置同根 40/60 移 4/6，得 36/54/10 和一张真实组回执。原需求和各 Grant 都准跨站才可移动，目标池变、出生 Site 不变。准确隔离仅限有权动作、目的和指定段，原限制随行。",
+        "AC-TRANSFER-018、AC-QAP-097。两个已提交采购根共一批锁，反序输入同结果，重复根一次取锁。对需要质量 Use 的根只核定位及阻断。201 池、500 收货地址加本次执行分别验证单切点与锁并集，另测 500 行、2000 段和 2 MiB 各自边界，不拆业务组。",
+        "STK-TC-008。第二腿失败整组回滚，保存点回退后重取已失锁。确认中止才以原键整笔重试，提交确认丢失用原命令查回，不重做移动。"
+      ],
+      "acceptance_negative": [
+        "AC-TRANSFER-014、AC-TRANSFER-015、AC-TRANSFER-016、AC-TRANSFER-017、AC-TRANSFER-019、AC-TRANSFER-020。祖先停用、漏一个跨站 Grant、换货主、试制冒量产、半串号或跨行交叠，整组拒绝。缺权限与不存在同体，拒跨租户、错环境及自写未提交的许可。",
+        "AC-TRANSFER-018、AC-TRANSFER-087、STK-TC-043。第二根部分 Hold、目标冻结、召回、用途撤销、隔离许可过期或错段、未知空集、锁后新增源、保存点自写解禁均不得留下库存、容量、额度、Use 或业务事件的半组效果。效果先赢须保留历史及后续影响依据。",
+        "无来源登记不得伪称无质量要求，不能以旧快照、整池 Passed、可选服务为空或删除字段绕过。旧 IN、REP、SHIP、CONSUME 及未登记路径回归原合同。"
+      ],
+      "exclusive_resources": [
+        "Main:WMS-STOCK-01",
+        "Main:inventory-mutation",
+        "Main:inventory-source-adapters",
+        "Main:PUR-GR-01",
+        "Main:goods-receipt",
+        "Main:WMS-IN-01",
+        "Main:inbound-owner",
+        "Main:QA-IQC-01",
+        "Main:QA-POL-01",
+        "Main:quality-current-guard",
+        "Main:engineering-release",
+        "Main:warehouse-master",
+        "file:Main:CP6.Core/Services/Wms/StockMovementService.SourcePosting.cs",
+        "file:Main:CP6.Core/Services/Wms/StockMovementService.cs",
+        "file:Main:CP6.Core/Services/Wms/IqcPurchaseSourceV1.cs",
+        "file:Main:CP6.Core/Services/Wms/InboundReceiptProtocolV1.PurchaseAdmission.cs",
+        "file:Main:CP6.Core/Services/Wms/IqcInspectionOwnerV1.Disposition.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockPostingSourceLedgerV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockProfileExecutorV1.Posting.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockPostingProviderV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockControlRangesV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockIqcRestrictionsV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockAvailabilityV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockPostingCapacityV1.cs",
+        "file:Main:CP6.Core/Services/Pur/GoodsReceiptProviderV1.Inbound.cs",
+        "file:Main:CP6.Core/Services/Pur/GoodsReceiptProviderV1.QualityAdmission.cs",
+        "file:Main:CP6.Tests/Erp/StockSourcePostingPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/StockIqcApplicationPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/ReservationUseGroupsPostgreSqlTests.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockMoveAdmissionV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockMoveRestrictionsV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockMoveLockPlanV1.cs",
+        "file:Main:CP6.Core/Services/Wms/InboundReceiptProtocolV1.MoveAdmission.cs",
+        "file:Main:CP6.Core/Services/Wms/IqcInspectionOwnerV1.MoveAdmission.cs",
+        "file:Main:CP6.Core/Services/Pur/GoodsReceiptProviderV1.MoveAdmission.cs",
+        "file:Main:CP6.Tests/Erp/StockMoveAdmissionPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/StockMoveLockPlanPostgreSqlTests.cs",
+        "file:Main:CP6.Core/Services/Pur/GoodsReceiptProviderV1.Scope.cs"
+      ],
+      "notes": "本卡持锁并裁决限制。WP10-61 负责专业当前守卫、实际结果与质量 Use。WP10-10 负责来源、Stage、原准备和唯一外层。未证的专业输入保持阻断。无新 HTTP、迁移或跨 Owner 表变更。",
+      "prerequisite_bindings": [
+        {
+          "requirement": "严格输入、原生身份与事务边界",
+          "task_ids": [
+            "S01-02",
+            "S01-07",
+            "S02-00"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "保留封闭报文、准确 Ref 和 Scope、可信租户及环境，采用 PostgreSQL 原生事务和精确值。"
+        },
+        {
+          "requirement": "当前授权、同一工作单元与审计",
+          "task_ids": [
+            "WP02-03",
+            "WP02-10",
+            "WP02-13"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "复用原 Owner 授权租约、原键恢复、最终撤权复核和同提交审计，包含 WP02-13b。参加者不另开事务提交。"
+        },
+        {
+          "requirement": "唯一数量入口和完整根段",
+          "task_ids": [
+            "WP10-03",
+            "WP10-04",
+            "WP10-05",
+            "WP10-56"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "使用原来源过账、已提交位置、限制及 Claim 全组保护。保留旧读取上限和原回执，新增写准入不拼历史查询。"
+        },
+        {
+          "requirement": "先采用共享容量",
+          "task_ids": [
+            "WP10-59"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "在同一过账入口复用整组容量的端点、祖先和域键。数量与容量统一预收集，避免再次逐正腿误拒。"
+        },
+        {
+          "requirement": "位置、单位和技术控制",
+          "task_ids": [
+            "WP10-01",
+            "WP10-47",
+            "WP05-12",
+            "WP05-32"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "使用真实地点层级、初始化、技术基线、精确单位和 REL 当前用途。原根技术身份不随搬运更新。"
+        },
+        {
+          "requirement": "收货来源与锁序",
+          "task_ids": [
+            "WP07-06",
+            "WP07-16",
+            "WP10-14",
+            "WP10-53"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "复用 GR 已提交原叶、采购 RC 准入、IN 实收地址与已核对的既有锁路径。按本次多收货情形补证。"
+        },
+        {
+          "requirement": "质量适用性、原决定和应用",
+          "task_ids": [
+            "WP09-02",
+            "WP09-04",
+            "WP10-46"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "定位当前任务、映射、决定、应用与撤回屏障。需专业使用的正向作用保留关闭，待 WP10-61 接通。"
+        }
+      ],
+      "source_refs": [
+        "docs/design-handbook/modules/WMS-STOCK-01.md",
+        "docs/design-handbook/modules/WMS-TRANSFER-01.md",
+        "docs/design-handbook/modules/WMS-MASTER-01.md",
+        "docs/design-handbook/modules/QA-IQC-01.md",
+        "docs/design-handbook/modules/QA-POL-01.md",
+        "docs/design-handbook/modules/PLM-REL-01.md",
+        "docs/design-handbook/modules/WMS-IN-01.md",
+        "docs/design-handbook/modules/PUR-GR-01.md",
+        "docs/development/assessments/20261011/catalogs/operations.json",
+        "docs/development/08-postgresql-baseline.md",
+        "docs/development/decisions/DECISION-20261210-cross-owner-rc-admission.md",
+        "docs/development/evidence/WP07-16/DELIVERY.md",
+        "docs/development/evidence/WP10-53/DELIVERY.md",
+        "docs/development/evidence/WP10-46/DELIVERY.md",
+        "docs/development/evidence/WP10-56/DELIVERY.md"
+      ],
+      "split_parent": null,
+      "supplemental_authorization": {
+        "commit": "5e748c3ffbe471807cd7a0c4cbcb556edc0464d3",
+        "path": "handoffs/CP6-DEV-20261012/tasks/WP10-60/replies/20261223T182127Z-coord-supplement-authorization/MESSAGE.md",
+        "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/451"
+      }
+    },
+    {
+      "id": "WP10-61",
+      "package_id": "WP10",
+      "title": "库存移动的实际质量使用、撤回屏障与并发恢复",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "WMS-STOCK-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "S01-02",
+        "S01-07",
+        "S02-00",
+        "WP02-03",
+        "WP02-10",
+        "WP02-13",
+        "WP10-60",
+        "WP10-03",
+        "WP10-46",
+        "WP09-02",
+        "WP09-04"
+      ],
+      "external_prerequisites": [],
+      "scope": [
+        "接续 WP10-60 对每条实际移动的每个受控根及来源叶，按已提交的 IQC 决定、Stock 应用、QAP 映射、族目录及当前义务执行最终准入。普通移动的库存动作仍是 MOVE，准确质量作用用 ORDINARY_STOCK_USE / MOVE_OUT。仅按获准的普通用途取接受段，隔离搬运不把受限品改成合格。",
+        "改造 StockIqcUseV1 和 StockIqcResultSourceV1，对同一命令的多根多段逐决定归并。用已绑定原命令、实际 results、全部行和双腿 root_legs 反查每根一次的有效范围，核本地与规范坐标。写 QAP Use 和 IQC 反查索引并注册最终复核，随库存、容量、Claim 位置与事件一起提交或回滚。",
+        "覆盖质量决定、工程依据、测量更正、撤回、REOPEN 与移动竞争。控制先赢阻止新用，移动先赢保留历史原件和影响依据。保留旧读权、历史身份和原动作分支。发送、到达与隔离按各自动作授权，不能凭入腿再签一次出库使用。"
+      ],
+      "outputs": [
+        "交付实际移动结果读取、逐决定质量使用、原结果反查和最终复核。首个消费者是 Stock 来源过账成功分支，接通 WP10-60 保留的受控根正路。",
+        "交付 PostgreSQL 双连接顺序、实际业务摘要和两级 Use 索引、失败零写、重启原键恢复与旧动作回归证据。给后继提供原根、范围、决定、效果、库存回执的对照表。"
+      ],
+      "code_paths": [
+        "CP6.Core/Services/Wms/StockMovementService.SourcePosting.cs",
+        "CP6.Core/Services/Wms/StockIqcResultSourceV1.cs",
+        "CP6.Core/Services/Wms/IqcInspectionOwnerV1.Final.cs",
+        "CP6.Core/Services/Wms/IqcDispositionStoreV1.cs",
+        "CP6.Core/Services/Wms/IqcInspectionOwnerV1.cs",
+        "CP6.Core/Services/Wms/StockKernel/StockIqcUseV1.cs",
+        "CP6.Core/Services/Wms/StockKernel/StockIqcStoreV1.cs",
+        "CP6.Core/Services/Wms/StockKernel/StockPostingLegsV1.cs",
+        "CP6.Core/Services/Wms/StockKernel/StockPostingDisclosureV1.cs",
+        "CP6.Core/Services/Mes/QualityPolicyOwnerV1.Final.cs",
+        "CP6.Tests/Erp/StockIqcApplicationPostgreSqlTests.cs",
+        "CP6.Tests/Erp/IqcFinalCurrentPostgreSqlTests.cs",
+        "CP6.Tests/Erp/IqcInvalidationPostgreSqlTests.cs",
+        "CP6.Tests/Erp/ReservationUseGroupsPostgreSqlTests.cs"
+      ],
+      "new_paths": [
+        "CP6.Core/Services/Wms/StockKernel/StockMoveQualityUseV1.cs",
+        "CP6.Core/Services/Wms/StockMoveQualityResultV1.cs",
+        "CP6.Tests/Erp/StockMoveQualityUsePostgreSqlTests.cs",
+        "CP6.Tests/Erp/StockMoveQualityRacePostgreSqlTests.cs"
+      ],
+      "acceptance_positive": [
+        "AC-TRANSFER-002、AC-TRANSFER-003、AC-TRANSFER-018、AC-QAP-047。两已提交采购根，一根在两个地点选不相交段。按真实决定和准确范围过账，一个组回执，两腿守恒，同一决定同一作用只记一次，逐项核 QAP 与 IQC 原件。再混入有证不适用根，不多记 Use。",
+        "AC-QAP-048、AC-QAP-054、AC-IQC-099。移动先提交、撤回后到，保留原双腿、当前控制前的 Use 和影响引用。丢确认后只按原命令和别名读同一原件，撤写留读仍可回放，后继新用被挡。旧 SHIP、CONSUME、Claim 动作和单根应用按原规则回归。"
+      ],
+      "acceptance_negative": [
+        "AC-QAP-046、AC-QAP-049、AC-QAP-050、AC-QAP-102、AC-IQC-033。撤销、专业重开、源技术控制先提交，即使通知未到也拒。仅 RECEIVED、错叶、无共同写门、第二根含未放行段、旧决定、隔离证错用途或自写应用均不生成普通 Use。",
+        "AC-QAP-051、AC-QAP-052、AC-QAP-053、AC-QAP-114。相同键异文、同量错段、少一腿、把两腿相加、错原命令、临时或空结果、未登记读者、终检撤权和第二个索引写失败，均不得留下部分效果。保存点、40001、40P01 与提交丢包分别核重取、整笔回滚重试和原键查询。"
+      ],
+      "exclusive_resources": [
+        "Main:WMS-STOCK-01",
+        "Main:inventory-mutation",
+        "Main:inventory-source-adapters",
+        "Main:QA-IQC-01",
+        "Main:QA-POL-01",
+        "Main:quality-policy",
+        "Main:quality-current-guard",
+        "file:Main:CP6.Core/Services/Wms/StockMovementService.SourcePosting.cs",
+        "file:Main:CP6.Core/Services/Wms/StockIqcResultSourceV1.cs",
+        "file:Main:CP6.Core/Services/Wms/IqcInspectionOwnerV1.Final.cs",
+        "file:Main:CP6.Core/Services/Wms/IqcDispositionStoreV1.cs",
+        "file:Main:CP6.Core/Services/Wms/IqcInspectionOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockIqcUseV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockIqcStoreV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockPostingLegsV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockPostingDisclosureV1.cs",
+        "file:Main:CP6.Core/Services/Mes/QualityPolicyOwnerV1.Final.cs",
+        "file:Main:CP6.Tests/Erp/StockIqcApplicationPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/IqcFinalCurrentPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/IqcInvalidationPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/ReservationUseGroupsPostgreSqlTests.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockMoveQualityUseV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockMoveQualityResultV1.cs",
+        "file:Main:CP6.Tests/Erp/StockMoveQualityUsePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/StockMoveQualityRacePostgreSqlTests.cs"
+      ],
+      "notes": "不新建检验总体，不做部分作废后的重评或激活。WP09-13、14 另交该链。已作废或资格不明的根不得借普通旧决定继续。复用原质量使用表，无新迁移。",
+      "prerequisite_bindings": [
+        {
+          "requirement": "严格输入、原生身份与事务边界",
+          "task_ids": [
+            "S01-02",
+            "S01-07",
+            "S02-00"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "保留封闭报文、准确 Ref 和 Scope、可信租户及环境，采用 PostgreSQL 原生事务和精确值。"
+        },
+        {
+          "requirement": "当前授权、同一工作单元与审计",
+          "task_ids": [
+            "WP02-03",
+            "WP02-10",
+            "WP02-13"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "复用原 Owner 授权租约、原键恢复、最终撤权复核和同提交审计，包含 WP02-13b。参加者不另开事务提交。"
+        },
+        {
+          "requirement": "先取得完整逐段限制",
+          "task_ids": [
+            "WP10-60"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "沿用原批量定位、当前头、作用域与预锁结果。仅在同一事务复用已持资源，不逐根增加更早的锁。"
+        },
+        {
+          "requirement": "真实库存终态和质量应用",
+          "task_ids": [
+            "WP10-03",
+            "WP10-46"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "采用首意图、原命令、双腿、根段、已提交质量应用、原结果读取和现有 R5 装配，不另建数量账。"
+        },
+        {
+          "requirement": "专业决定、映射和消费结果",
+          "task_ids": [
+            "WP09-02",
+            "WP09-04"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "按 QAP 当前目录及专业事实执行 F01/F02、IQC IF03/IF04、REOPEN 与影响索引，同一物理原件与逐决定证据对应。"
+        }
+      ],
+      "source_refs": [
+        "docs/design-handbook/modules/WMS-STOCK-01.md",
+        "docs/design-handbook/modules/WMS-TRANSFER-01.md",
+        "docs/design-handbook/modules/QA-POL-01.md",
+        "docs/design-handbook/modules/QA-IQC-01.md",
+        "docs/design-handbook/modules/WMS-IN-01.md",
+        "docs/development/assessments/20261011/catalogs/operations.json",
+        "docs/development/08-postgresql-baseline.md",
+        "docs/development/decisions/DECISION-20261210-cross-owner-rc-admission.md",
+        "docs/development/evidence/WP09-02/DELIVERY.md",
+        "docs/development/evidence/WP09-04/DELIVERY.md",
+        "docs/development/evidence/WP10-46/DELIVERY.md"
+      ],
+      "split_parent": null,
+      "supplemental_authorization": {
+        "commit": "5e748c3ffbe471807cd7a0c4cbcb556edc0464d3",
+        "path": "handoffs/CP6-DEV-20261012/tasks/WP10-61/replies/20261223T182127Z-coord-supplement-authorization/MESSAGE.md",
+        "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/451"
+      }
+    },
+    {
+      "id": "WP10-62",
+      "package_id": "WP10",
+      "title": "预留使用参加者名册的真实签发、写者围栏与撤销复核",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "WMS-RSV-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "S01-02",
+        "S01-07",
+        "S02-00",
+        "WP02-03",
+        "WP02-10",
+        "WP02-13",
+        "WP10-03",
+        "WP10-04",
+        "WP10-25",
+        "WP10-07",
+        "WP10-08",
+        "WP10-56"
+      ],
+      "external_prerequisites": [],
+      "scope": [
+        "由 WMS-RSV 在受限内部入口登记并按版签发参加者名册。按可信环境、租户、模式、沙箱、精准 Scope 和写者代次核 IN、OUT、TRANSFER、MAT 及域内额外渠道。登记须有各 Producer 的原件、权威身份、有效期、当前控制和全部写入口清单，提供换版、撤销、按原键读取和留痕。禁止客户端和 Transfer 代签。",
+        "在同一事务锁定首次空位、名册头、参加者登记头、旧写者排除证据和 UseGate，按真实写门验证所有入口含恢复、重放及旧拣配。仅在全员登记、全部 Fenced 且旧路均被排除时签 Complete 和 LegacyExcluded。无业务流量不等于已排除，新增成员、撤权和旧路重开必须与新用互斥。",
+        "交付产品装配的来源聚合器，按受信来源解析 Grant 与逐笔执行事实，独立读入 RSV 名册。真实 Inspect、Admit、保护、过账和释放复核相同版本与范围，提交前重读。名册不能证明业务授权、物理未发生或未来无使用。失证保留既有 Use、未知保护和历史回执。"
+      ],
+      "outputs": [
+        "交付具名内部签发、版本读取、撤销和生产装配。原名册与命令用既有不可变 Owner 操作保存，保存顶层写事务号和前驱。无新迁移，不调整原 RSV 报文。",
+        "交付真实登记至 RU01、RU02 和 NoFurtherUse 的逐项证据，含旧写者清单、已封渠道与仍活动渠道、同范围撤销竞争、原键恢复、历史与未登记请求对照。"
+      ],
+      "code_paths": [
+        "CP6.Core/Services/Wms/Reservations/ReservationOwnerV1.cs",
+        "CP6.Core/Services/Wms/Reservations/ReservationContractsV1.cs",
+        "CP6.Core/Services/Wms/Reservations/ReservationDispositionContractsV1.cs",
+        "CP6.Core/Services/Wms/Reservations/ReservationUseGateV1.cs",
+        "CP6.Core/Services/Wms/Reservations/ReservationDispositionsV1.cs",
+        "CP6.Core/Services/Wms/Reservations/ReservationUseRegistrationControlV1.cs",
+        "CP6.Core/Services/Wms/Reservations/ReservationUsesV1.cs",
+        "CP6.Core/Services/Wms/Reservations/ReservationReleasePlanV1.cs",
+        "CP6.Core/Services/Wms/StockMovementService.cs",
+        "CP6.WebApi/Controllers/Wms/OutboundRoutingController.Reservations.cs",
+        "CP6.WebApi/Program.cs",
+        "CP6.Tests/Erp/ReservationDispositionFixture.cs",
+        "CP6.Tests/Erp/ReservationDispositionProtectionPostgreSqlTests.cs",
+        "CP6.Tests/Erp/ReservationUseGroupsPostgreSqlTests.cs"
+      ],
+      "new_paths": [
+        "CP6.Core/Services/Wms/Reservations/ReservationRosterV1.cs",
+        "CP6.Core/Services/Wms/Reservations/ReservationRosterStoreV1.cs",
+        "CP6.Core/Services/Wms/Reservations/ReservationAuthorityV1.cs",
+        "CP6.Core/Services/Wms/Reservations/ReservationWriterCoverageV1.cs",
+        "CP6.Tests/Erp/ReservationRosterPostgreSqlTests.cs",
+        "CP6.Tests/Erp/ReservationRosterRacePostgreSqlTests.cs"
+      ],
+      "acceptance_positive": [
+        "RSV-TC-057、AC-TRANSFER-006、AC-TRANSFER-007。由四个受权渠道走真实登记和签发，查回同一 WMS-RSV 原件。无 Use 时全量封闭可出 NoFurtherUse。另用一笔 4＋6 两腿和第二笔 Claim 走真实 RU01、核齐、保护、终检，前者仅一个 Use，Free 不二扣。",
+        "AC-TRANSFER-054、RSV-TC-079。签发、登记或保护丢确认后重启按原键查，回原版本且不多签。撤写留读只回原件，撤读与不存在同体。撤销先后两种提交顺序均保留旧事实，按准确新版本重新取证。"
+      ],
+      "acceptance_negative": [
+        "RSV-TC-058、RSV-TC-095。缺 MAT、重复渠道、漏新增写者、Producer 与 Registration.Owner 不符、伪造完整位、旧 Picking 或 UNRSV 仍可绕行，均不出完整证明，不得据以新增使用或释放。旧未登记对象及其封闭请求合同保持原状。",
+        "RSV-TC-056、RSV-TC-060、AC-TRANSFER-055、AC-TRANSFER-056。登记过期、晚到旧版、未提交登记、Scope 不同、目录漂移、源 Grant 缺失、别名未封、已执行但未处置，均不得凭空查或名册作无后继结论。第二成员失败、保存点回滚和整笔冲突不得残留半组。"
+      ],
+      "exclusive_resources": [
+        "Main:WMS-RSV-01",
+        "Main:reservation-owner",
+        "Main:inventory-mutation",
+        "Main:wms-control",
+        "Main:dependency-injection",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationContractsV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationDispositionContractsV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationUseGateV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationDispositionsV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationUseRegistrationControlV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationUsesV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationReleasePlanV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockMovementService.cs",
+        "file:Main:CP6.WebApi/Controllers/Wms/OutboundRoutingController.Reservations.cs",
+        "file:Main:CP6.WebApi/Program.cs",
+        "file:Main:CP6.Tests/Erp/ReservationDispositionFixture.cs",
+        "file:Main:CP6.Tests/Erp/ReservationDispositionProtectionPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/ReservationUseGroupsPostgreSqlTests.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationRosterV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationRosterStoreV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationAuthorityV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationWriterCoverageV1.cs",
+        "file:Main:CP6.Tests/Erp/ReservationRosterPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/ReservationRosterRacePostgreSqlTests.cs"
+      ],
+      "notes": "只负责名册和真实聚合读取。专业源对 Grant、资格、批准和实际执行负责。调拨 Stage、完整选择、逐笔事实和 IReservationUseParticipantV1 由 WP10-10 提供。WP10-54、55 仍负责重绑、恢复与导出。不得给测试名册注册产品服务。",
+      "prerequisite_bindings": [
+        {
+          "requirement": "严格输入、原生身份与事务边界",
+          "task_ids": [
+            "S01-02",
+            "S01-07",
+            "S02-00"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "保留封闭报文、准确 Ref 和 Scope、可信租户及环境，采用 PostgreSQL 原生事务和精确值。"
+        },
+        {
+          "requirement": "当前授权、同一工作单元与审计",
+          "task_ids": [
+            "WP02-03",
+            "WP02-10",
+            "WP02-13"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "复用原 Owner 授权租约、原键恢复、最终撤权复核和同提交审计，包含 WP02-13b。参加者不另开事务提交。"
+        },
+        {
+          "requirement": "登记位置和旧写者排除",
+          "task_ids": [
+            "WP10-03",
+            "WP10-04",
+            "WP10-25"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "核对实际库存写门、控制域、来源和精确接管位置。功能清单只提供适用侧证，不代替四渠道登记或永久单写证明。"
+        },
+        {
+          "requirement": "请求、使用、处置和整组保护",
+          "task_ids": [
+            "WP10-07",
+            "WP10-08",
+            "WP10-56"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "沿用受信请求、Reservation、Claim、足量 Grant、逐笔事实、完整执行和使用围栏，接入 RU01、保护、最终门与 NoFurtherUse。"
+        }
+      ],
+      "source_refs": [
+        "docs/design-handbook/modules/WMS-RSV-01.md",
+        "docs/design-handbook/modules/WMS-STOCK-01.md",
+        "docs/design-handbook/modules/WMS-TRANSFER-01.md",
+        "docs/design-handbook/modules/WMS-CTRL-01.md",
+        "docs/development/assessments/20261011/catalogs/operations.json",
+        "docs/development/08-postgresql-baseline.md",
+        "docs/development/decisions/DECISION-20261210-cross-owner-rc-admission.md",
+        "docs/development/evidence/WP10-08/DELIVERY.md",
+        "docs/development/evidence/WP10-25/DELIVERY.md",
+        "docs/development/evidence/WP10-46/DELIVERY.md",
+        "docs/development/evidence/WP10-56/DELIVERY.md"
+      ],
+      "split_parent": null,
+      "supplemental_authorization": {
+        "commit": "5e748c3ffbe471807cd7a0c4cbcb556edc0464d3",
+        "path": "handoffs/CP6-DEV-20261012/tasks/WP10-62/replies/20261223T182127Z-coord-supplement-authorization/MESSAGE.md",
+        "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/451"
+      }
+    },
+    {
+      "id": "WP10-63",
+      "package_id": "WP10",
+      "title": "调拨来源适配、原创建槽纯查与永久关闭及本地页面",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "WMS-TRANSFER-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "S01-02",
+        "S01-05",
+        "S01-07",
+        "S02-00",
+        "WP02-03",
+        "WP02-10",
+        "WP02-13",
+        "WP10-10",
+        "WP10-30",
+        "WP08-05",
+        "WP02-12",
+        "WP02-14",
+        "WP02-21",
+        "WP02-23"
+      ],
+      "external_prerequisites": [],
+      "scope": [
+        "沿 WP10-10 的唯一创建入口接通 CP22、SLOT、REP。核原来源版本、需求份额、预算、独占委托、停止及当前控制。PLANNING 保身份，SLOT 和 REP 仅接受两方确认的 WMS_TRANSFER 准确映射，MES_MAT 只读。实现来源侧入站和回执次序、缺口续办、原观察及 T04 同槽幂等，不在本卡做上游实际转单。",
+        "按原 T04 frame、Actor、草稿键、命令键、原文、摘要和全部别名同快照纯查，不建槽。独立有权关闭与创建同锁争胜，永久封住首次创建、幂等重放和恢复重试。仅在确证未创建时出具四份独立不可变原件，接可信事实发布和已关闭查询。首次成功永远只回原 201。",
+        "交付本地调拨页面和配套接口，含创建、审批、指令、分批、恢复、历史、旧双腿只读、字段限制、准确原键与受控导出 T34。复用已交付的 T13 与 Stop，保留未明状态和迟到抑制。在途、分收、差异和全路径当前投影的实际页面由 WP10-11 续接。"
+      ],
+      "outputs": [
+        "交付 WMS 侧真实来源适配、原槽检索、关闭与四证、来源流原件、必要的前滚约束与目录，以及调用同一 T04 的实际消费者。",
+        "交付页面、接口、导出及 PostgreSQL 隔离和前端证据。逐条关联原卡验收、112 条 AC、连续场景、OPS-IF-018 和原 17 条下游，保留原出处、未运行项及真实采用责任。"
+      ],
+      "code_paths": [
+        "CP6.Core/Services/Wms/Transfer/TransferRequestOwnerV1.cs",
+        "CP6.Core/Services/Wms/Transfer/TransferRequestOwnerV1.Actions.cs",
+        "CP6.Core/Services/Wms/Transfer/TransferRequestOwnerV1.Sources.cs",
+        "CP6.Core/Services/Wms/Transfer/TransferRequestStoreV1.cs",
+        "CP6.Core/Services/Wms/Transfer/TransferRequestContractV1.cs",
+        "CP6.Core/Services/Wms/Transfer/TransferDemandBudgetV1.cs",
+        "CP6.Core/Services/Wms/Transfer/TransferEnvironmentStoreV1.cs",
+        "CP6.Core/Services/Wms/Replenish/ReplenishPlanningOwnerV1.Demand.cs",
+        "CP6.WebApi/Controllers/Wms/TransferRequestController.cs",
+        "CP6.WebApi/Program.cs",
+        "CP6.WebApi/Seed/WmsPermissionSeed.cs",
+        "CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json",
+        "cp6.web/src/api/wms/transferRequests.ts",
+        "cp6.web/src/views/wms/TransferRequestsView.vue",
+        "cp6.web/src/views/wms/TransferRequestsView.spec.ts",
+        "CP6.Tests/Erp/TransferRequestPostgreSqlTests.cs",
+        "CP6.Tests/Erp/TransferStagePostgreSqlTests.cs"
+      ],
+      "new_paths": [
+        "CP6.Core/Services/Wms/Transfer/TransferOriginV1.cs",
+        "CP6.Core/Services/Wms/Transfer/TransferCreationSlotV1.cs",
+        "CP6.Core/Services/Wms/Transfer/TransferOriginStreamV1.cs",
+        "CP6.Core/Services/Wms/Transfer/TransferOriginEvidenceV1.cs",
+        "CP6.Core/Services/Wms/Transfer/TransferExportV1.cs",
+        "CP6.WebApi/Controllers/Wms/TransferOriginController.cs",
+        "CP6.Persistence.PostgreSql/Migrations/Core/20261224030000_TransferOriginSlotsV1.cs",
+        "cp6.web/src/views/wms/transferOrigin.ts",
+        "cp6.web/src/views/wms/TransferOriginRecovery.vue",
+        "cp6.web/src/views/wms/transferOrigin.spec.ts",
+        "CP6.Tests/Erp/TransferOriginSlotPostgreSqlTests.cs",
+        "CP6.Tests/Erp/TransferOriginRacePostgreSqlTests.cs",
+        "CP6.Tests/Erp/TransferOriginMigrationPostgreSqlTests.cs"
+      ],
+      "acceptance_positive": [
+        "AC-TRANSFER-001、AC-TRANSFER-021、AC-TRANSFER-023、AC-TRANSFER-083、AC-TRANSFER-099、OPS-IF-018-POS。无请求起步，本地和各具名来源按准确份额只建一稿，保留非零来源段。丢确认后纯查回原 201，另取 T05 才显示当前。永久未创建分支可重读四证。来源派发全链由原消费者分别验。",
+        "AC-TRANSFER-033、AC-TRANSFER-034、AC-TRANSFER-085、AC-TRANSFER-088、AC-TRANSFER-091、AC-TRANSFER-092、AC-TRANSFER-095。补齐前驱只应用一次。页面实走需求 30 拆 20＋10，首 20 未明时刷新、切换、重开仍查原键，余 10 可独立办理。原响应不盖当前 GET，保留字符串修订、八位小数、旧双腿、收到与应用两轴。"
+      ],
+      "acceptance_negative": [
+        "AC-TRANSFER-022、AC-TRANSFER-077、AC-TRANSFER-080、AC-TRANSFER-082、AC-TRANSFER-084、AC-TRANSFER-086、OPS-IF-018-NEG。同键异文、来源缺口、未签映射、仅 NEW、无排他委托、MAT 转抄及 OUT 暂存旁路均无新增效果。纯查空、超时和一般拒绝都不是未创建证明。双连接核关槽与三路创建竞争，仅一方赢。",
+        "AC-TRANSFER-089、AC-TRANSFER-090、AC-TRANSFER-093、AC-TRANSFER-094、AC-TRANSFER-107、AC-TRANSFER-109。缺腿量为空，旧写者未停不启新路，跨租户、换身份、环境混用、字段撤权、下载撤权、迟到包及必要字段双缺均不得泄露或误确认。未知不换键，迁移后旧摘要不变，越权与不存在同体。"
+      ],
+      "exclusive_resources": [
+        "Main:WMS-TRANSFER-01",
+        "Main:transfer-owner",
+        "Main:transfer-source-adapters",
+        "Main:dependency-injection",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferRequestOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferRequestOwnerV1.Actions.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferRequestOwnerV1.Sources.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferRequestStoreV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferRequestContractV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferDemandBudgetV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferEnvironmentStoreV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Replenish/ReplenishPlanningOwnerV1.Demand.cs",
+        "file:Main:CP6.WebApi/Controllers/Wms/TransferRequestController.cs",
+        "file:Main:CP6.WebApi/Program.cs",
+        "file:Main:CP6.WebApi/Seed/WmsPermissionSeed.cs",
+        "file:Main:CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json",
+        "file:Main:cp6.web/src/api/wms/transferRequests.ts",
+        "file:Main:cp6.web/src/views/wms/TransferRequestsView.vue",
+        "file:Main:cp6.web/src/views/wms/TransferRequestsView.spec.ts",
+        "file:Main:CP6.Tests/Erp/TransferRequestPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/TransferStagePostgreSqlTests.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferOriginV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferCreationSlotV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferOriginStreamV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferOriginEvidenceV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferExportV1.cs",
+        "file:Main:CP6.WebApi/Controllers/Wms/TransferOriginController.cs",
+        "file:Main:CP6.Persistence.PostgreSql/Migrations/Core/20261224030000_TransferOriginSlotsV1.cs",
+        "file:Main:cp6.web/src/views/wms/transferOrigin.ts",
+        "file:Main:cp6.web/src/views/wms/TransferOriginRecovery.vue",
+        "file:Main:cp6.web/src/views/wms/transferOrigin.spec.ts",
+        "file:Main:CP6.Tests/Erp/TransferOriginSlotPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/TransferOriginRacePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/TransferOriginMigrationPostgreSqlTests.cs"
+      ],
+      "notes": "独立补正，须明确授权重分工。WP10-10 保留全部原正反验收和本地核心。旧直接后继一律同时等 10 和 63。上游实派归 WP06-11、WP10-29、31，在途和差异归 WP10-11。未证明对端、映射或生产采用时保持阻断。无第二库存写者。",
+      "prerequisite_bindings": [
+        {
+          "requirement": "严格输入、原生身份与事务边界",
+          "task_ids": [
+            "S01-02",
+            "S01-05",
+            "S01-07",
+            "S02-00"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "保留封闭报文、准确 Ref 和 Scope、可信租户及环境，采用 PostgreSQL 原生事务和精确值。页面按字符串保留数量、版本和身份。"
+        },
+        {
+          "requirement": "当前授权、同一工作单元与审计",
+          "task_ids": [
+            "WP02-03",
+            "WP02-10",
+            "WP02-13"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "复用原 Owner 授权租约、原键恢复、最终撤权复核和同提交审计，包含 WP02-13b。参加者不另开事务提交。"
+        },
+        {
+          "requirement": "本地调拨核心和统一创建入口",
+          "task_ids": [
+            "WP10-10"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "采用稳定需求预算、三坐标、同槽 T04 原 201、全部别名基础、批准和本地 Stage API、原键恢复、停用门、MAT 分流与已验证的真实 MOVE。外部创建暂封，按本卡接通。"
+        },
+        {
+          "requirement": "来源事实与材料只读边界",
+          "task_ids": [
+            "WP10-30",
+            "WP08-05"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "以补货原 Order、Split 和 SourceDemand 验映射，以 WO 材料义务身份核分流。不得借旧 REP 执行或只读记录造新数量。"
+        },
+        {
+          "requirement": "消息、原结果恢复和受控导出",
+          "task_ids": [
+            "WP02-12",
+            "WP02-14",
+            "WP02-21",
+            "WP02-23"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "使用受信生产者、保序恢复、文件原件与作业授权。采用 WP02-14b，不把下游收到当成已应用。"
+        }
+      ],
+      "source_refs": [
+        "docs/design-handbook/modules/WMS-TRANSFER-01.md",
+        "docs/design-handbook/modules/PLAN-PO-01.md",
+        "docs/design-handbook/modules/WMS-SLOT-01.md",
+        "docs/design-handbook/modules/WMS-REP-01.md",
+        "docs/design-handbook/modules/MES-MAT-01.md",
+        "docs/design-handbook/modules/WMS-RSV-01.md",
+        "docs/development/assessments/20261011/catalogs/operations.json",
+        "docs/development/08-postgresql-baseline.md",
+        "docs/development/decisions/DECISION-20261210-cross-owner-rc-admission.md",
+        "docs/development/evidence/WP10-09/DELIVERY.md",
+        "docs/development/evidence/WP10-30/DELIVERY.md",
+        "docs/development/evidence/WP10-56/DELIVERY.md",
+        "docs/design-handbook/remediation/05-planning-material-mapping.md",
+        "docs/design-handbook/remediation/workparts/root.json"
+      ],
+      "split_parent": null,
+      "supplemental_authorization": {
+        "commit": "5e748c3ffbe471807cd7a0c4cbcb556edc0464d3",
+        "path": "handoffs/CP6-DEV-20261012/tasks/WP10-63/replies/20261223T182127Z-coord-supplement-authorization/MESSAGE.md",
+        "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/451"
       }
     },
     {
@@ -24229,15 +26216,15 @@
       "external_prerequisites": [
         "WP02：Main当前授权/完整Scope、PostgreSQL原生UoW共同锁序与最终fence、原键/UNKNOWN恢复、可靠Outbox",
         "WP02：SYS-FILE文件原件/解析策略",
-        "真实Funds Owner：自有账户与银行交易身份"
+        "使用 WP11-64 已交产品端口。在隔离环境用明示模拟来源验证自有账户和银行交易身份合同，真实机构、账户及逐腿身份接入归 WP11-69，生产未启用。"
       ],
       "scope": [
-        "本方账户真实scope/GL用途和BankReconGuard共同门",
+        "本方账户真实 scope、GL 用途和 BankReconGuard 共同门，真实产品代码消费 WP11-64。隔离验证外部身份合同，生产无真源阻断，外部真实身份联验由 WP11-69 负责。",
         "Profile review/publish、不可变file/parser/statement头、CSV转义与XLSX安全预览",
         "强重复与SUSPECTED独立决定、整批确认及Vue导入管理"
       ],
       "outputs": [
-        "本方银行账户门与流水Profile导入的专业用例、API/持久化和真实Owner适配",
+        "交付本方账户门、流水 Profile 导入的专业用例、API、持久化和真实本地 Owner 适配。隔离模拟与生产不可用分列，WP11-69 负责本方账户及银行交易身份的真源联验。",
         "相应Vue交互/原结果查询、本地精确金额及PostgreSQL竞争/恢复证据"
       ],
       "code_paths": [
@@ -24252,7 +26239,8 @@
       ],
       "acceptance_negative": [
         "供应商银行不代OWN_BANK",
-        "公式来源不可证或未知编码不猜值"
+        "公式来源不可证或未知编码不猜值",
+        "BANK-14、28。真实来源未登记，不能放行涉及真实资金的绑定、确认、使用或释放，不得将已导入、已匹配或模拟结论标为真实核验。"
       ],
       "exclusive_resources": [
         "Main:fin-bank-owner",
@@ -24260,7 +26248,7 @@
         "file:Main:cp6.web/src/views/fin/BankReconciliationView.vue",
         "file:Main:CP6.WebApi/Controllers/Fin/BankReconciliationController.cs"
       ],
-      "notes": "采用有效R1及finance-recovery补充；本卡保持原义务与完整历史，GL完成、源OwnerApply、资金/物理完成分别证明。精确金额域按各原合同，S01 codec/存储只为前置；测试只在PostgreSQL隔离资源，不触发Actions或生产切换。 设计入口：docs/design-handbook/modules/FIN-BANK-01.md。 本任务负责所改入口的旧writer适配/共同门、schema约束与本地迁移验证；真实数据迁移、环境切换和PrimaryWriter启用由WP14独立任务授权执行。",
+      "notes": "采用有效R1及finance-recovery补充；本卡保持原义务与完整历史，GL完成、源OwnerApply、资金/物理完成分别证明。精确金额域按各原合同，S01 codec/存储只为前置；测试只在PostgreSQL隔离资源，不触发Actions或生产切换。 设计入口：docs/design-handbook/modules/FIN-BANK-01.md。 本任务负责所改入口的旧writer适配/共同门、schema约束与本地迁移验证；真实数据迁移、环境切换和PrimaryWriter启用由WP14独立任务授权执行。 全部原正反例保留，实际 IAM、原文件、期间、科目用途与账户共同门不得模拟。未登记真实来源或真实接入未完成，生产一律 UNAVAILABLE，不返回 EMPTY，不启用任何涉及真实资金的新效果。模拟不得注册进生产，不得以模拟结果证明真实资金已核实。本卡不依赖 WP11-69，真实来源未启用的事实写入回执和生产状态。",
       "prerequisite_bindings": [
         {
           "requirement": "所属仓库的可信租户、当前授权、同事务原结果及审计基础",
@@ -24272,12 +26260,12 @@
           "condition": "该仓真实Owner写入前交付；不能以接口存在代替采用。"
         },
         {
-          "requirement": "真实Funds原身份/执行或历史asOf证据采用；适用用途逐项注册完整目录，不能假设不存在。",
+          "requirement": "资金证据合同及缺源拒绝",
           "task_ids": [
             "WP11-64"
           ],
           "mode": "TASK_DELIVERY",
-          "condition": "提供者先交付，消费者固定已交付准确版本。"
+          "condition": "采用 WP11-64 的实际产品端口、精确身份、完整目录判据、共同门和原键恢复。模拟仅限标记的隔离验证，生产缺源 UNAVAILABLE，不能认定真实资金。"
         }
       ],
       "source_refs": [
@@ -24650,7 +26638,7 @@
         "file:Main:cp6.web/src/views/fin/JournalEntryView.vue",
         "file:Main:CP6.WebApi/Controllers/Fin/JournalEntryController.cs"
       ],
-      "notes": "采用有效R1及finance-recovery补充；本卡保持原义务与完整历史，GL完成、源OwnerApply、资金/物理完成分别证明。精确金额域按各原合同，S01 codec/存储只为前置；测试只在PostgreSQL隔离资源，不触发Actions或生产切换。 设计入口：docs/design-handbook/modules/FIN-GL-01.md。 本任务负责所改入口的旧writer适配/共同门、schema约束与本地迁移验证；真实数据迁移、环境切换和PrimaryWriter启用由WP14独立任务授权执行。",
+      "notes": "采用有效R1及finance-recovery补充；本卡保持原义务与完整历史，GL完成、源OwnerApply、资金/物理完成分别证明。精确金额域按各原合同，S01 codec/存储只为前置；测试只在PostgreSQL隔离资源，不触发Actions或生产切换。 设计入口：docs/design-handbook/modules/FIN-GL-01.md。 本任务负责所改入口的旧writer适配/共同门、schema约束与本地迁移验证；真实数据迁移、环境切换和PrimaryWriter启用由WP14独立任务授权执行。 真实 GL 逐腿、期间、已登记的 BankBudget 与本地共同门按原规格实测。WP11-69 完成且实际采用前，生产涉及真实资金的路径未启用，缺必要资金证据拒绝。非资金路径不得借此跳过既有专业门。",
       "prerequisite_bindings": [
         {
           "requirement": "所属仓库的可信租户、当前授权、同事务原结果及审计基础",
@@ -24933,7 +26921,8 @@
         "WP11-19",
         "WP11-64",
         "WP12-07",
-        "WP12-19"
+        "WP12-19",
+        "WP11-69"
       ],
       "external_prerequisites": [
         "WP02：Main当前授权/完整Scope、PostgreSQL原生UoW共同锁序与最终fence、原键/UNKNOWN恢复、可靠Outbox",
@@ -24971,7 +26960,7 @@
         "file:Main:cp6.web/src/views/fin/ApInvoiceView.vue",
         "file:Main:CP6.WebApi/Controllers/Fin/ApInvoiceController.cs"
       ],
-      "notes": "采用有效R1及finance-recovery补充；本卡保持原义务与完整历史，GL完成、源OwnerApply、资金/物理完成分别证明。精确金额域按各原合同，S01 codec/存储只为前置；测试只在PostgreSQL隔离资源，不触发Actions或生产切换。 设计入口：docs/design-handbook/modules/FIN-AP-01.md。 本任务负责所改入口的旧writer适配/共同门、schema约束与本地迁移验证；真实数据迁移、环境切换和PrimaryWriter启用由WP14独立任务授权执行。",
+      "notes": "采用有效R1及finance-recovery补充；本卡保持原义务与完整历史，GL完成、源OwnerApply、资金/物理完成分别证明。精确金额域按各原合同，S01 codec/存储只为前置；测试只在PostgreSQL隔离资源，不触发Actions或生产切换。 设计入口：docs/design-handbook/modules/FIN-AP-01.md。 本任务负责所改入口的旧writer适配/共同门、schema约束与本地迁移验证；真实数据迁移、环境切换和PrimaryWriter启用由WP14独立任务授权执行。 实际出款必须对应真实 SETTLED、settlementRef 和当前受保护使用。批准未执行与已出款待会计分列。 保留 WP11-64 并增等 WP11-69，模拟不能核销真源验收，不授权启用生产。",
       "prerequisite_bindings": [
         {
           "requirement": "所属仓库的可信租户、当前授权、同事务原结果及审计基础",
@@ -24983,12 +26972,12 @@
           "condition": "该仓真实Owner写入前交付；不能以接口存在代替采用。"
         },
         {
-          "requirement": "真实Funds原身份/执行或历史asOf证据采用；适用用途逐项注册完整目录，不能假设不存在。",
+          "requirement": "资金证据合同及缺源拒绝",
           "task_ids": [
             "WP11-64"
           ],
           "mode": "TASK_DELIVERY",
-          "condition": "提供者先交付，消费者固定已交付准确版本。"
+          "condition": "采用 WP11-64 的实际产品端口、精确身份、完整目录判据、共同门和原键恢复。模拟仅限标记的隔离验证，生产缺源 UNAVAILABLE，不能认定真实资金。"
         },
         {
           "requirement": "财务准确Subject和独立OA决定须原Owner应用/回执连续链。",
@@ -25005,6 +26994,14 @@
           ],
           "mode": "TASK_DELIVERY",
           "condition": "提供者先交付，消费者固定已交付准确版本。"
+        },
+        {
+          "requirement": "真实资金来源、全目录与最终控制",
+          "task_ids": [
+            "WP11-69"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "实际出款必须对应真实 SETTLED、settlementRef 和当前受保护使用。批准未执行与已出款待会计分列。"
         }
       ],
       "source_refs": [
@@ -25031,7 +27028,8 @@
         "WP02-10",
         "WP02-13",
         "WP11-20",
-        "WP11-64"
+        "WP11-64",
+        "WP11-69"
       ],
       "external_prerequisites": [
         "WP02：Main当前授权/完整Scope、PostgreSQL原生UoW共同锁序与最终fence、原键/UNKNOWN恢复、可靠Outbox",
@@ -25068,7 +27066,7 @@
         "file:Main:cp6.web/src/views/fin/ApInvoiceView.vue",
         "file:Main:CP6.WebApi/Controllers/Fin/ApInvoiceController.cs"
       ],
-      "notes": "采用有效R1及finance-recovery补充；本卡保持原义务与完整历史，GL完成、源OwnerApply、资金/物理完成分别证明。精确金额域按各原合同，S01 codec/存储只为前置；测试只在PostgreSQL隔离资源，不触发Actions或生产切换。 设计入口：docs/design-handbook/modules/FIN-AP-01.md。 本任务负责所改入口的旧writer适配/共同门、schema约束与本地迁移验证；真实数据迁移、环境切换和PrimaryWriter启用由WP14独立任务授权执行。",
+      "notes": "采用有效R1及finance-recovery补充；本卡保持原义务与完整历史，GL完成、源OwnerApply、资金/物理完成分别证明。精确金额域按各原合同，S01 codec/存储只为前置；测试只在PostgreSQL隔离资源，不触发Actions或生产切换。 设计入口：docs/design-handbook/modules/FIN-AP-01.md。 本任务负责所改入口的旧writer适配/共同门、schema约束与本地迁移验证；真实数据迁移、环境切换和PrimaryWriter启用由WP14独立任务授权执行。 核真实交接、出纳、日记账、兑付及撤销全链。无银行的现金合法，备用金提款无效。 保留 WP11-64 并增等 WP11-69，模拟不能核销真源验收，不授权启用生产。",
       "prerequisite_bindings": [
         {
           "requirement": "所属仓库的可信租户、当前授权、同事务原结果及审计基础",
@@ -25080,12 +27078,20 @@
           "condition": "该仓真实Owner写入前交付；不能以接口存在代替采用。"
         },
         {
-          "requirement": "真实Funds原身份/执行或历史asOf证据采用；适用用途逐项注册完整目录，不能假设不存在。",
+          "requirement": "资金证据合同及缺源拒绝",
           "task_ids": [
             "WP11-64"
           ],
           "mode": "TASK_DELIVERY",
-          "condition": "提供者先交付，消费者固定已交付准确版本。"
+          "condition": "采用 WP11-64 的实际产品端口、精确身份、完整目录判据、共同门和原键恢复。模拟仅限标记的隔离验证，生产缺源 UNAVAILABLE，不能认定真实资金。"
+        },
+        {
+          "requirement": "真实资金来源、全目录与最终控制",
+          "task_ids": [
+            "WP11-69"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "核真实交接、出纳、日记账、兑付及撤销全链。无银行的现金合法，备用金提款无效。"
         }
       ],
       "source_refs": [
@@ -25188,7 +27194,8 @@
         "WP11-17",
         "WP11-22",
         "WP11-64",
-        "WP11-66"
+        "WP11-66",
+        "WP11-69"
       ],
       "external_prerequisites": [
         "WP02：Main当前授权/完整Scope、PostgreSQL原生UoW共同锁序与最终fence、原键/UNKNOWN恢复、可靠Outbox",
@@ -25226,7 +27233,7 @@
         "file:Main:cp6.web/src/views/fin/ApInvoiceView.vue",
         "file:Main:CP6.WebApi/Controllers/Fin/ApInvoiceController.cs"
       ],
-      "notes": "采用有效R1及finance-recovery补充；本卡保持原义务与完整历史，GL完成、源OwnerApply、资金/物理完成分别证明。精确金额域按各原合同，S01 codec/存储只为前置；测试只在PostgreSQL隔离资源，不触发Actions或生产切换。 设计入口：docs/design-handbook/modules/FIN-AP-01.md。 本任务负责所改入口的旧writer适配/共同门、schema约束与本地迁移验证；真实数据迁移、环境切换和PrimaryWriter启用由WP14独立任务授权执行。",
+      "notes": "采用有效R1及finance-recovery补充；本卡保持原义务与完整历史，GL完成、源OwnerApply、资金/物理完成分别证明。精确金额域按各原合同，S01 codec/存储只为前置；测试只在PostgreSQL隔离资源，不触发Actions或生产切换。 设计入口：docs/design-handbook/modules/FIN-AP-01.md。 本任务负责所改入口的旧writer适配/共同门、schema约束与本地迁移验证；真实数据迁移、环境切换和PrimaryWriter启用由WP14独立任务授权执行。 核来自真实资金方的独立退款与原链，反核销、会计逆向和贷项均不能作为退款。 保留 WP11-64 并增等 WP11-69，模拟不能核销真源验收，不授权启用生产。",
       "prerequisite_bindings": [
         {
           "requirement": "所属仓库的可信租户、当前授权、同事务原结果及审计基础",
@@ -25238,12 +27245,12 @@
           "condition": "该仓真实Owner写入前交付；不能以接口存在代替采用。"
         },
         {
-          "requirement": "真实Funds原身份/执行或历史asOf证据采用；适用用途逐项注册完整目录，不能假设不存在。",
+          "requirement": "资金证据合同及缺源拒绝",
           "task_ids": [
             "WP11-64"
           ],
           "mode": "TASK_DELIVERY",
-          "condition": "提供者先交付，消费者固定已交付准确版本。"
+          "condition": "采用 WP11-64 的实际产品端口、精确身份、完整目录判据、共同门和原键恢复。模拟仅限标记的隔离验证，生产缺源 UNAVAILABLE，不能认定真实资金。"
         },
         {
           "requirement": "MATCH/RETURN贷项来源与原义务共享预算，不能依赖本身等待AP完成的采购关闭卡。",
@@ -25254,6 +27261,14 @@
           ],
           "mode": "TASK_DELIVERY",
           "condition": "提供者先交付，消费者固定已交付准确版本。"
+        },
+        {
+          "requirement": "真实资金来源、全目录与最终控制",
+          "task_ids": [
+            "WP11-69"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "核来自真实资金方的独立退款与原链，反核销、会计逆向和贷项均不能作为退款。"
         }
       ],
       "source_refs": [
@@ -25614,7 +27629,8 @@
         "WP11-27",
         "WP11-64",
         "WP12-07",
-        "WP12-19"
+        "WP12-19",
+        "WP11-69"
       ],
       "external_prerequisites": [
         "WP02：Main当前授权/完整Scope、PostgreSQL原生UoW共同锁序与最终fence、原键/UNKNOWN恢复、可靠Outbox",
@@ -25652,7 +27668,7 @@
         "file:Main:cp6.web/src/views/fin/ArInvoiceView.vue",
         "file:Main:CP6.WebApi/Controllers/Fin/ArInvoiceController.cs"
       ],
-      "notes": "采用有效R1及finance-recovery补充；本卡保持原义务与完整历史，GL完成、源OwnerApply、资金/物理完成分别证明。精确金额域按各原合同，S01 codec/存储只为前置；测试只在PostgreSQL隔离资源，不触发Actions或生产切换。 设计入口：docs/design-handbook/modules/FIN-AR-01.md。 本任务负责所改入口的旧writer适配/共同门、schema约束与本地迁移验证；真实数据迁移、环境切换和PrimaryWriter启用由WP14独立任务授权执行。",
+      "notes": "采用有效R1及finance-recovery补充；本卡保持原义务与完整历史，GL完成、源OwnerApply、资金/物理完成分别证明。精确金额域按各原合同，S01 codec/存储只为前置；测试只在PostgreSQL隔离资源，不触发Actions或生产切换。 设计入口：docs/design-handbook/modules/FIN-AR-01.md。 本任务负责所改入口的旧writer适配/共同门、schema约束与本地迁移验证；真实数据迁移、环境切换和PrimaryWriter启用由WP14独立任务授权执行。 真实 T、付款人、用途、分腿预算和当前控制均须采用，独立 OA 不由到账替代。 保留 WP11-64 并增等 WP11-69，模拟不能核销真源验收，不授权启用生产。",
       "prerequisite_bindings": [
         {
           "requirement": "所属仓库的可信租户、当前授权、同事务原结果及审计基础",
@@ -25664,12 +27680,12 @@
           "condition": "该仓真实Owner写入前交付；不能以接口存在代替采用。"
         },
         {
-          "requirement": "真实Funds原身份/执行或历史asOf证据采用；适用用途逐项注册完整目录，不能假设不存在。",
+          "requirement": "资金证据合同及缺源拒绝",
           "task_ids": [
             "WP11-64"
           ],
           "mode": "TASK_DELIVERY",
-          "condition": "提供者先交付，消费者固定已交付准确版本。"
+          "condition": "采用 WP11-64 的实际产品端口、精确身份、完整目录判据、共同门和原键恢复。模拟仅限标记的隔离验证，生产缺源 UNAVAILABLE，不能认定真实资金。"
         },
         {
           "requirement": "财务准确Subject和独立OA决定须原Owner应用/回执连续链。",
@@ -25686,6 +27702,14 @@
           ],
           "mode": "TASK_DELIVERY",
           "condition": "提供者先交付，消费者固定已交付准确版本。"
+        },
+        {
+          "requirement": "真实资金来源、全目录与最终控制",
+          "task_ids": [
+            "WP11-69"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "真实 T、付款人、用途、分腿预算和当前控制均须采用，独立 OA 不由到账替代。"
         }
       ],
       "source_refs": [
@@ -25718,7 +27742,8 @@
         "WP02-13",
         "WP11-16",
         "WP11-28",
-        "WP11-64"
+        "WP11-64",
+        "WP11-69"
       ],
       "external_prerequisites": [
         "WP02：Main当前授权/完整Scope、PostgreSQL原生UoW共同锁序与最终fence、原键/UNKNOWN恢复、可靠Outbox"
@@ -25756,7 +27781,7 @@
         "file:Main:cp6.web/src/views/fin/ArInvoiceView.vue",
         "file:Main:CP6.WebApi/Controllers/Fin/ArInvoiceController.cs"
       ],
-      "notes": "采用有效R1及finance-recovery补充；本卡保持原义务与完整历史，GL完成、源OwnerApply、资金/物理完成分别证明。精确金额域按各原合同，S01 codec/存储只为前置；测试只在PostgreSQL隔离资源，不触发Actions或生产切换。 设计入口：docs/design-handbook/modules/FIN-AR-01.md。 本任务负责所改入口的旧writer适配/共同门、schema约束与本地迁移验证；真实数据迁移、环境切换和PrimaryWriter启用由WP14独立任务授权执行。",
+      "notes": "采用有效R1及finance-recovery补充；本卡保持原义务与完整历史，GL完成、源OwnerApply、资金/物理完成分别证明。精确金额域按各原合同，S01 codec/存储只为前置；测试只在PostgreSQL隔离资源，不触发Actions或生产切换。 设计入口：docs/design-handbook/modules/FIN-AR-01.md。 本任务负责所改入口的旧writer适配/共同门、schema约束与本地迁移验证；真实数据迁移、环境切换和PrimaryWriter启用由WP14独立任务授权执行。 真实资金与批准及 GL 最终共门，原子写 FinalReceipt 与占用消费。未应用不得计可用。 保留 WP11-64 并增等 WP11-69，模拟不能核销真源验收，不授权启用生产。",
       "prerequisite_bindings": [
         {
           "requirement": "所属仓库的可信租户、当前授权、同事务原结果及审计基础",
@@ -25768,12 +27793,20 @@
           "condition": "该仓真实Owner写入前交付；不能以接口存在代替采用。"
         },
         {
-          "requirement": "真实Funds原身份/执行或历史asOf证据采用；适用用途逐项注册完整目录，不能假设不存在。",
+          "requirement": "资金证据合同及缺源拒绝",
           "task_ids": [
             "WP11-64"
           ],
           "mode": "TASK_DELIVERY",
-          "condition": "提供者先交付，消费者固定已交付准确版本。"
+          "condition": "采用 WP11-64 的实际产品端口、精确身份、完整目录判据、共同门和原键恢复。模拟仅限标记的隔离验证，生产缺源 UNAVAILABLE，不能认定真实资金。"
+        },
+        {
+          "requirement": "真实资金来源、全目录与最终控制",
+          "task_ids": [
+            "WP11-69"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "真实资金与批准及 GL 最终共门，原子写 FinalReceipt 与占用消费。未应用不得计可用。"
         }
       ],
       "source_refs": [
@@ -26055,7 +28088,8 @@
         "WP11-29",
         "WP11-32",
         "WP11-64",
-        "WP12-19"
+        "WP12-19",
+        "WP11-69"
       ],
       "external_prerequisites": [
         "WP02：Main当前授权/完整Scope、PostgreSQL原生UoW共同锁序与最终fence、原键/UNKNOWN恢复、可靠Outbox",
@@ -26092,7 +28126,7 @@
         "file:Main:cp6.web/src/views/fin/ArInvoiceView.vue",
         "file:Main:CP6.WebApi/Controllers/Fin/ArInvoiceController.cs"
       ],
-      "notes": "采用有效R1及finance-recovery补充；本卡保持原义务与完整历史，GL完成、源OwnerApply、资金/物理完成分别证明。精确金额域按各原合同，S01 codec/存储只为前置；测试只在PostgreSQL隔离资源，不触发Actions或生产切换。 设计入口：docs/design-handbook/modules/FIN-AR-01.md。 本任务负责所改入口的旧writer适配/共同门、schema约束与本地迁移验证；真实数据迁移、环境切换和PrimaryWriter启用由WP14独立任务授权执行。",
+      "notes": "采用有效R1及finance-recovery补充；本卡保持原义务与完整历史，GL完成、源OwnerApply、资金/物理完成分别证明。精确金额域按各原合同，S01 codec/存储只为前置；测试只在PostgreSQL隔离资源，不触发Actions或生产切换。 设计入口：docs/design-handbook/modules/FIN-AR-01.md。 本任务负责所改入口的旧writer适配/共同门、schema约束与本地迁移验证；真实数据迁移、环境切换和PrimaryWriter启用由WP14独立任务授权执行。 核实际退款原键、真实执行证明与全部旧入口、别名、在途和永久关闭，未明不释放。 保留 WP11-64 并增等 WP11-69，模拟不能核销真源验收，不授权启用生产。",
       "prerequisite_bindings": [
         {
           "requirement": "所属仓库的可信租户、当前授权、同事务原结果及审计基础",
@@ -26104,12 +28138,12 @@
           "condition": "该仓真实Owner写入前交付；不能以接口存在代替采用。"
         },
         {
-          "requirement": "真实Funds原身份/执行或历史asOf证据采用；适用用途逐项注册完整目录，不能假设不存在。",
+          "requirement": "资金证据合同及缺源拒绝",
           "task_ids": [
             "WP11-64"
           ],
           "mode": "TASK_DELIVERY",
-          "condition": "提供者先交付，消费者固定已交付准确版本。"
+          "condition": "采用 WP11-64 的实际产品端口、精确身份、完整目录判据、共同门和原键恢复。模拟仅限标记的隔离验证，生产缺源 UNAVAILABLE，不能认定真实资金。"
         },
         {
           "requirement": "资金准入/授权撤回与迟到应用必须使用真实撤回回执门。",
@@ -26118,6 +28152,14 @@
           ],
           "mode": "TASK_DELIVERY",
           "condition": "提供者先交付，消费者固定已交付准确版本。"
+        },
+        {
+          "requirement": "真实资金来源、全目录与最终控制",
+          "task_ids": [
+            "WP11-69"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "核实际退款原键、真实执行证明与全部旧入口、别名、在途和永久关闭，未明不释放。"
         }
       ],
       "source_refs": [
@@ -27155,7 +29197,8 @@
         "WP11-25",
         "WP11-34",
         "WP11-64",
-        "WP12-07"
+        "WP12-07",
+        "WP11-69"
       ],
       "external_prerequisites": [
         "WP02：Main当前授权/完整Scope、PostgreSQL原生UoW共同锁序与最终fence、原键/UNKNOWN恢复、可靠Outbox",
@@ -27191,7 +29234,7 @@
         "file:Main:cp6.web/src/views/erp/FxRateView.vue",
         "file:Main:CP6.WebApi/Controllers/Erp/FxRateController.cs"
       ],
-      "notes": "采用有效R1及finance-recovery补充；本卡保持原义务与完整历史，GL完成、源OwnerApply、资金/物理完成分别证明。精确金额域按各原合同，S01 codec/存储只为前置；测试只在PostgreSQL隔离资源，不触发Actions或生产切换。 设计入口：docs/design-handbook/modules/FIN-FX-01.md。 本任务负责所改入口的旧writer适配/共同门、schema约束与本地迁移验证；真实数据迁移、环境切换和PrimaryWriter启用由WP14独立任务授权执行。",
+      "notes": "采用有效R1及finance-recovery补充；本卡保持原义务与完整历史，GL完成、源OwnerApply、资金/物理完成分别证明。精确金额域按各原合同，S01 codec/存储只为前置；测试只在PostgreSQL隔离资源，不触发Actions或生产切换。 设计入口：docs/design-handbook/modules/FIN-FX-01.md。 本任务负责所改入口的旧writer适配/共同门、schema约束与本地迁移验证；真实数据迁移、环境切换和PrimaryWriter启用由WP14独立任务授权执行。 以真实历史目录核政策要求的银行等外币敞口，缺项全计划不得过账。有据不适用仅限该政策范围，不取消本卡真实场景验收。 保留 WP11-64 并增等 WP11-69，模拟不能核销真源验收，不授权启用生产。",
       "prerequisite_bindings": [
         {
           "requirement": "所属仓库的可信租户、当前授权、同事务原结果及审计基础",
@@ -27203,12 +29246,12 @@
           "condition": "该仓真实Owner写入前交付；不能以接口存在代替采用。"
         },
         {
-          "requirement": "真实Funds原身份/执行或历史asOf证据采用；适用用途逐项注册完整目录，不能假设不存在。",
+          "requirement": "资金证据合同及缺源拒绝",
           "task_ids": [
             "WP11-64"
           ],
           "mode": "TASK_DELIVERY",
-          "condition": "提供者先交付，消费者固定已交付准确版本。"
+          "condition": "采用 WP11-64 的实际产品端口、精确身份、完整目录判据、共同门和原键恢复。模拟仅限标记的隔离验证，生产缺源 UNAVAILABLE，不能认定真实资金。"
         },
         {
           "requirement": "财务准确Subject和独立OA决定须原Owner应用/回执连续链。",
@@ -27217,6 +29260,14 @@
           ],
           "mode": "TASK_DELIVERY",
           "condition": "提供者先交付，消费者固定已交付准确版本。"
+        },
+        {
+          "requirement": "真实资金来源、全目录与最终控制",
+          "task_ids": [
+            "WP11-69"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "以真实历史目录核政策要求的银行等外币敞口，缺项全计划不得过账。有据不适用仅限该政策范围，不取消本卡真实场景验收。"
         }
       ],
       "source_refs": [
@@ -27391,7 +29442,8 @@
         "WP11-25",
         "WP11-34",
         "WP11-64",
-        "WP12-07"
+        "WP12-07",
+        "WP11-69"
       ],
       "external_prerequisites": [
         "WP02：Main当前授权/完整Scope、PostgreSQL原生UoW共同锁序与最终fence、原键/UNKNOWN恢复、可靠Outbox",
@@ -27426,7 +29478,7 @@
         "file:Main:cp6.web/src/views/fin/BankReconciliationView.vue",
         "file:Main:CP6.WebApi/Controllers/Fin/BankReconciliationController.cs"
       ],
-      "notes": "采用有效R1及finance-recovery补充；本卡保持原义务与完整历史，GL完成、源OwnerApply、资金/物理完成分别证明。精确金额域按各原合同，S01 codec/存储只为前置；测试只在PostgreSQL隔离资源，不触发Actions或生产切换。 设计入口：docs/design-handbook/modules/FIN-BANK-01.md。 本任务负责所改入口的旧writer适配/共同门、schema约束与本地迁移验证；真实数据迁移、环境切换和PrimaryWriter启用由WP14独立任务授权执行。",
+      "notes": "采用有效R1及finance-recovery补充；本卡保持原义务与完整历史，GL完成、源OwnerApply、资金/物理完成分别证明。精确金额域按各原合同，S01 codec/存储只为前置；测试只在PostgreSQL隔离资源，不触发Actions或生产切换。 设计入口：docs/design-handbook/modules/FIN-BANK-01.md。 本任务负责所改入口的旧writer适配/共同门、schema约束与本地迁移验证；真实数据迁移、环境切换和PrimaryWriter启用由WP14独立任务授权执行。 真实本方账户、交易根腿、AP／AR 原件与 GL 当前许可共同决定整组匹配、更正与释放，不凭导入行推定真实。 保留 WP11-64 并增等 WP11-69，模拟不能核销真源验收，不授权启用生产。",
       "prerequisite_bindings": [
         {
           "requirement": "所属仓库的可信租户、当前授权、同事务原结果及审计基础",
@@ -27438,12 +29490,12 @@
           "condition": "该仓真实Owner写入前交付；不能以接口存在代替采用。"
         },
         {
-          "requirement": "真实Funds原身份/执行或历史asOf证据采用；适用用途逐项注册完整目录，不能假设不存在。",
+          "requirement": "资金证据合同及缺源拒绝",
           "task_ids": [
             "WP11-64"
           ],
           "mode": "TASK_DELIVERY",
-          "condition": "提供者先交付，消费者固定已交付准确版本。"
+          "condition": "采用 WP11-64 的实际产品端口、精确身份、完整目录判据、共同门和原键恢复。模拟仅限标记的隔离验证，生产缺源 UNAVAILABLE，不能认定真实资金。"
         },
         {
           "requirement": "财务准确Subject和独立OA决定须原Owner应用/回执连续链。",
@@ -27452,6 +29504,14 @@
           ],
           "mode": "TASK_DELIVERY",
           "condition": "提供者先交付，消费者固定已交付准确版本。"
+        },
+        {
+          "requirement": "真实资金来源、全目录与最终控制",
+          "task_ids": [
+            "WP11-69"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "真实本方账户、交易根腿、AP／AR 原件与 GL 当前许可共同决定整组匹配、更正与释放，不凭导入行推定真实。"
         }
       ],
       "source_refs": [
@@ -27847,7 +29907,7 @@
         "file:Main:cp6.web/src/views/fin/AssetDepreciationView.vue",
         "file:Main:CP6.WebApi/Controllers/Fin/AssetDepreciationController.cs"
       ],
-      "notes": "采用有效R1及finance-recovery补充；本卡保持原义务与完整历史，GL完成、源OwnerApply、资金/物理完成分别证明。精确金额域按各原合同，S01 codec/存储只为前置；测试只在PostgreSQL隔离资源，不触发Actions或生产切换。 设计入口：docs/design-handbook/modules/FIN-ASSET-01.md。 本任务负责所改入口的旧writer适配/共同门、schema约束与本地迁移验证；真实数据迁移、环境切换和PrimaryWriter启用由WP14独立任务授权执行。",
+      "notes": "采用有效R1及finance-recovery补充；本卡保持原义务与完整历史，GL完成、源OwnerApply、资金/物理完成分别证明。精确金额域按各原合同，S01 codec/存储只为前置；测试只在PostgreSQL隔离资源，不触发Actions或生产切换。 设计入口：docs/design-handbook/modules/FIN-ASSET-01.md。 本任务负责所改入口的旧writer适配/共同门、schema约束与本地迁移验证；真实数据迁移、环境切换和PrimaryWriter启用由WP14独立任务授权执行。 处置会计与实物、资金独立。WP11-69 完成且实际采用前，生产涉及真实资金的路径未启用，实际价款未核实。不得凭会计 APPLIED 或隔离模拟标为已收款。",
       "prerequisite_bindings": [
         {
           "requirement": "所属仓库的可信租户、当前授权、同事务原结果及审计基础",
@@ -28564,7 +30624,7 @@
     {
       "id": "WP11-64",
       "package_id": "WP11",
-      "title": "真实Funds只读证据、完整目录与最终参加适配",
+      "title": "资金证据只读合同、模拟来源核对与最终参加",
       "repository": "Main",
       "kind": "CODE",
       "target_ids": [
@@ -28580,41 +30640,94 @@
         "WP02-13",
         "WP11-01"
       ],
-      "external_prerequisites": [
-        "原资金Owner准确部署接口/凭证信任和真实完整目录是本卡验收必需输入；缺一项保持NOT_RUN/UNPROVEN，不能只用fixture关闭本卡"
-      ],
+      "external_prerequisites": [],
       "scope": [
-        "为原接受Funds Owner提供TRANSFER/CASH/CHECK/REFUND只读适配，精确T/方向/币种/付款人/用途/金额/状态及原proof",
-        "真实自有账户、交易leg/alias/legacy/manual/import/inflight目录及当前控制和asOf读取；不创建银行出款或改变外部现金主账",
-        "提供RECORD_EXECUTION/REFUND与GL_ACCOUNTING不同EffectTarget的真实最终参与/受保护证据使用，缺部署接口明确UNAVAILABLE"
+        "实现 TRANSFER、CASH、CHECK、REFUND 封闭只读合同，真实服务校验原证明、机构与签发、版本、五维 S、账户、根与交易腿 T、方向、币种、付款人和受款人、用途、金额及状态。仅隔离测试项目提供显式 SIMULATED 来源，生产只装配拒绝实现。",
+        "以实际 PostgreSQL 持久化和核验逻辑核自有账户、交易 leg、alias、legacy、manual、import、inflight、reservation、撤回及更正的全目录、提交水位、asOf、knowledgeCut、当前控制和完整空集。模拟来源也须可独立撤销、分页、迟到、缺失及争用。接本方账户与流水核验真实调用方，读不占用。",
+        "真实外层事务内实现 RECORD_EXECUTION／REFUND 和 GL_ACCOUNTING 分目标最终参加、受保护使用、唯一约束、原结果及审计。隔离库演练控制至提交、竞争、重放和回滚。真实资金接入、真实全目录及受保护使用实证转 WP11-69。不得发起转账、出钞、出票、退款或改外账。"
       ],
       "outputs": [
-        "真实Funds只读证据、完整目录与最终参加适配的真实服务/持久化、PostgreSQL共同门及原结果读取",
-        "消费者端口与限定自动化、当前失败/UNKNOWN和未证明采用范围；不以协议存在冒业务贯通"
+        "交付产品端口、真实银行核验调用链、普通读取与恢复共门、目录及历史读取、参加者、业务原件和一次前滚迁移。模拟仅在隔离测试宿主显式注入，来源标识贯穿每份响应、持久记录、审计和报告。",
+        "交付四法与完整目录、当前控制、真实同事务和原键恢复的定向自动化，另列生产缺源拒绝证据、未证明的外部事实及逐消费者剩余出口。真实对接和各业务批准、会计及应用分别验收。"
       ],
       "code_paths": [
         "CP6.Core/Services/Fin/BankReconService.cs",
         "cp6.web/src/views/fin/BankReconciliationView.vue",
-        "CP6.WebApi/Controllers/Fin/BankReconciliationController.cs"
+        "CP6.WebApi/Controllers/Fin/BankReconciliationController.cs",
+        "CP6.WebApi/Program.cs",
+        "CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json"
       ],
       "new_paths": [
-        "CP6.Core/Services/Fin/FundsEvidenceAdapters/"
+        "CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsEvidenceContractV1.cs",
+        "CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsEvidenceOwnerV1.cs",
+        "CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsEvidenceReadGateV1.cs",
+        "CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsDirectoryV1.cs",
+        "CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsUseParticipantV1.cs",
+        "CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsEvidenceStoreV1.cs",
+        "CP6.Core/Services/Fin/FundsEvidenceAdapters/BankFundsVerificationV1.cs",
+        "CP6.Core/Services/Fin/FundsEvidenceAdapters/UnavailableFundsSourceV1.cs",
+        "CP6.WebApi/Seed/FundsEvidencePermissionSeed.cs",
+        "CP6.Persistence.PostgreSql/Migrations/Core/20261224090000_FundsEvidenceV1.cs",
+        "CP6.Tests/Fin/SimulatedFundsSourceV1.cs",
+        "CP6.Tests/Fin/FundsEvidencePostgreSqlTests.cs",
+        "CP6.Tests/Fin/FundsDirectoryPostgreSqlTests.cs",
+        "CP6.Tests/Fin/FundsParticipationPostgreSqlTests.cs",
+        "CP6.Tests/Fin/FundsEvidenceMigrationPostgreSqlTests.cs",
+        "CP6.Tests/Fin/FundsEvidenceRegistrationTests.cs"
       ],
       "acceptance_positive": [
         "未兑付CHECK只观察、CLEARED完整链才可计执行；CASH保实际交付/出纳与台账",
-        "同原T不能换金额或借新alias重复使用，退款独立于原出款"
+        "同原T不能换金额或借新alias重复使用，退款独立于原出款",
+        "以上两项只验带标记模拟来源下的真实产品行为。AP AC33、AC-R1-11～14，AR AC04-06、AC-R1-05。TRANSFER 须 SETTLED 且有 settlementRef。票据全链、实际交付字段、出纳资格、独立退款与合法分腿逐法核对。98 改 99、换别名或跨版本并发均不得二占。",
+        "隔离 PostgreSQL 中实走本方核验入口、完整非空与有证 EMPTY、提交后迟到不改旧 cut、原键丢回包恢复。AP AC-R1-07、AC-R1-10 分开记录与 GL 精确目标，同根并发和保存点、第二腿失败、40001、外层回滚与撤回两种先后均留证。"
       ],
       "acceptance_negative": [
         "GL Posted或审批通过不能被适配器合成Funds事实",
-        "只轮询成功/新空目录不能证明完整在途已结束"
+        "只轮询成功/新空目录不能证明完整在途已结束",
+        "AR AC04-05、12，AP AC28、30、47，BANK-14、28，FX F17、F18、F27。生产缺源、模拟混入或缺不可撤销的最终保护均拒绝，不补零、不释放、不贴真实标签。漏页、漏写者、过期、同事务证据、无资格或在途不明均不得认定完整。",
+        "撤权与不存在同体，零可读范围、缺子键、错账套、错目标、字段同缺、同键异体、未登记旧入口与直接 ACL 逐项验证。真实签发、部署、完整历史和真实最终控制保持 NOT_RUN／UNPROVEN。"
       ],
       "exclusive_resources": [
         "Main:fin-ap-01+fin-ar-01+fin-bank-01+fin-fx-01-provider",
+        "Main:fin-bank-owner",
+        "Main:dependency-injection",
         "file:Main:CP6.Core/Services/Fin/BankReconService.cs",
         "file:Main:cp6.web/src/views/fin/BankReconciliationView.vue",
-        "file:Main:CP6.WebApi/Controllers/Fin/BankReconciliationController.cs"
+        "file:Main:CP6.WebApi/Controllers/Fin/BankReconciliationController.cs",
+        "file:Main:CP6.WebApi/Program.cs",
+        "file:Main:CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsEvidenceContractV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsEvidenceOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsEvidenceReadGateV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsDirectoryV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsUseParticipantV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsEvidenceStoreV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/BankFundsVerificationV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/UnavailableFundsSourceV1.cs",
+        "file:Main:CP6.WebApi/Seed/FundsEvidencePermissionSeed.cs",
+        "file:Main:CP6.Persistence.PostgreSql/Migrations/Core/20261224090000_FundsEvidenceV1.cs",
+        "file:Main:CP6.Tests/Fin/SimulatedFundsSourceV1.cs",
+        "file:Main:CP6.Tests/Fin/FundsEvidencePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Fin/FundsDirectoryPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Fin/FundsParticipationPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Fin/FundsEvidenceMigrationPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Fin/FundsEvidenceRegistrationTests.cs"
       ],
-      "notes": "交叉依赖补卡，沿原接受合同与固定源码；只PostgreSQL。提供者与消费验证分开交付，真实源未接入保持fenced/UNKNOWN且相应消费者不能完成，不以空表或合成证据冒完整来源。",
+      "notes": [
+        "保留 WP11-64 原号、M 档工时和全部原验收。本卡核产品规则、同事务、隔离模拟输入和生产拒绝。原真实输入、外部验证与 WP11-11 真实身份联验归独立补卡 WP11-69。未登记真实来源或真实接入未完成，生产一律 UNAVAILABLE，不返回 EMPTY，不启用任何涉及真实资金的新效果。模拟不得注册进生产，不得以模拟结果证明真实资金已核实。",
+        "仅外部银行或现金来源可在隔离测试中模拟。对每项真实外部事实，WP11-64 在生产装配下只证明正确拒绝。未注册或无法持续保护返回 UNAVAILABLE，已登记但证据不全保持 UNKNOWN／UNPROVEN。只有完整核验的空集才可表示为 EMPTY。真实来源未证，以下原验收不得按模拟结果整体核销。",
+        "原范围1｜WP11-64 实测｜四类合同互斥，逐项核对原证明、身份、方向、金额、用途和结算状态。 WP11-69 承接｜实证签发信任、授权、原证明及撤回。",
+        "原范围2｜WP11-64 实测｜双向对账并区分非空、有证空集、未证与不可用，按 asOf 和 knowledgeCut 重建迟到及历史事实。 WP11-69 承接｜核齐真实自有账户、逐腿全历史、别名、在途、旧写者及提交水位。",
+        "原范围3｜WP11-64 实测｜按不同 EffectTarget 验证同事务持锁、错目标拒绝、撤回竞争和受保护使用。 WP11-69 承接｜证明外部全部写者受控至提交，仅轮询不满足要求。",
+        "原产出1｜WP11-64 实测｜实走银行核验入口、PostgreSQL 共同门、原件持久化、同权恢复及审计。 WP11-69 承接｜联验真实端口注册、原查询与跨端恢复。",
+        "原产出2｜WP11-64 实测｜用真实消费者跑定向自动化，列出失败、UNKNOWN、生产拒绝、未证项和全部直接下游。 WP11-69 承接｜逐源列版本、授权证据、控制和实际采用，业务卡另验。",
+        "原正验1｜WP11-64 实测｜未清票只观察，完整兑付只计一次，兑付前作废须全在途封闭。无供应商银行的合法现金须核签收、出纳资格和现金账，提款不算交付。 WP11-69 承接｜核原出票、提示、兑付或作废链与真实现金交接、资格及日记账。",
+        "原正验2｜WP11-64 实测｜同 T 改额、换别名或并发二绑均拒绝，合法分腿守恒，超额整笔回滚，退款不改原款。 WP11-69 承接｜据真实根、腿、别名、预算及退款原件复验唯一性与独立性。",
+        "原反验1｜WP11-64 实测｜本地账户、准备、审批、GL Posted、冲销或 HTTP 成功均不能合成资金事实。 WP11-69 承接｜真款已出但会计未完或批准异常时不重付，退款未证保留 CASH_STILL_EXECUTED。",
+        "原反验2｜WP11-64 实测｜轮询、新空表、漏页、漏写者、漏保留量或在途未知不得释放，有证 EMPTY 也须独立验证永久关闭。 WP11-69 承接｜核源全集、派发及恢复全路径、在途排空和不可再执行证明。",
+        "原外部输入1｜WP11-64 只证明缺源时生产正确拒绝。 WP11-69 承接｜原 Owner 的部署接口、签发信任、四类原件、完整目录及实际控制均为必需外部证据，缺项保持阻塞。",
+        "四目标仍须实际采用。WP11-20、WP11-21、WP11-23 分验转账、现金支票和应付退款。WP11-28、WP11-29、WP11-33 分验认领与独立批准、清算应用和应收退款。WP11-11 验本方账户和导入，真实身份由 WP11-69 联验，WP11-49 至 WP11-51 验匹配、单边事项和关账切点。WP11-46、WP11-47 验重估及次期履行。"
+      ],
       "prerequisite_bindings": [
         {
           "requirement": "所属仓库的可信租户、当前授权、同事务原结果及审计基础",
@@ -28626,10 +30739,26 @@
           "condition": "该仓真实Owner写入前交付；不能以接口存在代替采用。"
         },
         {
-          "requirement": "外部银行/现金Owner的真实机构配置和凭据不是本计划已授权要新建的产品；Main适配实现64是各消费者硬前置，未接真源时64的实际采用仍未完成，不能以条件门关闭它。",
+          "requirement": "平台只读调用与安全错误",
+          "task_ids": [
+            "WP02-11"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "采用已交付的截止时间、取消、错误脱敏与受限重试合同。隔离模拟不要求实际外部接口，不把索引当部署。"
+        },
+        {
+          "requirement": "账套、科目与用途边界",
+          "task_ids": [
+            "WP11-01"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "沿五维范围和科目版本核验，不用供应商受益银行替代自有账户。"
+        },
+        {
+          "requirement": "真实来源仅为生产必要条件，实证归 WP11-69",
           "task_ids": [],
           "mode": "CONDITIONAL_CONSUMER",
-          "condition": "选中TRANSFER/CASH/CHECK/REFUND或外币asOf来源必须具备真外部Owner、真实接口/issuer/当前目录及受权证据。"
+          "condition": "本卡交付拒绝路径和隔离环境正反例。任何真实使用均需真源、可信签发、当前全目录和持续控制，缺项禁用。此条件不替代 WP11-69。"
         }
       ],
       "source_refs": [
@@ -28647,7 +30776,10 @@
         "docs/design-handbook/remediation/assets/commercial-fixtures/derivation-manifest.json",
         "docs/design-handbook/remediation/assets/commercial-fixtures/validation.json",
         "docs/design-handbook/modules/FIN-FX-01.md",
-        "docs/design-handbook/modules/FIN-BANK-01.md"
+        "docs/design-handbook/modules/FIN-BANK-01.md",
+        "docs/development/decisions/DECISION-20261210-cross-owner-rc-admission.md",
+        "docs/development/verification-by-impact.md",
+        "docs/development/evidence/WP11-62/DELIVERY.md"
       ]
     },
     {
@@ -28949,6 +31081,153 @@
         "commit": "4aaecce025c78889d56ad813a2a00638d78a979b",
         "path": "handoffs/CP6-DEV-20261012/tasks/WP11-68/replies/20261211T013000Z-coord-supplement-authorization/MESSAGE.md",
         "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/441"
+      }
+    },
+    {
+      "id": "WP11-69",
+      "package_id": "WP11",
+      "title": "真实资金来源对接与完整目录核验",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "FIN-AP-01",
+        "FIN-AR-01",
+        "FIN-BANK-01",
+        "FIN-FX-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "WP11-64",
+        "WP11-11",
+        "WP02-11"
+      ],
+      "external_prerequisites": [
+        "只读原银行或现金 Owner 的准确部署接口、机构与签发信任验证回执、各方法授权原样本、全账户及逐腿当前和历史目录、原键查询和全写者最终控制。必须逐项有证，缺项维持 BLOCKED、NOT_RUN／UNPROVEN。",
+        "真实接口和取证路径由原 Owner 提供。不得新建银行、现金主账或出纳资格管理，不授权访问凭据、真实库、发起任何资金操作或启用生产。"
+      ],
+      "scope": [
+        "接入准确版本的原银行和现金 Owner 只读接口，验证机构、环境、租户、授权、签发方、证明、撤回和有效期。逐项实证 TRANSFER、CASH、CHECK、REFUND 原件及当前性，与 WP11-11 联验真实本方账户与逐腿银行交易身份和 OWN_FUNDS 映射。",
+        "逐账户、币种、方向对齐自有账户、根、leg、alias、legacy、manual、import、reservation、inflight、撤销、更正与迟到事实。核全部写者、原历史批次、基线和增量连续、分页终点、数量和摘要、提交序列、asOf、knowledgeCut、原结果与永久关闭证明。实证完整非空与合法空集，不能用新空表、单次查询或模拟替代。",
+        "实证原 Owner 对 RECORD_EXECUTION、REFUND、GL_ACCOUNTING 分别提供真实同事务最终控制或等价的受保护证据使用。测试外部撤回、过期、重复、延迟、断连和未知恢复，绑定精确目标和本次使用，不生成资金指令。验真源只读接入不代表 AP、AR、BANK、FX 消费者或生产已启用。"
+      ],
+      "outputs": [
+        "交付受信只读适配、按范围登记和禁用、签发与版本核验、目录对账及最终参加、已授权隔离联验和 WP11-11 双侧采用记录。仅保存可审计的非敏感引用、版本与结果。",
+        "交付四类完整正反证据、按账户逐批核验表、各改变资格写者和不可旁路证明、原结果恢复、拒绝和不可用清单。关联 WP11-64 原全部验收及四目标真实缺口。各消费者仍须各自实际验收。"
+      ],
+      "code_paths": [
+        "CP6.WebApi/Program.cs",
+        "CP6.Core/Services/Fin/BankReconService.cs",
+        "CP6.WebApi/Controllers/Fin/BankReconciliationController.cs",
+        "CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsEvidenceContractV1.cs",
+        "CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsEvidenceOwnerV1.cs",
+        "CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsEvidenceReadGateV1.cs",
+        "CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsDirectoryV1.cs",
+        "CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsUseParticipantV1.cs",
+        "CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsEvidenceStoreV1.cs",
+        "CP6.Core/Services/Fin/FundsEvidenceAdapters/BankFundsVerificationV1.cs",
+        "CP6.Core/Services/Fin/FundsEvidenceAdapters/UnavailableFundsSourceV1.cs",
+        "CP6.Tests/Fin/FundsEvidenceRegistrationTests.cs"
+      ],
+      "new_paths": [
+        "CP6.Core/Services/Fin/FundsEvidenceAdapters/RegisteredFundsSourceV1.cs",
+        "CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsIssuerTrustV1.cs",
+        "CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsDirectoryReconciliationV1.cs",
+        "CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsSourceControlV1.cs",
+        "CP6.Tests/Fin/RegisteredFundsSourceIntegrationTests.cs",
+        "CP6.Tests/Fin/FundsDirectoryReconciliationTests.cs",
+        "CP6.Tests/Fin/FundsControlIntegrationTests.cs"
+      ],
+      "acceptance_positive": [
+        "AP AC-R1-11～14、AC33、34，AR AC-R1-05、AC04-06。按真实可核样本验证转账 SETTLED、现金交接与签收、当时及当前所需出纳资格和日记账、支票未兑仅观察与完整 CLEARED 仅一次、兑付前作废全在途已闭、独立退款。无供应商银行的合法现金可识别，同 T 跨别名或版本仍唯一。",
+        "BANK-05、BANK-14、BANK-28，FX F13、F16～F18、F27。由真实 Owner 提供全账户与交易身份，原导入重复与相似不同交易可分辨。全域逐页双向对齐，核历史原额、实际账面额及更正，证实完整零项和非零项。真实在途只按全路径终态解除。",
+        "AP AC-R1-07、AC-R1-10。真实当前保护覆盖控制变更直至本地外层决定，记录无未来 GL 依赖，GL 逐腿准确绑定并重核 EFFECTIVE。竞争双方互换先后，提交后查原键不重占。只读、授权、脱敏及拒绝回归均有原始结果引用。"
+      ],
+      "acceptance_negative": [
+        "AP AC28、30、47，AR AC04-05、12。只有批准、GL Posted、反向、HTTP 成功或新空目录不得认作实际资金、退款或在途结束。无现金签收或资格、无出票链、签发失信、范围错配、错目标、换金额、重复分腿、超预算和跨账套均不产生新使用。",
+        "漏旧写者、漏页、断序、未证明限界、只可轮询、控制到期或无法保持至提交均不得放行、推导 EMPTY 或释放。模拟混装、回退到模拟、外部未授权和未登记必须拒绝。任一真源必验项未证不得 DONE。"
+      ],
+      "exclusive_resources": [
+        "Main:fin-ap-01+fin-ar-01+fin-bank-01+fin-fx-01-provider",
+        "Main:fin-bank-owner",
+        "Main:dependency-injection",
+        "file:Main:CP6.WebApi/Program.cs",
+        "file:Main:CP6.Core/Services/Fin/BankReconService.cs",
+        "file:Main:CP6.WebApi/Controllers/Fin/BankReconciliationController.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsEvidenceContractV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsEvidenceOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsEvidenceReadGateV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsDirectoryV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsUseParticipantV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsEvidenceStoreV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/BankFundsVerificationV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/UnavailableFundsSourceV1.cs",
+        "file:Main:CP6.Tests/Fin/FundsEvidenceRegistrationTests.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/RegisteredFundsSourceV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsIssuerTrustV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsDirectoryReconciliationV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FundsEvidenceAdapters/FundsSourceControlV1.cs",
+        "file:Main:CP6.Tests/Fin/RegisteredFundsSourceIntegrationTests.cs",
+        "file:Main:CP6.Tests/Fin/FundsDirectoryReconciliationTests.cs",
+        "file:Main:CP6.Tests/Fin/FundsControlIntegrationTests.cs"
+      ],
+      "notes": "独立补正，与 WP11-64 无拆分父子关系。完整承接原真实接口、凭证信任、真实目录、实际控制与原键证明。未登记真实来源或真实接入未完成，生产一律 UNAVAILABLE，不返回 EMPTY，不启用任何涉及真实资金的新效果。模拟不得注册进生产，不得以模拟结果证明真实资金已核实。本卡完成后仍需逐消费卡采用及独立生产授权。 源码入口中的 FundsEvidenceAdapters 下八个文件及 FundsEvidenceRegistrationTests.cs 由 WP11-64 先交付，解阻前核实实际采用路径。",
+      "prerequisite_bindings": [
+        {
+          "requirement": "真实产品合同与拒绝基线",
+          "task_ids": [
+            "WP11-64"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "固定 WP11-64 已采用版本，沿同一核验器、目录、使用与恢复协议接真源，禁用测试注入。"
+        },
+        {
+          "requirement": "自有账户与导入的真实身份联验",
+          "task_ids": [
+            "WP11-11"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "在已交的账户、GL、导入和共同门上验证实际机构、账户及逐腿身份。由本卡出外部证明，禁止反向要求 WP11-11 先交真源。"
+        },
+        {
+          "requirement": "真实只读传输的截止、错误和恢复",
+          "task_ids": [
+            "WP02-11"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "按准确采用版本核授权传输与错误脱敏。若使用 HTTP，采用受限重试和原键查证，不重发资金指令。"
+        },
+        {
+          "requirement": "原银行或现金 Owner 实际接入证据",
+          "task_ids": [],
+          "mode": "EXTERNAL_EVIDENCE",
+          "condition": "只读原银行或现金 Owner 的准确部署接口、机构与签发信任验证回执、各方法授权原样本、全账户及逐腿当前和历史目录、原键查询和全写者最终控制。必须逐项有证，缺项维持 BLOCKED、NOT_RUN／UNPROVEN。"
+        }
+      ],
+      "source_refs": [
+        "docs/development/08-postgresql-baseline.md",
+        "docs/development/assessments/20261011/implementation-assessment.json",
+        "docs/design-handbook/modules/FIN-AP-01.md",
+        "docs/design-handbook/remediation/04-finance-correction-contracts.md",
+        "docs/design-handbook/remediation/assets/finance-recovery/contracts.schema.json",
+        "docs/design-handbook/remediation/assets/finance-recovery/owner-adoption.json",
+        "docs/development/assessments/20261011/catalogs/commercial-finance.json",
+        "docs/design-handbook/modules/FIN-AR-01.md",
+        "docs/design-handbook/remediation/assets/commercial-fixtures/acceptance.json",
+        "docs/design-handbook/remediation/assets/commercial-fixtures/bounded-patches.json",
+        "docs/design-handbook/remediation/assets/commercial-fixtures/current-v1-adoption.md",
+        "docs/design-handbook/remediation/assets/commercial-fixtures/derivation-manifest.json",
+        "docs/design-handbook/remediation/assets/commercial-fixtures/validation.json",
+        "docs/design-handbook/modules/FIN-FX-01.md",
+        "docs/design-handbook/modules/FIN-BANK-01.md",
+        "docs/development/decisions/DECISION-20261210-cross-owner-rc-admission.md",
+        "docs/development/verification-by-impact.md",
+        "docs/development/evidence/WP11-62/DELIVERY.md"
+      ],
+      "split_parent": null,
+      "supplemental_authorization": {
+        "commit": "2a5d3c6b8beb497dc34b20d2b59a99138fd4fb98",
+        "path": "handoffs/CP6-DEV-20261012/tasks/WP11-69/replies/20261224T062728Z-coord-supplement-authorization/MESSAGE.md",
+        "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/452"
       }
     },
     {
@@ -32132,7 +34411,8 @@
         "WP10-14",
         "WP10-31",
         "WP10-42",
-        "WP13-14"
+        "WP13-14",
+        "WP10-63"
       ],
       "external_prerequisites": [
         "WP02：S02-00采用后的PostgreSQL布局/上下文、IAM当前授权与所有写者最终fence、Main Owner事务/原键查询与审计。",
@@ -32211,6 +34491,14 @@
           ],
           "mode": "CONDITIONAL_CONSUMER",
           "condition": "每种启用建议分别绑定真实补货、上架、移库、制造排程或设备Owner；选定kind缺命令/当前门/原结果则不派送。"
+        },
+        {
+          "requirement": "运营建议交接",
+          "task_ids": [
+            "WP10-63"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "按原键区别意图已收、请求已建和物理已执行，重放不二次派发。"
         }
       ],
       "source_refs": [
@@ -32834,7 +35122,8 @@
         "WP10-50",
         "WP10-51",
         "WP10-52",
-        "WP14-01"
+        "WP14-01",
+        "WP10-63"
       ],
       "external_prerequisites": [
         "采购GR、QA-IQC及WMS入库已交付",
@@ -32877,7 +35166,16 @@
         "verification:cross-domain"
       ],
       "notes": "只采用PostgreSQL；原合同、当前授权和Owner事务边界不变。真实运行场景在实际执行前保持NOT_RUN。 此卡关闭整条完整验收矩阵；各切片在自身实现任务交付时先做相应局部验证，不必等待整包。",
-      "prerequisite_bindings": [],
+      "prerequisite_bindings": [
+        {
+          "requirement": "采购闭环对照",
+          "task_ids": [
+            "WP10-63"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "核采购链涉及调拨的真实来源和原结果，未采用保留缺口。"
+        }
+      ],
       "source_refs": [
         "docs/development/08-postgresql-baseline.md",
         "docs/development/assessments/20261011/implementation-assessment.json",
@@ -33019,7 +35317,8 @@
         "WP10-50",
         "WP10-51",
         "WP10-52",
-        "WP14-01"
+        "WP14-01",
+        "WP10-63"
       ],
       "external_prerequisites": [
         "MES追加料与PLAN处置、真实PR/WO及领料已交付",
@@ -33067,7 +35366,16 @@
         "verification:cross-domain"
       ],
       "notes": "只采用PostgreSQL；原合同、当前授权和Owner事务边界不变。真实运行场景在实际执行前保持NOT_RUN。 此卡关闭整条完整验收矩阵；各切片在自身实现任务交付时先做相应局部验证，不必等待整包。",
-      "prerequisite_bindings": [],
+      "prerequisite_bindings": [
+        {
+          "requirement": "制造闭环分流",
+          "task_ids": [
+            "WP10-63"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "核 MAT 身份、领退实绩与只读链接，无第二数量。"
+        }
+      ],
       "source_refs": [
         "docs/development/08-postgresql-baseline.md",
         "docs/development/assessments/20261011/implementation-assessment.json",
@@ -33292,7 +35600,9 @@
         "WP11-64",
         "WP11-65",
         "WP11-66",
-        "WP14-01"
+        "WP14-01",
+        "WP10-63",
+        "WP11-69"
       ],
       "external_prerequisites": [
         "MATCH/AP纠正取消及AR/INV/GL原义务已交付",
@@ -33343,8 +35653,33 @@
       "exclusive_resources": [
         "verification:cross-domain"
       ],
-      "notes": "只采用PostgreSQL；原合同、当前授权和Owner事务边界不变。真实运行场景在实际执行前保持NOT_RUN。 此卡关闭整条完整验收矩阵；各切片在自身实现任务交付时先做相应局部验证，不必等待整包。",
-      "prerequisite_bindings": [],
+      "notes": "只采用PostgreSQL；原合同、当前授权和Owner事务边界不变。真实运行场景在实际执行前保持NOT_RUN。 此卡关闭整条完整验收矩阵；各切片在自身实现任务交付时先做相应局部验证，不必等待整包。 完整财务链采用真实资金证据，分开核原义务、退款、GL、对账与关账。外部未证保留未运行。 保留 WP11-64 并增等 WP11-69，模拟不能核销真源验收，不授权启用生产。",
+      "prerequisite_bindings": [
+        {
+          "requirement": "财务闭环对照",
+          "task_ids": [
+            "WP10-63"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "核实物原件、后继与财务原义务，不凭调拨创建做财务应用。"
+        },
+        {
+          "requirement": "资金证据合同及缺源拒绝",
+          "task_ids": [
+            "WP11-64"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "采用 WP11-64 的实际产品端口、精确身份、完整目录判据、共同门和原键恢复。模拟仅限标记的隔离验证，生产缺源 UNAVAILABLE，不能认定真实资金。"
+        },
+        {
+          "requirement": "真实资金来源、全目录与最终控制",
+          "task_ids": [
+            "WP11-69"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "完整财务链采用真实资金证据，分开核原义务、退款、GL、对账与关账。外部未证保留未运行。"
+        }
+      ],
       "source_refs": [
         "docs/development/08-postgresql-baseline.md",
         "docs/development/assessments/20261011/implementation-assessment.json",
@@ -33531,7 +35866,8 @@
         "WP13-15",
         "WP13-16",
         "WP13-17",
-        "WP14-01"
+        "WP14-01",
+        "WP10-63"
       ],
       "external_prerequisites": [
         "工程用途许可与偏离已交付",
@@ -33569,7 +35905,16 @@
         "verification:cross-domain"
       ],
       "notes": "只采用PostgreSQL；原合同、当前授权和Owner事务边界不变。真实运行场景在实际执行前保持NOT_RUN。 此卡关闭整条完整验收矩阵；各切片在自身实现任务交付时先做相应局部验证，不必等待整包。",
-      "prerequisite_bindings": [],
+      "prerequisite_bindings": [
+        {
+          "requirement": "工程与控制闭环",
+          "task_ids": [
+            "WP10-63"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "核当前技术控制、两端授权及真实来源采用，预检不授执行。"
+        }
+      ],
       "source_refs": [
         "docs/development/08-postgresql-baseline.md",
         "docs/development/assessments/20261011/implementation-assessment.json",
@@ -33951,7 +36296,9 @@
         "WP13-15",
         "WP13-16",
         "WP13-17",
-        "WP14-01"
+        "WP14-01",
+        "WP10-63",
+        "WP11-69"
       ],
       "external_prerequisites": [
         "本轮各真实Owner接口和恢复入口已交付"
@@ -33984,8 +36331,33 @@
       "exclusive_resources": [
         "verification:cross-domain"
       ],
-      "notes": "只采用PostgreSQL；原合同、当前授权和Owner事务边界不变。真实运行场景在实际执行前保持NOT_RUN。 此卡关闭整条完整验收矩阵；各切片在自身实现任务交付时先做相应局部验证，不必等待整包。",
-      "prerequisite_bindings": [],
+      "notes": "只采用PostgreSQL；原合同、当前授权和Owner事务边界不变。真实运行场景在实际执行前保持NOT_RUN。 此卡关闭整条完整验收矩阵；各切片在自身实现任务交付时先做相应局部验证，不必等待整包。 联验真实资金撤权、签发过期、迟到、未明与跨域原键恢复，模拟故障回归不能抵扣真源项。 保留 WP11-64 并增等 WP11-69，模拟不能核销真源验收，不授权启用生产。",
+      "prerequisite_bindings": [
+        {
+          "requirement": "跨域未知与撤权",
+          "task_ids": [
+            "WP10-63"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "覆盖原槽纯查、三路径关闭竞争、迟到结果、撤权及前端恢复。"
+        },
+        {
+          "requirement": "资金证据合同及缺源拒绝",
+          "task_ids": [
+            "WP11-64"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "采用 WP11-64 的实际产品端口、精确身份、完整目录判据、共同门和原键恢复。模拟仅限标记的隔离验证，生产缺源 UNAVAILABLE，不能认定真实资金。"
+        },
+        {
+          "requirement": "真实资金来源、全目录与最终控制",
+          "task_ids": [
+            "WP11-69"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "联验真实资金撤权、签发过期、迟到、未明与跨域原键恢复，模拟故障回归不能抵扣真源项。"
+        }
+      ],
       "source_refs": [
         "docs/development/08-postgresql-baseline.md",
         "docs/development/assessments/20261011/implementation-assessment.json",
@@ -34361,7 +36733,9 @@
         "WP13-15",
         "WP13-16",
         "WP13-17",
-        "WP14-01"
+        "WP14-01",
+        "WP10-63",
+        "WP11-69"
       ],
       "external_prerequisites": [
         "各Owner新合同采用及租户布局已交付"
@@ -34389,8 +36763,33 @@
       "exclusive_resources": [
         "verification:cross-domain"
       ],
-      "notes": "只采用PostgreSQL；原合同、当前授权和Owner事务边界不变。真实运行场景在实际执行前保持NOT_RUN。 此卡关闭整条完整验收矩阵；各切片在自身实现任务交付时先做相应局部验证，不必等待整包。",
-      "prerequisite_bindings": [],
+      "notes": "只采用PostgreSQL；原合同、当前授权和Owner事务边界不变。真实运行场景在实际执行前保持NOT_RUN。 此卡关闭整条完整验收矩阵；各切片在自身实现任务交付时先做相应局部验证，不必等待整包。 在隔离副本核真实适配与旧写者、目录、迁移和兼容回退，退回后同样拒绝，禁止以演练代真实切换。 保留 WP11-64 并增等 WP11-69，模拟不能核销真源验收，不授权启用生产。",
+      "prerequisite_bindings": [
+        {
+          "requirement": "旧写者兼容演练",
+          "task_ids": [
+            "WP10-63"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "核旧双腿、全部入口、前滚约束和兼容回退，不以演练代实际切换。"
+        },
+        {
+          "requirement": "资金证据合同及缺源拒绝",
+          "task_ids": [
+            "WP11-64"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "采用 WP11-64 的实际产品端口、精确身份、完整目录判据、共同门和原键恢复。模拟仅限标记的隔离验证，生产缺源 UNAVAILABLE，不能认定真实资金。"
+        },
+        {
+          "requirement": "真实资金来源、全目录与最终控制",
+          "task_ids": [
+            "WP11-69"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "在隔离副本核真实适配与旧写者、目录、迁移和兼容回退，退回后同样拒绝，禁止以演练代真实切换。"
+        }
+      ],
       "source_refs": [
         "docs/development/08-postgresql-baseline.md",
         "docs/development/assessments/20261011/implementation-assessment.json",
@@ -34615,6 +37014,153 @@
         "commit": "00bb4df91e59f2b57c991219e35219768f0ba2d8",
         "path": "handoffs/CP6-DEV-20261012/tasks/WP14-11/replies/20261223T073034Z-coord-supplement-authorization/MESSAGE.md",
         "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/449"
+      }
+    },
+    {
+      "id": "WP04-42",
+      "package_id": "WP04",
+      "title": "伙伴模块同一客户对应关系的账户续证与持锁复验",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "ERP-BP-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "WP02-03",
+        "WP02-10",
+        "WP02-13",
+        "WP03-05",
+        "WP04-01",
+        "WP04-02",
+        "WP04-03",
+        "WP04-40"
+      ],
+      "exclusive_resources": [
+        "Main:erp-bp-owner",
+        "Main:erp-qtn-owner",
+        "Main:owner-unit-of-work",
+        "Main:commercial-contract",
+        "file:Main:CP6.Core/Services/Erp/BusinessPartnerWorkspaceV1.MappingPrepare.cs",
+        "file:Main:CP6.Core/Services/Erp/BusinessPartnerWorkspaceV1.MappingStore.cs",
+        "file:Main:CP6.Core/Services/Erp/BusinessPartnerWorkspaceV1.MappingDecision.cs",
+        "file:Main:CP6.Core/Services/Erp/BusinessPartnerWorkspaceV1.Use.cs",
+        "file:Main:CP6.Core/Services/Erp/BpUseParticipant.Quote.cs",
+        "file:Main:CP6.Core/Services/Erp/BpUseScopeGate.cs",
+        "file:Main:CP6.Core/Services/ErpIntegration/ErpOrderAuthoritativePartnerUseSource.cs",
+        "file:Main:CP6.Core/Services/Erp/FormalQuoteOwnerV1.PartnerUse.cs",
+        "file:Main:CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json",
+        "file:Main:CP6.Tests/Erp/QuotePartnerUsePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/QuotePartnerUseRacePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/BusinessPartnerMappingC03PostgreSqlTests.cs",
+        "file:Main:CP6.Persistence.PostgreSql/Migrations/Core/20261225120000_BusinessPartnerMappingRenewalV1.cs",
+        "file:Main:CP6.Core/Services/Erp/BusinessPartnerWorkspaceV1.MappingRenewal.cs",
+        "file:Main:CP6.Core/Services/Erp/BpMappingRenewalContractV1.cs",
+        "file:Main:CP6.Tests/Erp/BusinessPartnerMappingRenewalPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/BusinessPartnerMappingRenewalRacePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/BusinessPartnerMappingRenewalMigrationPostgreSqlTests.cs",
+        "file:Main:docs/development/evidence/WP04-42/DELIVERY.md"
+      ],
+      "external_prerequisites": [
+        "独立补正决定与单笔 14400 秒调剂已登记。主总控核定迁移窗口、实际采用、互斥资源和本机隔离验证条件。"
+      ],
+      "scope": [
+        "由 Main BP 提供独立内部续证操作。在锁外向已登记账户来源重新取得不可变原件和有效签认，锁内核对同一当前 LINKED 关系、ACTIVE 账户、业务版本、有效决定和适用伙伴资格。仅追加受保护的证明、命令结果与审计。",
+        "绑定租户、法人、账户、伙伴、映射作用域与修订、语义摘要、账户身份与业务版本、当前决定位置及摘要、权威代次、原件、签认和期限。沿用已有原件及验证合同，不推进关系、决定、事件或投影，不改变 CONFIRM 和纠错。",
+        "在 WP04-40 的真实报价参加路径显式选用已提交证明，持锁复验并把准确证据引用写入新用途，保留未选用路径和回放。仅接内部消费，不交付完整 Q17、Q20、前端、跨仓协议或生产接线。"
+      ],
+      "outputs": [
+        "交付 BP 内部续证、按原键查回、已持门复验及真实报价用途消费。原证明与新证明可分别追溯，不对外发通用许可。",
+        "仅前滚 20261225120000_BusinessPartnerMappingRenewalV1，更新 Core 身份目录并核最小权限。交付隔离 PostgreSQL 原件、迁移、竞争、撤权、恢复与兼容证据及 docs/development/evidence/WP04-42/DELIVERY.md。"
+      ],
+      "code_paths": [
+        "CP6.Core/Services/Erp/BusinessPartnerWorkspaceV1.MappingPrepare.cs",
+        "CP6.Core/Services/Erp/BusinessPartnerWorkspaceV1.MappingStore.cs",
+        "CP6.Core/Services/Erp/BusinessPartnerWorkspaceV1.MappingDecision.cs",
+        "CP6.Core/Services/Erp/BusinessPartnerWorkspaceV1.Use.cs",
+        "CP6.Core/Services/Erp/BpUseParticipant.Quote.cs",
+        "CP6.Core/Services/Erp/BpUseScopeGate.cs",
+        "CP6.Core/Services/ErpIntegration/ErpOrderAuthoritativePartnerUseSource.cs",
+        "CP6.Core/Services/Erp/FormalQuoteOwnerV1.PartnerUse.cs",
+        "CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json",
+        "CP6.Tests/Erp/QuotePartnerUsePostgreSqlTests.cs",
+        "CP6.Tests/Erp/QuotePartnerUseRacePostgreSqlTests.cs",
+        "CP6.Tests/Erp/BusinessPartnerMappingC03PostgreSqlTests.cs"
+      ],
+      "new_paths": [
+        "CP6.Persistence.PostgreSql/Migrations/Core/20261225120000_BusinessPartnerMappingRenewalV1.cs",
+        "CP6.Core/Services/Erp/BusinessPartnerWorkspaceV1.MappingRenewal.cs",
+        "CP6.Core/Services/Erp/BpMappingRenewalContractV1.cs",
+        "CP6.Tests/Erp/BusinessPartnerMappingRenewalPostgreSqlTests.cs",
+        "CP6.Tests/Erp/BusinessPartnerMappingRenewalRacePostgreSqlTests.cs",
+        "CP6.Tests/Erp/BusinessPartnerMappingRenewalMigrationPostgreSqlTests.cs",
+        "docs/development/evidence/WP04-42/DELIVERY.md"
+      ],
+      "acceptance_positive": [
+        "同一关系的原账户观察到期，重新取得同一身份、同一业务版的有效原件和签认，追加证明。原修订、决定位置、事件序列及字节、原用途回执不变。原键同体返回原证明，不延长时限或多写。",
+        "真实有源封存版经 WP04-40 的 ACCEPT 参加入口选用已提交新证，在共同门和最终数据库时点通过，一次提交一份 SALES_CONFIRM 与对应消费原件。可追溯到新证，旧 ISSUE 仍按原证查回。直报不取映射证明。",
+        "双连接验证先后胜负、同键并发、同根去重和保存点回退重取。确认回滚后整笔重试，提交回包丢失按原键恢复。普通角色合法继承可用，撤组失权，迁移前后旧原件逐份摘要一致。"
+      ],
+      "acceptance_negative": [
+        "仅刷新观察、同版 CONFIRM、客户端摘要、旧回执、解绑重绑或假纠错均不能续期。缺新原件、签认不符或失效、非 ACTIVE、身份或业务版不符、换绑、修订或决定位置变化、冲突、守卫失效、权威变更均拒绝，不清冲突、不改旧证。",
+        "未提交或同事务自写、跨租户法人、错伙伴、错原件、已撤权、未生效、到期或等待后失效均不得产生新用途。拒绝后不回退到旧证。缺门、反序、错连接、外层回滚和审计失败不得留下部分效果。",
+        "同键异体不覆盖，换键不得重复消耗同一业务意图。无读权与未命中同形，查回不续证。旧 C03、信用、采购、未选用续证的签发、历史及未登记路径保持原合同。不得据续证推定客户同意、报价延期或已下单。"
+      ],
+      "notes": "ERP-BP-01 独立补正。复用 WP04-40 验证实际消费，WP04-41 不依赖本卡，到期拒签。WP04-11 直接依赖本卡并完成跨日签发至接受联验，WP04-12 经其续接 H07。既有验收及缺口责任不变。",
+      "prerequisite_bindings": [
+        {
+          "requirement": "Main 当前授权、原结果与审计",
+          "task_ids": [
+            "WP02-03",
+            "WP02-10",
+            "WP02-13"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "含 WP02-13b。按可信身份、法人和范围核对当前读写、终检、同事务原结果与审计，参加者不独立提交。"
+        },
+        {
+          "requirement": "账户身份原件与业务版本",
+          "task_ids": [
+            "WP03-05"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "逐项核已有账户来源合同、身份业务修订、状态和不可变原件。外部签认只在隔离库按合同模拟，不改变 CRM。"
+        },
+        {
+          "requirement": "伙伴身份、资格和关系决定",
+          "task_ids": [
+            "WP04-01",
+            "WP04-02",
+            "WP04-03"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "沿用法人门、角色闭包、映射槽、反向认领、守卫、七字段事件和当前决定。保留 B15–B18、原凭证和旧写者语义。"
+        },
+        {
+          "requirement": "正式报价的伙伴用途参加",
+          "task_ids": [
+            "WP04-40"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "实接已采用的 Main.QTN 受理和伙伴预锁、持锁复验及一次登记，验证真实封存版消费和原键恢复，不等待完整签发或客户决定。"
+        }
+      ],
+      "source_refs": [
+        "docs/design-handbook/modules/ERP-BP-01.md",
+        "docs/design-handbook/modules/ERP-QTN-01.md",
+        "docs/development/assessments/20261011/catalogs/commercial-finance.json",
+        "docs/development/08-postgresql-baseline.md",
+        "docs/development/decisions/DECISION-20261210-cross-owner-rc-admission.md",
+        "docs/development/verification-by-impact.md",
+        "docs/development/evidence/WP04-02/DELIVERY.md",
+        "docs/development/evidence/WP04-03/DELIVERY.md",
+        "docs/development/evidence/WP04-40/DELIVERY.md"
+      ],
+      "split_parent": null,
+      "supplemental_authorization": {
+        "commit": "ca1a9fd1c6bacbe697041cf0286c75a54c34a75e",
+        "path": "handoffs/CP6-DEV-20261012/tasks/WP04-42/replies/20261225T212300Z-coord-supplement-authorization/MESSAGE.md",
+        "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/454"
       }
     }
   ]

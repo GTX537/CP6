@@ -1,6 +1,8 @@
 <template>
   <CpPageShell title="库存与流水记录" :count="result?.total">
-    <p>这里显示当前有权查阅的原记录。正式月报、ABC、呆滞判断和固定快照导出尚未接通，不能用这些记录直接推算。金额未知，可用量未按用途评估。</p>
+    <ReportAnalyticsPanel v-if="permitted() && permission.has('wms-report-center:analytics.aggregate') && permission.has('wms-report-center:analytics.evidence')"
+      :visible-pools="mode === 'stocks' ? result?.items.map(row => row.id) ?? [] : []" />
+    <p>以下为当前有权查阅的原记录，不直接推算月报、ABC 或呆滞情况。金额未知，可用量未按用途评估。</p>
     <el-form inline @submit.prevent="search">
       <el-form-item label="记录类型"><el-select v-model="mode"><el-option label="当前库存" value="stocks" /><el-option label="原库存流水" value="transactions" /></el-select></el-form-item>
       <el-form-item label="仓库"><el-input v-model="query.warehouseCd" clearable /></el-form-item>
@@ -39,6 +41,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref, watch } from 'vue'
 import CpPageShell from '@/components/templates/CpPageShell.vue'
+import ReportAnalyticsPanel from './ReportAnalyticsPanel.vue'
 import { reportApi } from '@/api/wms/reportCenter'
 import { validReportPage, type ReportMode, type ReportQuery, type ReportPage } from '@/types/wms/reportCenterOwner'
 import { usePermissionStore } from '@/stores/permission'

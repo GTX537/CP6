@@ -107,15 +107,21 @@ public sealed class QuoteApprovalParticipantV1(CP6Context db, ScopeAuthorization
         QuoteCommandV1 command, DateTimeOffset now)
     {
         if (access.ActorId != review.SubmittedBy) throw Missing();
-        var reference = new ApprovalRefV2(Owner, command.OperationId.ToString("D"), "1");
-        var actor = new ApprovalWithdrawalActorV2("SUBMITTER_WITHDRAWAL", command.OperationId, access.ActorId,
-            access.ActorId, null, null, null, reference, new(Owner, Digest(access.ReadScopeVersion), "1"), now);
-        var fact = new ApprovalWithdrawalFactV2("oa.app.withdrawal-fact/1.0", Domain(state), Owner, reference,
-            command.OperationId, HashOf(new ApprovalUserWithdrawV2(command.OperationId, command.Reason)), review.SubmissionId,
-            review.Subject, review.Policy.Ref, RowVersion(state.Revision), RowVersion(state.Revision + 1), now, actor, command.Reason);
+        var fact = WithdrawalFact(state, review, command, access.ActorId, access.ReadScopeVersion, now);
         var withdrawal = new ApprovalWithdrawCommandV2("oa.app.withdraw/2.0", Domain(state), Owner, Guid.NewGuid(),
             Guid.NewGuid(), review.SubmissionId, fact, HashOf(fact));
         return review with { Withdrawal = ApprovalWithdrawalWireV2.Parse(ApprovalCanonicalV2.Bytes(withdrawal)).Value };
+    }
+
+    private static ApprovalWithdrawalFactV2 WithdrawalFact(QuoteStateV1 state, QuoteReviewV1 review,
+        QuoteCommandV1 command, Guid requester, string permission, DateTimeOffset now)
+    {
+        var reference = new ApprovalRefV2(Owner, command.OperationId.ToString("D"), "1");
+        var actor = new ApprovalWithdrawalActorV2("SUBMITTER_WITHDRAWAL", command.OperationId, requester,
+            requester, null, null, null, reference, new(Owner, Digest(permission), "1"), now);
+        return new ApprovalWithdrawalFactV2("oa.app.withdrawal-fact/1.0", Domain(state), Owner, reference,
+            command.OperationId, HashOf(new ApprovalUserWithdrawV2(command.OperationId, command.Reason)), review.SubmissionId,
+            review.Subject, review.Policy.Ref, RowVersion(state.Revision), RowVersion(state.Revision + 1), now, actor, command.Reason);
     }
 
     private async Task<QuoteStateV1> Frozen(ApprovalSubmitCommandV2 submission, CancellationToken ct)
@@ -273,6 +279,85 @@ public sealed class QuoteApprovalParticipantV1(CP6Context db, ScopeAuthorization
         if (Digest(expected) != Digest(actual)) throw Invalid("QUOTE_DECISION_CHANGED", 412);
         if (state.Phase == "APPROVED" && expected.Application is not { Application: "APPLIED" })
             throw Invalid("QUOTE_APPLICATION_REQUIRED");
+    }
+
+    internal async Task<string> CheckQuoteVoters(QuoteStateV1 state, CancellationToken ct)
+    {
+        if (state.Review?.Approvers is not { Length: > 0 } voters) throw Missing();
+        var grants = new List<string>();
+        foreach (var actor in voters.Distinct().Order())
+        {
+            if (!await db.Sys_Users.AsNoTracking().AnyAsync(u => u.TenantId == db.CurrentTenantId &&
+                u.Id == actor && u.Enable, ct)) throw Missing();
+            grants.Add(await Eligible(state, actor, "confirm", ct));
+        }
+        return Digest(grants);
+    }
+
+    internal async Task RecheckSealed(OperationsAccessV1 access, FormalQuoteStoreV1 store,
+        FormalQuoteStoreV1.Lineage chain, QuoteStateV1 sealedState, CancellationToken ct)
+    {
+        var state = chain.Draft.Receipt.State;
+        var submitted = chain.Submission.Receipt.State;
+        var received = chain.Received.Receipt.State;
+        var approved = chain.Applied.Receipt.State;
+        if (decisions is not QuoteDecisionSourceV1 || submitted.Review is not { Submission: { } submission } initial ||
+            approved.Review is not { Application: { Application: "APPLIED" } application, Decision: "APPROVED",
+                Envelope: { } decision } review || received.Review == null || state.Sources is not { } sources ||
+            sealedState.Version is not { } version) throw Missing();
+        // 撤回登记可能晚于 OA 的最终决定。先复算同一轮的冻结事实，再与接收前的完整评审比较。
+        if (initial.Withdrawal != null) throw Invalid("QUOTE_WITHDRAWAL_MISMATCH");
+        var open = initial;
+        if (chain.Withdrawal is { } pending)
+        {
+            var frozen = pending.Receipt.State;
+            if (pending.Actor != submission.StarterId || pending.Command.Action != "WITHDRAW" ||
+                pending.Command.IfMatch != chain.Submission.Receipt.ETag || chain.Received.Command.IfMatch != pending.Receipt.ETag ||
+                frozen.Review?.Withdrawal is not { Fact: { } fact } request || request.SubmissionId != submission.SubmissionId ||
+                request.Scope != submission.Scope || request.ProducerOwner != Owner ||
+                request.FactDigest != HashOf(fact) || fact != WithdrawalFact(submitted, initial, pending.Command,
+                    pending.Actor, pending.Authority, fact.WithdrawnAt)) throw Invalid("QUOTE_WITHDRAWAL_MISMATCH");
+            open = initial with { Withdrawal = request };
+            if (Digest(frozen) != Digest(submitted with { Revision = submitted.Revision + 1, ParentDigest = Digest(submitted),
+                    Review = open, Phase = "WITHDRAW_PENDING" })) throw Invalid("QUOTE_WITHDRAWAL_MISMATCH");
+        }
+        var editors = await store.Editors(state, chain.Submission.Actor, ct);
+        var technical = initial.Engineering;
+        var snapshot = ApprovalCanonicalV2.Bytes(new
+        {
+            state.QuoteId, state.TenantId, state.EnvironmentId, state.Revision, state.Body, sources, state.Watermark,
+            state.Editor, editors, state.SelectionExpiresAt, state.EvidenceMode, technical
+        });
+        var digest = ApprovalCanonicalV2.Digest(snapshot);
+        var reference = sources.Policy.Reference;
+        var policy = new ApprovalPolicyV2(new(reference.Owner, reference.Id.ToString("D"), reference.Version),
+            reference.Version, HashOf(sources.Policy));
+        var subject = new ApprovalSubjectV2(Owner, Profile.BizType, Profile.SubjectKind, state.QuoteId.ToString("D"),
+            Number(state.Revision), digest);
+        if (initial.SubmittedBy != chain.Submission.Actor || initial.Editor != state.Editor ||
+            submission.StarterId != initial.SubmittedBy || !editors.SequenceEqual(submission.SeparationSubjectIds.Order()) ||
+            submission.CommandId != chain.Submission.Command.OperationId || submission.Subject != subject ||
+            initial.Subject != subject || submission.Policy != policy || initial.Policy != policy ||
+            submission.Scope != Domain(state) || initial.SubmissionId != submission.SubmissionId ||
+            submission.Snapshot.CanonicalBytesBase64 != Convert.ToBase64String(snapshot) || submission.Snapshot.Digest != digest ||
+            submission.BusinessSubmittedRowVersion != RowVersion(submitted.Revision) ||
+            Digest(open) != Digest(received.Review with { Approvers = null, DecisionId = null, Decision = null,
+                Envelope = null, EvidenceDigest = null }) ||
+            Digest(received.Review) != Digest(review with { Application = null, ApplicationId = null }) ||
+            Digest(review) != Digest(sealedState.Review) || Digest(review) != Digest(version.Content.Review) ||
+            chain.Received.Command.SubmissionId != submission.SubmissionId || chain.Received.Command.DecisionId != decision.DecisionId ||
+            chain.Applied.Command.SubmissionId != submission.SubmissionId || chain.Applied.Command.DecisionId != decision.DecisionId ||
+            review.ApplicationId != chain.Applied.Command.OperationId || application.ReceiptId != review.ApplicationId ||
+            application.DecisionId != decision.DecisionId || application.DecisionPayloadDigest != decision.PayloadDigest ||
+            application.ActionActorId != chain.Applied.Actor || application.Subject != subject || application.ProducerOwner != Owner ||
+            application.SubmissionId != submission.SubmissionId || application.OutcomeCode != "APPROVED" ||
+            application.BusinessResultVersion != Number(approved.Revision) ||
+            !await MatchesApplication(db, application, ApprovalCanonicalV2.Bytes(application), state.EvidenceMode, ct))
+            throw Invalid("QUOTE_APPLICATION_REQUIRED", 409);
+        foreach (var current in new[] { submitted, received, approved, sealedState })
+            if (Digest(current.Body) != Digest(state.Body) || Digest(current.Sources) != Digest(sources) ||
+                current.Watermark != state.Watermark || current.Editor != state.Editor) throw Missing();
+        await Recheck(access, approved, ct);
     }
 
     internal async Task<QuoteReviewV1> Apply(OperationsAccessV1 access, QuoteStateV1 state, Guid operation,

@@ -63,10 +63,11 @@ public partial class SpaceMasterService
         => ExecuteTopologyMutationAsync<Guid>("space-floor:add", SiteRead + FloorWrite, token => CreateFloorCoreAsync(d, user, token));
 
     public Task UpdateFloorAsync(Guid id, FloorDto d, string? user)
-        => ExecuteTopologyMutationAsync("space-floor:edit", FloorWrite, token => UpdateFloorCoreAsync(id, d, user, token));
+        => ExecuteTopologyMutationAsync("space-floor:edit", SiteRead + FloorWrite + LocationRead, token => UpdateFloorCoreAsync(id, d, user, token));
 
     public Task DeleteFloorAsync(Guid id)
-        => ExecuteTopologyMutationAsync("space-floor:delete", FloorWrite + FloorChildrenRead, token => DeleteFloorCoreAsync(id, token));
+        => ExecuteTopologyMutationAsync("space-floor:delete", FloorWrite + FloorChildrenRead + LocationWrite,
+            token => DeleteFloorCoreAsync(id, token), checkReferences: true);
 
     public Task<Guid> CreateZoneAsync(ZoneDto d, string? user)
         => ExecuteTopologyMutationAsync<Guid>("space-floor:edit", FloorRead + ZoneWrite, token => CreateZoneCoreAsync(d, user, token));
@@ -87,7 +88,8 @@ public partial class SpaceMasterService
         => ExecuteTopologyMutationAsync<Guid>("space-floor:edit", ZoneRead + AisleRead + RackWrite, token => CreateRackCoreAsync(d, user, token));
 
     public Task UpdateRackAsync(Guid id, RackDto d, string? user)
-        => ExecuteTopologyMutationAsync("space-floor:edit", AisleRead + RackWrite + LocationWrite, token => UpdateRackCoreAsync(id, d, user, token));
+        => ExecuteTopologyMutationAsync("space-floor:edit", SiteRead + FloorRead + AisleRead + RackWrite + LocationWrite,
+            token => UpdateRackCoreAsync(id, d, user, token), checkReferences: true);
 
     public Task DeleteAisleAsync(Guid id, string? mode = null, Guid? targetAisleId = null, string? user = null)
         => !_db.Database.IsNpgsql()
@@ -95,7 +97,7 @@ public partial class SpaceMasterService
             : mode == "deactivate"
                 ? DeactivateAndDeleteTopologyAsync(id, rack: false, user)
                 : ExecuteTopologyMutationAsync("space-floor:edit", DeleteAisleLocks,
-                    token => DeleteAisleCoreAsync(id, mode, targetAisleId, user, withinParent: true, token));
+                    token => DeleteAisleCoreAsync(id, mode, targetAisleId, user, withinParent: true, token), checkReferences: true);
 
     public Task DeleteRackAsync(Guid id, string? mode = null, Guid? targetRackId = null, string? user = null)
         => !_db.Database.IsNpgsql()
@@ -103,7 +105,7 @@ public partial class SpaceMasterService
             : mode == "deactivate"
                 ? DeactivateAndDeleteTopologyAsync(id, rack: true, user)
                 : ExecuteTopologyMutationAsync("space-floor:edit", DeleteRackLocks,
-                    token => DeleteRackCoreAsync(id, mode, targetRackId, user, withinParent: true, token));
+                    token => DeleteRackCoreAsync(id, mode, targetRackId, user, withinParent: true, token), checkReferences: true);
 
     private async Task RequireCurrentRackAisleAsync(Guid zoneId, Guid? aisleId, CancellationToken token)
     {
@@ -112,23 +114,27 @@ public partial class SpaceMasterService
     }
 
 
-    private Task ExecuteTopologyMutationAsync(string permission, string tableLocks, Func<CancellationToken, Task> body)
+    private Task ExecuteTopologyMutationAsync(string permission, string tableLocks, Func<CancellationToken, Task> body,
+        bool checkReferences = false)
         => ExecuteTopologyMutationAsync<bool>(permission, tableLocks, async token =>
         {
             await body(token);
             return true;
-        });
+        }, checkReferences);
 
-    private async Task<T> ExecuteTopologyMutationAsync<T>(string permission, string tableLocks, Func<CancellationToken, Task<T>> body)
+    private async Task<T> ExecuteTopologyMutationAsync<T>(string permission, string tableLocks, Func<CancellationToken, Task<T>> body,
+        bool checkReferences = false)
     {
         if (!_db.Database.IsNpgsql()) return await body(CancellationToken.None);
         if (_topologyAdministration?.Owns(_db) != true || _topologySession == null)
             throw new OrderPriceCorrectionException("SPACE_TOPOLOGY_AUTHORITY_UNAVAILABLE", 503);
         try
         {
-            return await _topologyAdministration.ExecuteCurrentAsync(permission, _topologySession.CurrentActor,
+            return await _topologyAdministration.ExecuteWithKnownAbortAsync(permission, _topologySession.CurrentActor,
                 async (actor, token) =>
                 {
+                    if (checkReferences)
+                        await SpaceSourceIdentityService.HoldTargetAsync(_db, token);
                     await _db.Database.ExecuteSqlRawAsync(tableLocks, token);
                     var result = await body(token);
                     if (await _topologySession.CurrentActor(token) != actor.UserId)
@@ -141,6 +147,9 @@ public partial class SpaceMasterService
             throw new OrderPriceCorrectionException(error.Message == "IAM_OPERATION_UNKNOWN"
                 ? "SPACE_TOPOLOGY_OUTCOME_UNKNOWN" : error.Message, error.Status, error);
         }
+        catch (Exception error) when (error.GetBaseException() is Npgsql.PostgresException
+            { SqlState: "23514", MessageText: "SOURCE_VERSION_FROZEN" })
+        { throw new OrderPriceCorrectionException("SOURCE_VERSION_FROZEN", 409, error); }
         catch (Exception error) when (error is DbException or DbUpdateException)
         { throw new OrderPriceCorrectionException("SPACE_TOPOLOGY_AUTHORITY_UNAVAILABLE", 503, error); }
     }

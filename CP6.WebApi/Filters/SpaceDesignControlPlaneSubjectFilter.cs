@@ -90,6 +90,7 @@ public sealed class SpaceDesignControlPlaneSubjectFilter(
 
     private static bool IsDesignV1Controller(
         ControllerActionDescriptor action) =>
+        action.ControllerTypeInfo.AsType() == typeof(Controllers.Space.SpacePublicationController) ||
         action.ControllerTypeInfo.IsDefined(
             typeof(SpaceDesignV1ContractAttribute),
             inherit: true);

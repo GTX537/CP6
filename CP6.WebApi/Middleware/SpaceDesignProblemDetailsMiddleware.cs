@@ -27,6 +27,7 @@ public sealed class SpaceDesignProblemDetailsMiddleware(
     public async Task InvokeAsync(HttpContext context)
     {
         if (!context.Request.Path.StartsWithSegments(DesignPath) &&
+            !context.Request.Path.StartsWithSegments("/api/space/publications/v1") &&
             !context.Request.Path.StartsWithSegments(OperationsPath) &&
             !context.Request.Path.StartsWithSegments(PlanningPath) &&
             !context.Request.Path.StartsWithSegments(
@@ -37,6 +38,17 @@ public sealed class SpaceDesignProblemDetailsMiddleware(
             await next(context);
             return;
         }
+
+        var path = context.Request.Path.Value;
+        if (context.Request.Path.StartsWithSegments(DesignPath) && path != null &&
+            (path.Contains("/command-batches/", StringComparison.OrdinalIgnoreCase) ||
+             path.Contains("/location-codes:", StringComparison.OrdinalIgnoreCase) ||
+             path.Contains("/master-commands:", StringComparison.OrdinalIgnoreCase)))
+            context.Response.OnStarting(() =>
+            {
+                context.Response.Headers.CacheControl = "no-store";
+                return Task.CompletedTask;
+            });
 
         try
         {
@@ -281,7 +293,8 @@ public sealed class SpaceDesignProblemDetailsMiddleware(
             Title = title,
             Status = status,
             Detail = detail,
-            Instance = context.Request.Path,
+            Instance = status == 404 && code == SpaceErrorCodes.ExternalScopeDenied &&
+                context.Request.Path.StartsWithSegments(PortalPath) ? PortalPath : context.Request.Path,
             Code = code,
             TraceId =
                 context.Response.Headers["X-Trace-ID"].FirstOrDefault()

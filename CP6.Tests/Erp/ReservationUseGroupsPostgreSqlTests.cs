@@ -156,7 +156,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     // free 为第二库位末端未被预留的数量。它随最后一段一起搬运，不属于任何预留。
-    private async Task<MoveCase> GroupSetup(Harness h,string kind="MOVE",bool convert=false,bool single=false,decimal free=0)
+    private async Task<MoveCase> GroupSetup(Harness h,string kind="MOVE",bool convert=false,bool single=false,decimal free=0,
+        bool reverseLines=false,bool registeredTransfer=false,StockPostingPlaceAuthorityV1? target=null)
     {
         var a=await ReleaseSetup(h,allocate:true,first:"4",second:Text(11+free),total:"10");
         var f=a.F;
@@ -170,17 +171,18 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await f.Run(reservation,Allocate,"1","5");
         var b=new ReleaseCase(f,new(f.Authority,reservation,claim),request,reservation,claim);
         var source=new SimulatedMoveSource(a,b);
-        var quantity=new SimulatedQuantitySource();
-        var first=await a.Intent("MOVE",quantity.Producer);
-        var second=b.Source.Sign((await b.Intent("MOVE",quantity.Producer)) with {ExecutionIdentity=first.ExecutionIdentity});
+        var quantity=registeredTransfer?new SimulatedQuantitySource {Producer="TRANSFER"}:new SimulatedQuantitySource();
+        var producer=quantity.Producer;
+        var first=await a.Intent("MOVE",producer);
+        var second=b.Source.Sign((await b.Intent("MOVE",producer)) with {ExecutionIdentity=first.ExecutionIdentity});
         Assert.Equal(new[]{4m,6m},first.Legs.Select(l=>Qty(l.Quantity)).Order());
         Assert.Equal(5m,Qty(Assert.Single(second.Legs).Quantity));
         var inputs=single?new[]{first}:new[]{first,second};
         var domain=await FormalRmaAuthority(h).ExecuteAsync(OperationsOwnerV1.Stock,"query",false,(actor,t)=>
             StockReservationPoolV1.Capture(h.Db,actor,f.Authority.Source.Dimensions,t),default);
         var execution=first.ExecutionIdentity.Id;
-        FulfilmentRefV1 Ref(string name)=>SimulatedDisposition.Reference(quantity.Producer,execution+"/"+name);
-        var wire=new ReturnStockWireSourceV1(quantity.Producer,"APPROVED",execution,"1",execution,"1");
+        FulfilmentRefV1 Ref(string name)=>SimulatedDisposition.Reference(producer,execution+"/"+name);
+        var wire=new ReturnStockWireSourceV1(producer,"APPROVED",execution,"1",execution,"1");
         var use=new ReturnStockUseV1("MOVE",domain.Domain.OriginPurposeRef,null,null);
         var parts=new List<ReturnStockPartV1>();
         var lines=new List<object>();
@@ -203,27 +205,29 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var quantityIn=convert?Text(Qty(amount)/2):amount;
             var conversion=convert?Ref("pack"):null;
             if(conversion!=null)conversions[conversion]=new(inputUnit,unit,2,1);
-            var destination=kind=="MOVE"?(object)new ReturnStockPlaceV1("LOCATION",to.WarehouseId,to.LocationId):
+            var destination=kind=="MOVE"?(object)new ReturnStockPlaceV1("LOCATION",target?.Warehouse??to.WarehouseId,target?.Location??to.LocationId):
                 new {kind="TRANSIT",transitAccountRef=Ref("transit")};
             var line=new {clientLineKey=lineKey,inputQuantity=quantityIn,sourceUse=new ReturnStockSourceUseV1(wire,allowance,inputUnit,conversion),
                 sourcePlace=new ReturnStockPlaceV1("LOCATION",from.WarehouseId,from.LocationId),destination,spans=moved,
                 retainedClaimIds=new[]{input.ClaimId}};
             lines.Add(line);
-            parts.Add(new(lineKey,wire,new(quantity.Producer,execution+"/"+lineKey,"MOVE"),quantityIn,inputUnit,
+            parts.Add(new(lineKey,wire,new(producer,execution+"/"+lineKey,"MOVE"),quantityIn,inputUnit,
                 amount,unit,allowance,StockPostingBusinessV1.Line(line)));
             var places=new List<StockPostingPlaceAuthorityV1>{new(from.WarehouseId,from.LocationId,d.SiteId,Ref("site"))};
-            if(kind=="MOVE")places.Add(new(to.WarehouseId,to.LocationId,d.SiteId,Ref("site")));
+            if(kind=="MOVE")places.Add(target??new(to.WarehouseId,to.LocationId,d.SiteId,Ref("site")));
             facts.Add(new(lineKey,d,pool.ProductCd,pool.LotNo,pool.OwnerCd,allowance,unit,amount,use,Ref("purpose"),Ref("quality"),
                 "RELEASED",null,null,[new(input.ClaimId,leg.BindingId,input.ExpectedClaimRevision,leg.Spans,"ALLOCATED")],places.ToArray()));
         }
+        if(reverseLines) { lines.Reverse(); parts.Reverse(); facts.Reverse(); }
         var manifest=new ReturnStockManifestV1("STK-SOURCE-EXECUTION-1",wire,kind,use.Action,DateTimeOffset.UnixEpoch,
             parts.ToArray(),first.SourceDecisionRef,f.Authority.Scope);
         var posting=new ReturnStockPlanRequestV1(wire,Ref("manifest") with {Digest=RmaFormalStoreV1.Digest(manifest)},
             manifest.OccurredAt,use,domain.Members.Where(x=>f.Rows.Contains(x.RowId)).Select(x=>new ReturnStockPoolVersionV1(x.RowId,x.Revision)).ToArray(),
             Element(new {kind,lines}),"隔离模拟的多笔预留移库");
         var plan=new ReturnStockPlanRefV1(Guid.NewGuid(),"1",RmaFormalStoreV1.Digest(posting));
-        quantity.Plans.Add(plan.Id,new(new(h.Tenant,h.User,ScopeEnvironment,"DEMO",null!,Guid.NewGuid()),plan,
-            new(quantity.Producer,execution),manifest,posting,first.SourceDecisionRef,
+        quantity.Plans.Add(plan.Id,new(new(h.Tenant,h.User,ScopeEnvironment,"DEMO",null!,
+            registeredTransfer?await BirthSandbox(f):Guid.NewGuid()),plan,
+            new(producer,execution),manifest,posting,first.SourceDecisionRef,
             facts.ToArray(),conversions));
         source.Stage=new(kind,StockPostingLegsV1.Plan(manifest,posting,conversions),inputs);
         return new(a,b,source,inputs,quantity,plan);

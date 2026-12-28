@@ -225,6 +225,21 @@ public sealed class SpaceAccessEvaluatorTests
     }
 
     [Fact]
+    public async Task Configured_but_unavailable_policy_cannot_be_treated_as_an_unconfigured_grant()
+    {
+        var fixture = await CreateFixtureAsync();
+        await using var context = fixture.Context;
+        AddGrant(context, fixture, fixture.SiteA, Guid.NewGuid(), "OWNER-A");
+        AddGrant(context, fixture, fixture.SiteB, Guid.NewGuid(), "OWNER-B", fieldPolicyId: Guid.NewGuid());
+        await context.SaveChangesAsync();
+
+        var scope = await CreateEvaluator(context, fixture).BuildQueryScopeAsync(
+            fixture.Principal, SpaceResourceType.Stock, new(fixture.Organization.Id));
+        Assert.False(scope.Allowed);
+        Assert.Empty(scope.Clauses);
+    }
+
+    [Fact]
     public async Task Authorization_version_is_bound_to_resource_scope()
     {
         var fixture = await CreateFixtureAsync();

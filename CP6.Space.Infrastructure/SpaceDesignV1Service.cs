@@ -13,7 +13,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 
 namespace CP6.Space.Infrastructure;
 
-public sealed class SpaceDesignV1Service :
+public sealed partial class SpaceDesignV1Service :
     ISpaceDesignV1Service,
     ISpaceDesignCodingService
 {
@@ -26,6 +26,7 @@ public sealed class SpaceDesignV1Service :
     private const string CodingDecisionModify = "modify";
     private const string CodingDecisionUnchanged = "unchanged";
     private const string CodingDecisionProtected = "protected";
+    private const string CodingDecisionConflict = "conflict";
 
     private static readonly TimeSpan TemplateInitializationLeaseDuration =
         TimeSpan.FromMinutes(5);
@@ -716,12 +717,12 @@ public sealed class SpaceDesignV1Service :
             Guid floorLogicalId,
             ApplySpaceElementCommandBatchRequest request,
             CancellationToken cancellationToken = default) =>
-        ApplyElementCommandsCoreAsync(
+        RetryEditAsync(() => ApplyElementCommandsCoreAsync(
             versionId,
             floorLogicalId,
             request,
             maximumCommandCount: 100,
-            cancellationToken);
+            cancellationToken));
 
     public Task<ApplySpaceElementCommandBatchResponse>
         ApplyCadElementCommandsAsync(
@@ -729,12 +730,12 @@ public sealed class SpaceDesignV1Service :
             Guid floorLogicalId,
             ApplySpaceElementCommandBatchRequest request,
             CancellationToken cancellationToken = default) =>
-        ApplyElementCommandsCoreAsync(
+        RetryEditAsync(() => ApplyElementCommandsCoreAsync(
             versionId,
             floorLogicalId,
             request,
             SpaceCadReviewWorkspaceVersions.MaximumApplyChanges,
-            cancellationToken);
+            cancellationToken));
 
     private async Task<ApplySpaceElementCommandBatchResponse>
         ApplyElementCommandsCoreAsync(
@@ -742,33 +743,29 @@ public sealed class SpaceDesignV1Service :
             Guid floorLogicalId,
             ApplySpaceElementCommandBatchRequest request,
             int maximumCommandCount,
-            CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Review? review = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         EnsureExecutionContext();
 
-        var model = await FindModelByVersionAsync(versionId, cancellationToken);
-        EnsureWritable(model);
-        if (!await SpaceFrozenWriteGate.IsFrozenAsync(_context, versionId, cancellationToken))
-            await EnsureActiveEditLeaseAsync(versionId, floorLogicalId, request.LeaseId, request.ClientInstanceId, cancellationToken);
-        var requestHash = Hash(
-            $"{versionId:D}\n{floorLogicalId:D}\n" +
-            JsonSerializer.Serialize(request, JsonOptions));
+        var inputHash = ElementInputHash(versionId, floorLogicalId, request);
+        var requestHash = review == null ? inputHash : ReviewedHash(inputHash, review.Expected);
 
         await using var transaction = await BeginModelEditAsync(cancellationToken);
         try
         {
-            if (await SpaceFrozenWriteGate.FrozenReplayAsync(_context, versionId, _writeAuthority, cancellationToken))
+            var model = await FindModelByVersionAsync(versionId, cancellationToken);
+            EnsureWritable(model);
+            // 只读核对已经按本人过滤登记。预演不能因其他人的同号记录而改变结论。
+            var original = review?.CheckingRegistration == true ? null :
+                await ReadElementCommandReplayAsync(request.CommandBatchId, requestHash, review, cancellationToken);
+            if (original != null)
             {
-                if (!await _context.ElementCommandBatches.AsNoTracking().AnyAsync(x =>
-                    x.Id == request.CommandBatchId && x.ModelVersionId == versionId &&
-                    x.FloorLogicalId == floorLogicalId && x.AppliedBy == _execution.ActorId, cancellationToken))
-                    throw SpaceFrozenWriteGate.Rejected();
-                var saved = await ReadElementCommandReplayAsync(request.CommandBatchId, requestHash, cancellationToken)
-                    ?? throw SpaceFrozenWriteGate.Rejected();
                 await CommitModelEditAsync(transaction, cancellationToken);
-                return saved;
+                return original;
             }
+            await SpaceFrozenWriteGate.CheckAsync(_context, versionId, cancellationToken);
             await AcquireFloorEditLockAsync(
                 versionId,
                 floorLogicalId,
@@ -800,16 +797,8 @@ public sealed class SpaceDesignV1Service :
                      request.ExpectedContentHash,
                      StringComparison.Ordinal)))
             {
-                var completedReplay = await ReadElementCommandReplayAsync(
-                    request.CommandBatchId,
-                    requestHash,
-                    cancellationToken);
-                if (completedReplay is not null &&
-                    completedReplay.VersionContentRevision == version.ContentRevision)
-                {
-                    await CommitModelEditAsync(transaction, cancellationToken);
-                    return completedReplay;
-                }
+                if (review != null)
+                    throw Conflict(SpaceErrorCodes.VersionConflict, "草稿内容已变化，请保留修改并重新预览。", "preview-master-again");
                 throw Conflict(
                     SpaceErrorCodes.ParseChangesetStale,
                     "The CAD changeset no longer matches the current Draft revision.",
@@ -827,16 +816,6 @@ public sealed class SpaceDesignV1Service :
                             "Space floor logical identity");
             if (floor.Revision != request.ExpectedFloorRevision)
             {
-                var completedReplay = await ReadElementCommandReplayAsync(
-                    request.CommandBatchId,
-                    requestHash,
-                    cancellationToken);
-                if (completedReplay is not null &&
-                    completedReplay.FloorRevision == floor.Revision)
-                {
-                    await CommitModelEditAsync(transaction, cancellationToken);
-                    return completedReplay;
-                }
                 throw Conflict(
                     SpaceErrorCodes.FloorRevisionConflict,
                     $"Expected floor revision {request.ExpectedFloorRevision}, " +
@@ -845,15 +824,6 @@ public sealed class SpaceDesignV1Service :
             }
 
             ValidateElementCommandBatch(request, maximumCommandCount);
-            var concurrentReplay = await ReadElementCommandReplayAsync(
-                request.CommandBatchId,
-                requestHash,
-                cancellationToken);
-            if (concurrentReplay is not null)
-            {
-                await CommitModelEditAsync(transaction, cancellationToken);
-                return concurrentReplay;
-            }
 
             var targetIds = request.Commands
                 .Where(command => command.Type !=
@@ -954,9 +924,10 @@ public sealed class SpaceDesignV1Service :
                 versionId,
                 request.Commands,
                 racks,
+                review,
                 cancellationToken);
 
-            var batch = SpaceElementCommandBatch.Create(
+            var batch = review?.CheckingRegistration == true ? null : SpaceElementCommandBatch.Create(
                 _execution.TenantId,
                 request.CommandBatchId,
                 versionId,
@@ -966,11 +937,11 @@ public sealed class SpaceDesignV1Service :
                 request.ExpectedFloorRevision,
                 request.ExpectedContentRevision,
                 request.ExpectedContentHash,
-                request.ChangesetSha256,
+            review?.Expected ?? request.ChangesetSha256,
                 requestHash,
                 _execution.ActorId,
                 RequireUtcNow());
-            _context.ElementCommandBatches.Add(batch);
+            if (batch != null) _context.ElementCommandBatches.Add(batch);
 
             var affectedElementCommands =
                 new Dictionary<Guid, SpaceElementCommandDto>();
@@ -1083,7 +1054,8 @@ public sealed class SpaceDesignV1Service :
                             rack,
                             relatedLevels,
                             relatedLocations,
-                            command.GenerateRackArray!);
+                            command.GenerateRackArray!,
+                            review == null ? null : command.CommandId);
                         foreach (var generatedRack in generated.Racks)
                         {
                             racks[generatedRack.LogicalId] = generatedRack;
@@ -1146,6 +1118,7 @@ public sealed class SpaceDesignV1Service :
                     }
                 }
 
+                if (batch == null) continue;
                 _context.ElementCommandRecords.Add(
                     SpaceElementCommandRecord.Create(
                         _execution.TenantId,
@@ -1159,9 +1132,12 @@ public sealed class SpaceDesignV1Service :
                         afterJson));
             }
 
+            var sourceLocationIds = await ReviewChangesAsync(model, version, floor,
+                request.CommandBatchId, inputHash, review, cancellationToken);
             floor.AdvanceRevision(request.ExpectedFloorRevision);
             version.TouchContent();
-            await _context.SaveChangesAsync(cancellationToken);
+            await ProcessMasterChangesAsync(model, version, floorLogicalId, request.CommandBatchId,
+                sourceLocationIds, review, cancellationToken);
 
             var affected = affectedElementCommands
                 .OrderBy(pair => pair.Key)
@@ -1207,24 +1183,37 @@ public sealed class SpaceDesignV1Service :
                     .ThenBy(candidate => candidate.DepthNo)
                     .Select(ToSceneDto)
                     .ToArray());
-            batch.Complete(
+            if (review?.Preview == true)
+            {
+                if (review.CheckingRegistration)
+                {
+                    await CheckOwnCommandIdsAsync(versionId, floorLogicalId, request.Commands.Select(x => x.CommandId).ToArray(),
+                        SpaceErrorCodes.CommandConflict, cancellationToken);
+                    await EnsureActiveEditLeaseAsync(versionId, floorLogicalId, request.LeaseId, request.ClientInstanceId, cancellationToken);
+                }
+                await EndPreviewAsync(transaction, cancellationToken);
+                return response;
+            }
+            batch!.Complete(
                 floor.Revision,
                 version.ContentRevision,
                 JsonSerializer.Serialize(response, JsonOptions));
             await _context.SaveChangesAsync(cancellationToken);
+            await EnsureActiveEditLeaseAsync(versionId, floorLogicalId, request.LeaseId, request.ClientInstanceId, cancellationToken);
             await CommitModelEditAsync(transaction, cancellationToken);
             return response;
         }
-        catch (DbUpdateException)
+        catch (Exception error) when (DatabaseFailureClassifier.Classify(error).CanRetryTransaction)
+        {
+            // PostgreSQL 已明确整笔中止，释放事务后按原命令重试。提交确认未知不进入这里。
+            _context.ChangeTracker.Clear();
+            throw;
+        }
+        catch (DbUpdateException error) when (error.GetBaseException() is not Npgsql.PostgresException
+            { SqlState: "23514", MessageText: "SOURCE_VERSION_FROZEN" })
         {
             await transaction.RollbackAsync(CancellationToken.None);
             _context.ChangeTracker.Clear();
-            var concurrentReplay = await ReadElementCommandReplayAsync(
-                request.CommandBatchId,
-                requestHash,
-                cancellationToken);
-            if (concurrentReplay is not null)
-                return concurrentReplay;
             throw Conflict(
                 SpaceErrorCodes.CommandConflict,
                 "The command batch conflicted with a concurrent editor write.",
@@ -1258,14 +1247,14 @@ public sealed class SpaceDesignV1Service :
             Guid floorLogicalId,
             ApplySpaceLayoutCommandBatchRequest request,
             CancellationToken cancellationToken = default) =>
-        ApplyLayoutCommandsCoreAsync(
+        RetryEditAsync(() => ApplyLayoutCommandsCoreAsync(
             versionId,
             floorLogicalId,
             request,
             maximumCommandCount: 100,
             requestHashBinding: null,
             configureFloor: null,
-            cancellationToken);
+            cancellationToken));
 
     private async Task<ApplySpaceLayoutCommandBatchResponse>
         ApplyLayoutCommandsCoreAsync(
@@ -1275,35 +1264,29 @@ public sealed class SpaceDesignV1Service :
             int maximumCommandCount,
             string? requestHashBinding,
             Action<SpaceFloorRevision>? configureFloor,
-            CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Review? review = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         EnsureExecutionContext();
 
-        var model = await FindModelByVersionAsync(versionId, cancellationToken);
-        EnsureWritable(model);
-        if (!await SpaceFrozenWriteGate.IsFrozenAsync(_context, versionId, cancellationToken))
-            await EnsureActiveEditLeaseAsync(versionId, floorLogicalId, request.LeaseId, request.ClientInstanceId, cancellationToken);
-        var serializedRequest = JsonSerializer.Serialize(request, JsonOptions);
-        var requestHash = Hash(requestHashBinding is null
-            ? $"layout\n{versionId:D}\n{floorLogicalId:D}\n{serializedRequest}"
-            : $"layout\n{versionId:D}\n{floorLogicalId:D}\n" +
-              $"{requestHashBinding}\n{serializedRequest}");
+        var inputHash = LayoutInputHash(versionId, floorLogicalId, request, requestHashBinding);
+        var requestHash = review == null ? inputHash : ReviewedHash(inputHash, review.Expected);
 
         await using var transaction = await BeginModelEditAsync(cancellationToken);
         try
         {
-            if (await SpaceFrozenWriteGate.FrozenReplayAsync(_context, versionId, _writeAuthority, cancellationToken))
+            var model = await FindModelByVersionAsync(versionId, cancellationToken);
+            EnsureWritable(model);
+            // 只读核对已经按本人过滤登记。预演不能因其他人的同号记录而改变结论。
+            var original = review?.CheckingRegistration == true ? null :
+                await ReadLayoutCommandReplayAsync(request.CommandBatchId, requestHash, review, cancellationToken);
+            if (original != null)
             {
-                if (!await _context.ElementCommandBatches.AsNoTracking().AnyAsync(x =>
-                    x.Id == request.CommandBatchId && x.ModelVersionId == versionId &&
-                    x.FloorLogicalId == floorLogicalId && x.AppliedBy == _execution.ActorId, cancellationToken))
-                    throw SpaceFrozenWriteGate.Rejected();
-                var saved = await ReadLayoutCommandReplayAsync(request.CommandBatchId, requestHash, cancellationToken)
-                    ?? throw SpaceFrozenWriteGate.Rejected();
                 await CommitModelEditAsync(transaction, cancellationToken);
-                return saved;
+                return original;
             }
+            await SpaceFrozenWriteGate.CheckAsync(_context, versionId, cancellationToken);
             await AcquireFloorEditLockAsync(
                 versionId,
                 floorLogicalId,
@@ -1342,18 +1325,6 @@ public sealed class SpaceDesignV1Service :
             if (floor.Revision != request.ExpectedFloorRevision ||
                 version.ContentRevision != request.ExpectedContentRevision)
             {
-                var completedReplay = await ReadLayoutCommandReplayAsync(
-                    request.CommandBatchId,
-                    requestHash,
-                    cancellationToken);
-                if (completedReplay is not null &&
-                    completedReplay.FloorRevision == floor.Revision &&
-                    completedReplay.VersionContentRevision ==
-                        version.ContentRevision)
-                {
-                    await CommitModelEditAsync(transaction, cancellationToken);
-                    return completedReplay;
-                }
 
                 if (floor.Revision != request.ExpectedFloorRevision)
                 {
@@ -1372,15 +1343,6 @@ public sealed class SpaceDesignV1Service :
 
             ValidateLayoutCommandBatch(request, maximumCommandCount);
             configureFloor?.Invoke(floor);
-            var concurrentReplay = await ReadLayoutCommandReplayAsync(
-                request.CommandBatchId,
-                requestHash,
-                cancellationToken);
-            if (concurrentReplay is not null)
-            {
-                await CommitModelEditAsync(transaction, cancellationToken);
-                return concurrentReplay;
-            }
 
             var newLogicalIds = ExpandCreatedLayoutLogicalIds(request.Commands);
             if (newLogicalIds.Count != newLogicalIds.Distinct().Count() ||
@@ -1458,7 +1420,7 @@ public sealed class SpaceDesignV1Service :
             var levels = new List<SpaceRackLevelRevision>();
             var locations = new List<SpaceLocationRevision>();
             var commandResults = new List<SpaceLayoutCommandResultDto>();
-            var batch = SpaceElementCommandBatch.Create(
+            var batch = review?.CheckingRegistration == true ? null : SpaceElementCommandBatch.Create(
                 _execution.TenantId,
                 request.CommandBatchId,
                 versionId,
@@ -1468,11 +1430,11 @@ public sealed class SpaceDesignV1Service :
                 request.ExpectedFloorRevision,
                 request.ExpectedContentRevision,
                 expectedContentHash: null,
-                changesetSha256: null,
+                changesetSha256: review?.Expected,
                 requestHash,
                 _execution.ActorId,
                 RequireUtcNow());
-            _context.ElementCommandBatches.Add(batch);
+            if (batch != null) _context.ElementCommandBatches.Add(batch);
 
             void EnsureRackParentIsValid(
                 Guid zoneLogicalId,
@@ -1509,10 +1471,12 @@ public sealed class SpaceDesignV1Service :
                         var payload = command.CreateZone!;
                         if (!zoneCodes.Add(payload.ZoneCode.Trim()))
                         {
-                            throw Conflict(
-                                SpaceErrorCodes.CommandConflict,
-                                $"Zone code '{payload.ZoneCode}' is already active on the floor.",
-                                "choose-unique-layout-code");
+                            if (review != null) review.Conflicts[command.TargetLogicalId] = "duplicate-code";
+                            else
+                                throw Conflict(
+                                    SpaceErrorCodes.CommandConflict,
+                                    $"Zone code '{payload.ZoneCode}' is already active on the floor.",
+                                    "choose-unique-layout-code");
                         }
                         var zone = SpaceZoneRevision.Create(
                             _execution.TenantId,
@@ -1551,10 +1515,12 @@ public sealed class SpaceDesignV1Service :
                                 payload.ZoneLogicalId,
                                 payload.AisleCode))
                         {
-                            throw Conflict(
-                                SpaceErrorCodes.CommandConflict,
-                                $"Aisle code '{payload.AisleCode}' is already active in the zone.",
-                                "choose-unique-layout-code");
+                            if (review != null) review.Conflicts[command.TargetLogicalId] = "duplicate-code";
+                            else
+                                throw Conflict(
+                                    SpaceErrorCodes.CommandConflict,
+                                    $"Aisle code '{payload.AisleCode}' is already active in the zone.",
+                                    "choose-unique-layout-code");
                         }
                         var aisle = SpaceAisleRevision.Create(
                             _execution.TenantId,
@@ -1602,10 +1568,12 @@ public sealed class SpaceDesignV1Service :
                                 payload.ZoneLogicalId,
                                 payload.RackCode))
                         {
-                            throw Conflict(
-                                SpaceErrorCodes.CommandConflict,
-                                $"Rack code '{payload.RackCode}' is already active in the zone.",
-                                "choose-unique-layout-code");
+                            if (review != null) review.Conflicts[command.TargetLogicalId] = "duplicate-code";
+                            else
+                                throw Conflict(
+                                    SpaceErrorCodes.CommandConflict,
+                                    $"Rack code '{payload.RackCode}' is already active in the zone.",
+                                    "choose-unique-layout-code");
                         }
 
                         var rack = SpaceRackRevision.Create(
@@ -1669,10 +1637,12 @@ public sealed class SpaceDesignV1Service :
                                     if (locationCode is not null &&
                                         !locationCodes.Add(locationCode))
                                     {
-                                        throw Conflict(
-                                            SpaceErrorCodes.CommandConflict,
-                                            $"Generated location code '{locationCode}' already exists.",
-                                            "choose-unique-layout-code");
+                                        if (review != null) review.Conflicts[WarehouseDeterministicIdentity.CreateLocationLogicalId(rack.LogicalId, levelPayload.LevelNo, columnNo, depthNo)] = "duplicate-code";
+                                        else
+                                            throw Conflict(
+                                                SpaceErrorCodes.CommandConflict,
+                                                $"Generated location code '{locationCode}' already exists.",
+                                                "choose-unique-layout-code");
                                     }
                                     var location = SpaceLocationRevision.Create(
                                         _execution.TenantId,
@@ -1722,10 +1692,12 @@ public sealed class SpaceDesignV1Service :
                         zoneCodes.Remove(zone.ZoneCode);
                         if (!zoneCodes.Add(payload.ZoneCode.Trim()))
                         {
-                            throw Conflict(
-                                SpaceErrorCodes.CommandConflict,
-                                $"Zone code '{payload.ZoneCode}' is already active on the floor.",
-                                "choose-unique-layout-code");
+                            if (review != null) review.Conflicts[command.TargetLogicalId] = "duplicate-code";
+                            else
+                                throw Conflict(
+                                    SpaceErrorCodes.CommandConflict,
+                                    $"Zone code '{payload.ZoneCode}' is already active on the floor.",
+                                    "choose-unique-layout-code");
                         }
                         zone.UpdateDefinition(
                             floorLogicalId,
@@ -1771,10 +1743,12 @@ public sealed class SpaceDesignV1Service :
                                 payload.ZoneLogicalId,
                                 payload.AisleCode))
                         {
-                            throw Conflict(
-                                SpaceErrorCodes.CommandConflict,
-                                $"Aisle code '{payload.AisleCode}' is already active in the zone.",
-                                "choose-unique-layout-code");
+                            if (review != null) review.Conflicts[command.TargetLogicalId] = "duplicate-code";
+                            else
+                                throw Conflict(
+                                    SpaceErrorCodes.CommandConflict,
+                                    $"Aisle code '{payload.AisleCode}' is already active in the zone.",
+                                    "choose-unique-layout-code");
                         }
                         aisle.UpdateDefinition(
                             payload.ZoneLogicalId,
@@ -1804,10 +1778,12 @@ public sealed class SpaceDesignV1Service :
                         RemoveScopedCode(rackCodes, rack.ZoneLogicalId, rack.RackCode);
                         if (!AddScopedCode(rackCodes, payload.ZoneLogicalId, payload.RackCode))
                         {
-                            throw Conflict(
-                                SpaceErrorCodes.CommandConflict,
-                                $"Rack code '{payload.RackCode}' is already active in the zone.",
-                                "choose-unique-layout-code");
+                            if (review != null) review.Conflicts[command.TargetLogicalId] = "duplicate-code";
+                            else
+                                throw Conflict(
+                                    SpaceErrorCodes.CommandConflict,
+                                    $"Rack code '{payload.RackCode}' is already active in the zone.",
+                                    "choose-unique-layout-code");
                         }
                         rack.UpdateDefinition(
                             floorLogicalId,
@@ -1979,6 +1955,7 @@ public sealed class SpaceDesignV1Service :
                         command.CommandId,
                         command.Type,
                         command.TargetLogicalId));
+                if (batch == null) continue;
                 _context.ElementCommandRecords.Add(
                     SpaceElementCommandRecord.Create(
                         _execution.TenantId,
@@ -1992,9 +1969,12 @@ public sealed class SpaceDesignV1Service :
                         afterJson));
             }
 
+            var sourceLocationIds = await ReviewChangesAsync(model, version, floor,
+                request.CommandBatchId, inputHash, review, cancellationToken);
             floor.AdvanceRevision(request.ExpectedFloorRevision);
             version.TouchContent();
-            await _context.SaveChangesAsync(cancellationToken);
+            await ProcessMasterChangesAsync(model, version, floorLogicalId, request.CommandBatchId,
+                sourceLocationIds, review, cancellationToken);
 
             var response = new ApplySpaceLayoutCommandBatchResponse(
                 request.CommandBatchId,
@@ -2016,24 +1996,37 @@ public sealed class SpaceDesignV1Service :
                     .ThenBy(candidate => candidate.DepthNo)
                     .Select(ToSceneDto).ToArray(),
                 IdempotentReplay: false);
-            batch.Complete(
+            if (review?.Preview == true)
+            {
+                if (review.CheckingRegistration)
+                {
+                    await CheckOwnCommandIdsAsync(versionId, floorLogicalId, request.Commands.Select(x => x.CommandId).ToArray(),
+                        SpaceErrorCodes.CommandConflict, cancellationToken);
+                    await EnsureActiveEditLeaseAsync(versionId, floorLogicalId, request.LeaseId, request.ClientInstanceId, cancellationToken);
+                }
+                await EndPreviewAsync(transaction, cancellationToken);
+                return response;
+            }
+            batch!.Complete(
                 floor.Revision,
                 version.ContentRevision,
                 JsonSerializer.Serialize(response, JsonOptions));
             await _context.SaveChangesAsync(cancellationToken);
+            await EnsureActiveEditLeaseAsync(versionId, floorLogicalId, request.LeaseId, request.ClientInstanceId, cancellationToken);
             await CommitModelEditAsync(transaction, cancellationToken);
             return response;
         }
-        catch (DbUpdateException)
+        catch (Exception error) when (DatabaseFailureClassifier.Classify(error).CanRetryTransaction)
+        {
+            // PostgreSQL 已明确整笔中止，释放事务后按原命令重试。提交确认未知不进入这里。
+            _context.ChangeTracker.Clear();
+            throw;
+        }
+        catch (DbUpdateException error) when (error.GetBaseException() is not Npgsql.PostgresException
+            { SqlState: "23514", MessageText: "SOURCE_VERSION_FROZEN" })
         {
             await transaction.RollbackAsync(CancellationToken.None);
             _context.ChangeTracker.Clear();
-            var concurrentReplay = await ReadLayoutCommandReplayAsync(
-                request.CommandBatchId,
-                requestHash,
-                cancellationToken);
-            if (concurrentReplay is not null)
-                return concurrentReplay;
             throw Conflict(
                 SpaceErrorCodes.CommandConflict,
                 "The layout command batch conflicted with a concurrent editor write.",
@@ -2071,10 +2064,12 @@ public sealed class SpaceDesignV1Service :
         ArgumentNullException.ThrowIfNull(request);
         EnsureExecutionContext();
         EnsureInternalEditor();
-        var model = await FindModelByVersionAsync(versionId, cancellationToken);
-        EnsureReadable(model);
         ValidateCodingPreviewRequest(request);
-        return await BuildLocationCodeProposalAsync(
+        await using var transaction = await BeginModelEditAsync(cancellationToken);
+        var model = await FindModelByVersionAsync(versionId, cancellationToken);
+        EnsureWritable(model);
+        await SpaceFrozenWriteGate.CheckAsync(_context, versionId, cancellationToken);
+        var proposal = await BuildLocationCodeProposalAsync(
             model,
             versionId,
             floorLogicalId,
@@ -2083,10 +2078,122 @@ public sealed class SpaceDesignV1Service :
             request.ExpectedFloorRevision,
             request.ExpectedContentRevision,
             cancellationToken);
+        await CommitModelEditAsync(transaction, cancellationToken);
+        return proposal;
     }
 
-    public async Task<ApplySpaceLocationCodesResponse>
-        ApplyLocationCodesAsync(
+    // 登记核对和实际写入共用写前快照，含再次读取本批要替换的全部库位。
+    private async Task<(SpaceModelVersion Version, SpaceFloorRevision Floor, PreviewSpaceLocationCodesResponse Proposal,
+        SpaceLocationCodeProposalItemDto[] Items, Dictionary<Guid, SpaceLocationRevision> Locations)> PrepareCodingAsync(
+        SpaceModel model, Guid versionId, Guid floorLogicalId, ApplySpaceLocationCodesRequest request, CancellationToken cancellationToken)
+    {
+        await SpaceFrozenWriteGate.CheckAsync(_context, versionId, cancellationToken);
+        await AcquireFloorEditLockAsync(
+            versionId,
+            floorLogicalId,
+            cancellationToken);
+        await EnsureActiveEditLeaseAsync(
+            versionId,
+            floorLogicalId,
+            request.LeaseId,
+            request.ClientInstanceId,
+            cancellationToken);
+
+        var version = await _context.Versions
+                          .SingleOrDefaultAsync(
+                              candidate => candidate.Id == versionId,
+                              cancellationToken)
+                      ?? throw NotFound(
+                          SpaceErrorCodes.VersionNotFound,
+                          "Space version");
+        var floor = await _context.FloorRevisions
+                        .SingleOrDefaultAsync(
+                            candidate =>
+                                candidate.ModelVersionId == versionId &&
+                                candidate.LogicalId == floorLogicalId,
+                            cancellationToken)
+                    ?? throw NotFound(
+                        SpaceErrorCodes.LogicalIdNotFound,
+                        "Space floor logical identity");
+        if (version.Status != SpaceVersionStatus.Draft)
+        {
+            throw Conflict(
+                SpaceErrorCodes.VersionStateInvalid,
+                "Only a Draft version accepts generated location codes.",
+                "open-or-create-draft");
+        }
+        if (floor.Revision != request.ExpectedFloorRevision ||
+            version.ContentRevision != request.ExpectedContentRevision)
+        {
+            throw Conflict(
+                SpaceErrorCodes.CodingProposalStale,
+                "The location coding preview no longer matches the current Draft revision.",
+                "preview-location-codes-again");
+        }
+
+        var proposal = await BuildLocationCodeProposalAsync(
+            model,
+            versionId,
+            floorLogicalId,
+            request.Mode,
+            request.ScopeZoneLogicalId,
+            request.ExpectedFloorRevision,
+            request.ExpectedContentRevision,
+            cancellationToken);
+        if (!string.Equals(
+                proposal.ProposalHash,
+                request.ProposalHash,
+                StringComparison.Ordinal))
+        {
+            throw Conflict(
+                SpaceErrorCodes.CodingProposalStale,
+                "The location coding rules or Draft inputs changed after preview.",
+                "preview-location-codes-again");
+        }
+
+        if (proposal.Items.Any(x => x.Decision == CodingDecisionConflict))
+            throw Conflict(SpaceErrorCodes.CodingConflict, "预览仍有编码冲突，请修正规则后重新预览。", "preview-location-codes-again");
+        var changedItems = proposal.Items
+            .Where(item => item.Decision == CodingDecisionModify)
+            .ToArray();
+        if (changedItems.Length == 0)
+        {
+            throw new SpaceProblemException(
+                SpaceErrorCodes.CodingRuleInvalid,
+                422,
+                "The coding proposal contains no changes.",
+                recoveryAction: "adjust-coding-scope-or-mode");
+        }
+
+        var changedIds = changedItems
+            .Select(item => item.LocationLogicalId)
+            .ToArray();
+        var locations = await _context.LocationRevisions
+            .Where(location =>
+                location.ModelVersionId == versionId &&
+                location.FloorLogicalId == floorLogicalId &&
+                changedIds.Contains(location.LogicalId))
+            .ToDictionaryAsync(
+                location => location.LogicalId,
+                cancellationToken);
+        if (locations.Count != changedItems.Length)
+        {
+            throw Conflict(
+                SpaceErrorCodes.CodingProposalStale,
+                "A location from the coding preview is no longer available.",
+                "preview-location-codes-again");
+        }
+        if (floor.Revision == long.MaxValue || version.ContentRevision == long.MaxValue)
+            throw Invalid("commands", "楼层或草稿修订已达到上限。");
+        return (version, floor, proposal, changedItems, locations);
+    }
+
+    public Task<ApplySpaceLocationCodesResponse> ApplyLocationCodesAsync(Guid versionId, Guid floorLogicalId,
+        ApplySpaceLocationCodesRequest request, CancellationToken cancellationToken = default) =>
+        RetryEditAsync(() => ApplyLocationCodesCoreAsync(versionId, floorLogicalId, request, cancellationToken));
+
+    private async Task<ApplySpaceLocationCodesResponse>
+        ApplyLocationCodesCoreAsync(
             Guid versionId,
             Guid floorLogicalId,
             ApplySpaceLocationCodesRequest request,
@@ -2096,140 +2203,21 @@ public sealed class SpaceDesignV1Service :
         EnsureExecutionContext();
         EnsureInternalEditor();
         ValidateCodingApplyRequest(request);
-        var requestHash = Hash(
-            $"location-coding\n{versionId:D}\n{floorLogicalId:D}\n" +
-            JsonSerializer.Serialize(request, JsonOptions));
+        var requestHash = CodingRequestHash(versionId, floorLogicalId, request);
 
         await using var transaction = await BeginModelEditAsync(cancellationToken);
         try
         {
             var model = await FindModelByVersionAsync(versionId, cancellationToken);
             EnsureWritable(model);
-            if (await SpaceFrozenWriteGate.FrozenReplayAsync(_context, versionId, _writeAuthority, cancellationToken))
-            {
-                if (!await _context.ElementCommandBatches.AsNoTracking().AnyAsync(x =>
-                    x.Id == request.CommandBatchId && x.ModelVersionId == versionId &&
-                    x.FloorLogicalId == floorLogicalId && x.AppliedBy == _execution.ActorId, cancellationToken))
-                    throw SpaceFrozenWriteGate.Rejected();
-                var saved = await ReadLocationCodingReplayAsync(request.CommandBatchId, requestHash, cancellationToken)
-                    ?? throw SpaceFrozenWriteGate.Rejected();
-                await CommitModelEditAsync(transaction, cancellationToken);
-                return saved;
-            }
-            await AcquireFloorEditLockAsync(
-                versionId,
-                floorLogicalId,
-                cancellationToken);
-            await EnsureActiveEditLeaseAsync(
-                versionId,
-                floorLogicalId,
-                request.LeaseId,
-                request.ClientInstanceId,
-                cancellationToken);
-
-            var version = await _context.Versions
-                              .SingleOrDefaultAsync(
-                                  candidate => candidate.Id == versionId,
-                                  cancellationToken)
-                          ?? throw NotFound(
-                              SpaceErrorCodes.VersionNotFound,
-                              "Space version");
-            var floor = await _context.FloorRevisions
-                            .SingleOrDefaultAsync(
-                                candidate =>
-                                    candidate.ModelVersionId == versionId &&
-                                    candidate.LogicalId == floorLogicalId,
-                                cancellationToken)
-                        ?? throw NotFound(
-                            SpaceErrorCodes.LogicalIdNotFound,
-                            "Space floor logical identity");
-            if (version.Status != SpaceVersionStatus.Draft)
-            {
-                throw Conflict(
-                    SpaceErrorCodes.VersionStateInvalid,
-                    "Only a Draft version accepts generated location codes.",
-                    "open-or-create-draft");
-            }
-            if (floor.Revision != request.ExpectedFloorRevision ||
-                version.ContentRevision != request.ExpectedContentRevision)
-            {
-                var replay = await ReadLocationCodingReplayAsync(
-                    request.CommandBatchId,
-                    requestHash,
-                    cancellationToken);
-                if (replay is not null &&
-                    replay.FloorRevision == floor.Revision &&
-                    replay.VersionContentRevision == version.ContentRevision)
-                {
-                    await CommitModelEditAsync(transaction, cancellationToken);
-                    return replay;
-                }
-                throw Conflict(
-                    SpaceErrorCodes.CodingProposalStale,
-                    "The location coding preview no longer matches the current Draft revision.",
-                    "preview-location-codes-again");
-            }
-
-            var concurrentReplay = await ReadLocationCodingReplayAsync(
-                request.CommandBatchId,
-                requestHash,
-                cancellationToken);
-            if (concurrentReplay is not null)
+            var original = await ReadLocationCodingReplayAsync(request.CommandBatchId, requestHash, cancellationToken);
+            if (original != null)
             {
                 await CommitModelEditAsync(transaction, cancellationToken);
-                return concurrentReplay;
+                return original;
             }
-
-            var proposal = await BuildLocationCodeProposalAsync(
-                model,
-                versionId,
-                floorLogicalId,
-                request.Mode,
-                request.ScopeZoneLogicalId,
-                request.ExpectedFloorRevision,
-                request.ExpectedContentRevision,
-                cancellationToken);
-            if (!string.Equals(
-                    proposal.ProposalHash,
-                    request.ProposalHash,
-                    StringComparison.Ordinal))
-            {
-                throw Conflict(
-                    SpaceErrorCodes.CodingProposalStale,
-                    "The location coding rules or Draft inputs changed after preview.",
-                    "preview-location-codes-again");
-            }
-
-            var changedItems = proposal.Items
-                .Where(item => item.Decision == CodingDecisionModify)
-                .ToArray();
-            if (changedItems.Length == 0)
-            {
-                throw new SpaceProblemException(
-                    SpaceErrorCodes.CodingRuleInvalid,
-                    422,
-                    "The coding proposal contains no changes.",
-                    recoveryAction: "adjust-coding-scope-or-mode");
-            }
-
-            var changedIds = changedItems
-                .Select(item => item.LocationLogicalId)
-                .ToArray();
-            var locations = await _context.LocationRevisions
-                .Where(location =>
-                    location.ModelVersionId == versionId &&
-                    location.FloorLogicalId == floorLogicalId &&
-                    changedIds.Contains(location.LogicalId))
-                .ToDictionaryAsync(
-                    location => location.LogicalId,
-                    cancellationToken);
-            if (locations.Count != changedItems.Length)
-            {
-                throw Conflict(
-                    SpaceErrorCodes.CodingProposalStale,
-                    "A location from the coding preview is no longer available.",
-                    "preview-location-codes-again");
-            }
+            var (version, floor, proposal, changedItems, locations) =
+                await PrepareCodingAsync(model, versionId, floorLogicalId, request, cancellationToken);
 
             var batch = SpaceElementCommandBatch.Create(
                 _execution.TenantId,
@@ -2252,7 +2240,7 @@ public sealed class SpaceDesignV1Service :
                 item => JsonSerializer.Serialize(
                     ToSceneDto(locations[item.LocationLogicalId]),
                     JsonOptions));
-            if (request.Mode == SpaceDesignCodingContract.Rebuild)
+            if (proposal.Mode == SpaceDesignCodingContract.Rebuild)
             {
                 foreach (var item in changedItems)
                     locations[item.LocationLogicalId].ClearGeneratedLocationCode();
@@ -2270,9 +2258,7 @@ public sealed class SpaceDesignV1Service :
                 _context.ElementCommandRecords.Add(
                     SpaceElementCommandRecord.Create(
                         _execution.TenantId,
-                        OperationId(Hash(
-                            $"location-coding-command\n{request.CommandBatchId:D}\n" +
-                            $"{item.LocationLogicalId:D}")),
+                        CodingCommandId(request.CommandBatchId, item.LocationLogicalId),
                         batch,
                         index,
                         "ApplyGeneratedLocationCode",
@@ -2308,16 +2294,17 @@ public sealed class SpaceDesignV1Service :
             await CommitModelEditAsync(transaction, cancellationToken);
             return response;
         }
-        catch (DbUpdateException)
+        catch (Exception error) when (DatabaseFailureClassifier.Classify(error).CanRetryTransaction)
+        {
+            // PostgreSQL 已明确整笔中止，释放事务后按原命令重试。提交确认未知不进入这里。
+            _context.ChangeTracker.Clear();
+            throw;
+        }
+        catch (DbUpdateException error) when (error.GetBaseException() is not Npgsql.PostgresException
+            { SqlState: "23514", MessageText: "SOURCE_VERSION_FROZEN" })
         {
             await transaction.RollbackAsync(CancellationToken.None);
             _context.ChangeTracker.Clear();
-            var replay = await ReadLocationCodingReplayAsync(
-                request.CommandBatchId,
-                requestHash,
-                cancellationToken);
-            if (replay is not null)
-                return replay;
             throw Conflict(
                 SpaceErrorCodes.CodingConflict,
                 "The coding proposal conflicted with another Draft write.",
@@ -3074,7 +3061,7 @@ public sealed class SpaceDesignV1Service :
                 recoveryAction: "preview-warehouse-template-again");
         }
 
-        var applied = await ApplyLayoutCommandsCoreAsync(
+        var applied = await RetryEditAsync(() => ApplyLayoutCommandsCoreAsync(
             versionId,
             floorLogicalId,
             commandBatch,
@@ -3084,7 +3071,7 @@ public sealed class SpaceDesignV1Service :
             floor => floor.ConfigureBoundary(
                 TemplateFloorBoundary(templateFloor),
                 "LOCAL_MM_Z_UP"),
-            cancellationToken);
+            cancellationToken));
         return new ApplySpaceWarehouseTemplateFloorResponse(
             SpaceWarehouseTemplateContract.SchemaVersion,
             templateId,
@@ -5004,6 +4991,7 @@ public sealed class SpaceDesignV1Service :
         ReadLayoutCommandReplayAsync(
             Guid commandBatchId,
             string requestHash,
+            Review? review,
             CancellationToken cancellationToken)
     {
         var batch = await _context.ElementCommandBatches
@@ -5013,6 +5001,7 @@ public sealed class SpaceDesignV1Service :
                 cancellationToken);
         if (batch is null)
             return null;
+        await AuthorizeReplayAsync(batch, review, cancellationToken);
         if (!string.Equals(batch.RequestHash, requestHash, StringComparison.Ordinal))
         {
             throw Conflict(
@@ -5048,6 +5037,7 @@ public sealed class SpaceDesignV1Service :
                 cancellationToken);
         if (batch is null)
             return null;
+        await AuthorizeReplayAsync(batch, null, cancellationToken);
         if (!string.Equals(batch.RequestHash, requestHash, StringComparison.Ordinal))
         {
             throw Conflict(
@@ -5175,12 +5165,22 @@ public sealed class SpaceDesignV1Service :
                 recoveryAction: "select-a-zone-scope");
         }
 
+        RequireActiveDraft(model, version);
+        var references = await ReadReferencesAsync(model, versionId,
+            locations.Select(x => x.LogicalId).ToArray(), coding: true, cancellationToken);
         var catalog = await _codingRules.GetCatalogAsync(
             model.SiteId,
             cancellationToken);
-        var selectedRules = zones.ToDictionary(
-            zone => zone.LogicalId,
-            zone => PickCodingRule(catalog.Rules, floor, zone));
+        var selectedRules = new Dictionary<Guid, SpaceLocationCodingRuleDefinition>();
+        var ruleIssues = new Dictionary<Guid, string>();
+        foreach (var zone in zones)
+        {
+            try { selectedRules[zone.LogicalId] = PickCodingRule(catalog.Rules, floor, zone); }
+            catch (SpaceProblemException error) when (error.Code is SpaceErrorCodes.CodingRuleInvalid or SpaceErrorCodes.CodingRuleNotFound)
+            {
+                ruleIssues[zone.LogicalId] = error.Code == SpaceErrorCodes.CodingRuleNotFound ? "missing-rule" : "invalid-rule";
+            }
+        }
         var zoneSequences = zones
             .Select((zone, index) => (zone.LogicalId, Sequence: index + 1))
             .ToDictionary(item => item.LogicalId, item => item.Sequence);
@@ -5197,8 +5197,8 @@ public sealed class SpaceDesignV1Service :
         {
             var rack = rackById[location.RackLogicalId!.Value];
             var zone = zoneById[rack.ZoneLogicalId];
-            var rule = selectedRules[zone.LogicalId];
-            var protectedReason = CodingProtectionReason(location);
+            selectedRules.TryGetValue(zone.LogicalId, out var rule);
+            var protectedReason = CodingProtectionReason(location) ?? references.GetValueOrDefault(location.LogicalId)?.Reason;
             if (protectedReason is not null)
             {
                 candidateItems.Add(ToCodingProposalItem(
@@ -5207,7 +5207,12 @@ public sealed class SpaceDesignV1Service :
                     location.LocationCode,
                     CodingDecisionProtected,
                     protectedReason,
-                    rule.RuleId));
+                    rule?.RuleId));
+                continue;
+            }
+            if (rule == null)
+            {
+                candidateItems.Add(ToCodingProposalItem(location, rack, null, CodingDecisionConflict, ruleIssues[zone.LogicalId], null));
                 continue;
             }
             if (normalizedMode == SpaceDesignCodingContract.FillEmpty &&
@@ -5224,24 +5229,21 @@ public sealed class SpaceDesignV1Service :
             }
 
             aisles.TryGetValue(rack.AisleLogicalId ?? Guid.Empty, out var aisle);
-            var code = AssembleDesignLocationCode(
-                rule.Segments,
-                catalog.SiteCode,
-                floor,
-                zone,
-                aisle,
-                rack,
-                location,
-                zoneSequences,
-                rackSequences);
-            if (string.IsNullOrWhiteSpace(code) || code.Length > 200)
+            string code;
+            try
             {
-                throw new SpaceProblemException(
-                    SpaceErrorCodes.CodingRuleInvalid,
-                    422,
-                    "A generated location code is empty or exceeds 200 characters.",
-                    $"Rule {rule.RuleName} generated an invalid code for {location.LogicalId:D}.",
-                    "repair-coding-rule");
+                code = AssembleDesignLocationCode(rule.Segments, catalog.SiteCode, floor, zone, aisle, rack,
+                    location, zoneSequences, rackSequences);
+            }
+            catch (SpaceProblemException problem) when (problem.Code == SpaceErrorCodes.CodingRuleInvalid)
+            {
+                candidateItems.Add(ToCodingProposalItem(location, rack, null, CodingDecisionConflict, "sequence-overflow", rule.RuleId));
+                continue;
+            }
+            if (string.IsNullOrWhiteSpace(code) || code.Length > 100)
+            {
+                candidateItems.Add(ToCodingProposalItem(location, rack, code, CodingDecisionConflict, "invalid-code", rule.RuleId));
+                continue;
             }
             candidateItems.Add(ToCodingProposalItem(
                 location,
@@ -5266,16 +5268,10 @@ public sealed class SpaceDesignV1Service :
             .Where(item => item.Decision == CodingDecisionModify)
             .Select(item => item.ProposedCode!)
             .ToArray();
-        if (changingCodes
+        var duplicates = changingCodes
             .GroupBy(code => code, StringComparer.OrdinalIgnoreCase)
-            .Any(group => group.Count() > 1))
-        {
-            throw new SpaceProblemException(
-                SpaceErrorCodes.CodingConflict,
-                409,
-                "The coding proposal contains duplicate location codes.",
-                recoveryAction: "repair-coding-rule");
-        }
+            .Where(group => group.Count() > 1).Select(group => group.Key)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var changedLogicalIds = candidateItems
             .Where(item => item.Decision == CodingDecisionModify)
             .Select(item => item.LocationLogicalId)
@@ -5289,13 +5285,13 @@ public sealed class SpaceDesignV1Service :
             .Select(location => location.LocationCode!)
             .ToListAsync(cancellationToken);
         var reservedSet = reservedCodes.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (changingCodes.Any(reservedSet.Contains))
+        for (var i = 0; i < candidateItems.Count; i++)
         {
-            throw new SpaceProblemException(
-                SpaceErrorCodes.CodingConflict,
-                409,
-                "A generated code conflicts with an existing Draft location.",
-                recoveryAction: "repair-coding-rule-or-change-scope");
+            var item = candidateItems[i];
+            if (item.Decision != CodingDecisionModify) continue;
+            var reason = duplicates.Contains(item.ProposedCode!) ? "duplicate-code"
+                : reservedSet.Contains(item.ProposedCode!) ? "reserved-code" : null;
+            if (reason != null) candidateItems[i] = item with { Decision = CodingDecisionConflict, Reason = reason };
         }
 
         var usedRules = selectedRules.Values
@@ -5310,6 +5306,11 @@ public sealed class SpaceDesignV1Service :
             new
             {
                 schemaVersion = SpaceDesignCodingContract.SchemaVersion,
+                _execution.TenantId,
+                model.SiteId,
+                catalog.SiteCode,
+                ruleIssues = ruleIssues.OrderBy(x => x.Key),
+                references = references.OrderBy(x => x.Key),
                 modelVersionId = versionId,
                 floorLogicalId,
                 mode = normalizedMode,
@@ -5650,6 +5651,7 @@ public sealed class SpaceDesignV1Service :
         ReadElementCommandReplayAsync(
             Guid commandBatchId,
             string requestHash,
+            Review? review,
             CancellationToken cancellationToken)
     {
         var batch = await _context.ElementCommandBatches
@@ -5659,6 +5661,7 @@ public sealed class SpaceDesignV1Service :
                 cancellationToken);
         if (batch is null)
             return null;
+        await AuthorizeReplayAsync(batch, review, cancellationToken);
         if (!string.Equals(
                 batch.RequestHash,
                 requestHash,
@@ -5812,6 +5815,7 @@ public sealed class SpaceDesignV1Service :
         Guid versionId,
         IReadOnlyList<SpaceElementCommandDto> commands,
         IReadOnlyDictionary<Guid, SpaceRackRevision> racks,
+        Review? review,
         CancellationToken cancellationToken)
     {
         var arrayCommands = commands
@@ -5864,6 +5868,11 @@ public sealed class SpaceDesignV1Service :
                 if (!reserved.Add(
                         RackCodeKey(source.ZoneLogicalId, code)))
                 {
+                    if (review != null)
+                    {
+                        review.Conflicts[ArrayRackId(versionId, command.CommandId, index)] = "duplicate-code";
+                        continue;
+                    }
                     throw Conflict(
                         SpaceErrorCodes.CommandConflict,
                         $"Rack code '{code}' already exists in the target zone.",
@@ -6020,13 +6029,17 @@ public sealed class SpaceDesignV1Service :
         }
     }
 
+    private Guid ArrayRackId(Guid version, Guid command, int sequence) =>
+        OperationId(Hash(FormattableString.Invariant($"master-array\n{_execution.TenantId:D}\n{version:D}\n{command:D}\n{sequence}")));
+
     private RackArrayGeneration GenerateRackArray(
         Guid versionId,
         Guid floorLogicalId,
         SpaceRackRevision source,
         IReadOnlyCollection<SpaceRackLevelRevision> sourceLevels,
         IReadOnlyCollection<SpaceLocationRevision> sourceLocations,
-        SpaceGenerateRackArrayDto payload)
+        SpaceGenerateRackArrayDto payload,
+        Guid? reviewedCommand)
     {
         var generatedRacks = new List<SpaceRackRevision>();
         var generatedLevels = new List<SpaceRackLevelRevision>();
@@ -6060,7 +6073,7 @@ public sealed class SpaceDesignV1Service :
                 var rack = SpaceRackRevision.Create(
                     _execution.TenantId,
                     versionId,
-                    Guid.NewGuid(),
+                    reviewedCommand is Guid command ? ArrayRackId(versionId, command, sequence) : Guid.NewGuid(),
                     floorLogicalId,
                     source.ZoneLogicalId,
                     RackArrayCode(
@@ -6086,7 +6099,8 @@ public sealed class SpaceDesignV1Service :
                     var level = SpaceRackLevelRevision.Create(
                         _execution.TenantId,
                         versionId,
-                        Guid.NewGuid(),
+                        reviewedCommand == null ? Guid.NewGuid() :
+                            WarehouseDeterministicIdentity.CreateRackLevelLogicalId(rack.LogicalId, sourceLevel.LevelNo),
                         rack.LogicalId,
                         sourceLevel.LevelNo,
                         sourceLevel.BottomZ,
@@ -6108,7 +6122,8 @@ public sealed class SpaceDesignV1Service :
                     var location = SpaceLocationRevision.Create(
                         _execution.TenantId,
                         versionId,
-                        Guid.NewGuid(),
+                        reviewedCommand == null ? Guid.NewGuid() : WarehouseDeterministicIdentity.CreateLocationLogicalId(
+                            rack.LogicalId, sourceLocation.LevelNo, sourceLocation.ColumnNo, sourceLocation.DepthNo),
                         floorLogicalId,
                         rack.LogicalId,
                         locationCode: null,

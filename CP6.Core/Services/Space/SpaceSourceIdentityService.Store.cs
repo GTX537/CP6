@@ -1,4 +1,5 @@
 using System.Text.Json;
+using CP6.Core.EFDbContext;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Plm;
@@ -22,7 +23,9 @@ public sealed partial class SpaceSourceIdentityService
 
     private IQueryable<Entry> Originals(Guid site) => Observations(site).Where(x => x.Committed);
 
-    private IQueryable<Entry> Observations(Guid site) => db.Database.SqlQuery<Entry>($"""
+    private IQueryable<Entry> Observations(Guid site) => Observations(db, Tenant, site);
+
+    private static IQueryable<Entry> Observations(CP6Context db, Guid tenant, Guid site) => db.Database.SqlQuery<Entry>($"""
         SELECT i.source_id AS "Source", i.observation_no AS "Sequence", i.source_revision AS "Revision",
                i.operation_id AS "Operation", i.recorded_xact IS DISTINCT FROM pg_current_xact_id_if_assigned() AS "Committed",
                o.result_bytes AS "Body"
@@ -30,13 +33,15 @@ public sealed partial class SpaceSourceIdentityService
         JOIN cp6_main_owner_v1.operations o ON o.tenant_id=i.tenant_id AND o.operation_id=i.operation_id
           AND o.owner={Owner} AND o.contract={Contract} AND o.state='COMMITTED'
           AND o.object_ids=ARRAY[i.site_id,i.source_id]
-        WHERE i.tenant_id={Tenant} AND i.site_id={site}
+        WHERE i.tenant_id={tenant} AND i.site_id={site}
         """);
 
-    private SpaceSourceItemV1 Decode(byte[] body, Guid site, Guid source)
+    private SpaceSourceItemV1 Decode(byte[] body, Guid site, Guid source) => Decode(body, Tenant, site, source);
+
+    private static SpaceSourceItemV1 Decode(byte[] body, Guid tenant, Guid site, Guid source)
     {
         var value = JsonSerializer.Deserialize<SpaceSourceItemV1>(body);
-        if (value == null || value.TenantId != Tenant || value.Site.Id != site || value.SourceLocationId != source)
+        if (value == null || value.TenantId != tenant || value.Site.Id != site || value.SourceLocationId != source)
             throw Hidden();
         return value;
     }
@@ -69,9 +74,10 @@ public sealed partial class SpaceSourceIdentityService
     }
 
     private async Task<SpaceSourceMappingV1> MappingAsync(OperationsAccessV1 access, Guid site, Guid source,
-        EngineeringSourceRefV1 reference, CancellationToken ct)
+        EngineeringSourceRefV1 reference, CancellationToken ct, bool preview = false)
     {
-        var original = await DecisionAsync(access, reference, false, ct) ?? throw Hidden();
+        var original = await (preview ? targets.ReadPreviewDecisionAsync(access, reference, ct)
+            : DecisionAsync(access, reference, false, ct)) ?? throw Hidden();
         if (original.TenantId != Tenant || original.SiteId != site || original.SourceLocationId != source
             || original.Reference != reference || !original.UsesWmsTargetDefinition) throw Hidden();
         // WP10-49 的 SPACE.LOCATION 合同在批准时强制 BinId == SourceLocationId，L 只能取决定中的独立锚。
@@ -79,10 +85,11 @@ public sealed partial class SpaceSourceIdentityService
             original.OperationalLocationId, original.Creation == null ? "REUSE_EXISTING" : "CREATE", original.Reference);
     }
 
-    private async Task DiscloseAsync(OperationsAccessV1 access, SpaceSourceItemV1 item, CancellationToken ct)
+    private async Task DiscloseAsync(OperationsAccessV1 access, SpaceSourceItemV1 item, CancellationToken ct,
+        bool preview = false)
     {
         if (item.Mapping is { } mapping &&
-            await MappingAsync(access, item.Site.Id, item.SourceLocationId, mapping.Decision, ct) != mapping) throw Hidden();
+            await MappingAsync(access, item.Site.Id, item.SourceLocationId, mapping.Decision, ct, preview) != mapping) throw Hidden();
     }
 
     private async Task<SpaceSourceItemV1?> RecoverAsync(OperationsAccessV1 access, Guid site, Guid source,

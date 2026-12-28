@@ -47,7 +47,11 @@ internal sealed partial class CapacityOccupancyStoreV1
     private async Task Execute(string sql, CancellationToken ct, params (string Name, object Value)[] parameters)
     { await using var cmd = Command(sql, parameters); await cmd.ExecuteNonQueryAsync(ct); }
 
-    internal static async Task<CapacityOccupancyStoreV1> Open(CP6Context db, Space space, IEnumerable<Domain> declared, CancellationToken ct = default)
+    internal static Task<CapacityOccupancyStoreV1> Open(CP6Context db, Space space, IEnumerable<Domain> declared, CancellationToken ct = default)
+        => OpenCore(db,space,declared,false,ct);
+
+    private static async Task<CapacityOccupancyStoreV1> OpenCore(CP6Context db, Space space, IEnumerable<Domain> declared,
+        bool existingOnly, CancellationToken ct)
     {
         if (space == null || space.EnvironmentId == Guid.Empty || space.Mode is not ("PRODUCTION" or "SIMULATION")
             || (space.Mode == "PRODUCTION" ? space.SandboxScopeId != null : space.SandboxScopeId is null || space.SandboxScopeId == Guid.Empty))
@@ -61,8 +65,7 @@ internal sealed partial class CapacityOccupancyStoreV1
         }
         if (map.Count == 0) throw Error("CAPACITY_DOMAIN_REQUIRED");
         var store = new CapacityOccupancyStoreV1(db, Freeze(space), map); store.Require();
-        lock (Sessions)
-        { if (Sessions.TryGetValue(store.transaction, out _)) throw Error("CAPACITY_LOCK_PLAN_ALREADY_OPEN"); Sessions.Add(store.transaction, new()); }
+        await store.RegisterSession(existingOnly,ct);
         await store.transaction.CreateSavepointAsync("capacity_open", ct);
         try
         {
@@ -70,6 +73,8 @@ internal sealed partial class CapacityOccupancyStoreV1
             {
                 var hash = SHA256.HashData(Canonical(new { space.EnvironmentId, store.Sandbox, store.tenant, key }));
                 await store.Execute("SELECT pg_advisory_xact_lock(@lock)", ct, ("lock", BinaryPrimitives.ReadInt64BigEndian(hash)));
+                // 整组已在目录门内核准全部原件，不在准入过程中创建域。
+                if (existingOnly) continue;
                 var body = Canonical(d);
                 await store.Execute("""
                     INSERT INTO cp6_capacity_v1.domains(environment_id,sandbox_id,tenant_id,domain_key,identity_bytes,identity_digest,revision,physical,unreceived)
@@ -98,7 +103,8 @@ internal sealed partial class CapacityOccupancyStoreV1
     { Enter(); try { return await SnapshotCore(Freeze(domain), ct); } finally { Volatile.Write(ref busy, 0); } }
 
     private async Task<string> Mutate(Operation op, Domain d, string action, object input, Condition condition,
-        Func<string, CancellationToken, Task<(BigInteger Physical, BigInteger Unreceived)>> write, CancellationToken ct)
+        Func<string, CancellationToken, Task<(BigInteger Physical, BigInteger Unreceived)>> write, CancellationToken ct,
+        Snapshot? opening = null)
     {
         Require(d); Text(op.Owner); Text(op.Key); Enter();
         var operation = Hash(Canonical(op)); var domain = DomainKey(d); var body = Canonical(new { action, input });
@@ -118,7 +124,7 @@ internal sealed partial class CapacityOccupancyStoreV1
                 if (condition == null) throw Error("CAPACITY_CURRENT_CONDITION_REQUIRED");
                 Ref(condition.Authority); var expected = Revision(condition.ExpectedRevision);
                 var limit = condition.Limit == null ? (BigInteger?)null : Quantity(condition.Limit);
-                var before = await SnapshotCore(d, ct);
+                var before = opening ?? await SnapshotCore(d, ct);
                 if (Revision(before.Revision) != expected) throw Error("CAPACITY_REVISION_CONFLICT");
                 if (expected == long.MaxValue) throw Error("CAPACITY_REVISION_EXHAUSTED");
                 var delta = await write(operation, ct);

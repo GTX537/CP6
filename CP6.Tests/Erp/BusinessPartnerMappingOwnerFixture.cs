@@ -56,11 +56,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         string key, string version, bool active = true)
     {
         await using var tx = await h.Db.Database.BeginTransactionAsync();
-        await BpUseScopeGate.LockAsync(h.Db, MappingLegal, true, default);
+        var legal = owner.Binding(purpose).LegalEntityKey;
+        await BpUseScopeGate.LockAsync(h.Db, legal, true, default);
         var digest = BusinessPartnerWorkspaceV1.MappingAuthorityHash(owner.Binding(purpose));
         await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO main_bp.mapping_evidence_guards(tenant_id,legal_entity_key,account_id,purpose,guard_key,guard_version,authority_hash,active)
-            VALUES({h.Tenant},{MappingLegal},{account},{purpose},{key},{version},{digest},{active})
+            VALUES({h.Tenant},{legal},{account},{purpose},{key},{version},{digest},{active})
             ON CONFLICT(tenant_id,legal_entity_key,account_id,purpose,guard_key) DO UPDATE
               SET guard_version=EXCLUDED.guard_version,authority_hash=EXCLUDED.authority_hash,active=EXCLUDED.active
             """);
@@ -87,8 +88,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         return new(new(owner, id, version, MappingSha(bytes), purpose), Convert.ToBase64String(bytes));
     }
 
-    private sealed class MappingOwnerFixture(Guid tenant) : IAsyncDisposable
+    private sealed class MappingOwnerFixture(Guid tenant, string legal) : IAsyncDisposable
     {
+        private string MappingLegal => legal;
         private readonly Key key = Key.Create(SignatureAlgorithm.Ed25519, new KeyCreationParameters { ExportPolicy = KeyExportPolicies.AllowPlaintextExport });
         private readonly Guid organization = Guid.NewGuid();
         private readonly string bearer = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
@@ -126,9 +128,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             corrections[account] = (review, trust);
         }
 
-        internal static async Task<MappingOwnerFixture> Start(Guid tenant)
+        internal static async Task<MappingOwnerFixture> Start(Guid tenant, string legal = OrderPriceCorrectionPostgreSqlTests.MappingLegal)
         {
-            var fixture = new MappingOwnerFixture(tenant);
+            var fixture = new MappingOwnerFixture(tenant, legal);
             var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { EnvironmentName = "Development", Args = [] });
             builder.Logging.ClearProviders();
             builder.WebHost.ConfigureKestrel(server => server.Listen(IPAddress.Loopback, 0));
@@ -242,9 +244,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await ctx.Response.Body.WriteAsync(rawBody);
         }
 
-        internal static object Projection(Guid account, string revision, string? code, bool conflict, string? source = null)
+        internal static object Projection(Guid account, string revision, string? code, bool conflict, string? source = null,
+            string legal = OrderPriceCorrectionPostgreSqlTests.MappingLegal)
         {
-            var fact = new { accountId = account, legalEntityKey = MappingLegal, mappingRevision = revision,
+            var fact = new { accountId = account, legalEntityKey = legal, mappingRevision = revision,
                 state = code is null ? "UNLINKED" : "LINKED", businessPartnerKey = code };
             return new
             {

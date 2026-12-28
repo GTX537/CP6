@@ -72,5 +72,9 @@ public partial class GoodsReceiptController
         {
             return StatusCode(503, new { code = 503, message = "AUTHORITY_FENCE_UNAVAILABLE" });
         }
+        catch (ScopeAuthorizationExceptionV1 e)
+        {
+            return StatusCode(e.Status, new { code = e.Status, message = e.Message });
+        }
     }
 }

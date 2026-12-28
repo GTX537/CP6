@@ -263,9 +263,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         string Site, string Legal, string Supplier, string Digest, DateTimeOffset Until, PurchaseOrderCommercialOwner.Statement Statement);
 
     private static async Task<GrPoFixture> SeedGrPurchaseOriginal(
-        Harness h, string item, string unit, RfqFinanceSetup? finance = null)
+        Harness h, string item, string unit, RfqFinanceSetup? finance = null, string site = "SIM-GR-SITE")
     {
-        const string site = "SIM-GR-SITE";
         var legal = finance == null ? "SIM-GR-LEGAL" : UseLegal;
         const string supplier = "SIM-GR-SUPPLIER";
         var until = DateTimeOffset.UtcNow.AddHours(2);
@@ -478,12 +477,17 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         internal Func<GoodsReceiptPolicyLeafV1, GoodsReceiptPolicyLeafV1>? IqcEvidence { get; set; }
         internal bool RequiresInspection { get; set; }
+        internal Dictionary<Guid, FulfilmentRefV1> MoveDecisions { get; } = [];
+        internal FulfilmentRefV1? MoveSerial { get; set; }
+        internal Guid? MissingQualityPart { get; set; }
         internal bool SameInventoryLot { get; init; }
         internal bool HasQuality { get; set; }
         internal bool Disclose { get; set; } = true;
         internal Guid? EvidenceTenant { get; set; }
         internal GoodsReceiptArrivalV1? AdditionalArrival { get; set; }
         internal GoodsReceiptVoidOriginalV1? Correction { get; set; }
+        // 仅隔离测试登记多次签发的外部更正，按准确原件引用查回。
+        internal Dictionary<FulfilmentRefV1, GoodsReceiptVoidOriginalV1> VerifiedCorrections { get; } = new();
         public Task<GoodsReceiptArrivalOriginalV1?> HoldArrivalAsync(CP6Context db, Guid actor, FulfilmentRefV1 reference,
             CancellationToken ct) => Task.FromResult<GoodsReceiptArrivalOriginalV1?>(reference == arrival.Evidence || reference == AdditionalArrival?.Evidence
                 ? new(EvidenceTenant ?? db.CurrentTenantId, ScopeEnvironment, "REAL", db.Database.CurrentTransaction!,
@@ -491,7 +495,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         public Task<bool> CanReadArrivalAsync(CP6Context db, Guid actor, FulfilmentRefV1 reference, CancellationToken ct) =>
             Task.FromResult(Disclose && (reference == arrival.Evidence || reference == AdditionalArrival?.Evidence));
         public Task<bool> CanReadReceiptEvidenceAsync(CP6Context db, Guid actor, FulfilmentRefV1 reference, CancellationToken ct) =>
-            Task.FromResult(Disclose && (reference == proof || reference == Correction?.Correction));
+            Task.FromResult(Disclose && (reference == proof || reference == Correction?.Correction || VerifiedCorrections.ContainsKey(reference)));
 
         public Task<GoodsReceiptStockOriginalV1?> HoldStockAsync(CP6Context db, OperationsAccessV1 reader,
             GoodsReceiptFrozenV1 receipt, FulfilmentRefV1 reference, CancellationToken ct)
@@ -502,14 +506,15 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var lines = receipt.Parts.Select(part =>
             {
                 var lot = "SIM-GR-" + (SameInventoryLot ? receipt.Id : part.Id).ToString("N")[..16];
-                var dimensions = dimension with { Lot = new("TRACKED", lot, lot, null) };
+                var dimensions = dimension with { Lot = new("TRACKED", lot, lot, null), SerialRef = MoveSerial ?? dimension.SerialRef };
                 var line = part.Id.ToString("D");
                 var quality = !HasQuality ? "UNKNOWN" : RequiresInspection ? "REQUIRES_INSPECTION" : "EXPLICIT_SKIP";
                 var available = !HasQuality ? "UNKNOWN" : RequiresInspection ? "PENDING" : "RELEASED";
+                var decision = MoveDecisions.GetValueOrDefault(part.Id, proof);
                 var input = new ReturnStockReceiptLineV1(line, dimensions, destination, part.Quantity,
-                    new(part.Source, proof, part.Unit, null), new(quality, proof));
+                    new(part.Source, proof, part.Unit, null), new(quality, decision));
                 var authority = new StockPostingLineAuthorityV1(line, dimensions, part.Item, lot, null, proof,
-                    part.Unit, part.Quantity, use, proof, proof, available, null, null, [], [place]);
+                    part.Unit, part.Quantity, use, proof, decision, available, null, null, [], [place]);
                 return new GoodsReceiptStockLeafV1(part.Id, input, authority, part.Quantity, null);
             }).ToArray();
             return Task.FromResult<GoodsReceiptStockOriginalV1?>(new(proof, db.CurrentTenantId, ScopeEnvironment, "REAL",
@@ -519,6 +524,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         public Task<GoodsReceiptPolicyLeafV1?> HoldQualitySourceAsync(CP6Context db, Guid actor, GoodsReceiptFrozenV1 receipt,
             GoodsReceiptLeafV1 leaf, CancellationToken ct)
         {
+            if (MissingQualityPart == leaf.Id) return Task.FromResult<GoodsReceiptPolicyLeafV1?>(null);
             var transaction = db.Database.CurrentTransaction!;
             var domain = new EngineeringSourceRefV1(leaf.Domain.Owner, leaf.Id, leaf.Domain.Version, leaf.Domain.Digest);
             var control = new EngineeringSourceRefV1("SIMULATED_COMMERCIAL_POLICY", receipt.Id, "1", receipt.IntentHash);
@@ -542,7 +548,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             return Task.FromResult<GoodsReceiptPolicyLeafV1?>(IqcEvidence?.Invoke(basis) ?? basis);
         }
         public Task<GoodsReceiptVoidOriginalV1?> HoldVoidAsync(CP6Context db, Guid actor, FulfilmentRefV1 reference,
-            CancellationToken ct) => Task.FromResult(reference == Correction?.Correction && Correction is { } original
+            CancellationToken ct) => Task.FromResult((reference == Correction?.Correction ? Correction :
+                VerifiedCorrections.GetValueOrDefault(reference)) is { } original
                 ? original with { Transaction = db.Database.CurrentTransaction! } : null);
     }
 

@@ -20,7 +20,7 @@ public sealed class ReservationOwnerV1
         =>(this.db,this.owner,this.stock,this.authority)=(db,owner,stock,authority);
 
     public static ReservationOwnerV1 ForRequest(CP6Context context,OperationsOwnerV1 owner,StockMovementService stock,
-        IServiceProvider services)=>new(context,owner,stock,services.GetService(typeof(IReservationAuthorityV1)) as IReservationAuthorityV1);
+        IServiceProvider services)=>new(context,owner,stock,ReservationAuthorityV1.ForRequest(services));
 
     public async Task<JsonElement> ExecuteAsync(string operation,Guid target,Guid command,JsonElement body,CancellationToken ct)
     {

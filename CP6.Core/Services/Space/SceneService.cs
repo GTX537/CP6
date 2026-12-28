@@ -309,8 +309,8 @@ public class SceneService : ISceneService
             foreach (var rackId in dto.Deletes?.Racks ?? new List<Guid>())
             {
                 // ch04 §7.1：有已发布库位 → Restrict；全草稿/停用 → 库位连带删（旧 E-003 全拦废止）
-                if (await _db.Space_Locations.AnyAsync(l => l.RackId == rackId && l.Status == 1, token))
-                    throw new BizException("E-SPACE-403");
+                await SpaceMasterService.CheckTopologyAsync(_db, _db.Space_Locations.Where(l => l.RackId == rackId),
+                    "E-SPACE-403", token);
                 var children = await _db.Space_Locations.Where(l => l.RackId == rackId).ToListAsync(token);
                 if (children.Count > 0)
                 {
@@ -325,6 +325,9 @@ public class SceneService : ISceneService
             {
                 // SetNull：保留货架但解除巷道关联
                 var racks = await _db.Space_Racks.Where(r => r.AisleId == aisleId).ToListAsync(token);
+                var rackIds = racks.Select(r => r.Id).ToArray();
+                await SpaceMasterService.CheckTopologyAsync(_db, _db.Space_Locations
+                    .Where(l => l.RackId.HasValue && rackIds.Contains(l.RackId.Value)), "E-SPACE-402", token);
                 foreach (var r in racks) r.AisleId = null;
                 var e = await _db.Space_Aisles.FirstOrDefaultAsync(a => a.Id == aisleId, token);
                 if (e != null) _db.Space_Aisles.Remove(e);
@@ -344,6 +347,44 @@ public class SceneService : ISceneService
 
             // ── 波5：删除库位一并清 T_WmsBin 墓碑锚（同一 SaveChanges/同事务，同码再发布不再被消费端 REJECTED）──
             //    单源 helper 与 SpaceMasterService.DeleteRackAsync 共用（见其 XML 注释）；仅删 IsActive=false 墓碑行。
+            SpaceSourceIdentityService.DraftEdit? edit = null;
+            if (withinParent)
+            {
+                var removed = await _db.Space_Locations.AsNoTracking()
+                    .Where(x => x.RackId.HasValue && pathChangedRackIds.Contains(x.RackId.Value))
+                    .Select(x => x.Id).ToArrayAsync(token);
+                await SpaceSourceIdentityService.RequireUnreferencedAsync(_db, deletedLocIds.Union(removed).ToArray(), true, token);
+                var locations = _db.ChangeTracker.Entries<Space_Location>()
+                    .Where(e => e.State == EntityState.Modified).Select(e => e.Entity.Id).ToArray();
+                var changed = await _db.Space_Locations.AsNoTracking()
+                    .Where(x => locations.Contains(x.Id) || x.RackId.HasValue && changedRackIds.Contains(x.RackId.Value))
+                    .Select(x => new { x.Id, x.FloorId }).ToArrayAsync(token);
+                if (changed.Any(x => x.FloorId != floorId))
+                    throw new OrderPriceCorrectionException("SPACE_FLOOR_NOT_FOUND", 404);
+                edit = await SpaceSourceIdentityService.CaptureDraftAsync(_db, floorId, changed.Select(x => x.Id).ToArray(), token);
+                if (edit != null)
+                {
+                    foreach (var entry in _db.ChangeTracker.Entries<Space_Location>()
+                        .Where(x => x.State == EntityState.Modified && edit.Sources.ContainsKey(x.Entity.Id)).ToArray())
+                    {
+                        // 回显不改审计时间和行版本，否则原摘要未变，已经登记的并发标记却会失效。
+                        if (entry.Properties.All(p => !p.IsModified || p.Metadata.Name is nameof(Space_Location.Modifier)
+                            or nameof(Space_Location.ModifyDate)))
+                        {
+                            entry.State = EntityState.Unchanged;
+                            continue;
+                        }
+                        var location = entry.Entity;
+                        if (location.Status != 0 || !location.Placed || location.RackId is not Guid rackId ||
+                            entry.Property(x => x.RackId).IsModified)
+                            throw new OrderPriceCorrectionException("SPACE_LOCATION_REFERENCED", 409);
+                        var parent = await _db.Space_Racks.SingleOrDefaultAsync(x => x.Id == rackId && x.FloorId == floorId, token)
+                            ?? throw new OrderPriceCorrectionException("SPACE_FLOOR_NOT_FOUND", 404);
+                        (location.AbsX, location.AbsY, location.AbsZ) = LocationGeometryService.ComputeAbs(parent,
+                            location.Col!.Value, location.Level!.Value, location.Depth!.Value);
+                    }
+                }
+            }
             await SpaceMasterService.RemoveTombstoneBinsAsync(_db, deletedLocIds.ToList());
 
             // ── 保存（乐观并发冲突→E-SPACE-009）─────────────────────
@@ -359,6 +400,9 @@ public class SceneService : ISceneService
             // ── 位姿变更货架→重算库位绝对坐标 ─────────────────────────
             foreach (var rid in changedRackIds)
                 await _geo.RecalcRackLocationsAsync(rid, token);
+            if (edit != null)
+                await SpaceSourceIdentityService.RecordDraftSuccessorsAsync(_db, edit,
+                    await _geometryAuthority!.CurrentActorAsync(token), token);
 
             // ── H4：改挂货架下的已发布库位 re-publish（在本事务内，RepublishAsync 嵌套守卫自动加入）──
             if (pathChangedRackIds.Count > 0)

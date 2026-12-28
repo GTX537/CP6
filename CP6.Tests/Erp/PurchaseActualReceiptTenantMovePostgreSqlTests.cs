@@ -24,7 +24,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var beforeReceipt = await h.Db.Database.SqlQueryRaw<string>("""
             SELECT pg_current_snapshot()::text AS "Value"
             """).SingleAsync();
-        var pending = await CommitPurchasePendingStock(h);
+        var physical = await PhysicalReturnSetup(h, false);
+        var pending = await CommitPurchasePendingStock(h, physical);
         var target = await h.Db.Locations.AsNoTracking()
             .Where(row => row.WarehouseCd == pending.WarehouseCd && row.LocationCd != pending.LocationCd && !row.IsBlocked)
             .OrderBy(row => row.LocationCd).Select(row => row.LocationCd).FirstAsync();
@@ -41,6 +42,17 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             PhysicalQty = 2m, AvailableQty = 2m, Creator = legacy.Creator
         });
         await h.Db.SaveChangesAsync();
+
+        // 数量池不按批号分隔。预留夹具仅为自己的两行提供限制证明，须与采购待检使用不同用途。
+        var reservationBasis = physical.Case.Dimensions with { OriginPurposeRef = new("SIM-RESERVE", "1") };
+        var reservation = await ReservationSetup(h, physical: physical with
+        {
+            Case = physical.Case with { Dimensions = reservationBasis }
+        });
+        var request = (await reservation.Register()).GetProperty("requestId").GetGuid();
+        await reservation.Run(request);
+        var reserved = await h.Db.Stocks.AsNoTracking().SingleAsync(row => row.Id == reservation.Rows[0]);
+        await reservation.AssertStock(30m);
 
         const string writer = "purchase_receipt_stock_writer";
         var credential = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
@@ -84,6 +96,20 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.False(await AtTarget(pending.LotNo).AnyAsync());
         Assert.Equal(pendingMovements, await h.Db.StockTransactions.CountAsync(row => row.LotNo == pending.LotNo));
 
+        var reservedMovements = await h.Db.StockTransactions.CountAsync(row => row.LotNo == reserved.LotNo);
+        foreach (var route in new[] { "commands/v1/move", "move" })
+        {
+            using var denied = await Move(reserved, route);
+            var body = await denied.Content.ReadAsStringAsync();
+            Assert.True(denied.StatusCode == HttpStatusCode.Conflict, body);
+            using var payload = JsonDocument.Parse(body);
+            Assert.Equal("RESERVATION_WRITER_FENCED", payload.RootElement.GetProperty("message").GetString());
+        }
+        await reservation.AssertStock(30m);
+        Assert.Equal(reserved.PhysicalQty, await PhysicalQuantity(reserved.Id));
+        Assert.False(await AtTarget(reserved.LotNo).AnyAsync());
+        Assert.Equal(reservedMovements, await h.Db.StockTransactions.CountAsync(row => row.LotNo == reserved.LotNo));
+
         var ordinaryConnection = new NpgsqlConnectionStringBuilder(connection)
             { Username = writer, Password = credential, Pooling = false };
         await using var ordinary = new NpgsqlConnection(ordinaryConnection.ConnectionString);
@@ -94,6 +120,25 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(true, await HasPending(h.Tenant, null));
         var wrongTenant = await Assert.ThrowsAsync<PostgresException>(() => HasPending(Guid.NewGuid(), null));
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, wrongTenant.SqlState);
+        var deniedRead = await Assert.ThrowsAsync<PostgresException>(() => CurrentPermissionPostgresFixture.Scalar(ordinary,
+            "SELECT EXISTS(SELECT FROM cp6_stock_posting_v1.pool_writes)"));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, deniedRead.SqlState);
+        Assert.Equal(false, await HasReservation(h.Tenant, legacy.Id));
+        Assert.Equal(true, await HasReservation(h.Tenant, reserved.Id));
+        var foreign = await Assert.ThrowsAsync<PostgresException>(() => HasReservation(Guid.NewGuid(), reserved.Id));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, foreign.SqlState);
+        var emptyTenant = await Assert.ThrowsAsync<PostgresException>(() => HasReservation(null, legacy.Id));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, emptyTenant.SqlState);
+        var emptyRow = await Assert.ThrowsAsync<PostgresException>(() => HasReservation(h.Tenant, null));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, emptyRow.SqlState);
+
+        async Task<object?> HasReservation(Guid? tenant, Guid? row)
+        {
+            await using var query = new NpgsqlCommand("SELECT cp6_stock_move_v1.has_reservation_pool(@tenant,@row)", ordinary);
+            query.Parameters.AddWithValue("tenant", NpgsqlTypes.NpgsqlDbType.Uuid, (object?)tenant ?? DBNull.Value);
+            query.Parameters.AddWithValue("row", NpgsqlTypes.NpgsqlDbType.Uuid, (object?)row ?? DBNull.Value);
+            return await query.ExecuteScalarAsync();
+        }
 
         async Task<object?> HasPending(Guid tenant, string? cut)
         {
@@ -122,9 +167,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             && row.LocationCd == target && row.ProductCd == pending.ProductCd && row.LotNo == lot);
     }
 
-    private async Task<Stock> CommitPurchasePendingStock(Harness h)
+    private async Task<Stock> CommitPurchasePendingStock(Harness h, PhysicalReturnFixture fixture)
     {
-        var fixture = await PhysicalReturnSetup(h, false);
         foreach (var (menu, action) in new[] { ("pur-gr", "query"), ("pur-gr", "add"),
             ("pur-po", "query"), ("pur-po", "source.read"), ("pur-po", "commercial.read"),
             ("pur-rfq", "query"), ("pur-rfq", "conversion.read"), ("wms-stock", "query"), ("wms-stock", "edit"),

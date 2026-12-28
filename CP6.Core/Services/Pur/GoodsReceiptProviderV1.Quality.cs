@@ -5,6 +5,7 @@ using CP6.Core.Services.Integration;
 using CP6.Core.Services.Mes;
 using CP6.Core.Services.Plm;
 using CP6.Core.Services.Wms;
+using CP6.Core.Services.Wms.StockKernel;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
@@ -30,6 +31,10 @@ public sealed partial class GoodsReceiptProviderV1 : IQualityPurchaseSourceV1
 
     public static void Register(IServiceCollection services)
     {
+        services.AddScoped(sp => new GoodsReceiptAcceptanceV1(sp.GetRequiredService<CP6Context>(),
+            sp.GetRequiredService<OperationsOwnerV1>(), sp.GetRequiredService<Sys.ScopeAuthorizationFenceV1>(),
+            sp.GetRequiredService<GoodsReceiptProviderV1>(), sp.GetRequiredService<IqcInspectionOwnerV1>())
+            { Controls = sp.GetService<IStockNonQualityRestrictionsV1>() });
         services.AddScoped(sp => new GoodsReceiptProviderV1(sp.GetRequiredService<CP6Context>(),
             sp.GetRequiredService<OperationsOwnerV1>(), sp.GetRequiredService<PurchaseOrderCommercialOwner>(),
             sp.GetServices<IGoodsReceiptProfessionalSourceV1>().SingleOrDefault()));

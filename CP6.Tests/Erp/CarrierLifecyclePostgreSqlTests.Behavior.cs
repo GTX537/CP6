@@ -43,6 +43,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public async Task Carrier_two_native_blocked_event_appends_preserve_both_accepted_observations()
     {
+        WeeklyObservation.Record("26.start", true);
         await using var h=await CarrierSeed("event");var connection=h.Db.Database.GetConnectionString()!;await using var host=await AuthenticationApiProcess.Start(connection);var actor=await Login(host,h);
         var stock=await PalletStockRows(h);await using var control=new NpgsqlConnection(connection);await control.OpenAsync();await using var observer=new NpgsqlConnection(connection);await observer.OpenAsync();
         await using var install=new NpgsqlCommand($$"""

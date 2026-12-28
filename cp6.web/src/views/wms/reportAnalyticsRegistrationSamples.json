@@ -1,0 +1,66 @@
+[
+  {
+    "code": 0,
+    "data": {
+      "operationId": "975ee238-257b-42ed-bf7e-e4b5ec62de13",
+      "resource": "reports",
+      "body": {
+        "definition": "STOCK_POSITION/1",
+        "mode": "CURRENT",
+        "poolIds": [
+          "4c4a5372-6a11-4766-b4b3-0fcf01787f5f"
+        ],
+        "asOf": null,
+        "originalOperationId": null,
+        "context": null
+      },
+      "state": "NOT_REGISTERED"
+    },
+    "proof": "e1dba09911a11eb0fb872143b08a979eda167a99e33623db6f54fc43505a9d27"
+  },
+  {
+    "code": 0,
+    "data": {
+      "operationId": "948d26eb-f0db-41c1-b55d-1b21991b9a94",
+      "resource": "reports",
+      "body": {
+        "definition": "STOCK_POSITION/1",
+        "mode": "CURRENT",
+        "poolIds": [
+          "9993944f-b43b-47c8-8300-28c6ba393b56"
+        ],
+        "asOf": null,
+        "originalOperationId": null,
+        "context": null
+      },
+      "state": "REGISTERED"
+    },
+    "proof": "7a199b2eeeeedb2a301945656cdca6ad6f9c311e054aade4b5ba123ed75ad3d9"
+  },
+  {
+    "code": 0,
+    "data": {
+      "operationId": "42f948e9-7ee7-4dce-91fb-f96bbdaae9cb",
+      "resource": "exports",
+      "body": {
+        "reportId": "948d26eb-f0db-41c1-b55d-1b21991b9a94",
+        "format": "CSV"
+      },
+      "state": "NOT_REGISTERED"
+    },
+    "proof": "60a80a2fbc39777eb61650d3a5fe5e559312ecf5d2dcb4e6c57e6f76e12c9967"
+  },
+  {
+    "code": 0,
+    "data": {
+      "operationId": "42f948e9-7ee7-4dce-91fb-f96bbdaae9cb",
+      "resource": "exports",
+      "body": {
+        "reportId": "948d26eb-f0db-41c1-b55d-1b21991b9a94",
+        "format": "CSV"
+      },
+      "state": "REGISTERED"
+    },
+    "proof": "d2c0495dea215311100149b3a8e45a4a2d7b8987cd0ccf80bda5f5aa3fca7ad6"
+  }
+]

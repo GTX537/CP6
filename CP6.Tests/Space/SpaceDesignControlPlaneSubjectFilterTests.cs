@@ -30,6 +30,13 @@ public sealed class SpaceDesignControlPlaneSubjectFilterTests
         };
         var surfaces = new[]
         {
+            (typeof(SpacePublicationController), nameof(SpacePublicationController.Preview), "PublicationPreview"),
+            (typeof(SpacePublicationController), nameof(SpacePublicationController.Items), "PublicationItems"),
+            (typeof(SpacePublicationController), nameof(SpacePublicationController.Reserve), "PublicationReserve"),
+            (typeof(SpacePublicationController), nameof(SpacePublicationController.Reservation), "PublicationLookup"),
+            (typeof(SpacePublicationController), nameof(SpacePublicationController.Seal), "PublicationSeal"),
+            (typeof(SpacePublicationController), nameof(SpacePublicationController.Original), "PublicationOriginal"),
+            (typeof(SpacePublicationController), nameof(SpacePublicationController.Lookup), "PublicationOperation"),
             (typeof(SpaceDesignV1Controller),
                 nameof(SpaceDesignV1Controller.GetScene), "Draft"),
             (typeof(SpaceDesignV1Controller),
@@ -102,6 +109,25 @@ public sealed class SpaceDesignControlPlaneSubjectFilterTests
         Assert.Equal(SpaceAuditOutcome.Denied, denied.Outcome);
         Assert.Equal(SpaceErrorCodes.ExternalSubjectDenied, denied.ReasonCode);
         Assert.Equal(organizationId, denied.Evidence?.OrganizationId);
+    }
+
+    [Theory]
+    [InlineData(nameof(SpacePublicationController.Preview))]
+    [InlineData(nameof(SpacePublicationController.Items))]
+    [InlineData(nameof(SpacePublicationController.Reserve))]
+    [InlineData(nameof(SpacePublicationController.Reservation))]
+    [InlineData(nameof(SpacePublicationController.Seal))]
+    [InlineData(nameof(SpacePublicationController.Lookup))]
+    [InlineData(nameof(SpacePublicationController.Original))]
+    public async Task SpacePubHttp_external_subject_denied_before_binding_even_if_audit_fails(string method)
+    {
+        var filter = new SpaceDesignControlPlaneSubjectFilter(
+            new ExecutionContext(Guid.NewGuid(), Guid.NewGuid(), true, Guid.NewGuid()), new ThrowingAuditWriter());
+        var context = ActionContext(typeof(SpacePublicationController), method);
+        var error = await Assert.ThrowsAsync<SpaceProblemException>(() => filter.OnAuthorizationAsync(context));
+        Assert.Equal(StatusCodes.Status403Forbidden, error.StatusCode);
+        Assert.Equal(SpaceErrorCodes.ExternalSubjectDenied, error.Code);
+        Assert.Equal("use-published-portal", error.RecoveryAction);
     }
 
     [Fact]

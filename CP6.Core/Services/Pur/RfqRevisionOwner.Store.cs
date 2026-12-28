@@ -246,6 +246,24 @@ public sealed partial class RfqRevisionOwner
     internal async Task<PurchaseReceiptOrderLocksV1> HoldPoGroupForAdmissionAsync(Guid order, Guid group, Guid actor, string mode,
         GoodsReceiptStoreV1 locks, CancellationToken ct)
     {
+        var (plan, groups) = await LocatePoGroupAsync(order, group, mode, ct);
+        await HoldPoReferencesAsync(plan.RfqDocuments, groups, locks, ct);
+        if (plan.PrGrants.Count != 0) await pr.HoldRfqLeavesForAdmissionAsync(plan.PrGrants, actor, locks, ct);
+        return plan;
+    }
+
+    internal async Task HoldPoReferencesAsync(IEnumerable<Guid> documents, IEnumerable<Guid> groups,
+        GoodsReceiptStoreV1 locks, CancellationToken ct)
+    {
+        foreach (var document in documents.Distinct().Order()) await Hold($"resource/{document:D}");
+        foreach (var original in groups.Distinct().Order()) await Hold($"group/{original:D}");
+
+        Task Hold(string address) => locks.Hold("rfq/" + address, () => Lock(address, ct), ct);
+    }
+
+    internal async Task<(PurchaseReceiptOrderLocksV1 Order, IReadOnlySet<Guid> Groups)> LocatePoGroupAsync(
+        Guid order, Guid group, string mode, CancellationToken ct)
+    {
         // 当前共同 IAM 根封住追加覆盖和撤权。这里只展开地址，最终披露重新读取完整引用图。
         var documents = new HashSet<Guid>();
         var groups = new HashSet<Guid> { group };
@@ -293,12 +311,7 @@ public sealed partial class RfqRevisionOwner
             if (doc.Predecessor is { } predecessor) pending.Enqueue(predecessor);
         }
 
-        foreach (var document in documents.Order()) await Hold($"resource/{document:D}");
-        foreach (var original in groups.Order()) await Hold($"group/{original:D}");
-        if (grants.Count != 0) await pr.HoldRfqLeavesForAdmissionAsync(grants, actor, locks, ct);
-        return new(order, documents, grants);
-
-        Task Hold(string address) => locks.Hold("rfq/" + address, () => Lock(address, ct), ct);
+        return (new(order, documents, grants), groups);
 
         async Task CollectSource(string originalLegal, string originalSite, RfqSourceOriginal reference)
         {

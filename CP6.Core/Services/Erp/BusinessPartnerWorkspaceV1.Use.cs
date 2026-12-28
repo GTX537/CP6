@@ -1,5 +1,10 @@
+using System.Security.Cryptography;
+using System.Text.Json;
 using CP6.Core.EFDbContext;
+using CP6.Core.Services.ErpIntegration;
 using CP6.Core.Services.Fin;
+using CP6.Core.Services.Integration;
+using Npgsql;
 using CP6.Entity.DomainModels.Erp;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
@@ -8,6 +13,267 @@ namespace CP6.Core.Services.Erp;
 
 public sealed partial class BusinessPartnerWorkspaceV1
 {
+    internal async Task ReadQuoteMapping(OperationsAccessV1 access, string legal, CancellationToken ct)
+    {
+        if (!access.OwnsContext(db)) throw Missing();
+        var read = await access.ActionAsync(Resource, MappingRead, ct);
+        await MappingAccess(read, legal, false, ct);
+    }
+
+    internal sealed record QuoteMapping(BpUseMappingProof Proof, BpUseSourceRef[] References,
+        Func<CancellationToken, Task> Verify, string Generation, Func<CancellationToken, Task> RequireHeld,
+        Action<DateTimeOffset> CheckTerms);
+
+    private Task<string> QuoteMappingGeneration(CancellationToken ct) =>
+        db.Database.SqlQueryRaw<string>("""
+            SELECT coalesce(pg_catalog.current_setting('cp6.quote_mapping_generation',true),'') AS "Value"
+            """).SingleAsync(ct);
+
+    internal async Task<QuoteMapping> HoldQuoteMapping(OperationsAccessV1 access, NpgsqlTransaction tx,
+        CommercialIntakeService.QuoteSource source, string code, FormalQuoteOwnerV1.PartnerValidation validation, CancellationToken ct)
+    {
+        var legal = source.Origin.Legal;
+        if (mappingAuthority == null || !access.OwnsContext(db) || !access.HoldsWriteFence || validation.Intake != source ||
+            source.Origin.AccountId is not { } account || account == Guid.Empty) throw BpUseScopeGate.Unproven();
+        await source.RequireHeld(db, tx, access.ActorId, ct);
+        var read = await access.ActionAsync(Resource, MappingRead, ct);
+        // 保存点可能在受理锁之后、映射锁之前。只有映射自己的事务标记消失才允许重取。
+        var previous = validation.Mapping;
+        var held = await QuoteMappingGeneration(ct);
+        if (held != "")
+        {
+            if (previous == null || previous.Generation != held || previous.Proof.Current.BusinessPartnerKey != code)
+                throw BpUseScopeGate.LockUnproven();
+            await MappingAccess(read, legal, false, ct);
+            await previous.Verify(ct);
+            return previous;
+        }
+        var selected = await new ErpOrderAuthoritativePartnerUseSource(mappingAuthority, clock)
+            .ReadQuoteAsync(db, tx, source, access.ActorId, code, validation, ct);
+        var proof = selected.Proof;
+        var revision = proof.ExpectedRevision;
+        var signed = selected.Signed;
+        var current = await MappingRevisionAt(legal, account, revision, ct);
+        if (current == null || current.BpId != proof.Partner || current.BpKey != code || signed.MappingRevision != revision ||
+            current.SemanticHash != proof.Current.SemanticHash || current.SemanticHash != MappingSemanticHash(account, legal, revision, code))
+            throw BpUseScopeGate.Unproven();
+        var observation = await ReadAccount(legal, account, current.IdentityId, ct);
+        if (observation == null || observation.Status != "ACTIVE" || observation.IdentityVersion != selected.AccountVersion ||
+            observation.AuthorityHash != MappingAuthorityHash(selected.Account) ||
+            observation.IdentityHash != Hash(new { accountId = account, accountCode = observation.Code, tenantId = Tenant,
+                organizationId = selected.Account.OrganizationId })) throw BpUseScopeGate.Unproven();
+        VerifyQuoteAccount(account, selected.Account, observation, mappingAuthority);
+        var original = await FindMappingEvent(legal, account, null, revision, false, ct);
+        if (original == null || RequireMappingEvent(original).BpKey != code) throw BpUseScopeGate.Unproven();
+        await MappingAccess(read, legal, false, ct);
+
+        var generation = Guid.NewGuid().ToString("D");
+        async Task RequireHeld(CancellationToken token)
+        {
+            await source.RequireHeld(db, tx, access.ActorId, token);
+            if (await QuoteMappingGeneration(token) != generation) throw BpUseScopeGate.LockUnproven();
+        }
+
+        // 当前头、反向认领和使用守卫已经持有行锁。复核时只读已有坐标，绝不在报价根后补锁。
+        async Task Verify(CancellationToken token)
+        {
+            await RequireHeld(token);
+            await VerifyRows(token);
+        }
+
+        async Task VerifyRows(CancellationToken token)
+        {
+            await ErpOrderAuthoritativePartnerUseSource.RequireMappingGuards(db, token);
+            if (!await db.Database.SqlQuery<bool>($"""
+                SELECT EXISTS(SELECT FROM main_bp.mapping_slots s
+                  JOIN main_bp.mapping_reverse_claims c USING(tenant_id,legal_entity_key,account_id,revision)
+                  JOIN main_bp.mapping_use_guards g USING(tenant_id,legal_entity_key,account_id,revision)
+                  JOIN main_bp.mapping_account_identities a USING(tenant_id,account_id)
+                 WHERE s.tenant_id={Tenant} AND s.legal_entity_key={legal} AND s.account_id={account}
+                   AND s.scope_identity={selected.Scope} AND s.revision={revision} AND s.decision_position={signed.Position}
+                   AND NOT s.owner_conflict AND c.bp_id={proof.Partner} AND g.active AND g.semantic_hash={current.SemanticHash}
+                   AND g.account_business_version={observation.IdentityVersion} AND g.authority_hash={observation.AuthorityHash}
+                   AND a.identity_hash={observation.IdentityHash}
+                   AND NOT EXISTS(SELECT FROM main_bp.mapping_owner_decisions d WHERE d.tenant_id=s.tenant_id
+                     AND d.legal_entity_key=s.legal_entity_key AND d.account_id=s.account_id AND d.position>s.decision_position)
+                   AND NOT EXISTS(SELECT FROM main_bp.mapping_revisions r WHERE r.tenant_id=s.tenant_id
+                     AND r.legal_entity_key=s.legal_entity_key AND r.account_id=s.account_id AND r.revision>s.revision)) AS "Value"
+                """).SingleAsync(token)) throw BpUseScopeGate.Unproven();
+        }
+
+        void CheckTerms(DateTimeOffset at)
+        {
+            if (at < observation.SourceAsOf || at >= observation.Expires ||
+                !VerifyCurrentOwnerSelection(signed, selected.Decision, mappingAuthority, account, selected.Scope, revision,
+                    code, observation.IdentityVersion, at)) throw BpUseScopeGate.Unproven();
+        }
+        var mapping = new QuoteMapping(proof, [source.Request, source.Result,
+            new(selected.Account.Authority, account.ToString("D"), observation.IdentityVersion, observation.BodyHash, AccountIdentityPurpose),
+            new(selected.Decision.Authority, signed.DecisionId.ToString("D"), Revision(signed.Position), signed.Digest, DecisionAuthorityPurpose),
+            new(DirectoryOwner, original.EventId.ToString("D"), Revision(revision), original.BodyHash, "ACCOUNT_BUSINESS_PARTNER")],
+            Verify, generation, RequireHeld, CheckTerms);
+        if (previous != null)
+        {
+            await VerifyRows(ct);
+            CheckTerms(await validation.DatabaseTime(ct));
+        }
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT pg_catalog.set_config('cp6.quote_mapping_generation',{generation},true)", ct);
+        if (previous == null)
+        {
+            access.AtCommit(last => validation.Mapping!.RequireHeld(last));
+            validation.SourceTerms += at => validation.Mapping!.CheckTerms(at);
+        }
+        return validation.Mapping = mapping;
+    }
+
+    private sealed record QuoteAccountTrust(Guid TenantId, Guid OrganizationId, string LegalEntityKey, string Purpose,
+        string Authority, string Epoch, string KeyId, string Path, string Nonce, string RequestHash, string BodyHash,
+        string SignatureBase64, string Algorithm);
+
+    // 只使用已封存的响应和签认。请求主体是原观察人，当前报价人另过 mapping.read。
+    private void VerifyQuoteAccount(Guid account, BusinessPartnerMappingAuthorityBindingV1 authority,
+        MappingAccount row, BusinessPartnerMappingAuthorityV1 verifier)
+    {
+        byte[]? body = null, trust = null;
+        try
+        {
+            body = Protect("mapping-account", row.Id).Unprotect(row.Original);
+            trust = Protect("mapping-account-trust", row.Id).Unprotect(row.Trust);
+            var identity = ParseAccountOriginal(body, account);
+            var signed = JsonSerializer.Deserialize<QuoteAccountTrust>(trust, Json);
+            if (identity.Availability != "FOUND" || identity.Code != row.Code || identity.Status != row.Status ||
+                identity.IdentityVersion != row.IdentityVersion || PgTime(identity.SourceAsOf) != row.SourceAsOf ||
+                RawDigest(body) != row.BodyHash || signed == null || signed.TenantId != Tenant ||
+                signed.OrganizationId != authority.OrganizationId || signed.LegalEntityKey != authority.LegalEntityKey ||
+                signed.Purpose != AccountIdentityPurpose || signed.Authority != authority.Authority || signed.Epoch != authority.Epoch ||
+                signed.KeyId != authority.KeyId || signed.Path != "/internal/crm/v1/account-identities/read" ||
+                signed.Algorithm != "Ed25519" || !Guid.TryParseExact(signed.Nonce, "D", out _) || signed.BodyHash != row.BodyHash ||
+                signed.RequestHash != Hash(new MappingBridgeRequest(authority.LegalEntityKey, account, row.Actor)) ||
+                string.IsNullOrWhiteSpace(signed.SignatureBase64)) throw BpUseScopeGate.Unproven();
+            var bytes = Bytes(string.Join('\n', "BP-OWNER-ORIGINAL/1", Tenant.ToString("D"), authority.OrganizationId.ToString("D"),
+                authority.LegalEntityKey, authority.Purpose, authority.Authority, authority.Epoch, authority.KeyId,
+                signed.Path, signed.Nonce, signed.RequestHash, signed.BodyHash));
+            if (!verifier.VerifyDecision(authority, bytes, Convert.FromBase64String(signed.SignatureBase64)))
+                throw BpUseScopeGate.Unproven();
+        }
+        catch (Exception error) when (error is CryptographicException or JsonException or FormatException or OrderPriceCorrectionException)
+        { throw BpUseScopeGate.Unproven(); }
+        finally
+        {
+            if (body != null) CryptographicOperations.ZeroMemory(body);
+            if (trust != null) CryptographicOperations.ZeroMemory(trust);
+        }
+    }
+
+    // 历史只核当前披露权和指定档案原件，不借当前交易资格决定过去的事实能否恢复。
+    internal async Task<(long Revision, string Digest)> QuoteProfile(OperationsAccessV1 access, Guid id, string legal,
+        string? site, BpUseReference? prior, CancellationToken ct)
+    {
+        if (!access.OwnsContext(db)) throw Missing();
+        var read = await access.ActionAsync(Resource, View, ct);
+        var (row, known) = await VisibleAsync(read, id, false, ct);
+        var head = Adopted(known);
+        if (head.Legal != legal || site != null && Base(row) != site ||
+            !read.CanReadPartnerField("Relations") || !read.CanReadPartnerField("FinanceLinks") ||
+            !await (await access.SourceAsync(Resource, ct)).BusinessPartners(includeDeleted: true).AnyAsync(x => x.Id == id, ct))
+            throw Missing();
+        if (prior != null && (prior.BpId != id || prior.LegalEntityKey != legal || prior.BpCd != Code(row) ||
+            !await db.Database.SqlQuery<bool>($"""
+                SELECT EXISTS(SELECT FROM main_bp.profile_revisions WHERE tenant_id={Tenant} AND bp_id={id}
+                    AND legal_entity_key={legal} AND revision::text={prior.Revision} AND content_hash={prior.ContentHash}) AS "Value"
+                """).SingleAsync(ct))) throw Missing();
+        return (head.Revision, head.Hash);
+    }
+
+    internal async Task ReadQuoteFinance(OperationsAccessV1 access, NpgsqlTransaction tx, QuotePartnerResultV1 result,
+        IQuoteFinanceContextV1? contexts, FormalQuoteOwnerV1.PartnerValidation validation, CancellationToken ct)
+    {
+        var guards = result.Receipt.DependencyRefs.Where(r => r.Purpose == "BP_FINANCE_GUARD").ToArray();
+        if (guards.Length == 0) return;
+        if (contexts == null || !access.OwnsContext(db)) throw Missing();
+        var legal = result.Origin.Legal;
+        var fields = await access.ActionAsync(Resource, BusinessPartnerFinanceReferenceReader.ReadAction, ct);
+        var context = await contexts.CurrentAsync(db, tx, access.ActorId, legal, ct);
+        await db.Database.ExecuteSqlRawAsync("""
+            LOCK TABLE cp6_fin_mfg_v1.ledgers,cp6_fin_mfg_v1.members,cp6_fin_mfg_v1.contexts IN SHARE MODE NOWAIT
+            """, ct);
+        var scope = new ManufacturingFinanceScopeV1(db, result.Environment.ToString("D"));
+        var ledger = await scope.RequireContextAsync(context, access.ActorId, ct);
+        if (ledger.LegalEntityKey != legal) throw Missing();
+        validation.IncludeFinance(context);
+        foreach (var guard in guards)
+        {
+            var id = Guid.ParseExact(guard.Id, "D");
+            var revision = id == result.Receipt.Bp.BpId ? result.Receipt.Bp.Revision :
+                result.Receipt.DependencyRefs.Single(r => r.Id == guard.Id && r.Purpose == "BP_ROLE_DEPENDENCY").Version;
+            var head = await db.Database.SqlQuery<Head>($"""
+                SELECT bp_id AS "Id",legal_entity_key AS "Legal",revision AS "Revision",'' AS "Registration",
+                    row_version AS "RowVersion",content_hash AS "Hash",protected_body AS "Body"
+                FROM main_bp.profile_revisions WHERE tenant_id={Tenant} AND bp_id={id} AND legal_entity_key={legal}
+                  AND revision::text={revision}
+                """).SingleOrDefaultAsync(ct) ?? throw Missing();
+            var links = PriorFinance(head).Where(item => item.Reference != null)
+                .Select(item => new BusinessPartnerFinanceUseV1("finance." + item.Kind, item.Reference!)).ToArray();
+            if (links.Length == 0 || links.Any(item => !fields.CanReadBusinessPartnerFinance(item.Field)) ||
+                FormalQuoteRulesV1.Digest(new { ledger.Id, head.Revision, Links = links }) != guard.Digest) throw Missing();
+        }
+        access.AtCommit(async last =>
+        {
+            if ((await scope.RequireContextAsync(context, access.ActorId, last)).Id != ledger.Id) throw Missing();
+        });
+    }
+
+    internal async Task<BpUseSourceRef[]> QuoteDependencies(OperationsAccessV1 access, NpgsqlTransaction tx,
+        UsePartner partner, Guid customer, Guid environment, IQuoteFinanceContextV1? contexts,
+        FormalQuoteOwnerV1.PartnerValidation validation, CancellationToken ct)
+    {
+        var read = await access.SourceAsync(Resource, ct);
+        var references = partner.Dependencies.ToList();
+        var identities = new Dictionary<Guid, string>();
+        foreach (var id in partner.Dependencies.Select(r => Guid.ParseExact(r.Id, "D")).Append(customer).Order())
+        {
+            var current = await QuoteProfile(access, id, partner.Legal, null, null, ct);
+            if (id != customer && !partner.Dependencies.Any(item => item.Id == id.ToString("D") &&
+                item.Version == Revision(current.Revision) && item.Digest == current.Digest)) throw BpUseScopeGate.Unproven();
+            var identity = await BusinessPartnerIdentityOwnerV1.ReadOwnedAsync(db, read, id, null, ct);
+            if (!identity.SourcePresent || !identity.IsCurrent || identity.Reference.Id != id) throw BpUseScopeGate.Unproven();
+            var original = identity.Reference;
+            identities.Add(id, original.Version);
+            references.Add(new(original.Owner, id.ToString("D"), original.Version, original.Digest, "BP_IDENTITY"));
+        }
+        if (partner.FinanceGroups.Length == 0) return references.ToArray();
+        if (contexts == null) throw BpUseScopeGate.Unproven();
+        var context = await contexts.CurrentAsync(db, tx, access.ActorId, partner.Legal, ct);
+        var scope = new ManufacturingFinanceScopeV1(db, environment.ToString("D"));
+        var ledger = await scope.RequireContextAsync(context, access.ActorId, ct);
+        if (ledger.LegalEntityKey != partner.Legal) throw BpUseScopeGate.Unproven();
+        validation.IncludeFinance(context);
+        foreach (var group in partner.FinanceGroups)
+        {
+            var proof = await financeReader.EnlistAsync(access, tx, group.BpId, context, identities[group.BpId], group.Links, ct);
+            if (proof is not { Decision: "VALID", HeldUntilTransactionEnd: true, Observations: { } observations } ||
+                observations.Count != group.Links.Length || string.IsNullOrWhiteSpace(proof.GuardRevision))
+                throw BpUseScopeGate.Unproven();
+            foreach (var link in group.Links)
+            {
+                var r = link.Reference;
+                if (!observations.Any(o => o is { Availability: "FOUND", Enabled: true, Scope: { Mode: "REAL" } s } &&
+                    o.Reference == r && s.EnvironmentId == environment.ToString("D") && s.TenantId == Tenant &&
+                    s.LegalEntityKey == partner.Legal && s.LedgerKey == ledger.LedgerKey)) throw BpUseScopeGate.Unproven();
+                references.Add(new(r.Owner, r.Id, r.Version, r.Digest, r.Purpose));
+            }
+            references.Add(new("Main.BP", group.BpId.ToString("D"), proof.GuardRevision,
+                FormalQuoteRulesV1.Digest(new { ledger.Id, group.Revision, group.Links }), "BP_FINANCE_GUARD"));
+        }
+        access.AtCommit(async last =>
+        {
+            if ((await scope.RequireContextAsync(context, access.ActorId, last)).Id != ledger.Id ||
+                await contexts.CurrentAsync(db, tx, access.ActorId, partner.Legal, last) != context) throw BpUseScopeGate.Unproven();
+        });
+        return references.ToArray();
+    }
+
     internal sealed record UsePartner(string Legal, string Code, long Revision, string Hash, string Currency,
         Dictionary<string, bool> Roles, BpUseSourceRef[] Dependencies, BpUseFinanceGroup[] FinanceGroups);
     internal sealed record UseCoordinates

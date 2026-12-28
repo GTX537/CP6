@@ -80,6 +80,8 @@ public partial class OutboundService
             await a.RequireOutbound(number,false,ct);
             var row=await _db.OutboundOrders.AsNoTracking().SingleAsync(o=>o.OutboundNo==number,ct);
             await a.RequireActiveAssociations(row.WebOrderNo,row.WorkOrderNo,ct);await RequireStoredReservation(row,false,ct);
+            if(row.Status==OutboundOrderStatus.Allocated)
+                await Reservations.ReservationWriterCoverageV1.RequireLegacyPicking(_db,a,number,ct);
             await StartPickingCoreAsync(number,a.Actor);a.AtCommit(t=>a.RequireOutbound(number,false,t));return true;
         });
     public async Task AllocateAsync(string number,string? userName)

@@ -7,6 +7,7 @@ using CP6.Entity.DomainModels;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.IdentityModel.Tokens;
 using System.Data;
 using CP6.Core.Utilities;
@@ -227,6 +228,9 @@ builder.Services.AddSingleton(
 builder.Services.AddSpaceDesignV1Persistence(
     databaseConnection, database);
 builder.Services.AddScoped<ISpaceDesignWriteAuthority, CP6.WebApi.Services.SpaceDesignWriteAuthority>();
+builder.Services.AddScoped<CP6.Core.Services.Space.SpacePublicationParticipant>();
+builder.Services.TryAddScoped<CP6.Core.Services.Space.IPublicationApprovalSource, CP6.Core.Services.Space.UnavailablePublicationApprovalSource>();
+builder.Services.AddScoped<SpacePublicationFreezeService>();
 builder.Services.AddScoped<ISpaceArtifactWriteAuthority, CP6.WebApi.Services.SpaceArtifactWriteAuthority>();
 var remoteCadWorker = builder.Configuration
     .GetSection(SpaceCadRemoteWorkerOptions.SectionName)
@@ -490,6 +494,8 @@ builder.Services.AddScoped<CP6.Core.Services.Fin.IAssetDisposalService, CP6.Core
 builder.Services.AddScoped<CP6.Core.Services.Fin.IBankStatementImporter, CP6.Core.Services.Fin.BankStatementImporter>(); // A4 §3.6 CSV/Excel 导入解析器
 builder.Services.AddScoped<CP6.Core.Services.Fin.IBankStatementService, CP6.Core.Services.Fin.BankStatementService>(); // A4 §2.5/§3.6 对账会话+导入+Profile CRUD
 builder.Services.AddScoped<CP6.Core.Services.Fin.IBankReconService, CP6.Core.Services.Fin.BankReconService>(); // A4 §4.2/§4.6 候选来源+撮合引擎
+CP6.Core.Services.Fin.FundsEvidenceAdapters.BankFundsVerificationV1.Register(builder.Services);
+CP6.WebApi.Seed.FundsEvidencePermissionSeed.RegisterCatalog();
 builder.Services.AddScoped<CP6.Core.Services.Fin.IPeriodCloseService, CP6.Core.Services.Fin.PeriodCloseService>(); // 章02 §3 月结/锁期/反结账（结账前调用汇兑重估）
 builder.Services.AddScoped<CP6.Core.Services.Fin.IAutoVoucherEngine, CP6.Core.Services.Fin.AutoVoucherEngine>(); // 章05 自动凭证引擎（规则即数据→AutoPost）
 builder.Services.AddScoped<CP6.Core.Services.Fin.IApInvoiceService, CP6.Core.Services.Fin.ApInvoiceService>(); // 章03 §3① 应付发票录入+过账
@@ -599,6 +605,8 @@ builder.Services.AddScoped<ISpaceAuditWriter, SpaceAuditWriter>();
 builder.Services.AddScoped<
     ISpaceAccessEvaluator,
     CP6.WebApi.Services.AuditedSpaceAccessEvaluator>();
+builder.Services.AddScoped<CP6.Space.Infrastructure.ISpaceS5Authority, CP6.WebApi.Services.SpaceS5CurrentAuthority>();
+builder.Services.AddScoped<CP6.Space.Infrastructure.SpaceS5AuthorizationBindingService>();
 builder.Services.AddScoped<ISpaceRetryFinalizer, SpaceRetryFinalizer>();
 builder.Services.AddScoped<ISpaceAuditQueryService, SpaceAuditQueryService>();
 builder.Services.AddScoped<
@@ -659,6 +667,7 @@ builder.Services.AddScoped<CP6.Core.Services.Sys.IPermissionService, CP6.Core.Se
 builder.Services.AddScoped<CP6.Core.Services.Sys.IRolePermService, CP6.Core.Services.Sys.RolePermService>();
 builder.Services.AddScoped<CP6.Core.Services.Sys.IDataScopeFilter, CP6.Core.Services.Sys.DataScopeFilter>();
 builder.Services.AddScoped<CP6.Core.Services.Sys.IFieldPermService, CP6.Core.Services.Sys.FieldPermService>();
+CP6.Space.Infrastructure.SpaceS5FieldMap.Register();
 // 章03 数据权限资源注册（业务实体接 IDataScoped 后即生效；范围 1本人/2本部门/3及下级/4自定义/5全部）
 CP6.Core.Services.Sys.DataScopeRegistry.Register("order", "受注", new[] { 1, 2, 3, 4, 5 }, 2);
 CP6.Core.Services.Sys.DataScopeRegistry.Register(CP6.Core.Services.Oa.ApprovalBindingOwnerV2.Resource, "审批业务绑定", new[] { 1, 2, 3, 4, 5 }, 1);
@@ -835,6 +844,7 @@ builder.Services.AddOptions<CP6.Core.Services.Wms.RmaApplicationOptionsV1>().Bin
 builder.Services.AddScoped<CP6.Core.Services.Wms.LocationHierarchyOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Wms.LocationDraftOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Wms.SpaceTargetDefinitionService>();
+builder.Services.AddScoped<CP6.Core.Services.Wms.SpaceTargetAdoptionService>();
 builder.Services.AddScoped<CP6.Core.Services.Wms.LocationControlOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Wms.LocationRuleOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Wms.LocationRuleReferencesOwnerV1>();
@@ -1134,6 +1144,7 @@ builder.Services.AddScoped<CP6.Core.Services.Mes.ResourceFactOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Wms.InventoryIdentityOwnerV1>();
 builder.Services.Configure<CP6.Core.Services.Wms.Transfer.TransferEnvironmentOptionsV1>(builder.Configuration.GetSection("TransferEnvironment"));
 builder.Services.AddScoped<CP6.Core.Services.Wms.Transfer.TransferEnvironmentOwnerV1>();
+CP6.Core.Services.Wms.Reservations.ReservationRegistrationV1.AddReservationRosterV1(builder.Services);
 builder.Services.AddScoped<CP6.Core.Services.Wms.Transfer.TransferProductSourcesV1>();
 builder.Services.Configure<CP6.Core.Services.Wms.Transfer.TransferRequestOptionsV1>(builder.Configuration.GetSection("TransferRequests"));
 builder.Services.AddScoped<CP6.Core.Services.Wms.Transfer.TransferRequestOwnerV1>();
@@ -1188,6 +1199,15 @@ builder.Services.AddScoped<CP6.Core.Services.Plm.ControlledDocumentReviewOwnerV1
 builder.Services.AddSingleton(new CP6.Core.Services.Mes.QualitySpecificationRuntimeV1(builder.Configuration["QualitySpecification:EvidenceMode"] ?? ""));
 builder.Services.AddScoped<CP6.Core.Services.Mes.QualitySpecificationAuthorityService>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.QualityPolicyOwnerV1>();
+builder.Services.AddScoped<CP6.Core.Services.Mes.IpqcParticipantV1>();
+builder.Services.AddScoped<CP6.Core.Services.Mes.IQualityPolicyEvidenceSourceV1, CP6.Core.Services.Mes.IpqcSnapshotReaderV1>();
+builder.Services.AddScoped<CP6.Core.Services.Mes.IQualityPolicyPopulationSourceV1>(sp => sp.GetRequiredService<CP6.Core.Services.Mes.IpqcParticipantV1>());
+builder.Services.AddScoped<CP6.Core.Services.Mes.IQualityPolicyEvidenceSourceV1>(sp => sp.GetRequiredService<CP6.Core.Services.Mes.IpqcParticipantV1>());
+builder.Services.AddScoped<CP6.Core.Services.Mes.IQualityFamilyChangeSourceV1>(sp => sp.GetRequiredService<CP6.Core.Services.Mes.IpqcParticipantV1>());
+builder.Services.AddScoped<CP6.Core.Services.Mes.IQualityConsumerResultSourceV1>(sp => sp.GetRequiredService<CP6.Core.Services.Mes.IpqcParticipantV1>());
+builder.Services.AddScoped<CP6.Core.Services.Mes.IOutputInspectionSourceV1, CP6.Core.Services.Mes.IpqcOutputPolicyV1>();
+builder.Services.AddScoped<CP6.Core.Services.Mes.IpqcOwnerV1>();
+builder.Services.AddScoped<CP6.Core.Services.Mes.IpqcApprovalV1>();
 builder.Services.AddScoped<CP6.Core.Services.Oa.ApprovalBusinessEvidenceV2>();
 builder.Services.AddScoped<CP6.Core.Services.Wms.FeatureApproval>();
 builder.Services.AddScoped<CP6.Core.Services.Oa.NativeInboxOwnerV2>();
@@ -1401,6 +1421,8 @@ builder.Services.AddScoped<CP6.Core.Services.Wms.ISampleStockService, CP6.Core.S
 
 // 4.20 MSBBWM900 帳票センター
 builder.Services.AddScoped<CP6.Core.Services.Wms.IReportCenterService, CP6.Core.Services.Wms.ReportCenterService>();
+builder.Services.AddScoped<CP6.Core.Services.Wms.ReportAnalyticsOwnerV1>();
+builder.Services.Configure<CP6.Core.Services.Wms.AnalyticsCalendarsV1>(builder.Configuration.GetSection("WmsAnalyticsCalendars"));
 
 // 4.x Space 空间数字底座 P1（ch00）
 // ITenantContext / TenantMiddleware 已全局注册（S 类合规），Space 不再注册任何租户上下文。
@@ -2502,6 +2524,7 @@ using (var scope = app.Services.CreateScope())
     // 上方 D-2 finActions 块仅默认租户（.Any 受行级过滤）；本块照 M-WMS T3b 逐租户显式 TenantId + IgnoreQueryFilters，
     // 覆盖全部租户 admin（否则非默认租户 admin 年结 403）。须置于 Fin 权限块之后（MenuKey 604 已回填、菜单行已在）。幂等。
     CP6.WebApi.Seed.FinPeriodPermissionSeed.EnsureSeeded(db);
+    CP6.WebApi.Seed.FundsEvidencePermissionSeed.EnsureSeeded(db);
     if (db.Database.IsNpgsql())
     {
         CP6.WebApi.Seed.FinCostViewSeed.EnsureSeeded(db);
@@ -3869,7 +3892,8 @@ app.UseHealthChecks(
 // 路由已匹配。认证、请求校验和授权可能在 MVC 之前结束请求，此时结果过滤器不会执行。
 app.Use(static (context, next) =>
 {
-    if (context.GetEndpoint()?.Metadata.GetMetadata<CP6.WebApi.Controllers.Mes.WorkOrderCandidateNoStoreAttribute>() is not null)
+    if (context.GetEndpoint()?.Metadata.GetMetadata<CP6.WebApi.Controllers.Mes.WorkOrderCandidateNoStoreAttribute>() is not null
+        || context.GetEndpoint()?.Metadata.GetMetadata<CP6.WebApi.Controllers.Wms.SpaceAdoptionNoStoreAttribute>() is not null)
     {
         context.Response.OnStarting(static state =>
         {

@@ -32,7 +32,7 @@ export interface EditorCommandEnvelope {
   leaseId: string
   expectedFloorRevision: number
   expectedContentRevision: number
-  expectedContentHash: string
+  expectedContentHash?: string
   commands: Array<EditorCommandInput & { commandId: string }>
 }
 
@@ -119,7 +119,7 @@ export const designElementsApi = {
   createEnvelope(
     expectedFloorRevision: number,
     expectedContentRevision: number,
-    expectedContentHash: string,
+    expectedContentHash: string | undefined,
     clientInstanceId: string,
     leaseId: string,
     commands: readonly EditorCommandInput[],

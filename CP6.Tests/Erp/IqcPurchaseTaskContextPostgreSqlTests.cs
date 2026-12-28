@@ -204,7 +204,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             }
         }
 
-        private static async Task<IqcPolicyFixture> PrepareIqcPolicy(Harness h, QualityFixture professional)
+        private static async Task<IqcPolicyFixture> PrepareIqcPolicy(Harness h, QualityFixture professional,
+            string minimum = "40")
         {
             var specification = await QualityApprove(h, professional, "REAL");
             foreach (var action in new[] { "query", "add", "policy-draft", "plan-approve", "policy-approve", "policy-control" })
@@ -215,7 +216,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var document = professional.Document.Reference;
             var end = DateTimeOffset.UtcNow.AddHours(12);
             var scope = new QualityPolicyScopeV1(source.Product, source.Site, "IQC", "PURCHASE_RECEIPT",
-                source.Purposes.Single(), unit, "40", "100", DateTimeOffset.UnixEpoch, end, null, document, null, null, null);
+                source.Purposes.Single(), unit, minimum, "100", DateTimeOffset.UnixEpoch, end, null, document, null, null, null);
             var rule = new QualityCharacteristicV1(Assert.Single(source.Requirements).Id, "FULL_COUNT", document, "ALL", [], null);
             var terms = new QualitySourceOriginalV1(scope.Product, scope.Site, scope.Stage, scope.SourceKind, scope.Purpose,
                 scope.From, end, [document], document, document, "NONCONSUMPTIVE", [rule], null, scope);
@@ -241,14 +242,15 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
         private static QualityPolicyOwnerV1 IqcPolicyOwner(Harness h, QualityFixture professional, GoodsReceiptProviderV1 provider,
             IqcFamilyEvidence? family = null, IQualityConsumerResultSourceV1? result = null,
-            IQualityConsumerResultSourceV1? stockResult = null, IQualityTechnicalNaSourceV1? technical = null)
+            IQualityConsumerResultSourceV1? stockResult = null, IQualityTechnicalNaSourceV1? technical = null,
+            IQualityPolicyPopulationSourceV1? population = null)
         {
             var owner = PolicyAuthority(h);
             var fence = ScopeFence(h);
             var baseline = Baselines(h, professional.Files);
             return new(h.Db, owner, fence, new("REAL"), Specifications(h, professional.Files, "REAL"), baseline,
                 new(h.Db, owner, fence, baseline, new("REAL")), Documents(h, professional.Files),
-                technicalAuthorities: [technical ?? new SimulatedMasterNa("REAL")], populationSources: [provider],
+                technicalAuthorities: [technical ?? new SimulatedMasterNa("REAL")], populationSources: [population ?? provider],
                 evidenceSources: family == null ? [] : [family], familySources: family == null ? [] : [family],
                 consumerResults: result == null ? [] : stockResult == null ? [result] : [result, stockResult]);
         }
@@ -266,6 +268,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             public string SourceOwner => domain.Owner;
             public string Owner => "QA-IQC";
             internal QualityFamilyChangeV1 Registration => registration;
+            internal EngineeringSourceRefV1 Domain => domain;
+            internal Dictionary<EngineeringSourceRefV1, QualityFamilyChangeV1> AdditionalLeaves { get; } = [];
 
             private bool Available(CP6Context db, Guid actor, Guid environment, string mode) =>
                 ReferenceEquals(db, h.Db) && db.CurrentTenantId == h.Tenant && db.Database.CurrentTransaction != null &&
@@ -273,12 +277,15 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
             public Task<bool> CanReadOriginalAsync(CP6Context db, Guid actor, Guid environment, string mode,
                 EngineeringSourceRefV1 reference, CancellationToken ct) =>
-                Task.FromResult(Available(db, actor, environment, mode) && reference == domain);
+                Task.FromResult(Available(db, actor, environment, mode) && (reference == domain || AdditionalLeaves.ContainsKey(reference)));
 
             public Task<QualityAuthorizedFamilyChangeV1?> HoldAuthorizedChangeAsync(CP6Context db, Guid actor,
-                Guid environment, string mode, Guid request, CancellationToken ct) =>
-                Task.FromResult<QualityAuthorizedFamilyChangeV1?>(actor == h.User && Available(db, actor, environment, mode) &&
-                    request == registration.RequestKey ? new(registration, db.Database.CurrentTransaction!, h.Tenant, environment, mode) : null);
+                Guid environment, string mode, Guid request, CancellationToken ct)
+            {
+                var original = AdditionalLeaves.Values.Append(registration).SingleOrDefault(r => r.RequestKey == request);
+                return Task.FromResult<QualityAuthorizedFamilyChangeV1?>(actor == h.User && Available(db, actor, environment, mode) &&
+                    original != null ? new(original, db.Database.CurrentTransaction!, h.Tenant, environment, mode) : null);
+            }
         }
     }
 }

@@ -457,14 +457,19 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var priceView = UseElement(await owner.Detail(price.Id, "PRICE_DRAFT", default));
         var withdrawal = new RfqRef("SUPPLIER_CONTROL", "本次撤回凭证", "1");
         var cutAt = DateTimeOffset.UtcNow.AddMinutes(-1);
+        var withdrawnLineId = Guid.Parse(quoteLines[0]);
+        var remainingLineId = Guid.Parse(quoteLines[1]);
         await RfqSource(h, withdrawal.Owner, withdrawal.Id, withdrawal.Version, "WITHDRAWAL", new RfqWithdrawalProof(
-            supplier.Code, quote, [Guid.Parse(quoteLines[0])], cutAt, evidence));
+            supplier.Code, quote, [withdrawnLineId], cutAt, evidence));
         await RfqPost(owner, "quote.withdraw", $"quote-versions/{quote:D}/withdraw", quote,
             new RfqQuoteWithdrawal(qv, "供应商仅撤回第一行", cutAt, [quoteLines[0]], withdrawal));
         var review = RfqResource(await RfqPost(owner, "compare", "comparisons", null, comp with { EvaluationAt = DateTimeOffset.UtcNow }));
         var options = UseElement(await owner.Detail(review.Id, "COMPARISON", default)).GetProperty("data").GetProperty("candidates").EnumerateArray().ToArray();
-        Assert.Contains("RFQ_QUOTE_WITHDRAWN", options[0].GetProperty("reasons").GetRawText());
-        Assert.True(options[1].GetProperty("comparable").GetBoolean());
+        Assert.Equal(2, options.Length);
+        var withdrawn = Assert.Single(options, option => option.GetProperty("quoteLineId").GetGuid() == withdrawnLineId);
+        var remaining = Assert.Single(options, option => option.GetProperty("quoteLineId").GetGuid() == remainingLineId);
+        Assert.Contains("RFQ_QUOTE_WITHDRAWN", withdrawn.GetProperty("reasons").EnumerateArray().Select(reason => reason.GetString()));
+        Assert.True(remaining.GetProperty("comparable").GetBoolean());
         Assert.Equal(archived, UseElement(await owner.Detail(selection, "SELECTION", default)).GetProperty("data").GetRawText());
         Assert.Equal(priceView.GetRawText(), UseElement(await owner.Detail(price.Id, "PRICE_DRAFT", default)).GetRawText());
         await using (var tx = await h.Db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable))

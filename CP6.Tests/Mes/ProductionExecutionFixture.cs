@@ -30,8 +30,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private sealed class SimulatedSite : IProductionEvidenceSourceV1
     {
         internal ProductionEvidenceV1? Current;
+        internal ProductionScopeMappingV1? Mapping;
         internal bool RevokeAtCommit;
         internal bool Visible = true;
+        internal Guid? IpqcReader;
         internal Guid? RevokeCompletionAtCommit;
         private Guid? hiddenCompletion;
         internal readonly Dictionary<Guid, ProductionScopeV1> Scopes = [];
@@ -48,7 +50,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
         internal void RestoreCompletion() => hiddenCompletion = RevokeCompletionAtCommit = null;
         public Task<bool> CanDiscloseAsync(CP6Context transaction, Guid actor, ProductionEvidenceV1 evidence, CancellationToken ct) =>
-            Task.FromResult(Visible && actor == evidence.Scope.Authority.ActorId && evidence.Source.Id != hiddenCompletion);
+            Task.FromResult(Visible && (actor == evidence.Scope.Authority.ActorId || actor == IpqcReader) && evidence.Source.Id != hiddenCompletion);
     }
 
     private sealed class ExecutionFixture(Harness h, ProductionExecutionOwnerV1 owner, SimulatedSite site, Guid root,
@@ -98,7 +100,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 actuals[index], "0", "100", context.Operations[index].Revision, action, action == "REPORT" ? mode : "NONE",
                 good, defect, FactTime(at), parts.ToArray(), limits.Select(l => new ProductionMeterV1(l.Limit,
                     l.Limit.Unit == "EA" ? "100" : "1")).ToArray(), [run], index == 0 ? materials : [])
-                { Transfers = transfer == null ? null : [transfer] };
+                { Transfers = transfer == null ? null : [transfer], ScopeMapping = site.Mapping };
             var candidate = await owner.ContextAsync(no);
             return new(Guid.NewGuid(), candidate.Operations[index].Intent!);
         }
@@ -120,14 +122,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private Task<ExecutionFixture> PrepareExecution(Harness h) => PrepareExecutionTargets(h, [Guid.NewGuid()]);
 
     private async Task<ExecutionFixture> PrepareExecutionTargets(Harness h, Guid[] basisDomains, bool sameCode = false,
-        bool repeatUnitStart = false)
+        bool repeatUnitStart = false, bool scopeRegistered = false)
     {
         var facts = await PrepareFacts(h);
         var machine = Assert.Single(await new ResourceSourceOwnerV1(h.Db, facts.Authority).ListAsync("MACHINE")).Reference;
         var site = (await facts.Gate.ReadAsync("MACHINE", machine.Id)).EffectPlan!.Site;
         foreach (var action in new[] { "query", "add", "start", "release", ViewPermission }) await EngineeringAction(h, OperationsOwnerV1.Mes, action);
         foreach (var action in new[] { "query", "start", "report", "complete" }) await EngineeringAction(h, OperationsOwnerV1.Production, action);
-        await RegisterScope(h);
+        if (!scopeRegistered) await RegisterScope(h);
         var a = ExecutionAuthority(h);
         var fence = ScopeFence(h);
         EngineeringSourceRefV1 RefFor(string name) => new(name, Guid.NewGuid(), "1", MaterialValuesV1.Digest(name));

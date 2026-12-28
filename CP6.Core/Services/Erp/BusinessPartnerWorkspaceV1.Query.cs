@@ -219,7 +219,8 @@ public sealed partial class BusinessPartnerWorkspaceV1
             if (original.UseKey != row.UseKey || original.Bp.BpId != bp || original.Bp.LegalEntityKey != legal)
                 throw BpUseScopeGate.Unproven();
             // 本页只证明当前伙伴下的原凭证。仍需其他 Owner 范围证明时只披露安全引用。
-            var canDisclose = full && original.AccountId is null && original.DependencyRefs.Length == 0;
+            var canDisclose = full && original.Consumer.Owner != "Main.QTN" &&
+                original.AccountId is null && original.DependencyRefs.Length == 0;
             var changes = canDisclose
                 ? new[] { new { field = "useReceipt", value = (object)original } }
                 : new[]

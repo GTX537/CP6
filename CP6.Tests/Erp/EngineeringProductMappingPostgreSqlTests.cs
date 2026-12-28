@@ -29,7 +29,15 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private static EngineeringProductCommandV1 ReviseEngineering(EngineeringProductVersionV1 value, EngineeringProductInputV1 input) => new() { OperationId = Guid.NewGuid(), ProductId = value.Reference.Id, Action = "REVISE", ExpectedVersion = value.Reference.Version, Product = input };
     private static async Task EngineeringAction(Harness h, string menuKey, string action)
     {
+        await StageMenuActions(h, menuKey, action);
+        await h.Db.SaveChangesAsync(); h.Db.ChangeTracker.Clear();
+    }
+
+    private static async Task StageMenuActions(Harness h, string menuKey, params string[] actions)
+    {
         var menu = await h.Db.Sys_Menus.SingleOrDefaultAsync(row => row.MenuKey == menuKey);
+        if (menuKey == "wms-replenish" && menu is { MenuId: not 423 })
+            throw new InvalidOperationException("补货测试菜单 wms-replenish 的编号必须为 423。");
         if (menu == null)
         {
             var id = menuKey switch
@@ -37,16 +45,25 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 "space-site" => 9151,
                 "wms-inbound-receipt" => 406,
                 "wms-stock-qc" => 429,
+                "wms-replenish" => 423,
                 _ => 9144
             };
-            // Related Owner suites share the fixture database. A different menu already using
-            // the preferred fixture id must not prevent genuine cross-feature verification.
-            if (await h.Db.Sys_Menus.AnyAsync(m => m.MenuId == id)) id = checked(await h.Db.Sys_Menus.MaxAsync(m => m.MenuId) + 1);
-            menu = new() { MenuId = id, MenuKey = menuKey, MenuName = menuKey }; h.Db.Sys_Menus.Add(menu);
+            // 补货撤权用例直接引用 423，其他菜单可在首选编号被占用时另取编号。
+            if (await h.Db.Sys_Menus.AnyAsync(m => m.MenuId == id))
+            {
+                if (id == 423) throw new InvalidOperationException("补货测试菜单编号 423 已被其他菜单占用。");
+                id = checked(await h.Db.Sys_Menus.MaxAsync(m => m.MenuId) + 1);
+            }
+            menu = new() { MenuId = id, MenuKey = menuKey, MenuName = id == 423 ? "Replenishment" : menuKey };
+            h.Db.Sys_Menus.Add(menu);
         }
-        if (!await h.Db.Sys_MenuActions.AnyAsync(row => row.MenuId == menu.MenuId && row.ActionCode == action)) h.Db.Sys_MenuActions.Add(new() { MenuId = menu.MenuId, ActionCode = action, ActionName = action });
-        if (!await h.Db.Sys_RoleActions.AnyAsync(row => row.MenuId == menu.MenuId && row.RoleId == 72 && row.ActionCode == action)) h.Db.Sys_RoleActions.Add(new() { RoleId = 72, MenuId = menu.MenuId, ActionCode = action });
-        await h.Db.SaveChangesAsync(); h.Db.ChangeTracker.Clear();
+        foreach (var action in actions.Distinct())
+        {
+            if (!await h.Db.Sys_MenuActions.AnyAsync(row => row.MenuId == menu.MenuId && row.ActionCode == action))
+                h.Db.Sys_MenuActions.Add(new() { MenuId = menu.MenuId, ActionCode = action, ActionName = action });
+            if (!await h.Db.Sys_RoleActions.AnyAsync(row => row.MenuId == menu.MenuId && row.RoleId == 72 && row.ActionCode == action))
+                h.Db.Sys_RoleActions.Add(new() { RoleId = 72, MenuId = menu.MenuId, ActionCode = action });
+        }
     }
     private static async Task<Guid> PhysicalSite(Harness h, string code)
     { var site = new Space_Site { SiteCode = code, SiteName = code, Creator = "price-owner", Enable = true }; h.Db.Space_Sites.Add(site); await h.Db.SaveChangesAsync(); h.Db.ChangeTracker.Clear(); return site.Id; }

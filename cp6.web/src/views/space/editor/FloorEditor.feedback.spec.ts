@@ -170,6 +170,15 @@ async function mountEditor(locale = 'ja', scene = makeScene()) {
 }
 
 describe('FloorEditor tool feedback', () => {
+  it('保存遇到正式引用时给出保留原库位的提示', async () => {
+    const error = vi.spyOn(ElMessage, 'error').mockImplementation(() => undefined as never)
+    const { wrapper, store } = await mountEditor('zh-CN')
+    vi.spyOn(store, 'save').mockRejectedValueOnce({ response: { status: 409, data: { message: 'SPACE_LOCATION_REFERENCED' } } })
+    await wrapper.findAll('button').find(button => button.text() === '保存')!.trigger('click')
+    await flushPromises()
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('保留原库位'))
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
     sceneStageInstances.length = 0
