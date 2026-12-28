@@ -22,7 +22,7 @@ public sealed partial class BusinessPartnerWorkspaceV1
 
     internal sealed record QuoteMapping(BpUseMappingProof Proof, BpUseSourceRef[] References,
         Func<CancellationToken, Task> Verify, string Generation, Func<CancellationToken, Task> RequireHeld,
-        Action<DateTimeOffset> CheckTerms);
+        Action<DateTimeOffset> CheckTerms, Guid? RenewalId, Func<CancellationToken, Task>? CheckRenewal = null);
 
     private Task<string> QuoteMappingGeneration(CancellationToken ct) =>
         db.Database.SqlQueryRaw<string>("""
@@ -30,19 +30,30 @@ public sealed partial class BusinessPartnerWorkspaceV1
             """).SingleAsync(ct);
 
     internal async Task<QuoteMapping> HoldQuoteMapping(OperationsAccessV1 access, NpgsqlTransaction tx,
-        CommercialIntakeService.QuoteSource source, string code, FormalQuoteOwnerV1.PartnerValidation validation, CancellationToken ct)
+        CommercialIntakeService.QuoteSource source, string code, FormalQuoteOwnerV1.PartnerValidation validation, CancellationToken ct,
+        Guid? renewalId = null, Func<Task>? holdPartner = null)
     {
         var legal = source.Origin.Legal;
         if (mappingAuthority == null || !access.OwnsContext(db) || !access.HoldsWriteFence || validation.Intake != source ||
             source.Origin.AccountId is not { } account || account == Guid.Empty) throw BpUseScopeGate.Unproven();
         await source.RequireHeld(db, tx, access.ActorId, ct);
+        if (renewalId != null)
+        {
+            if (renewalId == Guid.Empty || !access.Authorities.Any(a => a.Resource == FormalQuoteOwnerV1.Resource &&
+                a.Action == "customer.decide" && a.Source.SubjectId == access.ActorId) ||
+                !await db.Database.SqlQuery<bool>($"""
+                    SELECT main_bp.use_scope_held({Tenant},{legal},false) AND NOT main_bp.use_scope_held({Tenant},{legal},true) AS "Value"
+                    """).SingleAsync(ct)) throw BpUseScopeGate.LockUnproven();
+            await CP6.Core.Services.Plm.EngineeringQuoteStoreV1.RequireCommitted(db, ct);
+        }
         var read = await access.ActionAsync(Resource, MappingRead, ct);
         // 保存点可能在受理锁之后、映射锁之前。只有映射自己的事务标记消失才允许重取。
         var previous = validation.Mapping;
         var held = await QuoteMappingGeneration(ct);
         if (held != "")
         {
-            if (previous == null || previous.Generation != held || previous.Proof.Current.BusinessPartnerKey != code)
+            if (previous == null || previous.Generation != held || previous.Proof.Current.BusinessPartnerKey != code ||
+                previous.RenewalId != renewalId)
                 throw BpUseScopeGate.LockUnproven();
             await MappingAccess(read, legal, false, ct);
             await previous.Verify(ct);
@@ -66,6 +77,23 @@ public sealed partial class BusinessPartnerWorkspaceV1
         var original = await FindMappingEvent(legal, account, null, revision, false, ct);
         if (original == null || RequireMappingEvent(original).BpKey != code) throw BpUseScopeGate.Unproven();
         await MappingAccess(read, legal, false, ct);
+        BpMappingRenewalV1? renewal = null;
+        if (renewalId is { } id)
+        {
+            // 在同一法人门内先持伙伴及其依赖，再按指定编号开封。原观察保留为关系的身份依据。
+            if (holdPartner != null) await holdPartner();
+            else await RequireRenewalPartner(access, proof.Partner, legal, code, ct);
+            await RequireRenewalGuards(ct);
+            var envelope = await OpenRenewal(id, legal, ct);
+            renewal = envelope.Proof;
+            var expected = new BpMappingRenewalCommandV1(renewal.Binding.Command.CommandId, legal, account,
+                proof.Partner, revision, current.SemanticHash);
+            if (renewal.Binding != RenewalBinding(expected, renewal.Binding.Actor, selected, observation) ||
+                envelope.Observation.Code != observation.Code || renewal.SourceAsOf <= observation.SourceAsOf)
+                throw BpUseScopeGate.Unproven();
+            observation = envelope.Observation;
+            VerifyQuoteAccount(account, selected.Account, observation, mappingAuthority, renewal.TrustHash);
+        }
 
         var generation = Guid.NewGuid().ToString("D");
         async Task RequireHeld(CancellationToken token)
@@ -83,26 +111,21 @@ public sealed partial class BusinessPartnerWorkspaceV1
 
         async Task VerifyRows(CancellationToken token)
         {
-            await ErpOrderAuthoritativePartnerUseSource.RequireMappingGuards(db, token);
-            if (!await db.Database.SqlQuery<bool>($"""
-                SELECT EXISTS(SELECT FROM main_bp.mapping_slots s
-                  JOIN main_bp.mapping_reverse_claims c USING(tenant_id,legal_entity_key,account_id,revision)
-                  JOIN main_bp.mapping_use_guards g USING(tenant_id,legal_entity_key,account_id,revision)
-                  JOIN main_bp.mapping_account_identities a USING(tenant_id,account_id)
-                 WHERE s.tenant_id={Tenant} AND s.legal_entity_key={legal} AND s.account_id={account}
-                   AND s.scope_identity={selected.Scope} AND s.revision={revision} AND s.decision_position={signed.Position}
-                   AND NOT s.owner_conflict AND c.bp_id={proof.Partner} AND g.active AND g.semantic_hash={current.SemanticHash}
-                   AND g.account_business_version={observation.IdentityVersion} AND g.authority_hash={observation.AuthorityHash}
-                   AND a.identity_hash={observation.IdentityHash}
-                   AND NOT EXISTS(SELECT FROM main_bp.mapping_owner_decisions d WHERE d.tenant_id=s.tenant_id
-                     AND d.legal_entity_key=s.legal_entity_key AND d.account_id=s.account_id AND d.position>s.decision_position)
-                   AND NOT EXISTS(SELECT FROM main_bp.mapping_revisions r WHERE r.tenant_id=s.tenant_id
-                     AND r.legal_entity_key=s.legal_entity_key AND r.account_id=s.account_id AND r.revision>s.revision)) AS "Value"
-                """).SingleAsync(token)) throw BpUseScopeGate.Unproven();
+            await RequireCurrentMappingRows(selected, observation, token);
+            if (renewal != null)
+            {
+                await RequireRenewalGuards(token);
+                if ((await OpenRenewal(renewal.ProofId, legal, token)).Proof != renewal) throw BpUseScopeGate.Unproven();
+            }
         }
 
         void CheckTerms(DateTimeOffset at)
         {
+            if (renewal != null)
+            {
+                RenewalTerms(at, renewal, selected, mappingAuthority);
+                return;
+            }
             if (at < observation.SourceAsOf || at >= observation.Expires ||
                 !VerifyCurrentOwnerSelection(signed, selected.Decision, mappingAuthority, account, selected.Scope, revision,
                     code, observation.IdentityVersion, at)) throw BpUseScopeGate.Unproven();
@@ -111,8 +134,14 @@ public sealed partial class BusinessPartnerWorkspaceV1
             new(selected.Account.Authority, account.ToString("D"), observation.IdentityVersion, observation.BodyHash, AccountIdentityPurpose),
             new(selected.Decision.Authority, signed.DecisionId.ToString("D"), Revision(signed.Position), signed.Digest, DecisionAuthorityPurpose),
             new(DirectoryOwner, original.EventId.ToString("D"), Revision(revision), original.BodyHash, "ACCOUNT_BUSINESS_PARTNER")],
-            Verify, generation, RequireHeld, CheckTerms);
-        if (previous != null)
+            Verify, generation, RequireHeld, CheckTerms, renewalId);
+        if (renewal != null)
+        {
+            Task CheckRenewal(CancellationToken last) => RequireConsistentObservations(legal, account, observation, last);
+            await CheckRenewal(ct);
+            mapping = mapping with { References = [.. mapping.References, renewal.Reference], CheckRenewal = CheckRenewal };
+        }
+        if (previous != null || renewal != null)
         {
             await VerifyRows(ct);
             CheckTerms(await validation.DatabaseTime(ct));
@@ -127,19 +156,46 @@ public sealed partial class BusinessPartnerWorkspaceV1
         return validation.Mapping = mapping;
     }
 
+    private async Task RequireCurrentMappingRows(ErpOrderAuthoritativePartnerUseSource.Selection selected,
+        MappingAccount observation, CancellationToken token)
+    {
+        var proof = selected.Proof;
+        var legal = proof.Current.LegalEntityKey;
+        var account = proof.Current.AccountId;
+        var revision = proof.ExpectedRevision;
+        var signed = selected.Signed;
+        await ErpOrderAuthoritativePartnerUseSource.RequireMappingGuards(db, token);
+        if (!await db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS(SELECT FROM main_bp.mapping_slots s
+              JOIN main_bp.mapping_reverse_claims c USING(tenant_id,legal_entity_key,account_id,revision)
+              JOIN main_bp.mapping_use_guards g USING(tenant_id,legal_entity_key,account_id,revision)
+              JOIN main_bp.mapping_account_identities a USING(tenant_id,account_id)
+             WHERE s.tenant_id={Tenant} AND s.legal_entity_key={legal} AND s.account_id={account}
+               AND s.scope_identity={selected.Scope} AND s.revision={revision} AND s.decision_position={signed.Position}
+               AND NOT s.owner_conflict AND c.bp_id={proof.Partner} AND g.active AND g.semantic_hash={proof.Current.SemanticHash}
+               AND g.account_business_version={observation.IdentityVersion} AND g.authority_hash={observation.AuthorityHash}
+               AND a.identity_hash={observation.IdentityHash}
+               AND NOT EXISTS(SELECT FROM main_bp.mapping_owner_decisions d WHERE d.tenant_id=s.tenant_id
+                 AND d.legal_entity_key=s.legal_entity_key AND d.account_id=s.account_id AND d.position>s.decision_position)
+               AND NOT EXISTS(SELECT FROM main_bp.mapping_revisions r WHERE r.tenant_id=s.tenant_id
+                 AND r.legal_entity_key=s.legal_entity_key AND r.account_id=s.account_id AND r.revision>s.revision)) AS "Value"
+            """).SingleAsync(token)) throw BpUseScopeGate.Unproven();
+    }
+
     private sealed record QuoteAccountTrust(Guid TenantId, Guid OrganizationId, string LegalEntityKey, string Purpose,
         string Authority, string Epoch, string KeyId, string Path, string Nonce, string RequestHash, string BodyHash,
         string SignatureBase64, string Algorithm);
 
     // 只使用已封存的响应和签认。请求主体是原观察人，当前报价人另过 mapping.read。
     private void VerifyQuoteAccount(Guid account, BusinessPartnerMappingAuthorityBindingV1 authority,
-        MappingAccount row, BusinessPartnerMappingAuthorityV1 verifier)
+        MappingAccount row, BusinessPartnerMappingAuthorityV1 verifier, string? trustHash = null)
     {
         byte[]? body = null, trust = null;
         try
         {
             body = Protect("mapping-account", row.Id).Unprotect(row.Original);
             trust = Protect("mapping-account-trust", row.Id).Unprotect(row.Trust);
+            if (trustHash != null && RawDigest(trust) != trustHash) throw BpUseScopeGate.Unproven();
             var identity = ParseAccountOriginal(body, account);
             var signed = JsonSerializer.Deserialize<QuoteAccountTrust>(trust, Json);
             if (identity.Availability != "FOUND" || identity.Code != row.Code || identity.Status != row.Status ||
