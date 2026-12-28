@@ -53,13 +53,17 @@ internal static class StockPostingProviderV1
         StockPlanContractV1.Digest("STK-SOURCE-SCOPE/1",new {Environment=environment,Mode=mode,Sandbox=sandbox,Scope=scope});
 
     internal static StockPostingSourceCutV1 Validate(CP6Context db,OperationsAccessV1 access,IStockQuantitySourceV1 provider,
-        ReturnStockPlanRefV1 intent,StockPostingAuthorityV1 source)
+        ReturnStockPlanRefV1 intent,StockPostingAuthorityV1 source) =>
+        ValidateOriginal(db, access, provider.Producer, intent, source);
+
+    internal static StockPostingSourceCutV1 ValidateOriginal(CP6Context db, OperationsAccessV1 access, string producer,
+        ReturnStockPlanRefV1 intent, StockPostingAuthorityV1 source)
     {
         if (!access.OwnsContext(db) || source.Scope.Tenant!=db.CurrentTenantId || source.Scope.Actor!=access.ActorId ||
             db.Database.CurrentTransaction==null || !ReferenceEquals(source.Scope.Transaction,db.Database.CurrentTransaction) ||
             source.Scope.Environment==Guid.Empty || (source.Scope.Mode=="DEMO" ? source.Scope.Sandbox.GetValueOrDefault()==Guid.Empty : source.Scope.Sandbox!=null) || source.Scope.Mode is not ("REAL" or "DEMO") || source.Intent!=intent ||
-            source.Manifest.Parent.Producer!=provider.Producer || source.Manifest.AuthorityRef!=source.Authority) throw Invalid();
-        var transport=new StockSourceCanonicalV1(provider.Producer,source.Manifest.Parent.ExecutionKey);
+            source.Manifest.Parent.Producer!=producer || source.Manifest.AuthorityRef!=source.Authority) throw Invalid();
+        var transport=new StockSourceCanonicalV1(producer,source.Manifest.Parent.ExecutionKey);
         var alias=source.Alias;
         if (source.Canonical==transport ? alias!=null : alias==null || alias.Canonical!=source.Canonical || alias.Transport!=transport ||
             alias.Decision==null || alias.Decision.Owner!=source.Canonical.Producer || string.IsNullOrWhiteSpace(alias.Decision.Id) ||

@@ -71,7 +71,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
         private static async Task<ManagedCase> PrepareMoveAsync(MoveFixture fixture, StockPostingAuthorityV1 original,
             MoveClaim? claims = null, bool isolate = false, bool metered = false,
-            StockMoveTransitV1[]? transit = null, StockPostingAuthorityV1? dispatched = null)
+            StockMoveTransitV1[]? transit = null, StockPostingAuthorityV1? dispatched = null,
+            IqcInspectionOwnerV1? inspection = null)
         {
             var h = fixture.H;
             var db = h.Db;
@@ -119,7 +120,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                     return await StockMoveBatchV1.GrantsAsync(db, reader, issued!, address, effects, registration, ct);
                 }, default);
             }
-            var source = new ManagedSource(quantity, iqc, registration, roster?.At(db).Authority ?? new ReservationAuthorityV1([]))
+            var source = new ManagedSource(quantity, inspection ?? iqc, registration, roster?.At(db).Authority ?? new ReservationAuthorityV1([]))
                 { Signed = signed };
             var key = StockMoveBatchV1.Key(plan, registration, proof, grants);
             var segments = StockMoveBatchV1.Segments(plan, effects, registration);
