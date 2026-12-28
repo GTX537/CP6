@@ -14,17 +14,28 @@ namespace CP6.Tests.Erp;
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     private async Task<(ExecutionFixture Execution, PolicyFixture Policy, QualityPolicyRefV1 Plan, QualityPolicyRefV1 Active)>
-        RevisionPolicy(Harness h, string stage)
+        RevisionPolicy(Harness h, string stage, bool measurements = false)
     {
         var professional = await QualitySetup(h);
         // 文档流已登记范围。先由设备夹具按原编号建立工单菜单，两个所有者复用同一菜单和租户。
         var execution = await PrepareExecutionTargets(h, [Guid.NewGuid()], scopeRegistered: true);
         professional = professional with { Create = professional.Create with
             { Body = professional.Create.Body! with { Stage = stage, Purposes = ["PRODUCTION"] } } };
+        if (measurements)
+        {
+            await GrantUomProfile(h);
+            var mm = await MakeUnit(Units(h), BaseUnit("QA-IPQC-MM", "LENGTH", 2));
+            var original = professional.Create.Body!;
+            var label = original.Requirements.Single() with { Definition = "CODE:OK|NG" };
+            var length = label with { Id = "length", Characteristic = "长度", Method = "量具测量",
+                Definition = "按批准上下限", LowerLimit = "9.99", UpperLimit = "10.01", Unit = mm.Reference };
+            professional = professional with { Create = professional.Create with
+                { Body = original with { Requirements = [label, length] } } };
+        }
         var spec = await QualityApprove(h, professional);
         foreach (var action in new[] { "query", "add", "edit", "policy-draft", "plan-approve", "policy-approve", "policy-control" })
             await EngineeringAction(h, OperationsOwnerV1.Quality, action);
-        await GrantUomProfile(h);
+        if (!measurements) await GrantUomProfile(h);
         var unit = await MakeUnit(Units(h), BaseUnit("QA-IPQC-EA", "COUNT", 0));
         var body = spec.Version.Body;
         var doc = professional.Document.Reference;
@@ -33,14 +44,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var from = stage == "IPQC" ? occurrence : now.AddMinutes(-1);
         var scope = new QualityPolicyScopeV1(body.Product, body.Site, stage, stage == "IPQC" ? "OPERATION" : "OUTPUT",
             body.Purposes.Single(), unit.Reference, "1", "100", from, now.AddHours(3), null, doc, null, null, null);
-        var term = new QualityCharacteristicV1(body.Requirements.Single().Id, "FULL_COUNT", doc, "ALL", [], null);
+        var rules = body.Requirements.Select(r => new QualityCharacteristicV1(r.Id, "FULL_COUNT", doc, "ALL", [], null)).ToArray();
         var issued = new QualitySourceOriginalV1(scope.Product, scope.Site, scope.Stage, scope.SourceKind, scope.Purpose,
-            scope.From, scope.Until, [doc], doc, doc, "NONCONSUMPTIVE", [term], null, scope);
+            scope.From, scope.Until, [doc], doc, doc, "NONCONSUMPTIVE", rules, null, scope);
         var na = await PublishedQualitySource(h, "MASTER", "QAP-REQ-TECHNICAL-NA-1", issued);
         var binding = new QualityTechnicalBindingV1(scope, spec.Version.Reference, spec.ControlReference,
             null, na, null, null, NaControl(na, 1, true));
         var terms = await PublishedQualitySource(h, "QUALITY", "QAP-STANDARD-1", issued);
-        var input = new QualityPolicyInputV1("制造检验续登", "REQUIRED", [binding], terms, [term], null, null, null);
+        var input = new QualityPolicyInputV1("制造检验续登", "REQUIRED", [binding], terms, rules, null, null, null);
         var fixture = new PolicyFixture(professional, input, issued, Policies(h, professional.Files),
             Policies(DecisionActor(h, professional.First), professional.Files));
         var plan = await PolicyStep(fixture.Author, await PolicyApproved(fixture, "PLAN", input, verifyCreateReplay: false), "FREEZE");

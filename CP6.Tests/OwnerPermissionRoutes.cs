@@ -127,6 +127,9 @@ internal static class OwnerPermissionRoutes
         ("POST", "/api/mes/machines/operations"),
         ("POST", "/api/mes/inspections/ipqc/resolutions"),
         ("POST", "/api/mes/inspections/ipqc/tasks"),
+        ("POST", "/api/mes/inspections/ipqc/{root:guid}/tasks/{task:guid}/observations"),
+        ("POST", "/api/mes/inspections/ipqc/{root:guid}/tasks/{task:guid}/observations/{observation:guid}/corrections"),
+        ("POST", "/api/mes/inspections/ipqc/{root:guid}/tasks/{task:guid}/reviews"),
         // QualitySpecificationController
         ("POST", "/api/quality-specification/owner-v1/commands"),
         ("POST", "/api/quality-specification/owner-v1/operations/{id:guid}/close"),

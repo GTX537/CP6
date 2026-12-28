@@ -10,7 +10,7 @@ namespace CP6.Core.Services.Mes;
 
 public sealed partial class IpqcOwnerV1(CP6Context db, OperationsOwnerV1 owner, ScopeAuthorizationFenceV1 fence,
     QualitySpecificationRuntimeV1 runtime, ProductionExecutionOwnerV1 execution, QualityPolicyOwnerV1 quality,
-    IpqcParticipantV1 participant)
+    IpqcParticipantV1 participant, IEnumerable<IIpqcEligibilitySourceV1>? eligibilitySources = null)
 {
     private IpqcStoreV1 Store => new(db, fence.EnvironmentId, runtime.EvidenceMode);
     private const string Resolve = "ipqc.resolve", Bind = "ipqc.bind";
@@ -239,8 +239,14 @@ public sealed partial class IpqcOwnerV1(CP6Context db, OperationsOwnerV1 owner, 
     public Task<IpqcTaskV1> ReadAsync(Guid root, Guid id, string revision, CancellationToken ct = default) =>
         Run(root, Bind, false, async (a, t) =>
         {
-            if (revision != "1") throw Hidden();
-            return await VerifyTask(a, await Store.Read(root, id, false, t), t);
+            if (!Version(revision)) throw Hidden();
+            var first = await VerifyTask(a, await Store.Read(root, id, false, t), t);
+            if (revision == "1") return first;
+            var number = long.Parse(revision, System.Globalization.CultureInfo.InvariantCulture);
+            var row = (await Store.History(root, id, t)).SingleOrDefault(x => x.Revision == number) ?? throw Hidden();
+            VerifyIdentity(first, row);
+            var next = first with { State = row.State, Revision = revision, Digest = "" };
+            return next with { Digest = Digest(next) };
         }, ct);
 
     public Task<IpqcTaskV1> OriginalAsync(Guid root, Guid operation, CancellationToken ct = default) =>

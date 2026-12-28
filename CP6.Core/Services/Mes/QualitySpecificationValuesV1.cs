@@ -23,7 +23,7 @@ internal static class QualitySpecificationValuesV1
         if (scale > 1024 || integers > 1024) throw Error("QUALITY_SPEC_EXACT_VALUE_INVALID", 400);
         return (BigInteger.Parse(value.Replace(".", ""), CultureInfo.InvariantCulture), scale);
     }
-    private static int Compare(string left, string right)
+    internal static int Compare(string left, string right)
     { var a = Exact(left); var b = Exact(right); return (a.Number * BigInteger.Pow(10, b.Scale)).CompareTo(b.Number * BigInteger.Pow(10, a.Scale)); }
     internal static IEnumerable<EngineeringSourceRefV1> Documents(QualitySpecificationBodyV1 b)
         => new[] { b.CompletenessDocument }.Concat(b.Requirements.SelectMany(r => new[] { r.StandardDocument, r.ApplicabilityBasis, r.WaiverBasis }.OfType<EngineeringSourceRefV1>())).Distinct();
