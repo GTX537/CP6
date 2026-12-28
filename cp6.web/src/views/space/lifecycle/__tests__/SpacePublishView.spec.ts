@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises, RouterLinkStub } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
-import ElementPlus, { ElSelect, ElMessage, ElMessageBox } from 'element-plus'
+import ElementPlus, { ElSelect, ElMessage, ElMessageBox, type Action } from 'element-plus'
 import { codeRuleApi } from '@/api/space/codeRule'
 import { publishApi } from '@/api/space/publish'
 import { zoneApi } from '@/api/space/zone'
@@ -16,7 +16,7 @@ import type { SiteVO, FloorVO, ZoneVO, CodePrecheckResp } from '@/types/space/sc
 import type { LocateResult } from '@/types/space/viewer'
 
 // v-permission store：默认全授权；单测内翻转 permHas.fn 隐藏指定键
-const { permHas } = vi.hoisted(() => ({ permHas: { fn: (_k: string) => true } }))
+const { permHas } = vi.hoisted(() => ({ permHas: { fn: (_k: string): boolean => true } }))
 vi.mock('@/stores/permission', () => ({
   usePermissionStore: () => ({ loaded: true, has: (k: string) => permHas.fn(k) }),
 }))
@@ -76,13 +76,16 @@ function mountView() {
 }
 
 // 顶栏选择站点→楼层（emit update:modelValue 驱动 v-model；顺序：站点/楼层/库区）
+async function selectScope(w: ReturnType<typeof mountView>, index: number, value: string) {
+  const select = w.findAllComponents(ElSelect)[index]
+  if (!select) throw new Error(`缺少第 ${index + 1} 个范围选择框`)
+  select.vm.$emit('update:modelValue', value)
+  await flushPromises()
+}
+
 async function selectFloor(w: ReturnType<typeof mountView>) {
-  const selects = w.findAllComponents(ElSelect)
-  selects[0].vm.$emit('update:modelValue', 's1')
-  await flushPromises()
-  const s2 = w.findAllComponents(ElSelect)
-  s2[1].vm.$emit('update:modelValue', 'f1')
-  await flushPromises()
+  await selectScope(w, 0, 's1')
+  await selectScope(w, 1, 'f1')
 }
 
 describe('SpacePublishView', () => {
@@ -110,10 +113,8 @@ describe('SpacePublishView', () => {
     expect(codeRuleApi.precheck).toHaveBeenCalledWith('f1', undefined)
     const cards = w.findAllComponents(CpStatCard)
     expect(cards.length).toBe(4)
-    expect(cards[0].props('value')).toBe(3) // 空码数
-    expect(cards[1].props('value')).toBe(1) // 重复码组数
-    expect(cards[2].props('value')).toBe(1) // 规则错误数
-    expect(cards[3].props('value')).toBe(7) // 未落位数
+    // 依次为空码数、重复码组数、规则错误数和未落位数。
+    expect(cards.map(card => card.props('value'))).toStrictEqual([3, 1, 1, 7])
   })
 
   // ② 预检三门非零 → 发布按钮 disabled
@@ -140,8 +141,11 @@ describe('SpacePublishView', () => {
     const row: LocateResult = { locationId: 'L1', locationCode: 'A-01-01', floorId: 'f1', absX: 0, absY: 0, absZ: 0, placed: true, status: 1 }
     vi.mocked(locateApi.search).mockResolvedValue({ code: 0, message: '', data: [row] })
     vi.mocked(publishApi.deactivate).mockRejectedValue({ response: { status: 409 } })
-    const confirmSpy = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm')
-    const alertSpy = vi.spyOn(ElMessageBox, 'alert').mockResolvedValue('confirm')
+    // 两个弹窗均无输入框，只返回操作名。
+    type Dialog = (...args: Parameters<typeof ElMessageBox.alert>) => Promise<Action>
+    const dialogs: Record<'confirm' | 'alert', Dialog> = ElMessageBox
+    const confirmSpy = vi.spyOn(dialogs, 'confirm').mockResolvedValue('confirm')
+    const alertSpy = vi.spyOn(dialogs, 'alert').mockResolvedValue('confirm')
 
     const w = mountView()
     await flushPromises()
@@ -205,13 +209,12 @@ describe('SpacePublishView', () => {
     await flushPromises()
     await selectFloor(w) // 触发楼层级预检（挂起，未解析）
     // 选库区 z1 → 触发库区级预检（快，先落）
-    w.findAllComponents(ElSelect)[2].vm.$emit('update:modelValue', 'z1')
-    await flushPromises()
-    expect(w.findAllComponents(CpStatCard)[0].props('value')).toBe(3) // 库区级 dirtyPrecheck 已落
+    await selectScope(w, 2, 'z1')
+    expect(w.getComponent(CpStatCard).props('value')).toBe(3) // 库区级 dirtyPrecheck 已落
     // 楼层级慢请求此刻后到 → 应被 seq 守卫丢弃
     resolveSlow({ code: 0, message: '', data: slowPc })
     await flushPromises()
-    expect(w.findAllComponents(CpStatCard)[0].props('value')).toBe(3) // 仍为库区级 3，而非过期的 99
+    expect(w.getComponent(CpStatCard).props('value')).toBe(3) // 仍为库区级 3，而非过期的 99
   })
 
   // ⑥ v-permission：缺 space-publish:publish 键 → 发布按钮移除，采纳按钮保留
@@ -286,8 +289,7 @@ describe('SpacePublishView', () => {
     await genBtn!.trigger('click')
     await flushPromises()
     // 生码在途，切库区 → 触发新 precheck，bump pcSeq
-    w.findAllComponents(ElSelect)[2].vm.$emit('update:modelValue', 'z1')
-    await flushPromises()
+    await selectScope(w, 2, 'z1')
     // 过期的生码此刻返回 → 被守卫丢弃，不弹成功提示
     resolveGen({ code: 0, message: '', data: ['NEW-1'] })
     await flushPromises()
