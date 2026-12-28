@@ -45,7 +45,6 @@ public sealed partial class IqcInspectionOwnerV1 : IPurchaseQualityNoticeSourceV
         var map = current.Task.Context.Mapping;
         if (map.CanonicalUnit != map.LocalUnit) throw Invalid("UNIT_NOT_EXACT", 409);
         var canonical = Image(map, local, n => n, current.Admission.Evidence.Population.Population.UnitKind == "DISCRETE");
-        var accepted = entry.Decision.Partition.Where(s => s.Quality == "ACCEPTED").Select(s => s.Range).ToArray();
         // 质量应用只归约本版完整专业事实，不能取子段。普通使用另核已接受段与每个未结义务。
         if (effect.Kind == "QUALITY_APPLY")
         {
@@ -54,9 +53,7 @@ public sealed partial class IqcInspectionOwnerV1 : IPurchaseQualityNoticeSourceV
                 businessDigest != entry.Decision.SemanticDigest)
                 throw Invalid("IQC_APPLICATION_MISMATCH", 409);
         }
-        else if (accepted.Length == 0 || !Covers(accepted, canonical) || current.Admission.Family.Heads
-            .SelectMany(h => h.Obligations).Any(o => o.State == "OPEN" && QualityEffectCoordinatesV1.Intersects(o.Ranges, canonical)))
-            throw Invalid("IQC_CURRENT_BLOCKED", 409);
+        else RequireAccepted(entry.Decision, current.Admission, canonical);
         var policy = await quality.BeginIqcStockUseAsync(caller, current.Admission, stock, canonical, businessDigest, ct);
         var guard = new StockGuard(id, entry.Decision.Reference, policy);
         reader.AtCommit(async t =>
@@ -69,6 +66,70 @@ public sealed partial class IqcInspectionOwnerV1 : IPurchaseQualityNoticeSourceV
                 throw Invalid("CONSUMER_RESULT_REQUIRED");
         });
         return guard;
+    }
+
+    private static void RequireAccepted(IqcDecisionV1 decision, QualityPolicyOwnerV1.EnlistedPurchaseAdmission admission,
+        QualityRangeV1[] canonical)
+    {
+        var accepted = decision.Partition.Where(s => s.Quality == "ACCEPTED").Select(s => s.Range).ToArray();
+        if (accepted.Length == 0 || !Covers(accepted, canonical) || admission.Family.Heads
+            .SelectMany(h => h.Obligations).Any(o => o.State == "OPEN" && QualityEffectCoordinatesV1.Intersects(o.Ranges, canonical)))
+            throw Invalid("IQC_CURRENT_BLOCKED", 409);
+    }
+
+    private sealed record MoveInspection(CommercialCheck Check, Guid? Assignee, IqcObservationProgramV1 Program,
+        IqcProfessionalCutV1 Permission, QualityStockAdmissionV1 Stock);
+
+    // 在批量目录、政策头之前取得所有可能回到专业来源的证据。任务锁后须再核这份快照。
+    private async Task<MoveInspection> PrepareInspection(OperationsAccessV1 reader, OperationsOwnerV1.Authority gate,
+        IqcPurchaseSourceV1.Held held, QualityPolicyResolutionV1 policy, StockKernel.StockMoveBatchV1 move, CancellationToken ct)
+    {
+        var row = await Store.LeafAsync(held.Admission.Receipt, held.Leaf.Part.Id, ct)
+            ?? throw Invalid("STOCK_MOVE_QUALITY_USE_REQUIRED", 409);
+        var task = TaskFrom(row);
+        RequireMoveTask(held, task);
+        var state = await Store.Read(task, ct);
+        await RequireReadable(reader, gate, task, state, ct);
+        var history = await ReadDispositionHistory(reader, task, ct);
+        if (history.Current is not { Decision: { } decision, Packet: { } packet, Review: { } review } entry ||
+            packet.BasisDigest != IqcEvidenceV1.Digest(task)) throw Invalid("IQC_CURRENT_BLOCKED", 409);
+        var snapshot = state.Snapshot();
+        RequireSubmitted(state, snapshot);
+        var (effect, local) = move.SelectUse(task, decision);
+        var program = await HoldProgram(reader, held, policy, ct);
+        var permission = await HoldAction(reader, DispositionRequest(task, snapshot, "FINAL_CURRENT", packet, review,
+            new { effect, local, businessDigest = move.BusinessDigest }), ct);
+        var stock = await quality.HoldIqcStockWriterAsync(reader, effect, local, ct);
+        if (stock.Disposition != decision.Reference || !permission.EvaluationUsable) throw Invalid("IQC_CURRENT_BLOCKED", 409);
+        return new(new(task, entry, snapshot, held, history.Revision), state.Assignee, program, permission, stock);
+    }
+
+    private async Task AdmitInspection(OperationsAccessV1 reader, OperationsOwnerV1.Authority gate,
+        MoveInspection inspection, QualityPolicyOwnerV1.EnlistedPurchaseAdmission admission,
+        StockKernel.StockMoveBatchV1 move, CancellationToken ct)
+    {
+        var check = inspection.Check;
+        var task = check.Task;
+        var decision = check.Entry.Decision!;
+        RequireCurrent(task, check.Held, admission, inspection.Program);
+        var head = admission.Family.Heads.SingleOrDefault(h => h.FamilyId == task.Context.FamilyId);
+        if (head == null || !MatchesDisposition(check.Entry, check.Snapshot, head, inspection.Permission))
+            throw Invalid("IQC_CURRENT_BLOCKED", 409);
+        await RecheckAtCommit(reader, gate, check, ct);
+        var map = task.Context.Mapping;
+        if (map.CanonicalUnit != map.LocalUnit) throw Invalid("UNIT_NOT_EXACT", 409);
+        var canonical = Image(map, inspection.Stock.Local, n => n,
+            admission.Evidence.Population.Population.UnitKind == "DISCRETE");
+        RequireAccepted(decision, admission, canonical);
+        var policy = await quality.BeginIqcStockUseAsync(move.Results, admission, inspection.Stock, canonical,
+            move.BusinessDigest, ct);
+        var guard = new StockGuard(task.Id, decision.Reference, policy);
+        move.AddInspection(task.StockRoot, guard);
+        move.Results.AtCommit(async t =>
+        {
+            if (policy.ExpectedUse is not { } fact || !await Dispositions.MatchesWrittenUse(task.Id, guard.Index(fact), t))
+                throw Invalid("CONSUMER_RESULT_REQUIRED");
+        });
     }
 
     private static bool MatchesDisposition(IqcDispositionEventV1 entry, IqcObservationSnapshotV1 snapshot,

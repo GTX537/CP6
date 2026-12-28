@@ -54,36 +54,61 @@ public sealed partial class IqcInspectionOwnerV1
         }
 
         // 一批只解析一次当前目录和政策。任务空位也要防止首次登记；取得任务后不再申请专业来源。
+        var inspections = new MoveInspection?[leaves.Count];
         var policies = await quality.HoldCommercialDecisionsAsync(reader, leaves.Select(l => l.Source).ToArray(),
-            (_, _, _) => Task.CompletedTask, ct);
+            async (i, policy, token) =>
+            {
+                var leaf = leaves[i];
+                if (move?.OrdinaryMove == true && policy.Mode == "REQUIRED" &&
+                    leaf.Original.Kind == "REQUIRES_INSPECTION" && leaf.Source.Leaf.Amount.Quality == "PENDING")
+                    inspections[i] = await PrepareInspection(reader, gate, leaf.Source, policy, move, token);
+            }, ct);
         foreach (var leaf in leaves) await Store.HoldTask(leaf.Source.Leaf.Part.Id, ct);
-        foreach (var leaf in leaves)
+        for (var i = 0; i < leaves.Count; i++)
         {
+            var leaf = leaves[i];
+            if (inspections[i] is { } inspection)
+            {
+                await AdmitInspection(reader, gate, inspection, policies[i], move!, ct);
+                continue;
+            }
             var held = leaf.Source;
             var row = await Store.LeafAsync(held.Admission.Receipt, held.Leaf.Part.Id, ct);
-            if (row == null) continue;
-            var task = TaskFrom(row);
-            if (task.Receipt != held.Admission.Receipt || task.Part != held.Leaf.Part.Id || task.Environment != scope.EnvironmentId ||
-                task.StockRoot != held.StockRoot.RootId || task.StockOperation != held.StockOperation ||
-                task.InboundRequest != held.InboundRequest || task.ScopeTag != held.Leaf.ScopeTag ||
-                !GoodsReceiptProviderV1.MatchesPurchaseSource(held.Leaf.Part.Source, task.Source)) throw Hidden();
-            await RequireReadable(reader, gate, task, await Store.Read(task, ct), ct);
+            if (row != null)
+            {
+                var task = TaskFrom(row);
+                RequireMoveTask(held, task);
+                await RequireReadable(reader, gate, task, await Store.Read(task, ct), ct);
+            }
         }
-        for (var i = 0; i < leaves.Count; i++) RequireMoveQuality(leaves[i], policies[i]);
+        for (var i = 0; i < leaves.Count; i++)
+            if (inspections[i] == null) RequireMoveQuality(leaves[i], policies[i]);
         // 先按采购原件裁决需检段，再独立核对计划质态，避免把待检误报为锁计划不明。
         move?.RequireReleased();
+        move?.HoldQualityWindow(policies);
 
         var evidence = leaves.Select((leaf, i) => new StockMoveAdmissionV1.QualityBasis(
-            leaf.Source.StockRoot.RootId, leaf.Source.Leaf.Part.Id, null, leaf.Original.PolicyRef,
-            Digest(policies[i].Selection.Context!), Digest(policies[i].Selection.Resolution),
+            leaf.Source.StockRoot.RootId, leaf.Source.Leaf.Part.Id, inspections[i]?.Check.Task.Id, leaf.Original.PolicyRef,
+            inspections[i] is { } held ? Digest(held.Check.Task.Context.Mapping) : Digest(policies[i].Selection.Context!),
+            inspections[i] is { } used ? IqcEvidenceV1.Digest(used.Check.Entry.Decision!) : Digest(policies[i].Selection.Resolution),
             Digest(policies[i].Family))).ToArray();
         return await StockMoveAdmissionV1.CompleteAsync(db, reader, births, batch, evidence, async (cut, t) =>
         {
             var current = await owner.AuthorityAsync(Resource, "query", t);
             if (current.Actor.UserId != reader.ActorId) throw Hidden();
             RequireTaskScope(current);
-            await VerifyMoveQuality(leaves, policies, cut, t);
+            foreach (var inspection in inspections.OfType<MoveInspection>())
+                RequireTaskScope(current, inspection.Check.Task, inspection.Assignee);
+            await VerifyMoveQuality(leaves, policies, inspections, cut, t);
         }, ct);
+    }
+
+    private void RequireMoveTask(IqcPurchaseSourceV1.Held held, IqcFrozenTaskV1 task)
+    {
+        if (task.Receipt != held.Admission.Receipt || task.Part != held.Leaf.Part.Id || task.Environment != scope.EnvironmentId ||
+            task.StockRoot != held.StockRoot.RootId || task.StockOperation != held.StockOperation ||
+            task.InboundRequest != held.InboundRequest || task.ScopeTag != held.Leaf.ScopeTag ||
+            !GoodsReceiptProviderV1.MatchesPurchaseSource(held.Leaf.Part.Source, task.Source)) throw Hidden();
     }
 
     internal static bool MatchesMovePolicy(FulfilmentRefV1? reference, string digest) =>
@@ -109,10 +134,11 @@ public sealed partial class IqcInspectionOwnerV1
     }
 
     private async Task VerifyMoveQuality(List<MoveLeaf> leaves, QualityPolicyOwnerV1.EnlistedPurchaseAdmission[] policies,
-        StockCommittedCutV1 cut, CancellationToken ct)
+        MoveInspection?[] inspections, StockCommittedCutV1 cut, CancellationToken ct)
     {
         var parts = leaves.Select(l => l.Source.Leaf.Part.Id).ToArray();
-        var contexts = leaves.Select(l => l.Original.PolicyRef.Digest).ToArray();
+        var tasks = inspections.OfType<MoveInspection>().Select(i => i.Check.Task.Id).ToArray();
+        var contexts = leaves.Where(l => l.Saved != null).Select(l => l.Original.PolicyRef.Digest).ToArray();
         var environment = scope.EnvironmentId;
         var catalog = policies[0].Selection.Resolution.Catalog;
         var store = new QualityCurrentStoreV1(db, environment, "REAL");
@@ -124,8 +150,14 @@ public sealed partial class IqcInspectionOwnerV1
         // 同一时点核整组有效期。只认已提交的签发原件，空任务也检查本事务暂存行。
         var now = await db.Database.SqlQuery<DateTimeOffset>($"""
             SELECT {cut.ObservedAt}::timestamptz AS "Value"
-            WHERE NOT EXISTS(SELECT FROM cp6_wms_iqc_v1.tasks
-              WHERE tenant_id={db.CurrentTenantId} AND environment_id={environment} AND part_id=ANY({parts}))
+            WHERE (SELECT coalesce(array_agg(id ORDER BY id),ARRAY[]::uuid[]) FROM cp6_wms_iqc_v1.tasks
+              WHERE tenant_id={db.CurrentTenantId} AND environment_id={environment} AND part_id=ANY({parts}))={tasks.Order().ToArray()}
+            AND NOT EXISTS(SELECT FROM cp6_wms_iqc_v1.dispositions
+              WHERE tenant_id={db.CurrentTenantId} AND environment_id={environment} AND task_id=ANY({tasks})
+                AND writer_xid=pg_current_xact_id_if_assigned())
+            AND NOT EXISTS(SELECT FROM cp6_wms_iqc_v1.observation_events
+              WHERE tenant_id={db.CurrentTenantId} AND environment_id={environment} AND task_id=ANY({tasks})
+                AND writer_xid=pg_current_xact_id_if_assigned())
             AND (SELECT count(*) FROM cp6_quality_policy_v1.task_contexts
               WHERE tenant_id={db.CurrentTenantId} AND environment_id={environment} AND mode='REAL'
                 AND digest=ANY({contexts}) AND cp6_pur_gr_v1.committed_tuple(xmin))={contexts.Length}
