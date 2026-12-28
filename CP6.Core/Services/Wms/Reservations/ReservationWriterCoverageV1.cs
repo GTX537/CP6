@@ -115,13 +115,13 @@ internal static class ReservationWriterCoverageV1
 
     private sealed record Birth(Guid Root,Guid Environment,string Mode,Guid? Sandbox);
     internal static async Task<RsvWriterProof> Capture(CP6Context db,OperationsAccessV1 actor,RsvRequest request,
-        RsvEvidence source,bool issue,CancellationToken ct)
+        RsvEvidence source,bool issue,CancellationToken ct,StockCommittedCutV1? committed=null)
     {
         var directory=source.Directory;
         if(directory==null || (request.Mode=="DEMO"?directory.Sandbox.GetValueOrDefault()==Guid.Empty:
             request.Mode!="REAL" || directory.Sandbox!=null))throw Error("ROSTER_WRITERS_UNPROVEN",409);
         var writers=Writers(directory);
-        var pool=await StockReservationPoolV1.Capture(db,actor,request.Source.Dimensions,ct);
+        var pool=await StockReservationPoolV1.Capture(db,actor,request.Source.Dimensions,ct,committed);
         var rows=pool.Members.Select(x=>x.RowId).Order().ToArray();
         if(rows.Length==0 || pool.Members.Any(m=>!request.Source.WarehouseIds.Contains(m.WarehouseId)))throw Hidden();
         var roots=pool.Members.SelectMany(m=>m.Roots).Distinct().ToArray();

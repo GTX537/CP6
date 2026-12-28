@@ -154,15 +154,25 @@ internal sealed class ReservationRosterV1(CP6Context db,OperationsOwnerV1 owner,
     }
 
     internal static async Task<RsvParticipants> Current(CP6Context db,OperationsAccessV1 actor,RsvRequest r,
-        RsvEvidence source,CancellationToken ct)
+        RsvEvidence source,CancellationToken ct,StockCommittedCutV1? committed=null)
     {
         var journal=new ReservationRosterStoreV1(db);
         var heads=await journal.Heads(ReservationRosterStoreV1.ScopeId(db.CurrentTenantId,r,source.Directory?.Sandbox),ct);
         if(!heads.TryGetValue("ROSTER",out var signed) || signed.Change.Revoke || source.Grant==null ||
             source.Grant!=r.Grant || !source.Complete || !source.KernelExclusive || source.Directory==null ||
             !Ref(source.Current) || !Ref(source.WriterFence))throw Unknown();
-        var proof=await ReservationWriterCoverageV1.Capture(db,actor,r,source,true,ct);
-        if(Digest(proof)!=Digest(signed.Proof) || !await Active(actor,heads,signed,await journal.Now(ct),ct))throw Unknown();
+        if(committed!=null)
+        {
+            var writers=heads.Values.Select(x=>x.WriterXid).Distinct().ToArray();
+            if(!await db.Database.SqlQuery<bool>($"""
+                SELECT NOT EXISTS(SELECT FROM unnest({writers}) x
+                    WHERE NOT pg_visible_in_snapshot(x::xid8,{committed.For(db)}::pg_snapshot)
+                    OR x::xid8=pg_current_xact_id_if_assigned()) AS "Value"
+                """).SingleAsync(ct))throw Unknown();
+        }
+        var proof=await ReservationWriterCoverageV1.Capture(db,actor,r,source,true,ct,committed);
+        if(Digest(proof)!=Digest(signed.Proof) ||
+            !await Active(actor,heads,signed,committed?.ObservedAt ?? await journal.Now(ct),ct))throw Unknown();
         return new(signed.Reference,signed.Members,true,true);
     }
 }

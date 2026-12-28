@@ -184,6 +184,12 @@ internal sealed class StockPostingSourceLedgerV1
         }
     }
 
+    internal async Task RecheckMoveBudgetAsync(CancellationToken ct)
+    {
+        RequireNative();
+        foreach(var group in cut.Debits.GroupBy(Budget)) await CheckBudget(group.Key,group.ToArray(),ct);
+    }
+
     private async Task CheckBudget(string key,StockSourceDebitV1[] debits,CancellationToken ct)
     {
         var first=debits[0];

@@ -19,14 +19,16 @@ internal sealed class StockCommittedCutV1
     private readonly Guid tenant;
     private readonly string snapshot;
 
-    private StockCommittedCutV1(CP6Context context, string snapshot)
-        => (this.context, tenant, this.snapshot) = (context, context.CurrentTenantId, snapshot);
+    internal DateTimeOffset ObservedAt { get; }
+
+    private StockCommittedCutV1(CP6Context context, string snapshot, DateTimeOffset observedAt)
+        => (this.context, tenant, this.snapshot, ObservedAt) = (context, context.CurrentTenantId, snapshot, observedAt);
 
     internal static async Task<StockCommittedCutV1> Capture(CP6Context db, CancellationToken ct)
     {
-        var snapshot = await db.Database.SqlQueryRaw<string>(
-            """SELECT pg_current_snapshot()::text AS "Value" """).SingleAsync(ct);
-        return new StockCommittedCutV1(db, snapshot);
+        var clock = await db.Database.SqlQueryRaw<CutClock>(
+            """SELECT pg_current_snapshot()::text AS "Snapshot",statement_timestamp() AS "ObservedAt" """).SingleAsync(ct);
+        return new StockCommittedCutV1(db, clock.Snapshot, clock.ObservedAt);
     }
 
     internal static async Task<PoolAmounts?> CapturePool(CP6Context db, IQueryable<Stock> readableStocks, Guid poolId,
@@ -102,7 +104,7 @@ internal sealed class StockCommittedCutV1
                               stock.LocationCd, stock.ProductCd, stock.LotNo, stock.OwnerType, stock.OwnerCd, stock.UnitCd,
                                unexplained.Movements, (bool?)unexplained.PendingVersion ?? false, (Guid?)delta.PoolId != null))
             .ToArrayAsync(ct);
-        return (rows.Length == 0 ? null : new StockCommittedCutV1(db, rows[0].Snapshot), rows);
+        return (rows.Length == 0 ? null : new StockCommittedCutV1(db, rows[0].Snapshot, rows[0].ObservedAt), rows);
     }
 
     internal string For(CP6Context db)
