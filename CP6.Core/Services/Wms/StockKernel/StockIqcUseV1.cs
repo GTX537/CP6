@@ -77,6 +77,10 @@ internal sealed class StockIqcUseV1(CP6Context db, ScopeAuthorizationFenceV1 sco
         Normalize(spans.Select(span => new QualityRangeV1(Text(StockRmaPostingV1.Number(span.From)),
             Text(StockRmaPostingV1.Number(span.To)))).ToArray());
 
+    internal static QualityEffectIdentityV1 Ordinary(IqcFrozenTaskV1 task, IqcDecisionV1 decision, Guid command,
+        string action) => new(StockIqcStoreV1.Consumer, $"{decision.StockKey:D}/{command:D}", "ORDINARY_STOCK_USE",
+            task.Source, task.Part.ToString("D"), action);
+
     private async Task<Held> Begin(OperationsAccessV1 reader, StockPostingSourceCutV1 address, ReturnStockSpanV1[] spans,
         Guid command, ReturnStockUseV1 use, CancellationToken ct)
     {
@@ -92,8 +96,7 @@ internal sealed class StockIqcUseV1(CP6Context db, ScopeAuthorizationFenceV1 sco
             notice.Task.StockRoot != root || notice.Task.Id != task || notice.Decision.Reference != decision.Reference ||
             await store.Result(notice, before, ct) is not { Receipt.State: "APPLIED" or "APPLIED_WITH_NONCURRENT_SUBJECTS" })
             throw Blocked();
-        var effect = notice.Effect with { Kind = "ORDINARY_STOCK_USE", StockAction = use.Action,
-            OwnerIntentKey = $"{decision.StockKey:D}/{command:D}" };
+        var effect = Ordinary(notice.Task, decision, command, use.Action);
         var local = Local(spans);
         var guard = await iqc.FinalCurrentGuardAsync(db, reader, lease, task, effect, local, address.BusinessDigest, ct, address);
         if (guard.Decision != decision.Reference) throw Blocked();

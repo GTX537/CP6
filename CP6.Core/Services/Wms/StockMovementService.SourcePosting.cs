@@ -177,6 +177,7 @@ public partial class StockMovementService
             if(purchaseQuality!=null) throw StockProfileRegistryV1.Unproven();
             await RequirePlanRead(await StockPostingDisclosureV1.StockReader(access,ct),observed!,ct);
             move=await StockMoveBatchV1.LocateAsync(_db,parent,access,registered,observed!,observedAddress!,Existing,ct);
+            move.BindCommand(command);
             var held=await HoldMoveCoreAsync(parent,provider,intent,registered.Purchase,ct,move);
             if(move.Recorded!=null) return move.Recorded;
             if(move.Rejection==null) move.Purchase=held ?? throw StockProfileRegistryV1.Unproven();
@@ -284,6 +285,7 @@ public partial class StockMovementService
                 await StockClaimBalanceV1.RequireConserved(_db,claim,ct);
         await participant.BindCommand(command,terminal,ct);
         if (quality != null) await quality.Record(access, ct);
+        if (move != null) await move.RecordQualityAsync(ct);
         await StockPostingDisclosureV1.Require(_db,parent,response,ct,capacityGroup?.Proof);
         access.AtCommit(token=>provider.RequireFinalAsync(_db,access,current,response,token));
         if(capacityGroup!=null) access.AtCommit(capacityGroup.Final);
@@ -291,6 +293,7 @@ public partial class StockMovementService
         {
             var final=await move.Purchase.CaptureAsync([],t);
             await move.VerifyAsync(final.Committed,true,t);
+            await move.VerifyQualityAsync(t);
             await final.Check(effects.Select(e=>(e,facts[e.LineKey].Claims)).ToArray(),t);
         });
         return response;

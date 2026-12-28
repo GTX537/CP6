@@ -55,8 +55,18 @@ internal sealed class StockIqcResultSourceV1(CP6Context db, OperationsOwnerV1 ow
         {
             if (effect != notice.Effect || !local.SequenceEqual(notice.Task.Context.LocalRanges)) return null;
         }
-        else if (await store.Result(notice, await StockCommittedCutV1.Capture(db, ct), ct) is not
-            { Receipt.State: "APPLIED" or "APPLIED_WITH_NONCURRENT_SUBJECTS" }) return null;
+        else
+        {
+            if (await store.Result(notice, await StockCommittedCutV1.Capture(db, ct), ct) is not
+                { Receipt.State: "APPLIED" or "APPLIED_WITH_NONCURRENT_SUBJECTS" } result) return null;
+            if (effect.StockAction == "MOVE_OUT")
+            {
+                var accepted = result.Slices.Where(s => s is { PoolId: not null, Quality: "ACCEPTED" })
+                    .Select(s => new QualityRangeV1(s.From, s.To)).ToArray();
+                if (result.Receipt.DecisionRef != notice.Decision.Reference || result.Receipt.PartId != notice.Task.Part ||
+                    accepted.Length == 0 || !QualityEffectCoordinatesV1.Covers(accepted, local)) return null;
+            }
+        }
         return new(db.Database.CurrentTransaction!, effect, local.ToArray(),
             notice.Decision.Reference, [notice.Decision.Reference]);
     }
@@ -71,7 +81,7 @@ internal sealed class StockIqcResultSourceV1(CP6Context db, OperationsOwnerV1 ow
         var store = new StockIqcStoreV1(db, environment);
         var (key, command) = Identity(effect)!.Value;
         if (await store.Received(key, ct) is not { } notice || !Bound(notice, effect) ||
-            await store.Result(notice, null, ct) is not { } result ||
+            await store.Result(notice, effect.StockAction == "MOVE_OUT" ? await StockCommittedCutV1.Capture(db, ct) : null, ct) is not { } result ||
             result.Receipt.State is not ("APPLIED" or "APPLIED_WITH_NONCURRENT_SUBJECTS")) return null;
         var pools = await store.Pools(notice.Task.StockRoot, await StockCommittedCutV1.Capture(db, ct), ct);
         if (pools.Length == 0 || await reader.InventoryStocks().CountAsync(stock => pools.Contains(stock.Id), ct) != pools.Length)
@@ -95,6 +105,8 @@ internal sealed class StockIqcResultSourceV1(CP6Context db, OperationsOwnerV1 ow
     {
         if (await StockPostingSourceLedgerV1.Command(db, command, ct) is not { Owner: "WMS-STOCK-01" } original)
             return null;
+        if (effect.StockAction == "MOVE_OUT")
+            return await StockMoveQualityResultV1.Read(db, reader, command, original, notice, effect, ct);
         ReturnStockSpanV1[] spans;
         Guid[] movements;
         string digest;

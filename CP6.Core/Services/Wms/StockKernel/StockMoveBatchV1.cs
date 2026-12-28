@@ -51,12 +51,14 @@ internal sealed partial class StockMoveBatchV1
 
     internal static StockMoveKeyV1 Key(StockPostingAuthorityV1 plan, StockMoveRegistrationV1 registration,
         StockCapacityProofV1 capacity, StockMoveGrantV1[] grants) => new(plan.Scope.Tenant, plan.Scope.Environment, plan.Scope.Mode,
-        plan.Scope.Sandbox, plan.Scope.Actor, registration, Digest(new
+        plan.Scope.Sandbox, plan.Scope.Actor, registration, PlanDigest(plan), CapacityOccupancyStoreV1.GroupDigest(capacity), Digest(grants));
+
+    internal static string PlanDigest(StockPostingAuthorityV1 plan) => Digest(new
         {
             plan.Intent, plan.Canonical, plan.Manifest, plan.Request, plan.Authority, plan.Lines, plan.Alias,
             plan.CapacityGroup, Conversions = plan.Conversions.Select(p => new { p.Key, p.Value })
                 .OrderBy(p => Digest(p.Key), StringComparer.Ordinal)
-        }), CapacityOccupancyStoreV1.GroupDigest(capacity), Digest(grants));
+        });
 
     internal static async Task<StockMoveBatchV1> LocateAsync(CP6Context db, OperationsAccessV1 parent,
         OperationsAccessV1 access, IStockMoveOwnerV1 owner, StockPostingAuthorityV1 plan,
@@ -155,11 +157,11 @@ internal sealed partial class StockMoveBatchV1
         OperationsOwnerV1.RequireStockRoot(db, parent);
     }
 
-    internal object Original => new
+    internal object Original => WithQualityUse(new
     {
         key, sites, grants, transitMetadata, locationStamp, Quality = Purchase.Quality, Warehouses = warehouses.Evidence,
         Routes = routes.Evidence, Isolation = isolation.Evidence, Release = releases.Evidence
-    };
+    });
 
     internal static async Task<StockMoveGrantV1[]> GrantsAsync(CP6Context db, OperationsAccessV1 access,
         StockPostingAuthorityV1 plan, StockPostingSourceCutV1 address, StockPostingLineEffectV1[] effects,

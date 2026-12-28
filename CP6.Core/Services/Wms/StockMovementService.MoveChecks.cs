@@ -80,7 +80,8 @@ public partial class StockMovementService
                     metadata = position.Metadata;
                     if (effect.To.Kind == "TRANSIT") move.RememberDispatch(effect, metadata);
                     if (metadata.OwnerType != item.Dimensions.Owner.Kind || metadata.OwnerCd != item.OwnerCode ||
-                        metadata.UnitCd != item.Unit.Id || metadata.RecallFlag || metadata.QcStatus != StockQcStatus.Passed)
+                        metadata.UnitCd != item.Unit.Id || metadata.RecallFlag || metadata.QcStatus != StockQcStatus.Passed &&
+                        !(metadata.QcStatus == StockQcStatus.Pending && move.Inspected(effect)))
                         throw Error("STOCK_POOL_DIMENSION_CONFLICT", 409);
                 }
                 if (metadata != position.Metadata || position.Dimension != dimension) throw Error("STOCK_POOL_DIMENSION_CONFLICT", 409);
