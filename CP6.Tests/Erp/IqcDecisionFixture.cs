@@ -36,7 +36,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
         private async Task<DecisionFixture[]> SubmitMeasuredBatch(string database, string receiptEnd, bool complete,
             Func<Harness, OperationsOwnerV1, IQualityConsumerResultSourceV1>? stockSource, int? accepted,
-            IInterceptor[] probes, string? splitAt = null)
+            IInterceptor[] probes, string? splitAt = null, bool waivable = false, bool currentMove = false)
         {
             var commit = new IqcLostCommitReply();
             QualityFixture professional = null!;
@@ -47,8 +47,21 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var h = purchase.H;
             foreach (var action in new[] { "query", "add", "edit", "judge", "cancel" })
                 await EngineeringAction(h, "wms-qc-inspection", action);
+            if (waivable)
+            {
+                var body = professional.Create.Body!;
+                var rule = body.Requirements.Single() with
+                    { Waivable = true, WaiverBasis = professional.Document.Reference };
+                professional = professional with
+                    { Create = professional.Create with { Body = body with { Requirements = [rule] } } };
+            }
             var policy = await PrepareIqcPolicy(h, professional);
-            purchase.Professional.IqcEvidence = policy.FreezeLeaf;
+            purchase.Professional.IqcEvidence = basis =>
+            {
+                var mapped = policy.FreezeLeaf(basis);
+                // 原夹具只验收货事件时点。移动还须让模拟商业依据覆盖当前数据库切点。
+                return currentMove ? mapped with { Commercial = mapped.Commercial with { ValidTo = policy.Terms.Until } } : mapped;
+            };
             await ActivateIqcPolicy(h, professional, policy, purchase.Gr);
             var authority = IqcAuthority(h);
             var receipt = purchase.Receipt;

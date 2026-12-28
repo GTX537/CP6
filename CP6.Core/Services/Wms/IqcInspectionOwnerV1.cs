@@ -218,13 +218,13 @@ public sealed partial class IqcInspectionOwnerV1
         if (key == Guid.Empty) throw Invalid("IQC_REQUEST_KEY_REQUIRED", 400);
         var bytes = IqcEvidenceV1.Encode(new { action, task, tag, input });
         var subject = await owner.CurrentSubjectAsync(ct);
-        // 已提交结果在独立历史门查回，覆盖后来 VOID 及旧强标签。
-        try { return await ReadHistory((reader, gate, t) => Original(key, reader, gate, bytes, t), ct); }
-        catch (OrderPriceCorrectionException error) when (error.Status == 404) { }
         for (var attempt = 1; ; attempt++)
         {
             try
             {
+                // 库存先提交时，独立历史门等待授权围栏也可能收到 40001。整笔重试仍先查原键。
+                try { return await ReadHistory((reader, gate, t) => Original(key, reader, gate, bytes, t), ct); }
+                catch (OrderPriceCorrectionException error) when (error.Status == 404) { }
                 await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
                 var lease = await scope.AcquireAsync(ct);
                 var gate = await owner.AuthorityAsync(Resource, "query", ct);

@@ -34,6 +34,7 @@ internal sealed partial class OperationsAccessV1
     // 只有末尾会核对有效期的根才新建。对象回调随该根终检执行的派生访问器共用同一份，层数不限。
     // 其余访问器保持为空，使用类型时明确拒绝，不能静默漏掉最后一次读钟。
     internal LocationKindWindowV1? KindWindow { get; init; }
+    internal (DateTimeOffset From, DateTimeOffset Until)? StockMoveWindow { get; set; }
 
     internal LocationKindWindowV1 RequireLocationKindRoot() =>
         KindWindow ?? throw new OrderPriceCorrectionException("LOCATION_KIND_WINDOW_ROOT_REQUIRED", 503);
@@ -46,6 +47,9 @@ internal sealed partial class OperationsAccessV1
         if (KindWindow?.Value is { } window &&
             !await new LocationKindStoreV1(db).ValidWindow(window.From, window.Until, ct))
             throw new OrderPriceCorrectionException("LOCATION_KIND_OUTSIDE_WINDOW", 412);
+        // 质量使用的所有来源必须一起覆盖最后一次授权等待。
+        if (StockMoveWindow is { } move && !await new LocationKindStoreV1(db).ValidWindow(move.From, move.Until, ct))
+            throw new OrderPriceCorrectionException("STOCK_MOVE_QUALITY_UNPROVEN", 409);
     }
 
     internal IQueryable<Warehouse> MasterWarehouses()
