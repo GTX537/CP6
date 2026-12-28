@@ -14,6 +14,21 @@ namespace CP6.Core.Services.Integration;
 /// <summary>Current original-session authority for independent manufacturing, reporting, outbound and inbound operations.</summary>
 public sealed partial class OperationsOwnerV1
 {
+    // 只有创建原生写事务的外层能登记。共享主体列表或持有子动作围栏不代表拥有根终检。
+    private sealed record StockRoot(OperationsAccessV1 Parent, Guid Tenant, System.Data.Common.DbTransaction Native);
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IDbContextTransaction, StockRoot> StockRoots = new();
+
+    internal static void RequireStockRoot(CP6Context context, OperationsAccessV1 parent)
+    {
+        if (!parent.OwnsContext(context) || !parent.HoldsWriteFence ||
+            context.Database.CurrentTransaction is not { } tx || !StockRoots.TryGetValue(tx, out var root) ||
+            !ReferenceEquals(root.Parent, parent) || root.Tenant != context.CurrentTenantId ||
+            !ReferenceEquals(tx.GetDbTransaction(), root.Native) ||
+            !ReferenceEquals(root.Native.Connection, context.Database.GetDbConnection()) ||
+            root.Native.IsolationLevel != IsolationLevel.ReadCommitted)
+            throw Wms.StockKernel.StockProfileRegistryV1.NativeRequired();
+    }
+
     internal const string Mes = "mes-work-order", Outbound = "wms-outbound-order",
         Production = "mes-production-result", Inbound = "wms-inbound-order", Receipt = "wms-inbound-receipt",
         Stock = "wms-stock", StockTake = "wms-stocktake", WmsDashboard = "wms-dashboard", MesDashboard = "mes-dashboard", Defect = "mes-defect", MaterialShortage = "wms-material-shortage", LotTrace = "wms-lot-trace", CrossDock = "wms-cross-dock", Slotting = "wms-slotting", Vmi = "wms-vmi", Kitting = "wms-kitting", ReportCenter = "wms-report-center", Warehouse = "wms-warehouse", Location = "wms-location", Routing = "wms-outbound-routing",
@@ -280,6 +295,8 @@ public sealed partial class OperationsOwnerV1
                 // 专门会话分支不使用类型，也没有整批有效期核对。不提供登记处，误用时明确拒绝。
                 KindWindow = session == null ? new() : null
             };
+            if (write && resource == Stock && delegation == null)
+                StockRoots.Add(tx, new(access, db.CurrentTenantId, tx.GetDbTransaction()));
             if(delegation!=null)
             {
                 if(authority.Source.SubjectId!=delegation.Subject || authority.Source.SourcePermissionVersion!=delegation.PermissionVersion)

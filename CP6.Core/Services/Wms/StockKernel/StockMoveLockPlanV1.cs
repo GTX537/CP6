@@ -125,23 +125,24 @@ internal sealed class StockMoveLockPlanV1
         if (!ReferenceEquals(db.Database.CurrentTransaction, outer) || tenant != db.CurrentTenantId) throw NativeRequired();
     }
 
-    private async Task<int> Recheck(CancellationToken ct)
+    private async Task<int> Recheck(CancellationToken ct, bool requireHeld = false)
     {
         RequireOuter();
-        var generation = await StockProfileExecutorV1.HoldPostingSources(db, layout.Keys, ct, move: true);
+        var generation = await StockProfileExecutorV1.HoldPostingSources(db, layout.Keys, ct, move: true, requireHeld: requireHeld);
         var current = await Discover(db, await locate(ct), ct);
         RequireOuter();
         if (current.Evidence != layout.Evidence || !current.Keys.SequenceEqual(layout.Keys)) throw Unproven();
         return generation;
     }
 
-    internal async Task<StockMoveRestrictionsV1> Capture(IQueryable<Stock> readable, Guid[] pools, CancellationToken ct)
+    internal async Task<StockMoveRestrictionsV1> Capture(IQueryable<Stock> readable, Guid[] pools, CancellationToken ct,
+        bool requireHeld = false)
     {
-        var generation = await Recheck(ct);
+        var generation = await Recheck(ct, requireHeld);
         async Task RequireLocks(CancellationToken token)
         {
             RequireOuter();
-            if (await StockProfileExecutorV1.HoldPostingSources(db, layout.Keys, token, move: true) != generation)
+            if (await StockProfileExecutorV1.HoldPostingSources(db, layout.Keys, token, move: true, requireHeld: requireHeld) != generation)
                 throw Unproven();
         }
         return await StockMoveRestrictionsV1.Capture(db, readable, pools, layout.Roots, layout.Claims, RequireLocks, ct);

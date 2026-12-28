@@ -478,6 +478,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         internal Func<GoodsReceiptPolicyLeafV1, GoodsReceiptPolicyLeafV1>? IqcEvidence { get; set; }
         internal bool RequiresInspection { get; set; }
         internal Dictionary<Guid, FulfilmentRefV1> MoveDecisions { get; } = [];
+        internal FulfilmentRefV1? MoveSerial { get; set; }
         internal Guid? MissingQualityPart { get; set; }
         internal bool SameInventoryLot { get; init; }
         internal bool HasQuality { get; set; }
@@ -505,7 +506,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var lines = receipt.Parts.Select(part =>
             {
                 var lot = "SIM-GR-" + (SameInventoryLot ? receipt.Id : part.Id).ToString("N")[..16];
-                var dimensions = dimension with { Lot = new("TRACKED", lot, lot, null) };
+                var dimensions = dimension with { Lot = new("TRACKED", lot, lot, null), SerialRef = MoveSerial ?? dimension.SerialRef };
                 var line = part.Id.ToString("D");
                 var quality = !HasQuality ? "UNKNOWN" : RequiresInspection ? "REQUIRES_INSPECTION" : "EXPLICIT_SKIP";
                 var available = !HasQuality ? "UNKNOWN" : RequiresInspection ? "PENDING" : "RELEASED";

@@ -26,7 +26,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             """).SingleAsync();
 
     // 隔离专业来源不接触名册、角色、旧入口和使用登记。
-    private sealed class RosterSource(ReleaseCase a,MoveCase? move,Guid sandbox):IReservationProfessionalV1
+    private sealed class RosterSource(ReleaseCase a,MoveCase? move,Guid? sandbox):IReservationProfessionalV1
     {
         internal RsvWriterDirectory Directory=new(sandbox,[]);
         internal bool LoseGrant;
