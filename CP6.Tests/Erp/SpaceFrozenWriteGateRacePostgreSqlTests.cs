@@ -33,7 +33,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await space.SaveChangesAsync();
             var freezing = service.FreezeAsync(input);
             await WaitForFence(observer, ((NpgsqlConnection)space.Database.GetDbConnection()).ProcessID,
-                "%UPDATE cp6_space_gate_v1.heads%", null, freezing);
+                "%Space_ModelVersion%", null, freezing);
             await tx.CommitAsync();
             var error = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => freezing);
             Assert.Equal("SPACE_GATE_STALE", error.Message);

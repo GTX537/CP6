@@ -107,6 +107,27 @@ internal sealed class SpaceFrozenWriteGateService(CP6Context db, OperationsOwner
             """).SingleAsync(ct);
     }
 
+    // 两条冻结路径共用事务登记。回滚到保存点会同时撤销行锁、lock_xact 和目标锁登记。
+    internal async Task HoldRootsAsync(Guid site, Guid model, Guid version, CancellationToken ct)
+    {
+        var held = await db.Database.SqlQuery<bool?>($"""
+            SELECT writer_xact IS NOT DISTINCT FROM pg_current_xact_id() AS "Value"
+            FROM cp6_space_gate_v1.heads WHERE tenant_id={Tenant} AND version_id={version}
+                AND lock_xact=pg_current_xact_id()
+            """).SingleOrDefaultAsync(ct);
+        if (held == true) throw Pending();
+        if (held == false) return;
+        await SpaceSourceIdentityService.HoldTargetAsync(db, ct);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            SELECT FROM public."Space_Model" WHERE "TenantId"={Tenant} AND "Id"={model}
+                AND "SiteId"={site} AND NOT "IsDeleted" FOR UPDATE;
+            SELECT FROM public."Space_ModelVersion" WHERE "TenantId"={Tenant} AND "Id"={version}
+                AND "ModelId"={model} AND NOT "IsDeleted" FOR UPDATE;
+            UPDATE cp6_space_gate_v1.heads SET lock_xact=pg_current_xact_id()
+              WHERE tenant_id={Tenant} AND version_id={version} AND lock_xact IS DISTINCT FROM pg_current_xact_id()
+            """, ct);
+    }
+
     internal async Task<SpaceFrozenBindingV1> FreezeOwnedAsync(OperationsAccessV1 access, SpaceFreezeInputV1 c,
         CancellationToken ct)
     {
@@ -114,13 +135,13 @@ internal sealed class SpaceFrozenWriteGateService(CP6Context db, OperationsOwner
         if (!owner.Owns(db) || c.TenantId != Tenant || c.OperationId == Guid.Empty || c.VersionId == Guid.Empty)
             throw Hidden();
         await RequireAsync(access.ActorId, "model:read", ct);
-        await PhysicalSiteIdentityReaderV1.ReadOwnedAsync(db, access, c.SiteId, ct, forWmsTargetAdoption: true);
         var original = new MainOwnerOperationJournalV1(db);
         var bytes = Encode(c);
         var objects = new[] { c.SiteId, c.ModelId, c.VersionId };
         var prior = await original.Read(Owner, c.OperationId, ct);
         if (prior != null)
         {
+            await PhysicalSiteIdentityReaderV1.ReadOwnedAsync(db, access, c.SiteId, ct, forWmsTargetAdoption: true);
             if (prior.Actor != access.ActorId || prior.Contract != Contract || prior.State != "COMMITTED"
                 || !prior.Objects.SequenceEqual(objects)) throw Hidden();
             var committed = await db.Database.SqlQuery<bool?>($"""
@@ -140,10 +161,8 @@ internal sealed class SpaceFrozenWriteGateService(CP6Context db, OperationsOwner
             || c.ManifestDigest is not { Length: 64 } || !c.ManifestDigest.All(char.IsAsciiHexDigitLower)
             || string.IsNullOrWhiteSpace(c.Rules) || string.IsNullOrWhiteSpace(c.CapabilityHash))
             throw new OrderPriceCorrectionException("SPACE_FREEZE_INPUT_INVALID", 422);
-        await db.Database.ExecuteSqlInterpolatedAsync($"""
-            UPDATE cp6_space_gate_v1.heads SET lock_xact=pg_current_xact_id()
-              WHERE tenant_id={Tenant} AND version_id={c.VersionId} AND lock_xact IS DISTINCT FROM pg_current_xact_id()
-            """, ct);
+        await HoldRootsAsync(c.SiteId, c.ModelId, c.VersionId, ct);
+        await PhysicalSiteIdentityReaderV1.ReadOwnedAsync(db, access, c.SiteId, ct, forWmsTargetAdoption: true);
         var row = await ReadAsync(c, ct) ?? throw Hidden();
         if (row.CurrentWrite) throw Pending();
         if (row.Binding != null) throw new OrderPriceCorrectionException("SOURCE_VERSION_FROZEN", 409);

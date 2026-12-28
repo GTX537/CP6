@@ -6,6 +6,7 @@ using CP6.Core.Services.Plm;
 using CP6.Core.Services.Space;
 using CP6.Entity.DomainModels.Wms;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using static CP6.Core.Services.Integration.MainOwnerOperationJournalV1;
 
 namespace CP6.Core.Services.Wms;
@@ -129,14 +130,25 @@ public sealed partial class SpaceTargetDefinitionService(CP6Context db, Operatio
             return await DiscloseOperation(access, scope, operation, original, t);
         }, ct);
 
-    async Task<LocationAdoptionDecisionV1?> ILocationAdoptionDecisionsV1.ReadOwnedAsync(OperationsAccessV1 access,
-        EngineeringSourceRefV1 decision, bool forEffect, CancellationToken ct)
+    Task<LocationAdoptionDecisionV1?> ILocationAdoptionDecisionsV1.ReadOwnedAsync(OperationsAccessV1 access,
+        EngineeringSourceRefV1 decision, bool forEffect, CancellationToken ct) =>
+        ReadDecisionAsync(access, decision, forEffect, snapshot: false, ct);
+
+    // 发布预览只披露已提交的历史决定，仍核全仓、定义和成员。不得以它证明当前可采用。
+    internal Task<LocationAdoptionDecisionV1?> ReadPreviewDecisionAsync(OperationsAccessV1 access,
+        EngineeringSourceRefV1 decision, CancellationToken ct) =>
+        ReadDecisionAsync(access, decision, forEffect: false, snapshot: true, ct);
+
+    private async Task<LocationAdoptionDecisionV1?> ReadDecisionAsync(OperationsAccessV1 access,
+        EngineeringSourceRefV1 decision, bool forEffect, bool snapshot, CancellationToken ct)
     {
         access.RequireLocationTransaction(db, write: forEffect);
         if (!ValidReference(decision, MappingOwner)) return null;
         try
         {
-            await Store.Hold(ct);
+            if (!snapshot || forEffect || access.HoldsWriteFence ||
+                db.Database.CurrentTransaction?.GetDbTransaction().IsolationLevel != System.Data.IsolationLevel.Serializable)
+                await Store.Hold(ct);
             var precheck = await Store.Precheck(null, decision.Id, ct);
             if (precheck is not { State: "READY", Action: "ADOPT" }) return null;
             var scope = await ReadScope(access, precheck.WarehouseId, ct, forAdoption: true);

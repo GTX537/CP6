@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using CP6.Core.Auth;
+using CP6.Core.Services.Space;
 using CP6.Space.Application;
 using CP6.Space.Infrastructure;
 using Microsoft.AspNetCore.Authorization;
@@ -71,6 +72,31 @@ public sealed class SpacePublicationController(SpacePublicationFreezeService ser
     public Task<IActionResult> Reservation(Guid versionId, CancellationToken ct) =>
         Respond(() => service.ReservationAsync(versionId, ct));
 
+    // 原键重放只看当前读权。新增命令的两项写权在服务入口及同一决定事务内分别复核。
+    [HttpPost("publications")]
+    [RequirePermission("space", "model:read", HideDeniedResource = true)]
+    public Task<IActionResult> Seal([FromBody] PublicationSealRequest request, CancellationToken ct) =>
+        Respond(() =>
+        {
+            var values = Request.Headers["Idempotency-Key"];
+            return service.SealAsync(values.Count == 1 ? values[0]! : "", request, () =>
+            {
+                var ticket = Open(request.PreviewId);
+                if (ticket.Digest != request.PreviewDigest) throw SpacePublicationFreezeService.Stale();
+                return ticket.Input;
+            }, ct);
+        });
+
+    [HttpGet("operations/lookup")]
+    [RequirePermission("space", "model:read", HideDeniedResource = true)]
+    public Task<IActionResult> Lookup([FromQuery] string operationKind, [FromQuery] string targetKey,
+        [FromQuery] string operationKey, CancellationToken ct) =>
+        Respond(() => service.LookupAsync(operationKind, targetKey, operationKey, ct));
+
+    [HttpGet("publications/{id:guid}")]
+    [RequirePermission("space", "model:read", HideDeniedResource = true)]
+    public Task<IActionResult> Original(Guid id, CancellationToken ct) => Respond(() => service.OriginalAsync(id, ct));
+
     private Ticket Open(string id)
     {
         try
@@ -91,7 +117,13 @@ public sealed class SpacePublicationController(SpacePublicationFreezeService ser
     private async Task<IActionResult> Respond<T>(Func<Task<T>> operation)
     {
         Response.Headers.CacheControl = "no-store";
-        try { return Ok(await operation()); }
+        try
+        {
+            var result = await operation();
+            if (result is PublicationSealResponse seal)
+                return StatusCode(seal.Created ? StatusCodes.Status201Created : StatusCodes.Status200OK, seal.Result);
+            return Ok(result);
+        }
         catch (SpaceProblemException error) when (error.StatusCode == 404)
         {
             return new ObjectResult(new { code = 404, message = "RESOURCE_NOT_FOUND" }) { StatusCode = 404 };
