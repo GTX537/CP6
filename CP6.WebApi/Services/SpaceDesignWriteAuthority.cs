@@ -24,13 +24,26 @@ internal sealed class SpaceDesignWriteAuthority(
         WithCoreAsync(space, core => SpaceSourceIdentityService.HoldDesignReferencesAsync(core, coding, ct), ct);
 
     // 仅取服务端预演已修改的原行。按表和物理行号隔离，不把草稿值覆盖到同逻辑号的发布父版。
-    private static string DesignUpdates(SpaceContext space, Guid version) =>
-        JsonSerializer.Serialize(space.ChangeTracker.Entries<SpaceRevisionEntity>()
+    private static string DesignUpdates(SpaceContext space, Guid version)
+    {
+        var updates = space.ChangeTracker.Entries<SpaceRevisionEntity>()
             .Where(x => x.Entity.ModelVersionId == version && x.State == EntityState.Modified &&
                 x.Entity is SpaceLocationRevision or SpaceRackRevision or SpaceRackLevelRevision or SpaceFloorRevision)
             .GroupBy(x => x.Metadata.GetTableName()!)
-            .ToDictionary(g => g.Key, g => g.ToDictionary(x => x.Entity.Id, x => x.Properties
-                .Where(p => p.IsModified).ToDictionary(p => p.Metadata.GetColumnName(), p => p.CurrentValue))));
+            .ToDictionary(g => g.Key, g => (object)g.ToDictionary(x => x.Entity.Id, x => x.Properties
+                .Where(p => p.IsModified).ToDictionary(p => p.Metadata.GetColumnName(), p => p.CurrentValue)));
+        // 属性可以新增或软删除。仅传本次跟踪的逐位后像，未加载的属性仍由数据库读取。
+        updates["Space_DesignAttribute"] = space.ChangeTracker.Entries<SpaceDesignAttribute>()
+            .Where(x => x.Entity.TenantId == space.CurrentTenantId && x.Entity.ModelVersionId == version &&
+                x.Entity.ObjectType == SpaceDesignAttributeObjectTypes.Location &&
+                x.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
+            .Select(x => new
+            {
+                x.Entity.Id, x.Entity.ObjectLogicalId, x.Entity.Namespace, x.Entity.Key, x.Entity.Value, x.Entity.Unit,
+                IsDeleted = x.Entity.IsDeleted || x.State == EntityState.Deleted
+            }).ToArray();
+        return JsonSerializer.Serialize(updates);
+    }
 
     public Task CheckDesignAsync(SpaceContext space, Guid site, Guid version, Guid floor, long content,
         Guid batch, Guid[] locations, CancellationToken ct) =>

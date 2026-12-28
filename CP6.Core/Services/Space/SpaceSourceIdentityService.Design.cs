@@ -21,31 +21,57 @@ public sealed partial class SpaceSourceIdentityService
     // 只读当前草稿和它实际继承的已发布父版。数据库行号、克隆时间及楼层总修订不参与逐位内容比较。
     // 将受保护事务里已计算的改动覆盖到原行。由 PostgreSQL 用真实列类型和同一投影计算逐位内容。
     private static Task<DesignRow[]> DesignRowsAsync(CP6Context db, DraftEdit edit, CancellationToken ct,
-        string updates = "{}")
+        string updates = "{}") => DesignRowsAsync(db, edit.TenantId, edit.SiteId, edit.VersionId, edit.FloorId,
+            edit.Sources.Keys.ToArray(), updates, ct);
+
+    // 编辑仍限活动草稿和准确楼层。发布复查按明确设计版读取全部楼层，不套用编辑的活动槽条件。
+    private static Task<DesignRow[]> DesignRowsAsync(CP6Context db, Guid tenant, Guid site, Guid version,
+        Guid? floor, Guid[] ids, string updates, CancellationToken ct)
     {
-        var ids = edit.Sources.Keys.ToArray();
         return db.Database.SqlQuery<DesignRow>($"""
+            WITH patch AS (SELECT CAST({updates} AS jsonb) AS data),
+            changed AS (
+              SELECT a.* FROM patch, jsonb_to_recordset(patch.data->'Space_DesignAttribute')
+                a("Id" uuid,"ObjectLogicalId" uuid,"Namespace" text,"Key" text,"Value" text,"Unit" text,"IsDeleted" boolean)
+            )
             SELECT l."LogicalId" AS "Id",v."Id" AS "Version",f."FloorCode" AS "FloorCode",l."LocationCode" AS "Code",
-              jsonb_build_array(l."TenantId",m."SiteId",l."FloorLogicalId",f."FloorCode",f."Level",
+              (jsonb_build_array(l."TenantId",m."SiteId",l."FloorLogicalId",f."FloorCode",f."Level",
                 l."LogicalId",l."LocationCode",l."CodeOrigin",l."RackLogicalId",l."ColumnNo",l."LevelNo",l."DepthNo",
                 l."Width",l."Height",l."Depth",l."MaxLoad",l."LocationType",l."LifecycleState",l."ExternalBindingState",
                 r."ZoneLogicalId",r."AisleLogicalId",r."RackCode",r."X",r."Y",r."Z",r."RotationZ",r."Width",
                 r."Depth",r."Height",r."LifecycleState",k."BottomZ",k."ClearHeight",k."CellWidth",k."CellDepth",
-                k."BeamHeight",k."MaxLoad")::text AS "Payload",
+                k."BeamHeight",k."MaxLoad")
+                -- 空集合不追加元素，历史无属性位置保留原字节。非空集合不回退到旧摘要。
+                || coalesce(attrs.payload, jsonb_build_array()))::text AS "Payload",
               coalesce(v."Status"=4 AND n."Version"=v."VersionNo" AND n."Status"=1 AND n."Placed"
                 AND n."RackId"=l."RackLogicalId" AND n."FloorId"=l."FloorLogicalId" AND n."LocationCode"=l."LocationCode"
                 AND n."Col"=l."ColumnNo" AND n."Level"=l."LevelNo" AND n."Depth"=l."DepthNo",false) AS "Materialized"
             FROM public."Space_Model" m JOIN public."Space_ModelVersion" d
-              ON d."TenantId"=m."TenantId" AND d."Id"=m."ActiveDraftVersionId" AND d."ModelId"=m."Id"
+              ON d."TenantId"=m."TenantId" AND d."ModelId"=m."Id" AND d."Id"={version}
+                AND ({floor == null} OR d."Id"=m."ActiveDraftVersionId")
             JOIN public."Space_ModelVersion" v ON v."ModelId"=m."Id" AND v."TenantId"=m."TenantId"
               AND (v."Id"=d."Id" OR v."Id"=d."BasedOnVersionId" AND v."Id"=m."CurrentPublishedVersionId")
-            CROSS JOIN (SELECT CAST({updates} AS jsonb) AS data) patch
+            CROSS JOIN patch
             JOIN public."Space_LocationRevision" src ON src."TenantId"=v."TenantId" AND src."ModelVersionId"=v."Id"
               AND src."LogicalId"=ANY({ids})
             CROSS JOIN LATERAL jsonb_populate_record(src,
               coalesce(patch.data->'Space_LocationRevision'->(src."Id"::text), jsonb_build_object())) l
+            CROSS JOIN LATERAL (
+              SELECT jsonb_agg(jsonb_build_array(a."Namespace",a."Key",a."Value",a."Unit")
+                ORDER BY a."Namespace" COLLATE "C",a."Key" COLLATE "C") AS payload
+              FROM (
+                SELECT s."Namespace",s."Key",s."Value",s."Unit" FROM public."Space_DesignAttribute" s
+                WHERE s."TenantId"=v."TenantId" AND s."ModelVersionId"=v."Id" AND s."ObjectType"='Location'
+                  AND s."ObjectLogicalId"=l."LogicalId" AND NOT s."IsDeleted"
+                  AND NOT EXISTS (SELECT FROM changed c WHERE v."Id"=d."Id" AND c."Id"=s."Id")
+                UNION ALL
+                SELECT c."Namespace",c."Key",c."Value",c."Unit" FROM changed c
+                WHERE v."Id"=d."Id" AND c."ObjectLogicalId"=l."LogicalId" AND NOT c."IsDeleted"
+              ) a
+            ) attrs
             JOIN public."Space_FloorRevision" fl ON fl."TenantId"=v."TenantId" AND fl."ModelVersionId"=v."Id"
-              AND fl."LogicalId"=l."FloorLogicalId" AND fl."SiteLogicalId"=m."SiteId" AND fl."LogicalId"={edit.FloorId}
+              AND fl."LogicalId"=l."FloorLogicalId" AND fl."SiteLogicalId"=m."SiteId"
+              AND ({floor == null} OR fl."LogicalId"={floor})
             CROSS JOIN LATERAL jsonb_populate_record(fl,
               coalesce(patch.data->'Space_FloorRevision'->(fl."Id"::text), jsonb_build_object())) f
             JOIN public."Space_RackRevision" rack ON rack."TenantId"=v."TenantId" AND rack."ModelVersionId"=v."Id"
@@ -57,7 +83,7 @@ public sealed partial class SpaceSourceIdentityService
             CROSS JOIN LATERAL jsonb_populate_record(lvl,
               coalesce(patch.data->'Space_RackLevelRevision'->(lvl."Id"::text), jsonb_build_object())) k
             JOIN public."Space_Location" n ON n."TenantId"=v."TenantId" AND n."Id"=l."LogicalId"
-            WHERE m."TenantId"={edit.TenantId} AND m."SiteId"={edit.SiteId} AND d."Id"={edit.VersionId}
+            WHERE m."TenantId"={tenant} AND m."SiteId"={site}
               AND NOT l."IsDeleted" AND NOT n."IsDeleted"
               AND NOT r."IsDeleted" AND NOT k."IsDeleted" AND NOT f."IsDeleted" AND NOT v."IsDeleted"
             ORDER BY l."LogicalId",v."Id"
