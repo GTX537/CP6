@@ -68,6 +68,7 @@ internal sealed partial class OperationsAccessV1(CP6Context db,OperationsOwnerV1
     internal void RequirePriceRead()
     {if(!PriceReadable)throw new OrderPriceCorrectionException("FIELD_READ_FORBIDDEN",403);}
     internal Func<CancellationToken, Task>? IpqcFinalCheck { get; set; }
+    internal Func<CancellationToken, Task>? MappingRenewalFinalCheck { get; set; }
     internal void AtCommit(Func<CancellationToken,Task> validation)=>finals.Add(validation);
     internal async Task ValidateFinalAsync(CancellationToken ct)
     {foreach(var validate in finals)await validate(ct);}

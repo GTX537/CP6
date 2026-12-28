@@ -77,6 +77,11 @@ public sealed partial class FormalQuoteOwnerV1
             var result = JsonSerializer.Deserialize<QuotePartnerResultV1>(protector.Unprotect(wrapper.Body)) ?? throw OriginalUnavailable();
             var cmd = result.Command;
             var use = result.Receipt;
+            if (cmd.MappingRenewalId is { } renewal &&
+                (renewal == Guid.Empty || cmd.Action != "ACCEPT" || !result.Origin.IsIntake ||
+                 use.DependencyRefs.Where(r => r.Purpose == "ACCOUNT_MAPPING_RENEWAL").ToArray() is not [var proof] ||
+                 proof.Owner != BusinessPartnerWorkspaceV1.DirectoryOwner || proof.Id != renewal.ToString("D") ||
+                 proof.Version != "1" || !Hash(proof.Digest))) throw OriginalUnavailable();
             if (result.Actor != actor || result.Tenant != context.CurrentTenantId || cmd.CommandKey != key ||
                 !row.Objects.SequenceEqual([cmd.QuoteId, result.Environment, cmd.UseKey, cmd.EffectId]) ||
                 !protector.Unprotect(row.Input).AsSpan().SequenceEqual(MainOwnerOperationJournalV1.Encode(cmd)) ||

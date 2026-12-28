@@ -51,6 +51,19 @@ internal sealed class ErpOrderAuthoritativePartnerUseSource(BusinessPartnerMappi
             ?? throw BpUseScopeGate.Unproven();
     }
 
+    internal async Task<Selection> HoldRenewalAsync(CP6Context db, NpgsqlTransaction tx,
+        BpMappingRenewalCommandV1 command, string code, bool writer, CancellationToken ct)
+    {
+        BpUseScopeGate.RequireTransaction(db, tx);
+        if (tx.IsolationLevel != IsolationLevel.ReadCommitted ||
+            !await db.Database.SqlQuery<bool>($"""
+                SELECT main_bp.use_scope_held({db.CurrentTenantId},{command.LegalEntityKey},{writer}) AS "Value"
+                """).SingleAsync(ct)) throw BpUseScopeGate.LockUnproven();
+        await RequireMappingGuards(db, ct);
+        return await SelectMapping(db, tx, db.CurrentTenantId, command.AccountId, code, command.BpId,
+            command.LegalEntityKey, new FormalQuoteOwnerV1.PartnerValidation(db), ct) ?? throw BpUseScopeGate.Unproven();
+    }
+
     // 主写守卫与不可变保护分别登记，重叠表必须两项齐备。
     internal static async Task RequireMappingGuards(CP6Context db, CancellationToken ct)
     {

@@ -10,6 +10,10 @@ namespace CP6.Core.Services.Erp;
 internal sealed record QuotePartnerCommandV1(Guid CommandKey, Guid QuoteId, long VersionNo, string SealDigest,
     string IfMatch, string Action, Guid UseKey, Guid EffectId)
 {
+    // 未选证的历史命令必须仍能逐字节核对原输入及用途指纹。
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? MappingRenewalId { get; init; }
+
     internal string Purpose => Action switch
     {
         "ISSUE" => "SALES_NEW_SOURCE",
