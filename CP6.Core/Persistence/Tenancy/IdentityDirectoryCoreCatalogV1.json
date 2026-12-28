@@ -736,8 +736,12 @@
     {"name":"inventory_identity_validate","type":7,"table":"versions","schema":"cp6_inventory_identity_v1","enabled":"O","argumentsHex":"","functionName":"validate","argumentCount":0,"functionSchema":"cp6_inventory_identity_v1","definitionSha256":"ad03784a901134688f193051b5cba7b02c92691983a3590c3bc6408ea579bd0c","functionArguments":""},
     {"name":"transfer_source_namespace","type":5,"table":"versions","schema":"cp6_inventory_identity_v1","enabled":"O","argumentsHex":"4d61696e2e576d732e496e76656e746f72794964656e746974792e7631006f626a6563745f6964007265766973696f6e0064696765737400626f64790073636f70656400","functionName":"capture","argumentCount":6,"functionSchema":"cp6_transfer_environment_v1","definitionSha256":"e8640d7dbe456105ff485b5c7db32e1435eb1a1a2ea0cf30ae900f74e678a7b1","functionArguments":""},
     {"name":"keep_original","type":58,"table":"commands","schema":"cp6_ipqc_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"134dcdbbae57c17ed38e0e59fa4a8f17f7a88019e6386dcb484c2792f01eef11","functionArguments":""},
+    {"name":"keep_original","type":58,"table":"initial_claims","schema":"cp6_ipqc_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"a4c1c8ec547253383a6717adc242fa21e7137302bcd8bec5f3cc762b64804f49","functionArguments":""},
+    {"name":"keep_original","type":58,"table":"observations","schema":"cp6_ipqc_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"0a1ced97e902fbdd8e4d3f6854262cb42e468c786ba8fce8be2fcdddd72f21b6","functionArguments":""},
+    {"name":"keep_original","type":58,"table":"reviews","schema":"cp6_ipqc_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"22c7ba18e2bdbf8877b5631cf959b82c1540b162102e12c7969989638adda0fc","functionArguments":""},
     {"name":"keep_original","type":58,"table":"slots","schema":"cp6_ipqc_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"1da08bfac5c6436bf1a8a8306ba719821897f3bcd7a1349057c5a374b8ca07b0","functionArguments":""},
     {"name":"keep_original","type":58,"table":"sources","schema":"cp6_ipqc_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"58d42cb430ff21f866c4c0e589ecedbc6dd3f6676d570e9ac05f56faab72bf46","functionArguments":""},
+    {"name":"keep_original","type":58,"table":"task_revisions","schema":"cp6_ipqc_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"075bbcc110674159dd7bb93e30a78cb827587a2e97fbca210d8f9aba930e8933","functionArguments":""},
     {"name":"keep_original","type":58,"table":"tasks","schema":"cp6_ipqc_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"9b971f301b11db81217f28a55dcce63f51a6ac5599a3fa073791cf323a21bd93","functionArguments":""},
     {"name":"application_delivery_immutable","type":58,"table":"attempts","schema":"cp6_iteration_application_delivery_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"9ea4e6b9ea7810d878ab4392056c59eb83610e4fc37715a0813e28417e86effd","functionArguments":""},
     {"name":"application_delivery_root","type":6,"table":"attempts","schema":"cp6_iteration_application_delivery_v1","enabled":"O","argumentsHex":"","functionName":"before_change","argumentCount":0,"functionSchema":"cp6_authentication_v1","definitionSha256":"b35849c8c3abb47ab7ad9d43852133aae91419df81fcc33624067cdf873cdc04","functionArguments":""},
@@ -3779,6 +3783,7 @@
     "20261224090000_FundsEvidenceV1",
     "20261225100000_IpqcTaskEvidenceV1",
     "20261225110000_QuoteIssueAndSourceV1",
-    "20261228110000_QuoteDocumentStagingV1"
+    "20261228110000_QuoteDocumentStagingV1",
+    "20261229100000_IpqcObservationV1"
   ]
 }
