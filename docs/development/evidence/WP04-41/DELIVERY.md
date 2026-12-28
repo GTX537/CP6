@@ -129,7 +129,7 @@ I16 由外部提供，生产未注册默认实现。目录按租户、环境、�
 |---|---|
 |目录|沿用 IAM 写围栏和范围租约，核 query、issue、document.read、price.read、Amount、UnitPrice 和 Visible。读封版、控制和 I16，锁报价根核当前强标签，再读取当前主体的末计划。|
 |生成与只读查回|预取在相同读门后取得主体原号锁，核已提交视图和旧命令。未命中时冻结准确封版和模板，结束事务后绘制。第二笔重取读门、主体原号和已提交视图，再取 I16 保护、报价根、末计划空槽或前序计划、暂存行。控制写者遵循同一根锁。登记前、最终授权复核中再读封版、头、控制、可见性和目录。最后一次等待后由 PartnerValidation 统一取数据库时刻。查回未登记时只作试算，不写计划。|
-|写入和恢复|甲段写入、预览和签发共用 offer-command。甲段与签发在原号锁内排除本入口重放，再按其他入口原件的当前读权核对占号。预览按原环境、报价和版本复用 RequireDocumentAccess、DocumentVersion 及 Visible。可读立即返回冲突。不可见时，查回与空号同为 404，核对按空号试办并回滚。实际写入继续办理，若本来就会拒绝，状态、正文和证明与空号一致，例如选源与稿件不符均为 412。检查通过仍在登记前以 404 整笔回滚，甲段返回原号及未生效证明，签发沿用该入口统一的隐藏正文。提交结果未知时不作证明。|
+|写入和恢复|甲段写入、预览和签发共用 offer-command。甲段与签发在原号锁内排除本入口重放，再按其他入口原件的当前读权核对占号。预览按原环境、报价和版本复用 RequireDocumentAccess、DocumentVersion 及 Visible。可读立即返回冲突。不可见时，查回与空号同为 404，核对按空号试办并回滚。实际写入在登记前已判定的拒绝沿用空号答复，例如选源与稿件不符均为 412。仅在提交前终检发现的过期例外见文末。检查通过仍在登记前以 404 整笔回滚，甲段返回原号及未生效证明，签发沿用该入口统一的隐藏正文。提交结果未知时不作证明。|
 |预览登记|按租户、主体和原号唯一，按主体每版的前序计划唯一，迟到的同一选择不能覆盖后来结果。登记后在原事务从 PostgreSQL 读回全部字节核长度和 SHA-256。40001 由外层整笔重试，提交回包丢失保留原号。|
 |清理|显式维护 CleanExpiredPreviewsAsync 每次 1 至 500 行。期限取生成后 15 分钟、模板到期、报价到期三者最早值。按期限和计划号锁行，再核 STAGED 和到期条件，改为 CLEARED 并仅释放字节。REFERENCED 排除在清理外。丙段须持同一计划行锁、同事务登记真实引用并复核期限。乙段只以另一连接模拟该状态。|
 
@@ -244,10 +244,10 @@ ui1 为 317 项通过、1 项在重挂更新前读按钮失败，等待 Vue 更�
 
 |对象|读写|锁和执行要求|
 |---|---|---|
-|cp6_platform_admin_guard_v1.root|SELECT|FOR SHARE|
+|cp6_platform_admin_guard_v1.root|SELECT、UPDATE(revision)|共享读门可取 FOR SHARE。范围租约和操作原件触发的 acquire() 实际递增 revision，不能只给行锁权限|
 |cp6_authentication_v1.identity_admission_revisions、cp6_scope_authorization_v1.environment|SELECT|沿用身份门|
 |cp6_scope_authorization_v1.fences|SELECT|WF_AUTH 行 FOR UPDATE，终检再次核租约|
-|cp6_authentication_v1.acquire、cp6_scope_authorization_v1.writers_ready|无表写入要求|函数 EXECUTE|
+|cp6_authentication_v1.acquire()、cp6_platform_admin_guard_v1.acquire()、cp6_scope_authorization_v1.writers_ready()|前两者沿调用链更新上述根|各需 EXECUTE，查回、预览、下载也经范围租约|
 |cp6_main_owner_v1.operations|SELECT、INSERT|读取报价、来源与命令，登记伙伴消费和签发命令及其审计|
 |cp6_quote_v1.bindings、cp6_quote_v1.claims|SELECT|读取已认领来源，签发不新建认领|
 |cp6_quote_v1.controls|SELECT、INSERT|按修订追加 ISSUED，不更新原控制|
@@ -263,8 +263,8 @@ ui1 为 317 项通过、1 项在重挂更新前读按钮失败，等待 Vue 更�
 |main_bp.heads、main_bp.profile_revisions、main_bp.relations|SELECT|伙伴及依赖角色原件在法人门下读取|
 |cp6_business_partner_identity_v1.heads、cp6_business_partner_identity_v1.versions|SELECT|各取 SHARE 表锁|
 |main_bp.use_receipts|SELECT、INSERT|ROW EXCLUSIVE 表锁，核用途、效果与版本，试办整笔回滚|
-|main_bp.lock_use_scope、main_bp.use_scope_held、main_bp.use_guards_ready|无表写入要求|函数 EXECUTE，法人共享门及覆盖核对|
-|pg_catalog.pg_advisory_xact_lock、pg_catalog.hashtextextended、pg_catalog.set_config、pg_catalog.current_setting、pg_catalog.clock_timestamp、pg_catalog.pg_current_snapshot|无表写入要求|沿用内置函数 EXECUTE，另需读取 pg_locks、pg_trigger、pg_stat_xact_all_tables 等系统目录|
+|main_bp.lock_use_scope(uuid,text,boolean)、main_bp.use_scope_held(uuid,text,boolean)、main_bp.use_scope_key(uuid,text)、main_bp.use_guards_ready()|无表写入要求|各需 EXECUTE。每次签发取法人共享门，检查持锁和计算锁键，复核写入口覆盖|
+|cp6_business_partner_identity_v1.payload(jsonb)|无表写入要求|每次签发及空号试办均需 EXECUTE。核客户及依赖角色当前身份，终检重读|
 
 运营图按 OperationsOwnerV1.Quote.cs 的 LockQuotePartnerGraphAsync 及 OperationsOwnerV1.cs 的 GraphTableNames 展开。以下均在 public。表锁不表示本次要向这些表写入。Q18 普通读取走读图，两组均为 SHARE。本人原号命中在进入新交易的运营图之前返回。
 
@@ -277,6 +277,8 @@ ui1 为 317 项通过、1 项在重挂更新前读按钮失败，等待 Vue 更�
 |T_WmsRoleScope、T_Location、T_Warehouse、T_OutboundRoutingRule、T_ProductProcess、T_ProductMaterial、T_ProductMaster、M_GenericCode、M_DefectCategory、M_InspectionTemplate|SHARE|
 
 若签发的客户或角色还引用财务资料，BusinessPartnerFinanceReferenceReader.EnlistAsync 另按实际链接核验。public."T_WebBusinessPartner"、public."Fin_BankAccount"、cp6_fin_mfg_v1.ledgers、members、contexts 和 cp6_bp_finance_ref_v1.scopes、links、versions、frontiers、guards 需要 SELECT 及 SHARE 表锁（NOWAIT）。财务身份与适用账本根另读 cp6_business_partner_identity_v1.heads、versions 及 cp6_fin_gl_v1.roots。未引用财务资料时不进入该分支。
+
+旧银行资料另需 `cp6_bp_finance_ref_v1.bank_proof(jsonb,uuid)` 和它调用的 `cp6_bp_finance_ref_v1.bank_material(jsonb)` 的 EXECUTE。客户或依赖角色引用旧银行资料时，前者用现行行与原随机值核对承诺，后者提取约定字段。仅核历史引用摘要时不调用两者。
 
 #### 受理签发的增量
 
@@ -295,7 +297,7 @@ ui1 为 317 项通过、1 项在重挂更新前读按钮失败，等待 Vue 更�
 
 #### 含财务依赖的原号查回
 
-本人原号查回继续核当前身份、范围和披露权。读取 cp6_main_owner_v1.operations、cp6_quote_v1.issued_documents、main_bp.use_receipts、public."T_WebBusinessPartner"、main_bp.heads、main_bp.profile_revisions 均需 SELECT。main_bp.bases、main_bp.base_grants、public."M_Base" 均需 SELECT 和 FOR SHARE，main_bp.scopes 需 SELECT。受理来源再查对应受理原件和映射读权，沿用 main_bp.lock_use_scope 的 EXECUTE 与 main_bp.scopes 的 FOR SHARE。查回不登记新用途、不写目录或消息。
+本人原号查回继续核当前身份、范围和披露权。读取 cp6_main_owner_v1.operations、cp6_quote_v1.issued_documents、main_bp.use_receipts、public."T_WebBusinessPartner"、main_bp.heads、main_bp.profile_revisions 均需 SELECT。main_bp.bases、main_bp.base_grants、public."M_Base" 均需 SELECT 和 FOR SHARE，main_bp.scopes 需 SELECT。受理来源还核受理和映射读权。ScopeAsync 先查切换状态，需 main_bp.use_writer_scopes 的 SELECT。已切换时需 main_bp.lock_use_scope(uuid,text,boolean)、main_bp.use_scope_held(uuid,text,boolean)、main_bp.use_scope_key(uuid,text) 各自的 EXECUTE，并对 main_bp.scopes 取 FOR SHARE。查回不登记新用途、不写目录或消息。
 
 |对象|读写|锁和执行要求|
 |---|---|---|
@@ -304,6 +306,29 @@ ui1 为 317 项通过、1 项在重挂更新前读按钮失败，等待 Vue 更�
 |cp6_fin_mfg_v1.contexts|SELECT|SHARE 表锁 NOWAIT，核上下文及最终期限|
 
 依据为 BpUseParticipant.Quote.cs、BusinessPartnerWorkspaceV1.Use.cs 的 QuoteProfile、ReadQuoteFinance、QuoteDependencies、CurrentUseBaseAsync 和 BusinessPartnerWorkspaceV1.Store.cs 的 BasesAsync、ReadOptions。含财务依赖的查回按历史档案核可读字段与引用摘要，不重新执行签发财务准入。Q18 按版或按文档号读取另走普通读门，只对报价原件、控制和正式文件执行 SELECT，不要求伙伴用途查回或 audit.read。
+
+#### 五条路径的函数、视图和间接调用
+
+部署前逐项核对模式 USAGE、普通函数 EXECUTE 和视图 SELECT。以下应用函数及触发函数除明确标出的 DEFINER 外均为 SECURITY INVOKER，包括省略安全属性的定义。调用者须能执行内层普通函数。已装触发器由数据库自动调用，不向业务组另授触发函数的直接执行权。表中内置函数均属 pg_catalog，沿用内置执行权。
+
+|路径|核对顺序与增量|
+|---|---|
+|五条路径共用|FormalQuoteOwnerV1 的 OfferRun 或 Run 取得并复验范围租约。ScopeAuthorizationFenceV1.Root 调用 cp6_authentication_v1.acquire() → cp6_platform_admin_guard_v1.acquire()，再查 cp6_scope_authorization_v1.writers_ready()。读 pg_trigger，使用 current_setting(text)、unnest(anyarray)、format(text,VARIADIC "any")、to_regclass(text)。报价原件从 operations 的 audit_json 取字段。|
+|直报签发|OfferRun、原号查回和预览经 RequireCommitted，需 SELECT 系统视图 pg_locks、pg_stat_xact_all_tables，调用 pg_current_snapshot()、pg_backend_pid() 和 current_setting(text)。命令原件排除自写用 pg_current_xact_id_if_assigned()。登记与复用锁用 current_setting(text,boolean)、set_config(text,text,boolean)、hashtextextended(text,bigint)、pg_advisory_xact_lock(bigint)。期限用 clock_timestamp()。法人门另用 pg_advisory_xact_lock_shared(bigint)、current_database() 和 pg_database 的 SELECT。身份、据点与守卫还用 to_jsonb(anyelement)、jsonb_build_object(VARIADIC "any")、rtrim(text)、count(*)。|
+|受理签发|叠加直报全部要求。交接根、消息流、控制空位复用上述咨询锁和事务设置。HoldDirectory 已传 held=true，不走独立登记者的 pg_try_advisory_xact_lock(bigint)。读取 ic_slot_v1 已存的 candidate_state，不重算其 CASE 生成表达式。代次冲突更新、结果和发布插入不调用额外业务函数。|
+|财务依赖查回|DiscloseIssue → PartnerSession 命中历史，复用原号锁、已提交检查、据点和数据库时钟。受理来源按上节核法人门。旧银行证明只在签发准入时另用 jsonb_build_array(VARIADIC "any")、convert_to(text,name)、sha256(bytea)、encode(bytea,text)。|
+|预览|DocumentVersion 读 operations、controls，模板由 IQuoteTemplateSourceV1 提供。document_plans 需 SELECT、INSERT 和 FOR UPDATE 的列权限。绘制前后复用原号锁、报价根锁、已提交检查和时钟。异入口占号若命中签发或甲段原件，按 DiscloseIssue 或 DiscloseOffer 追加对应查回权限。正常暂存不登记用途或消息。|
+|下载|VersionDocument、Document 和 Download 走 Run 的普通读图与共用范围门。按版查缺时还查 controls。签票和取件终检用 clock_timestamp()，读取 issued_documents 的清单和字节，不读暂存、不走伙伴签发门。|
+
+签发复核已批准原件时，ApprovalDecisionSourceV2.Read 读 cp6_approval_decision_v2.decisions 和 cp6_approval_intake_v2.submissions。按调用顺序核 EXECUTE，依次为 cp6_approval_decision_v2.ready()、cp6_approval_decision_v2.ready_before_recovery()、cp6_approval_tasks_v2.ready()、cp6_approval_start_v2.ready()、cp6_approval_start_v2.ready_before_subflows()、cp6_approval_intake_v2.ready()、cp6_approval_binding_v2.ready()、cp6_workflow_authoring_v2.activation_ready()、cp6_workflow_authoring_v2.ready()。覆盖检查还用 to_regprocedure(text)。此处不查审批任务视图 cp6_approval_runtime_v2.instances。涉及汇率准入时，FxPublicationOwnerV1.OpenAdmissionFrame 另核 cp6_fin_fx_v1.gate(uuid) 和 SECURITY DEFINER 的 cp6_fin_fx_v1.pin_context(uuid,uuid,uuid,uuid) 的 EXECUTE。已提交汇率历史另用 mod(numeric,numeric)、pg_snapshot_xmax(pg_snapshot)、pg_xact_status(xid8)。
+
+|写入或检查|数据库间接路径|
+|---|---|
+|operations 插入|默认时间用 clock_timestamp()。authority_gate 触发 cp6_authentication_v1.before_change() 并进入上述两层 acquire()。提交时三个延迟约束触发函数为 cp6_location_rule_review_control_v1.command_complete()、cp6_controlled_document_v1.availability_complete()、cp6_requirement_impact_v1.complete()。按 Owner 分流，最后一个先用 convert_from(bytea,name) 解析结果。无需给报价组开放其他 Owner 的私表。|
+|用途、暂存和正式件|main_bp.use_receipts 的 history_sequence 是数据库自增标识，非业务生成函数。指纹、原件、文件约束用 octet_length(bytea)、jsonb_typeof(jsonb)。deliveries.due_at 默认用 clock_timestamp()。外键由 PostgreSQL 内部 RI_FKey_check_ins()、RI_FKey_check_upd() 按操作检查，涵盖档案、封存、控制、前一计划、正式件关联计划、发件箱与受理决定。|
+|只核对触发器|pg_trigger、pg_database 是系统目录。守卫核对 main_bp.guard_use_business_partner()、main_bp.guard_use_scope_catalogue()、main_bp.guard_existing_root()、main_bp.protect_history()、cp6_business_partner_identity_v1.record_change()、cp6_business_partner_identity_v1.immutable()、cp6_bp_finance_ref_v1.record_legacy()、cp6_bp_finance_ref_v1.immutable() 的登记或启用状态。读取或加锁不触发这些写保护。结果及发布表的 erp_integration.ic_immutable_v1()、erp_integration.ic_preserve_original_v1() 只拦更新或删除。|
+
+**部署放行条件**：按清单建立最小权限组，用仅继承该组权限的普通成员在隔离库实跑一次直报签发，确认提交后能按原号查回、下载原件且无 H06，再放行。既有隔离组曾整模式授予函数执行权，不能替代这次验证。本轮未授权、未实跑。
 
 ### 丙段验证记录
 
@@ -319,4 +344,11 @@ ui1 为 317 项通过、1 项在重挂更新前读按钮失败，等待 Vue 更�
 - 面板新增及改写的 9 例在旧实现上失败。首发迟到用例补齐重挂等待后，面板共 382 项通过，类型检查通过。新例覆盖两次查空、再次核对改答、确定过期、刷新清号、后继草稿和新版、摘要读者、旧版迟返与撤权。
 - 隔离 Edge 只回放一次签发成功、清号、刷新、按版查询并再次取件。复用 C2 隔离签发样本，HTTP 和身份为模拟。签发、按版查询、下载各一次，42,770 字节与原件一致，本地和会话存储均为空，无页面错误。见 browser.mjs、browser.log。
 - 十项目 Release 构建一次通过。pg/results/p001.trx 的 4 项权限路由和种子门禁全部通过，新增 GET 按动词和模板限定 document.read，未增加豁免。p002.trx 中 Only_terminal_check 通过，两次试办回滚、过期 59 秒与 60 秒边界、后继草稿均已核对。
-- 首次隔离库另两例失败。Version_document 的类型化公开对象一致，二次序列化转义时间偏移符号导致字节比较失败，改为比较完整 JSON 值。Disabled_restored 首次以事务内写入模拟租约变化，得到 409，改为只替换首次租约快照的行版本，由终检读真实行。未改隐藏答复的逐字节断言。两项修正待重新构建并定向复验，未计通过。
+- 首次隔离库另两例失败。Version_document 的类型化公开对象一致，二次序列化转义时间偏移符号导致字节比较失败，改为比较完整 JSON 值。Disabled_restored 首次以事务内写入模拟租约变化，得到 409，改为只替换首次租约快照的行版本，由终检读真实行。未改隐藏答复的逐字节断言。首次失败不计通过。
+
+### C4 接合复验与后续项
+
+复用 `D:/CP6-test-artifacts/WP04-41/c4-20261228T190343Z/`。十项目 Release 构建 0 错误、318 警告。目录再生单独通过。隔离 PostgreSQL 的 pg/results/p001.trx 目录 5/5、p002.trx 迁移 2/2、p003.trx 3/3，其中 Version_document、Disabled_restored 修正后均通过，另含 WP09-05 接合冒烟。合计 10/10，无跳过。C5 仅核文档。
+
+- 预览刚过期的头 60 秒还不能结束原号，由 WP04-11 顺带把页面提示改为“请稍后再次核对”。
+- 保存时选源凭据恰好过期，空号在提交前终检返回 412，隐藏占号在登记前已返回 404。两者均不写入，差异只涉及本人用过的编号，留待后续统一。
