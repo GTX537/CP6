@@ -66,4 +66,106 @@ public sealed class QuoteIssueMigrationPostgreSqlTests(TenantManagementPostgresF
         await Query($"REVOKE {group} FROM {member}");
         Assert.False((bool)(await Query($"SELECT has_table_privilege('{member}','cp6_quote_v1.claims','SELECT')"))!);
     }
+    [CurrentPermissionPostgresFact]
+    public async Task WP0441B_Staging_migration_preserves_every_original_and_direct_acl()
+        => await DocumentMigration(false);
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0441C_Issue_migration_preserves_precursors_and_never_grants_members_directly()
+        => await DocumentMigration(true);
+
+    private async Task DocumentMigration(bool issue)
+    {
+        const string staging = "20270102110000_QuoteDocumentStagingV1";
+        var target = issue ? "20270102120000_QuoteDocumentIssueV1" : staging;
+        var tenant = new TenantContext { CurrentTenantId = Guid.NewGuid() };
+        await using var installed = server.Context(tenant);
+        Assert.Contains(target, installed.Database.GetMigrations());
+        var database = await server.CreateIsolatedDatabaseAsync(issue ? staging : "20270102100000_IpqcResultSetV1");
+        await using var db = server.ContextForDatabase(database, tenant);
+        await using var connection = await server.LocalCluster.OpenOwnerAsync(database);
+        async Task<object?> Query(string sql)
+        {
+            await using var command = new NpgsqlCommand(sql, connection);
+            return await command.ExecuteScalarAsync();
+        }
+        var group = "stage_writer_" + Guid.NewGuid().ToString("N");
+        var member = "stage_member_" + Guid.NewGuid().ToString("N");
+        var reader = "stage_reader_" + Guid.NewGuid().ToString("N");
+        var master = "stage_master_" + Guid.NewGuid().ToString("N");
+        await Query($"""
+            CREATE ROLE {group} NOLOGIN;
+            CREATE ROLE {reader} NOLOGIN;
+            CREATE ROLE {member} LOGIN INHERIT;
+            CREATE ROLE {master} NOLOGIN;
+            GRANT {group} TO {member};
+            GRANT USAGE ON SCHEMA cp6_main_owner_v1,cp6_quote_v1 TO {group},{reader},{master};
+            GRANT SELECT,INSERT ON cp6_main_owner_v1.operations TO {group};
+            GRANT SELECT ON cp6_main_owner_v1.operations TO {reader};
+            GRANT SELECT ON cp6_quote_v1.seals TO {master};
+            INSERT INTO cp6_quote_v1.bindings SELECT gen_random_uuid(),gen_random_uuid(),'L',gen_random_uuid(),
+                n::text,'INTAKE',gen_random_uuid(),convert_to(n::text,'UTF8') FROM generate_series(1,3) n;
+            INSERT INTO cp6_quote_v1.claims SELECT tenant_id,quote_id,legal,'MAIN_INTAKE',gen_random_uuid(),offer,kind
+                FROM cp6_quote_v1.bindings;
+            INSERT INTO cp6_quote_v1.seals SELECT tenant_id,quote_id,1,repeat('a',64),gen_random_uuid(),creation,original
+                FROM cp6_quote_v1.bindings;
+            INSERT INTO cp6_quote_v1.controls SELECT tenant_id,quote_id,1,1,'DRAFT',original FROM cp6_quote_v1.seals;
+            INSERT INTO cp6_quote_v1.selections SELECT tenant_id,quote_id,1,gen_random_uuid(),original FROM cp6_quote_v1.bindings;
+            INSERT INTO cp6_quote_v1.outbox SELECT tenant_id,quote_id,1,'event',1,1,'a','b',original FROM cp6_quote_v1.bindings;
+            INSERT INTO cp6_quote_v1.deliveries(tenant_id,event_id) SELECT tenant_id,event_id FROM cp6_quote_v1.outbox;
+            """);
+        var tables = new List<string> { "bindings", "claims", "selections", "seals", "controls", "outbox", "deliveries" };
+        if (issue)
+        {
+            tables.Add("document_plans");
+            await Query("""
+                INSERT INTO cp6_quote_v1.document_plans
+                SELECT tenant_id,gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),quote_id,
+                    1,1,NULL,original,octet_length(original),encode(sha256(original),'hex'),now(),original,'STAGED'
+                FROM cp6_quote_v1.seals
+                """);
+        }
+        async Task<string[]> Originals()
+        {
+            var hashes = new List<string>();
+            foreach (var table in tables)
+                hashes.AddRange((string[])(await Query($"""
+                    SELECT ARRAY(SELECT encode(sha256(convert_to(to_jsonb(o)::text,'UTF8')),'hex')
+                        FROM cp6_quote_v1.{table} o ORDER BY 1)
+                    """))!);
+            return hashes.ToArray();
+        }
+        var before = await Originals();
+        Assert.Equal(issue ? 24 : 21, before.Length);
+        await db.GetService<IMigrator>().MigrateAsync(target);
+        Assert.Equal(before, await Originals());
+        if (issue)
+        {
+            Assert.Equal(0L, await Query($"""
+                SELECT count(*) FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
+                WHERE c.oid='cp6_quote_v1.issued_documents'::regclass AND a.grantee IN (0,'{member}'::regrole,'{master}'::regrole)
+                """));
+            Assert.True((bool)(await Query($"""
+                SELECT has_table_privilege('{member}',oid,'SELECT') AND has_table_privilege('{member}',oid,'INSERT')
+                    AND NOT has_table_privilege('{member}',oid,'UPDATE,DELETE') AND has_table_privilege('{reader}',oid,'SELECT')
+                    AND NOT has_table_privilege('{reader}',oid,'INSERT') AND NOT has_table_privilege('{master}',oid,'SELECT')
+                FROM pg_class WHERE oid='cp6_quote_v1.issued_documents'::regclass
+                """))!);
+            await Query($"REVOKE {group} FROM {member}");
+            Assert.False((bool)(await Query($"SELECT has_table_privilege('{member}','cp6_quote_v1.issued_documents','SELECT')"))!);
+            return;
+        }
+        Assert.Equal(0L, await Query($"""
+            SELECT count(*) FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
+            WHERE c.oid='cp6_quote_v1.document_plans'::regclass AND a.grantee IN (0,'{member}'::regrole,'{master}'::regrole)
+            """));
+        Assert.True((bool)(await Query($"""
+            SELECT has_table_privilege('{member}',oid,'SELECT,INSERT') AND has_column_privilege('{member}',oid,'payload','UPDATE')
+                AND NOT has_table_privilege('{reader}',oid,'INSERT') AND has_table_privilege('{reader}',oid,'SELECT')
+                AND NOT has_table_privilege('{master}',oid,'SELECT') AND NOT has_table_privilege('{member}',oid,'DELETE')
+            FROM pg_class WHERE oid='cp6_quote_v1.document_plans'::regclass
+            """))!);
+        await Query($"REVOKE {group} FROM {member}");
+        Assert.False((bool)(await Query($"SELECT has_table_privilege('{member}','cp6_quote_v1.document_plans','SELECT')"))!);
+    }
 }

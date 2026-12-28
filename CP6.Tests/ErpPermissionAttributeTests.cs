@@ -56,6 +56,41 @@ public class ErpPermissionAttributeTests
 
     private static string Key(Type c, MethodInfo m) => $"{c.Name}.{m.Name}";
 
+    // 逐条约束新报价路由的权限，不扩大其他菜单的动作词表或只读豁免。
+    private static readonly Dictionary<(string Verb, string Template), string> QuoteDocuments = new()
+    {
+        [("POST", "{id:guid}/versions/{versionNo:long}/issues")] = "issue",
+        [("POST", "{id:guid}/versions/{versionNo:long}/issues/check")] = "command.read",
+        [("POST", "{id:guid}/history/query")] = "audit.read",
+        [("GET", "{id:guid}/versions/{versionNo:long}/document")] = "document.read",
+        [("GET", "{id:guid}/documents/{documentId:guid}")] = "document.read",
+        [("POST", "{id:guid}/documents/{documentId:guid}/download")] = "document.read"
+    };
+
+    private static string? QuoteDocumentAction(Type type, MethodInfo method)
+    {
+        if (type != typeof(QuoteIssueController) || !type.GetCustomAttributes<RouteAttribute>()
+            .Select(r => r.Template).SequenceEqual(["api/main/v1/quotations"])) return null;
+        var routes = method.GetCustomAttributes<HttpMethodAttribute>()
+            .SelectMany(r => r.HttpMethods.Select(verb => (verb, r.Template))).ToArray();
+        return routes is [(var verb, { } template)] ? QuoteDocuments.GetValueOrDefault((verb, template)) : null;
+    }
+
+    [Fact]
+    public void Quote_documents_require_exact_actions_without_exemptions()
+    {
+        var type = typeof(QuoteIssueController);
+        var seen = new HashSet<(string, string)>();
+        foreach (var method in ActionMethods(type))
+        {
+            if (QuoteDocumentAction(type, method) is not { } action) continue;
+            Assert.Equal(("erp-quotation", action), ReadPermission(method));
+            var route = method.GetCustomAttributes<HttpMethodAttribute>().Single();
+            Assert.True(seen.Add((route.HttpMethods.Single(), route.Template!)));
+        }
+        Assert.True(seen.SetEquals(QuoteDocuments.Keys));
+    }
+
     private static bool IsFxUseResolution(Type controller, MethodInfo method) =>
         controller.GetCustomAttributes<RouteAttribute>().Select(route => route.Template).SequenceEqual(["api/fin/fx/v1"])
         && method.GetCustomAttributes<HttpMethodAttribute>()
@@ -175,6 +210,7 @@ public class ErpPermissionAttributeTests
             if (!MenuPattern.IsMatch(perm.Value.menu) && !(key == "OrderController.ExportReport" && perm.Value.menu == "order-list" && perm.Value.action == "download"))
                 offenders.Add($"{key}：menu '{perm.Value.menu}' 不符约定 ^erp-[a-z0-9-]+$");
             if (!ActionVocabulary.Contains(perm.Value.action) && !(key == "OrderController.ExportReport" && perm.Value.action == "download")
+                && !(perm.Value.menu == "erp-quotation" && perm.Value.action == QuoteDocumentAction(c, m))
                 && !(perm.Value == ("erp-fx-rate", "resolve") && IsFxUseResolution(c, m))
                 && !(key == "OrderController.ClosePriceCorrectionOperation" && perm.Value.menu == "erp-order-price-correction" && perm.Value.action == "query"))
                 offenders.Add($"{key}：action '{perm.Value.action}' 不在真相源 action 集（疑似 typo，须显式加入）");
@@ -259,6 +295,8 @@ public class ErpPermissionAttributeTests
         foreach (var m in ActionMethods(c))
         {
             var readOnly = IsGet(m) && !IsMutating(m);
+            if (readOnly && QuoteDocumentAction(c, m) is { } action)
+            { Assert.Equal(("erp-quotation", action), ReadPermission(m)); continue; }
             if (readOnly && expected.TryGetValue(Key(c,m), out var required))
             { Assert.Equal(required, ReadPermission(m)); seen.Add(Key(c,m)); continue; }
             if (readOnly && ReadPermission(m) != null)

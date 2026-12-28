@@ -187,9 +187,14 @@ public sealed partial class FormalQuoteOwnerV1
         }
     }
 
+    // 报价外层只在既有锁序的三个位置参加。伙伴独立入口不提供这些步骤。
+    internal sealed record IssueGates(string Voters,
+        Func<OperationsAccessV1, QuoteOfferBindingV1, CommercialIntakeService.QuoteSource?, CancellationToken, Task> Publication,
+        Func<CancellationToken, Task> Template, Func<CancellationToken, Task> Document);
+
     internal async Task<QuotePartnerCheckV1> PartnerSession(OperationsOwnerV1 outer, CP6Context context,
         OperationsAccessV1 access, Guid key, QuotePartnerCommandV1? command, QuotePartnerContinuationV1? continuation,
-        bool inspect, PartnerValidation validation, CancellationToken ct)
+        bool inspect, PartnerValidation validation, CancellationToken ct, IssueGates? issue = null)
     {
         if (!ReferenceEquals(context, db) || !ReferenceEquals(outer, authority) || !access.OwnsContext(db) ||
             Native.IsolationLevel != System.Data.IsolationLevel.ReadCommitted || !scope.Owns(db)) throw Unavailable();
@@ -203,8 +208,8 @@ public sealed partial class FormalQuoteOwnerV1
         await EngineeringQuoteStoreV1.RequireCommitted(db, ct);
         var candidate = command == null ? null : await store.Version(command.QuoteId, command.VersionNo, ct);
         // 预读只定位应先保护的审批主体。原键命中不要求保留新交易的审批资格。
-        string? plannedVoters = null;
-        if (candidate != null && await PartnerOriginal(db, protection, actor, key, ct) == null)
+        string? plannedVoters = issue?.Voters;
+        if (issue == null && candidate != null && await PartnerOriginal(db, protection, actor, key, ct) == null)
         {
             var selected = await Visible(access, candidate, ct);
             plannedVoters = await approval.CheckQuoteVoters(selected.State, ct);
@@ -235,6 +240,8 @@ public sealed partial class FormalQuoteOwnerV1
             if (historical.Receipt.State.Version.Usages.Length != 0)
                 await (estimates ?? throw Missing()).ReadQuoteUses(access, historical.Receipt.State.Version, ct);
             await participant.RequireQuoteReceipt(prior, ct);
+            // 独立伙伴原号也必须先核原件读权，不能按新签发目标推断旧原件可见。
+            if (issue != null) return new("CONFLICT", "COMMAND_KEY_REUSED", null);
             if (command != null && command != prior.Command)
             {
                 if (inspect) return new("CONFLICT", "ORIGINAL_OPERATION_INPUT_CONFLICT", null);
@@ -259,6 +266,7 @@ public sealed partial class FormalQuoteOwnerV1
         if (command.SealDigest != version.Digest || candidate.Receipt.ETag != seal.Receipt.ETag) throw Invalid("QUOTE_STALE", 412);
         var voters = await approval.CheckQuoteVoters(state, ct);
         if (plannedVoters != voters) throw BpUseScopeGate.LockUnproven();
+        if (issue != null) await store.Hold("offer-business", command.QuoteId, ct);
         var chain = await store.Trace(seal, ct);
         var creation = chain.Creation;
         if (creation.Origin is not { } origin || (!origin.IsManual && !origin.IsIntake) ||
@@ -292,6 +300,7 @@ public sealed partial class FormalQuoteOwnerV1
                 binding.Route == null || await service.QuoteRoute(db, Native, write, source, ct) != binding.Route))
                 throw QuoteIssueStoreV1.Required();
         }
+        if (issue != null) await issue.Publication(write, binding ?? throw QuoteIssueStoreV1.Required(), source, ct);
         var prepared = await participant.PrepareQuote(Native, write, partners, seal, command, financeContext, validation, ct, source);
         await authority.LockQuotePartnerGraphAsync(ct);
         // 员工不在 BP 法人门内。普通报价角色只有读权，按同一员工主键和行版本做乐观复核。
@@ -333,12 +342,18 @@ public sealed partial class FormalQuoteOwnerV1
         }
 
         var evidence = await Recheck(ct);
+        if (issue != null) await issue.Template(ct);
         await store.Hold("root", state.QuoteId, ct);
         if ((await store.Head(state.QuoteId, ct))?.Receipt.ETag != seal.Receipt.ETag ||
             (await ReadSeal(access, store, command, ct)).Receipt.ETag != seal.Receipt.ETag)
             throw Invalid("QUOTE_STALE", 412);
         if (await Recheck(ct) != evidence) throw BpUseScopeGate.LockUnproven();
         await prepared.Verify(ct);
+        if (issue != null)
+        {
+            await offerStore.VerifyClaim(binding!, ct);
+            await issue.Document(ct);
+        }
         await EngineeringQuoteStoreV1.RequireCommitted(db, ct);
         // 先完成自写检查，再取得本次插入所需的锁，避免把用途账的预锁与上次残留计数配对。
         if (!inspect) await db.Database.ExecuteSqlRawAsync("LOCK TABLE main_bp.use_receipts IN ROW EXCLUSIVE MODE", ct);

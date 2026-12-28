@@ -106,6 +106,8 @@
     <QuoteIssuePanel v-if="head?.evidenceMode === 'REAL' && !summary && !pending && !busy &&
       ['DRAFT', 'REJECTED', 'WITHDRAWN', 'APPROVED', 'SEALED'].includes(head.phase)"
       :key="head.quoteId" :head="head" :draft="draft" @applied="openOffer" />
+    <QuoteVersionDocument v-else-if="fileSource?.evidenceMode === 'REAL' && fileSource.versionNo > 0 && !busy"
+      :key="fileSource.quoteId" :quote-id="fileSource.quoteId" :max-version="fileSource.versionNo" />
     <template v-if="head?.versionNo">
       <p v-if="head.totals">
         {{ t('版本') }} {{ head.versionNo }} · {{ t('净额') }} {{ head.totals.net }} ·
@@ -136,6 +138,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import QuoteIssuePanel from './QuoteIssuePanel.vue'
+import QuoteVersionDocument from './QuoteVersionDocument.vue'
 import { useI18n } from 'vue-i18n'
 import { useFormalQuote, quoteDiff, type LegacyQuote, type QuoteReceipt } from './formalQuote'
 import type { Sources } from './formalQuoteContract'
@@ -145,6 +148,7 @@ const { t } = useI18n()
 const { root, draft, head, previous, selected, pending, busy, locked, message, decisionId, engineering,
   reset, load, select, send, write, candidates, lookup, choose, summary, readSummary } = useFormalQuote(() => props.legacy)
 const version = ref(1)
+const fileSource = computed(() => summary.value ?? head.value)
 function openOffer(id: string, offerKey: string) {
   reset(id)
   void load(undefined, offerKey)

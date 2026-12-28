@@ -9,7 +9,7 @@ using static CP6.Core.Services.Integration.MainOwnerOperationJournalV1;
 
 namespace CP6.Core.Services.Erp;
 
-internal sealed class QuoteIssueStoreV1(CP6Context db, Guid environment, string mode, IDataProtectionProvider protection)
+internal sealed partial class QuoteIssueStoreV1(CP6Context db, Guid environment, string mode, IDataProtectionProvider protection)
 {
     internal const string Owner = "Main.Erp.QuoteOffer.v1";
     private const string Contract = "QTN-OFFER/1";
@@ -176,6 +176,20 @@ internal sealed class QuoteIssueStoreV1(CP6Context db, Guid environment, string 
     private sealed record ControlRow(byte[] Original, long Revision, string Status);
     private sealed record SealRow(byte[] Original, long VersionNo, Guid Operation, string Hash);
     private static string ControlTag(Guid quote, long number, long revision) => $"\"QTN-CONTROL:{quote:D}:{number}:{revision}\"";
+
+    internal async Task<QuoteControlV1> AppendIssued(QuoteControlV1 draft, CancellationToken ct)
+    {
+        if (draft is not { Status: "DRAFT", Revision: 1 } || await Control(draft.QuoteId, draft.VersionNo, false, ct) != draft)
+            throw Invalid("QUOTE_STALE", 412);
+        var next = draft with { Status = "ISSUED", Revision = 2, ETag = ControlTag(draft.QuoteId, draft.VersionNo, 2) };
+        var bytes = Seal($"control/{next.QuoteId:D}/{next.VersionNo}/2", next);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_quote_v1.controls(tenant_id,quote_id,version_no,revision,status,original)
+            VALUES({Tenant},{next.QuoteId},{next.VersionNo},{next.Revision},{next.Status},{bytes})
+            """, ct);
+        if (await Control(next.QuoteId, next.VersionNo, false, ct) != next) throw Corrupt();
+        return next;
+    }
 
     internal async Task<(FormalQuoteStoreV1.Original Seal, QuoteControlV1 Control)?> FindBusiness(
         FormalQuoteStoreV1 store, QuoteSealSubjectV1 subject, CancellationToken ct)
