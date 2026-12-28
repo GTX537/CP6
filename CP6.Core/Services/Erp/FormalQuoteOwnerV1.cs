@@ -63,9 +63,11 @@ public sealed partial class FormalQuoteOwnerV1(CP6Context db, OperationsOwnerV1 
         }
         catch (OrderPriceCorrectionException error) when (error.Status is 401 or 403 or 404 ||
             error.Message == "OWNER_SCOPE_MAPPING_UNAVAILABLE") { throw Missing(); }
-        catch (ScopeAuthorizationExceptionV1 error) when (error.Message is "SCOPE_MAPPING_REQUIRED" or "SCOPE_MAPPING_DISABLED"
-            or "SCOPE_AUTHORITY_CHANGED" or "SCOPE_ENVIRONMENT_MISMATCH") { throw Missing(); }
+        catch (ScopeAuthorizationExceptionV1 error) when (HiddenScope(error)) { throw Missing(); }
     }
+
+    private static bool HiddenScope(ScopeAuthorizationExceptionV1 error) => error.Message is
+        "SCOPE_MAPPING_REQUIRED" or "SCOPE_MAPPING_DISABLED" or "SCOPE_AUTHORITY_CHANGED" or "SCOPE_ENVIRONMENT_MISMATCH";
 
     private async Task RequireScope(OperationsAccessV1 access, QuoteBodyV1 body, CancellationToken ct)
     {

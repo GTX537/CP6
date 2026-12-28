@@ -41,12 +41,12 @@ public sealed partial class CommercialIntakeService
     }
 
     internal sealed record PreparedQuote(CommercialOriginalV1 Wire, Func<CancellationToken, Task<IcTrustV1>> Register,
-        Func<CancellationToken, Task> Verify);
+        Func<CancellationToken, Task> Verify, DateTimeOffset ValidUntil);
 
     // 只构造受理对应的下一条消息，不提前写登记、控制或目录。
     internal async Task<PreparedQuote> HoldQuotePublication(CP6Context context, NpgsqlTransaction tx,
         OperationsAccessV1 access, QuoteSource source, CommercialRouteV1 route, QuoteStateV1 state,
-        QuoteResultPublisherV1.Entry? prior, CancellationToken ct)
+        QuoteResultPublisherV1.Entry? prior, CancellationToken ct, bool issue = false)
     {
         await source.RequireHeld(context, tx, access.ActorId, ct);
         var db = tx.Connection!;
@@ -68,14 +68,22 @@ public sealed partial class CommercialIntakeService
         var amount = decimal.Parse(totals.Net, CultureInfo.InvariantCulture);
         var eventId = Guid.NewGuid().ToString("D");
         var receiptId = Guid.NewGuid().ToString("D");
-        var version = Version(checked(state.VersionNo + 1));
+        var version = Version(issue ? state.VersionNo : checked(state.VersionNo + 1));
+        var preceding = issue ? state.VersionNo - 1 : state.VersionNo;
+        if (issue)
+        {
+            if (prior == null || state.Version == null || state.Phase != "SEALED") throw Failure("INCOMPLETE");
+            using var draft = JsonDocument.Parse(prior.Body);
+            if (!draft.RootElement.GetProperty("quoteVersion").ValueEquals(version) ||
+                !draft.RootElement.GetProperty("quoteStatus").ValueEquals("DRAFT")) throw Failure("PREDECESSOR_CONFLICT");
+        }
         object Body(IcEvidenceRefV1 evidence) => new
         {
             schemaVersion = route.Contract, tenantId = t, eventId, route.Producer, route.Epoch,
             source = row.Wire.Coordinates.Source, sequence = new { ordinal,
                 previousOrdinal = number == 0 ? null : Version(number), previousBusinessDigest = prior?.BusinessDigest },
             route.Authority, route.LegalEntityKey, quoteKey = stream, quoteVersion = version,
-            supersedesQuoteVersion = state.VersionNo == 0 ? null : Version(state.VersionNo), quoteStatus = "DRAFT",
+            supersedesQuoteVersion = preceding == 0 ? null : Version(preceding), quoteStatus = issue ? "ISSUED" : "DRAFT",
             net = new { amount = amount.ToString("F4", CultureInfo.InvariantCulture), currency = prices.CurrencyCode,
                 basis = "NET_EX_TAX_AFTER_DISCOUNT", currencyPolicyVersion = prices.Currency.Version },
             tax = (object?)null, gross = (object?)null, validUntil = state.Body.ValidUntilUtc,
@@ -98,7 +106,7 @@ public sealed partial class CommercialIntakeService
                 Original: wire, Publication: publication), last);
             await CheckDeadline(db, tx, scope.Scope.ValidUntil, last);
         }
-        return new(wire, register, Verify);
+        return new(wire, register, Verify, scope.Scope.ValidUntil);
     }
 
     // I13 在分页之前核对全链。目录断档或跨代时，不能把当前页冒充完整历史。

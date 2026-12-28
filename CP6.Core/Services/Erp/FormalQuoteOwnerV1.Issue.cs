@@ -27,7 +27,8 @@ public sealed partial class FormalQuoteOwnerV1
     private sealed record OfferSealPlan(PartnerValidation Validation, Func<EngineeringQuoteDecisionV1, CancellationToken, Task> Verify);
     private sealed record OfferEvidence(QuoteOfferBindingV1 Binding, CommercialIntakeService.PreparedQuote? Publication);
 
-    private async Task<T> OfferRun<T>(Func<OfferSession, CancellationToken, Task<T>> execute, CancellationToken ct)
+    private async Task<T> OfferRun<T>(Func<OfferSession, CancellationToken, Task<T>> execute, CancellationToken ct,
+        bool document = false)
     {
         if (!authority.Owns(db) || !scope.Owns(db) || Mode != "REAL") throw Unavailable();
         Guid? rolledBack = null;
@@ -45,7 +46,8 @@ public sealed partial class FormalQuoteOwnerV1
                     await EngineeringQuoteStoreV1.RequireCommitted(db, token);
                     var lease = await scope.AcquireAsync(token);
                     access.AtCommit(last => scope.ValidateAsync(lease, last));
-                    await RequireDisclosure(access, null, token);
+                    if (document) await RequireDocumentAccess(access, token);
+                    else await RequireDisclosure(access, null, token);
                     session = new(access, validation, new(db, scope.EnvironmentId, Mode, protection),
                         new(db, scope.EnvironmentId, Mode, protection));
                     return await execute(session, token);
@@ -61,6 +63,7 @@ public sealed partial class FormalQuoteOwnerV1
             }
         }
         try { return await RunOfferAttempts(Attempt, ct); }
+        catch (ScopeAuthorizationExceptionV1 error) when (HiddenScope(error)) { throw Missing(); }
         catch (OrderPriceCorrectionException error) when (rolledBack is Guid key)
         { throw new OfferRolledBack(key, error); }
     }
@@ -423,6 +426,36 @@ public sealed partial class FormalQuoteOwnerV1
 
     private sealed class OfferCheckRollback : InvalidOperationException;
 
+    // 已持有原号锁并排除本入口重放。跨入口占号只有在原件可读时才披露冲突。
+    private async Task<bool> HiddenCommandCollision(OfferSession session, Guid key, bool issuing, CancellationToken ct)
+    {
+        var actor = session.Access.ActorId;
+        try
+        {
+            if (issuing)
+            {
+                if (await session.Offers.Original(actor, key, ct) is { } offer)
+                {
+                    await DiscloseOffer(session, offer.Result, ct);
+                    throw Invalid("COMMAND_KEY_REUSED", 409);
+                }
+            }
+            else if (await session.Offers.OriginalIssue(actor, key, ct) is { } issued)
+            {
+                await DiscloseIssue(session, issued, ct);
+                throw Invalid("COMMAND_KEY_REUSED", 409);
+            }
+        }
+        catch (OrderPriceCorrectionException e) when (e.Status is 401 or 403 or 404 ||
+            e.Message == "OWNER_SCOPE_MAPPING_UNAVAILABLE") { return true; }
+        catch (ScopeAuthorizationExceptionV1 e) when (e.Status is 401 or 403 or 404) { return true; }
+        catch (CommercialProtocolException e) when (e.Code is "FORBIDDEN" or "REQUEST_NOT_AVAILABLE") { return true; }
+
+        if (await QuoteDocumentRegistryV1.Find(db, actor, key, ct) is not { } preview) return false;
+        if (await CanDisclosePreview(session, preview, ct)) throw Invalid("COMMAND_KEY_REUSED", 409);
+        return true;
+    }
+
     internal async Task<QuoteOfferCheckV1> CheckOffer(Guid key, string tag, QuoteOfferRequestV1 request,
         QuoteOfferHeadersV1 headers, CancellationToken ct)
     {
@@ -485,6 +518,7 @@ public sealed partial class FormalQuoteOwnerV1
                     throw Invalid("COMMAND_KEY_REUSED", 409);
                 return result;
             }
+            var hidden = await HiddenCommandCollision(session, key, issuing: false, token);
             session.LockedNewCommand = key;
             refusal?.Throw();
             QuoteReceiptV1 receipt;
@@ -496,6 +530,8 @@ public sealed partial class FormalQuoteOwnerV1
             var reply = new QuoteOfferResultV1(key, tag, request, replay ? "NO_CHANGE" : "COMMITTED", receipt.ETag,
                 receipt.State.Revision, receipt.State.VersionNo, control);
             if (inspect) throw new OfferCheckRollback();
+            // 先保留空号办理时的业务拒绝。能通过的写入也须在登记前整笔回滚。
+            if (hidden) throw Missing();
             await session.Offers.Record(full, headers, reply, token);
             session.Access.AtCommit(async last =>
             {
