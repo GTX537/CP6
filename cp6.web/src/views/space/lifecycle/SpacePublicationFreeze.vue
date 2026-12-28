@@ -7,7 +7,7 @@ import { usePublicationFreeze, type Scope } from './usePublicationFreeze'
 const props = defineProps<Scope>()
 const { t, te } = useI18n({ useScope: 'local', messages, fallbackLocale: 'zh-CN' })
 const { canRead, canReserve, canWrite, eligible, draft, decision, versions, preview, context, identity, pending,
-  result, original, busy, message, storageError, load, reset, reserve, readReservation, seal, lookup, readOriginal } = usePublicationFreeze(props)
+  result, original, originalRef, busy, message, storageError, load, reset, reserve, readReservation, seal, lookup, readOriginal } = usePublicationFreeze(props)
 const targetFields = ['warehouseId', 'targetId', 'version', 'digest', 'precheckId', 'cutDigest'] as const
 const decisionFields = ['decisionId', 'decisionVersion', 'decisionDigest'] as const
 const issue = (code: string) => t(Object.hasOwn(issueLabels, code) ? issueLabels[code]! : 'other')
@@ -38,7 +38,7 @@ const globalIssues = computed(() => [...new Set(preview.value?.issues.map(i => i
       </template>
       <div>{{ t('publication') }} · {{ result?.publicationRef ?? identity?.publicationRef }}</div>
       <span v-if="identity?.abandoned">{{ t('abandoned') }}</span>
-      <button v-else-if="!pending" type="button" data-original :disabled="!!busy" @click="readOriginal">{{ t('original') }}</button>
+      <button v-else-if="!pending" type="button" data-original :disabled="!!busy || !originalRef" @click="readOriginal">{{ t('original') }}</button>
       <template v-if="original">
         <p v-if="original.currentEffect === 'SUPERSEDED'">{{ t('superseded') }}</p>
         <div>{{ t('manifest') }} · {{ original.result.manifestDigest }}</div>

@@ -56,6 +56,8 @@ export function usePublicationFreeze(scope: Scope) {
   const selected = computed(() => versions.value.find(v => uuid(v.id) === uuid(draft.versionId)))
   const preview = shallowRef<Preview>(), context = shallowRef<FreezeContext>(), identity = shallowRef<Reservation>()
   const pending = shallowRef<PendingSeal>(), result = shallowRef<SealResult>(), original = shallowRef<Original>()
+  // 本次预留尚无原件。按版查回的编号仍可用于读取已有封存。
+  const originalRef = computed(() => result.value ?? (context.value ? undefined : identity.value))
   const busy = ref<Step>(), message = ref(''), storageError = ref(false)
   const resolved = ref(false)
   let generation = 0, retryKey = '', sealedTarget = ''
@@ -122,11 +124,22 @@ export function usePublicationFreeze(scope: Scope) {
       if (!current(seq)) return
       if (!accept(data)) message.value = record ? 'mismatch' : 'invalidReply'
     } catch (error) {
-      if (!current(seq) || (record && !sameRecord(record))) return
       const key = failure(error, step)
+      const rolledBack = key === 'retry' || key === 'unavailable'
+      if (!current(seq)) {
+        // 改稿只作废展示。确定回滚可结束同一条未决命令，但不能将旧键交给新稿。
+        if (step !== 'seal' || !rolledBack || !record || !canRead.value || !sameRecord(record)) return
+        if (clear(record) && busy.value === 'lookup') {
+          // 原编号已结清，作废针对它的在途查回。
+          generation++
+          busy.value = undefined
+        }
+        return
+      }
+      if (record && !sameRecord(record)) return
       if (step === 'seal' && record && key !== 'unknown' && key !== 'keyConflict') {
         if (!clear(record)) return
-        retryKey = key === 'retry' || key === 'unavailable' ? record.operationKey : ''
+        retryKey = rolledBack ? record.operationKey : ''
       }
       if (['restricted', 'conflict', 'frozen', 'stale', 'incomplete', 'tooLarge', 'unresolved'].includes(key)) invalidate(true)
       message.value = key
@@ -213,7 +226,7 @@ export function usePublicationFreeze(scope: Scope) {
     await run('lookup', () => api.lookup(record), reply => receive(record, reply), record)
   }
   async function readOriginal() {
-    const reference = result.value ?? identity.value
+    const reference = originalRef.value
     if (!reference || busy.value || pending.value || identity.value?.abandoned) return
     original.value = undefined
     await run('original', () => api.original(uuid(reference.publicationId)), data => {
@@ -247,9 +260,10 @@ export function usePublicationFreeze(scope: Scope) {
   })
   onBeforeUnmount(() => {
     generation++
+    pending.value = undefined
     window.removeEventListener('storage', changed)
     window.removeEventListener(AUTH_EVENT, changed)
   })
-  return { canRead, canReserve, canWrite, eligible, draft, decision, versions, preview, context, identity, pending, result, original,
+  return { canRead, canReserve, canWrite, eligible, draft, decision, versions, preview, context, identity, pending, result, original, originalRef,
     busy, message, storageError, load, reset, reserve, readReservation, seal, lookup, readOriginal }
 }
