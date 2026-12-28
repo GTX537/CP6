@@ -7,6 +7,7 @@ using CP6.Entity.DomainModels;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.IdentityModel.Tokens;
 using System.Data;
 using CP6.Core.Utilities;
@@ -228,6 +229,7 @@ builder.Services.AddSpaceDesignV1Persistence(
     databaseConnection, database);
 builder.Services.AddScoped<ISpaceDesignWriteAuthority, CP6.WebApi.Services.SpaceDesignWriteAuthority>();
 builder.Services.AddScoped<CP6.Core.Services.Space.SpacePublicationParticipant>();
+builder.Services.TryAddScoped<CP6.Core.Services.Space.IPublicationApprovalSource, CP6.Core.Services.Space.UnavailablePublicationApprovalSource>();
 builder.Services.AddScoped<SpacePublicationFreezeService>();
 builder.Services.AddScoped<ISpaceArtifactWriteAuthority, CP6.WebApi.Services.SpaceArtifactWriteAuthority>();
 var remoteCadWorker = builder.Configuration

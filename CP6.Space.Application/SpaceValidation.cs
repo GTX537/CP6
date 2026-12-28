@@ -365,7 +365,11 @@ public sealed class SpaceValidationEngine
     private static readonly JsonSerializerOptions JsonOptions =
         new(JsonSerializerDefaults.Web);
 
-    public string ComputeContentHash(SpaceValidationSnapshot snapshot)
+    public string ComputeContentHash(SpaceValidationSnapshot snapshot) =>
+        Convert.ToHexString(SHA256.HashData(EncodeContent(snapshot))).ToLowerInvariant();
+
+    // 发布清单保留与验证摘要完全相同的输入字节，避免另写一份排序和字段投影。
+    public static byte[] EncodeContent(SpaceValidationSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         var canonical = new
@@ -430,8 +434,7 @@ public sealed class SpaceValidationEngine
                 })
                 .ToArray(),
         };
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(canonical, JsonOptions);
-        return Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+        return JsonSerializer.SerializeToUtf8Bytes(canonical, JsonOptions);
     }
 
     public SpaceValidationEngineResult Validate(
