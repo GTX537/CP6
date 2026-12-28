@@ -60,6 +60,7 @@ export function usePublicationFreeze(scope: Scope) {
   const originalRef = computed(() => result.value ?? (context.value ? undefined : identity.value))
   const busy = ref<Step>(), message = ref(''), storageError = ref(false)
   const resolved = ref(false)
+  const previewHidden = ref(false)
   let generation = 0, retryKey = '', sealedTarget = ''
   const eligible = computed(() => canWrite.value && !!context.value?.approvalBinding && preview.value?.designEligible &&
     preview.value.status === 'Ready' && preview.value.purpose === 'Production' && preview.value.blockingCount === 0 &&
@@ -76,6 +77,7 @@ export function usePublicationFreeze(scope: Scope) {
     sealedTarget = ''
     if (full) {
       resolved.value = false
+      previewHidden.value = false
       preview.value = undefined
       identity.value = undefined
       context.value = undefined
@@ -129,7 +131,9 @@ export function usePublicationFreeze(scope: Scope) {
       if (!current(seq)) {
         // 改稿只作废展示。确定回滚可结束同一条未决命令，但不能将旧键交给新稿。
         if (step !== 'seal' || !rolledBack || !record || !canRead.value || !sameRecord(record)) return
-        if (clear(record) && busy.value === 'lookup') {
+        if (!clear(record)) return
+        if (previewHidden.value && message.value === 'restricted') message.value = ''
+        if (busy.value === 'lookup') {
           // 原编号已结清，作废针对它的在途查回。
           generation++
           busy.value = undefined
@@ -137,6 +141,13 @@ export function usePublicationFreeze(scope: Scope) {
         return
       }
       if (record && !sameRecord(record)) return
+      if (step === 'lookup' && record && (error as Problem | null)?.response?.status === 404) {
+        // 查无和受限不可区分。隐藏已读明细，仅保留本地改稿和原请求，不能据此重发。
+        previewHidden.value = true
+        identity.value = undefined
+        message.value = key
+        return
+      }
       if (step === 'seal' && record && key !== 'unknown' && key !== 'keyConflict') {
         if (!clear(record)) return
         retryKey = rolledBack ? record.operationKey : ''
@@ -264,6 +275,7 @@ export function usePublicationFreeze(scope: Scope) {
     window.removeEventListener('storage', changed)
     window.removeEventListener(AUTH_EVENT, changed)
   })
-  return { canRead, canReserve, canWrite, eligible, draft, decision, versions, preview, context, identity, pending, result, original, originalRef,
+  const visiblePreview = computed(() => previewHidden.value ? undefined : preview.value)
+  return { canRead, canReserve, canWrite, eligible, draft, decision, versions, preview: visiblePreview, context, identity, pending, result, original, originalRef,
     busy, message, storageError, load, reset, reserve, readReservation, seal, lookup, readOriginal }
 }

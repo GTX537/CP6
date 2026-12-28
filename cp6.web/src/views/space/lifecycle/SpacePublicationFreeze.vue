@@ -108,16 +108,16 @@ const globalIssues = computed(() => [...new Set(preview.value?.issues.map(i => i
           <button v-if="preview.nextCursor" type="button" data-more :disabled="!!busy || !!pending" @click="load(true)">{{ t('more') }}</button>
           <button v-if="canReserve && preview.productionEligible && !context" type="button" data-reserve :disabled="!!busy || !!pending" @click="reserve">{{ t('reserve') }}</button>
         </div>
-        <template v-if="canWrite && context?.approvalBinding">
-          <p v-if="!result && !pending">{{ t('required') }}</p>
-          <div class="fields">
-            <label v-for="name in decisionFields" :key="name">{{ t(name) }}
-              <input v-model="decision[name]" :name="name" autocomplete="off" spellcheck="false">
-            </label>
-            <label>{{ t('reason') }}<input v-model="decision.reason" name="reason" maxlength="1000" autocomplete="off"></label>
-          </div>
-          <button v-if="eligible" type="button" data-seal class="primary" :disabled="!!busy" @click="seal">{{ t('seal') }}</button>
-        </template>
+      </template>
+      <template v-if="canWrite && context?.approvalBinding">
+        <p v-if="!result && !pending">{{ t('required') }}</p>
+        <div class="fields">
+          <label v-for="name in decisionFields" :key="name">{{ t(name) }}
+            <input v-model="decision[name]" :name="name" autocomplete="off" spellcheck="false">
+          </label>
+          <label>{{ t('reason') }}<input v-model="decision.reason" name="reason" maxlength="1000" autocomplete="off"></label>
+        </div>
+        <button v-if="eligible" type="button" data-seal class="primary" :disabled="!!busy" @click="seal">{{ t('seal') }}</button>
       </template>
     </details>
   </section>
