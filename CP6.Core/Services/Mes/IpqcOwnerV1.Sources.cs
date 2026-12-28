@@ -34,6 +34,38 @@ public sealed partial class IpqcOwnerV1
         var r = chain.Last;
         var s = chain.Snapshot;
         var mapping = chain.Start.ScopeMapping!;
+        var projection = runtime.EvidenceMode == "DEMO" && ReleaseProjection != null
+            ? ReleaseProjection(chain, key) : await ReleaseBinding(access, chain, ct);
+        var (b, policy, plan, site, purpose, deviation, requiresRelease) = projection;
+        if (mapping.UnitRef != b.Scope.PopulationUnit) throw Error("UNIT_NOT_EXACT");
+        var envelope = ProductionExecutionOwnerV1.SignIpqc(chain, policy);
+        var bytes = Bytes(envelope);
+        var head = new EngineeringSourceRefV1(IpqcParticipantV1.Issuer, key.SourceId, key.Revision, Hash(bytes));
+        var map = new EngineeringSourceRefV1(IpqcParticipantV1.Issuer, IpqcIdentityV1.Derive("MAPPING", mapping.Registration.Id),
+            mapping.Registration.Version, Digest(mapping));
+        var report = chain.Reports[^1];
+        var source = new IpqcSourceV1(key, head, map, site, s.Source.Baseline, purpose, r.OccurredAt,
+            envelope, report.Parts, null, null, [], bytes);
+        var admission = await PreparePopulation(access, source, b, policy, plan,
+            report.Scope.Ranges.Select(p => new QualityRangeV1(p.From, p.To)).ToArray(), r.ActualId,
+            deviation, ct);
+        return requiresRelease ? admission : admission with
+        {
+            Cut = admission.Cut with { Population = admission.Cut.Population with { RequiresReleaseUse = false } }
+        };
+    }
+
+    internal sealed record ReleaseBindingV1(QualityTechnicalBindingV1 Binding, QualityPolicyRefV1 Policy,
+        QualityPolicyRefV1? Plan, EngineeringSourceRefV1 Site, string Purpose, QualityDeviationPathV1? Deviation,
+        bool RequiresRelease);
+
+    // 隔离演示可提供模拟下达的映射。真实模式只接受已提交的下达上下文。
+    internal Func<IpqcExecutionChainV1, IpqcSourceKeyV1, ReleaseBindingV1>? ReleaseProjection { get; init; }
+
+    private async Task<ReleaseBindingV1> ReleaseBinding(OperationsAccessV1 access, IpqcExecutionChainV1 chain, CancellationToken ct)
+    {
+        var r = chain.Last;
+        var s = chain.Snapshot;
         var stored = await new QualityCurrentStoreV1(db, fence.EnvironmentId, runtime.EvidenceMode).Context(r.Scope.QualityDigest, ct);
         if (stored == null) throw Error("QUALITY_POLICY_UNKNOWN");
         var original = await quality.ReadResolutionOriginalAsync(db, access, r.Scope.QualityDigest, ct) ?? throw Hidden();
@@ -47,18 +79,7 @@ public sealed partial class IpqcOwnerV1
             b.Scope.Configuration != s.Configuration || b.Scope.Purpose != s.Source.Purpose ||
             !QualityPolicyOwnerV1.MatchesIpqcRelease(b, s) ||
             original.Resolution.Policy is not { } policy) throw Error("QUALITY_POLICY_UNKNOWN");
-        if (mapping.UnitRef != b.Scope.PopulationUnit) throw Error("UNIT_NOT_EXACT");
-        var envelope = ProductionExecutionOwnerV1.SignIpqc(chain, policy);
-        var bytes = Bytes(envelope);
-        var head = new EngineeringSourceRefV1(IpqcParticipantV1.Issuer, key.SourceId, key.Revision, Hash(bytes));
-        var map = new EngineeringSourceRefV1(IpqcParticipantV1.Issuer, IpqcIdentityV1.Derive("MAPPING", mapping.Registration.Id),
-            mapping.Registration.Version, Digest(mapping));
-        var report = chain.Reports[^1];
-        var source = new IpqcSourceV1(key, head, map, s.Source.Site, s.Source.Baseline, s.Source.Purpose, r.OccurredAt,
-            envelope, report.Parts, null, null, [], bytes);
-        return await PreparePopulation(access, source, b, policy, original.Resolution.Plan,
-            report.Scope.Ranges.Select(p => new QualityRangeV1(p.From, p.To)).ToArray(), r.ActualId,
-            context.Mapping.Deviation, ct);
+        return new(b, policy, original.Resolution.Plan, s.Source.Site, s.Source.Purpose, context.Mapping.Deviation, true);
     }
 
     private async Task<IpqcAdmissionV1> Output(OperationsAccessV1 access, IpqcSourceKeyV1 key, bool current, CancellationToken ct)

@@ -33,6 +33,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         internal ProductionScopeMappingV1? Mapping;
         internal bool RevokeAtCommit;
         internal bool Visible = true;
+        internal Guid? IpqcReader;
         internal Guid? RevokeCompletionAtCommit;
         private Guid? hiddenCompletion;
         internal readonly Dictionary<Guid, ProductionScopeV1> Scopes = [];
@@ -49,7 +50,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
         internal void RestoreCompletion() => hiddenCompletion = RevokeCompletionAtCommit = null;
         public Task<bool> CanDiscloseAsync(CP6Context transaction, Guid actor, ProductionEvidenceV1 evidence, CancellationToken ct) =>
-            Task.FromResult(Visible && actor == evidence.Scope.Authority.ActorId && evidence.Source.Id != hiddenCompletion);
+            Task.FromResult(Visible && (actor == evidence.Scope.Authority.ActorId || actor == IpqcReader) && evidence.Source.Id != hiddenCompletion);
     }
 
     private sealed class ExecutionFixture(Harness h, ProductionExecutionOwnerV1 owner, SimulatedSite site, Guid root,
