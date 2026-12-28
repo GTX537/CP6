@@ -193,17 +193,22 @@ internal sealed partial class IpqcStoreV1(CP6Context db, Guid environment, strin
                 {task.Source.Head.Id},{task.Source.Head.Version},{task.Plan.PolicyRef.Digest},{task.Population.MemberSet.Digest},
                 {task.Resolution.OriginalDigest},{access.ActorId},{operation},{body},{Hash(body)})
             """, ct);
-        var slots = task.Slots.Select(s => Convert.ToBase64String(Bytes(s))).ToArray();
-        await db.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO cp6_ipqc_v1.slots(tenant_id,environment_id,mode,root_id,task_id,revision,slot_id,
-                requirement,member,point,episode,body)
-            SELECT {Tenant},{environment},{mode},{root},{task.Id},1,s->>'id',s->>'requirementId',s->>'memberId',
-                s->>'pointId',s->>'episode',raw FROM (SELECT decode(v,'base64') AS raw FROM unnest({slots}) v) b
-                CROSS JOIN LATERAL (SELECT convert_from(raw,'UTF8')::jsonb AS s) p
-            """, ct);
+        await AppendSlots(root, task.Id, task.Slots, ct);
         access.AtCommit(async t =>
         {
             if (!Equal(task, await Read(root, task.Id, true, t))) throw Unavailable();
         });
+    }
+
+    private async Task AppendSlots(Guid root, Guid task, IpqcSlotV1[] positions, CancellationToken ct)
+    {
+        var slots = positions.Select(s => Convert.ToBase64String(Bytes(s))).ToArray();
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_ipqc_v1.slots(tenant_id,environment_id,mode,root_id,task_id,revision,slot_id,
+                requirement,member,point,episode,body)
+            SELECT {Tenant},{environment},{mode},{root},{task},1,s->>'id',s->>'requirementId',s->>'memberId',
+                s->>'pointId',s->>'episode',raw FROM (SELECT decode(v,'base64') AS raw FROM unnest({slots}) v) b
+                CROSS JOIN LATERAL (SELECT convert_from(raw,'UTF8')::jsonb AS s) p
+            """, ct);
     }
 }

@@ -76,12 +76,12 @@ public sealed class QuoteIssueMigrationPostgreSqlTests(TenantManagementPostgresF
 
     private async Task DocumentMigration(bool issue)
     {
-        const string staging = "20261230110000_QuoteDocumentStagingV1";
-        var target = issue ? "20261231110000_QuoteDocumentIssueV1" : staging;
+        const string staging = "20270102110000_QuoteDocumentStagingV1";
+        var target = issue ? "20270102120000_QuoteDocumentIssueV1" : staging;
         var tenant = new TenantContext { CurrentTenantId = Guid.NewGuid() };
         await using var installed = server.Context(tenant);
         Assert.Contains(target, installed.Database.GetMigrations());
-        var database = await server.CreateIsolatedDatabaseAsync(issue ? staging : "20261229100000_IpqcObservationV1");
+        var database = await server.CreateIsolatedDatabaseAsync(issue ? staging : "20270102100000_IpqcResultSetV1");
         await using var db = server.ContextForDatabase(database, tenant);
         await using var connection = await server.LocalCluster.OpenOwnerAsync(database);
         async Task<object?> Query(string sql)

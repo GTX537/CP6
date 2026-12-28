@@ -69,8 +69,8 @@ public sealed partial class IpqcOwnerV1
         Run(root, Inspect, false, async (a, t) =>
         {
             var task = await VerifyTask(a, await Store.Read(root, taskId, false, t), t);
-            var scope = Scope(task, revision, a.ActorId, slotId, observedAt);
             var history = await Store.History(root, taskId, t);
+            var scope = Scope(WithRetests(task, history), revision, a.ActorId, slotId, observedAt);
             if (revision != history.LongLength + 1) throw Error("EXPECTED_MISMATCH");
             var cut = await Eligibility(scope, null, false, t);
             CheckTimes([cut], await ObservationClock(t));

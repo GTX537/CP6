@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 
 namespace CP6.Persistence.PostgreSql.Migrations.Core;
 
-[DbContext(typeof(CP6Context)), Migration("20261230110000_QuoteDocumentStagingV1")]
+[DbContext(typeof(CP6Context)), Migration("20270102110000_QuoteDocumentStagingV1")]
 public sealed class QuoteDocumentStagingV1 : Migration
 {
     protected override void Up(MigrationBuilder migration) => migration.Sql("""

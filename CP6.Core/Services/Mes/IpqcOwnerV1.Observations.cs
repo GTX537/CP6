@@ -9,12 +9,16 @@ public sealed partial class IpqcOwnerV1
 {
     private sealed record Change(Guid Operation, long Expected, string TaskDigest, string Action, byte[] Input,
         IpqcReadingV1[] Readings, IpqcReviewItemV1[] Items, Guid? Target = null,
-        EngineeringSourceRefV1? Previous = null, string? Reason = null);
+        EngineeringSourceRefV1? Previous = null, string? Reason = null,
+        IpqcProposeV1? Proposal = null, IpqcActivateV1? Activation = null, IpqcRuleV1? Ruling = null, IpqcFreezeV1? Freeze = null);
 
     private static string Permission(string action) => action switch
     {
         "I09" or "I10" => Inspect,
         "I11" => Review,
+        "I12" => "ipqc.propose",
+        "I13" or "I14" => "ipqc.approve",
+        "I15" => "ipqc.freeze",
         _ => throw Missing()
     };
 
@@ -79,6 +83,8 @@ public sealed partial class IpqcOwnerV1
             VerifyIdentity(task, saved);
             return new("REGISTERED", null, saved);
         }
+        if (history.LastOrDefault()?.ResultSet != null)
+            return new("REJECTED_BEFORE_REGISTRATION", "IPQC_RESULT_FROZEN", null);
         return expectedRevision == history.LongLength + 1
             ? new("NOT_REGISTERED", "UNDETERMINED", null)
             : new("REJECTED_BEFORE_REGISTRATION", "EXPECTED_MISMATCH", null);
@@ -125,6 +131,8 @@ public sealed partial class IpqcOwnerV1
             await Store.RequireUnused(change.Operation, t);
             var history = await Store.History(root, id, t);
             foreach (var row in history) VerifyIdentity(task, row);
+            if (history.LastOrDefault()?.ResultSet != null) throw Error("IPQC_RESULT_FROZEN");
+            task = WithRetests(task, history);
             var chain = history.SelectMany(r => r.Observations).ToArray();
             var heads = chain.GroupBy(o => o.Reading.SlotId).ToDictionary(g => g.Key, g => g.Last());
             if (change.Action == "I09" && change.Readings.Any(x => heads.ContainsKey(x.SlotId)))
@@ -172,6 +180,8 @@ public sealed partial class IpqcOwnerV1
             var result = new IpqcObservationResultV1(change.Operation, change.Action, a.ActorId, id, task.Digest,
                 task.Plan.Id, task.Source.Head, task.Source.Mapping, checked(change.Expected + 1), state,
                 await ObservationClock(t), observations.ToArray(), checks.ToArray(), active);
+            if (change.Action is "I12" or "I13" or "I14" or "I15")
+                result = await ResultChange(a, task, change, history, heads, chain, result, t);
             await Store.SaveObservation(a, task, change.Input, result, t);
             return result;
         }, ct);
