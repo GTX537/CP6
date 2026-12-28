@@ -811,7 +811,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 lost, lost with { ReuseEvaluation = null }, corrected with { ReuseEvaluation = "PASS" },
                 corrected with { Evaluation = "FAIL" },
                 corrected with { PriorFailures = [] }, corrected with { PriorFailures = null },
-                corrected with { PriorFailures = [new(prior.Reference, corrected.Review)] },
+                corrected with { PriorFailures = [new(prior.Reference, Assert.IsType<Guid>(corrected.Review))] },
                 corrected with { PriorFailures = [new(revised.Reference, priorReview.Id)] }
             })
                 Assert.Equal("IQC_REASSESSMENT_INCOMPLETE", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>

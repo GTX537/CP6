@@ -45,7 +45,7 @@ public sealed partial class IqcInspectionOwnerV1
         return new IqcDispositionViewV1(id, state.Revision, history.Revision, DispositionTag(task, state, history),
             history.State, history.Packet, history.Current?.Decision?.Reference, last, await Leg("GR", last?.GrKey),
             await Leg("STOCK", last?.StockKey), null, (await Dispositions.Uses(id, t)).Length, await Dispositions.Impacts(id, t),
-            task.Context.CanonicalRanges, history.Latest?.CorrectedScope, history.Latest?.Review?.Reason);
+            task.Context.CanonicalRanges, history.Latest?.CorrectedScope, history.Latest?.Review?.Reason, history.ResultSetHead);
     }, ct);
 
     public Task<IqcDeliveryV1> DeliveryAsync(Guid id, Guid key, CancellationToken ct) => ReadHistory(async (reader, gate, t) =>
@@ -152,6 +152,7 @@ public sealed partial class IqcInspectionOwnerV1
         if (packet == null || packet.Id != id) throw Hidden();
         if (current.History.State != state || packet.Digest != digest || PacketDigest(packet) != digest ||
             packet.TaskId != current.Task.Id || packet.TaskRevision != current.Observations.Revision ||
+            current.Task.Cycle != null && packet.ResultSetHead != current.History.ResultSetHead ||
             packet.SnapshotRef != current.Snapshot.Digest || packet.ScopeTag != current.Task.ScopeTag ||
             packet.BasisDigest != IqcEvidenceV1.Digest(current.Task) ||
             packet.DirectoryRevision != current.Admission.Family.Revision ||

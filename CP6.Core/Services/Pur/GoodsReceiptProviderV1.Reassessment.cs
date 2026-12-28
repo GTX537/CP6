@@ -83,9 +83,11 @@ public sealed partial class GoodsReceiptProviderV1
         var basis = await source.HoldQualitySourceForAdmissionAsync(db, held.Actor, receipt, leaf.Part, ct);
         if (basis == null || basis.Part != part || ValidateQualityLeaf(receipt, leaf.Part, basis, receipt.Environment, "REAL") == null)
             throw Hidden();
-        var range = new GoodsReceiptRangeResolutionV1(receipt.Id, part, original.BusinessVersion, version, changedAt,
-            original.ScopeTag, View(receipt, facts).ScopeTag, grant.Reference, correction, prior, current, leaf.Amount,
-            leaf.Part.Source, posted.Stock.OperationId, Hash(new { receipt.IntentHash, grant.StockPlan, posted.Stock, facts }));
+        // 整单仍逐版验到最新。本叶的批准锚定最后改变它的那版原件，其他叶后来的更正不改变其槽号和证明。
+        var prefix = facts.Where(f => f.Kind != "VOID" || f.Revision <= changedAt).ToArray();
+        var range = new GoodsReceiptRangeResolutionV1(receipt.Id, part, original.BusinessVersion, changedAt, changedAt,
+            original.ScopeTag, View(receipt, prefix).ScopeTag, grant.Reference, correction, prior, current, leaf.Amount,
+            leaf.Part.Source, posted.Stock.OperationId, Hash(new { receipt.IntentHash, grant.StockPlan, posted.Stock, facts = prefix }));
         return new(posted, range, basis);
     }
 }

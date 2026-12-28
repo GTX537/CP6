@@ -19,7 +19,8 @@ public sealed partial class IqcInspectionOwnerV1
                 current.Admission.Family.Revision, Digest(current.Admission.Family), Digest(current.Head),
                 IqcEvidenceV1.Digest(current.Uses), (current.History.LastDecision ?? current.Task.Cycle?.Previous)?.Reference, partition,
                 input.DeclaredRanges, input.Successor, current.Cut.Authority, "",
-                input.Kind == "TRANSFER" ? IqcPartitionV1.TransferScope(current.Head, input.DeclaredRanges) : null);
+                input.Kind == "TRANSFER" ? IqcPartitionV1.TransferScope(current.Head, input.DeclaredRanges) : null,
+                current.Task.Cycle == null ? null : current.History.ResultSetHead);
             packet = packet with { Digest = PacketDigest(packet) };
             return await CommitDisposition(current, reader, key, "FREEZE", bytes, "FROZEN", packet, null, null, t);
         }, ct);

@@ -95,9 +95,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.Equal("REJECTED_BEFORE_REGISTRATION", (await Check(approval.Etag.Replace(
                 f.Task.Id.ToString("D"), Guid.NewGuid().ToString("D")))).State);
             Assert.Equal("NOT_REGISTERED", (await Check(approval.Etag)).State);
-            f.Evidence.ChangedDecisionAuthority = true;
+            f.Evidence.RevokedAction = "ACTIVATE_CYCLE";
             await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Activate(f, approval, operation));
-            f.Evidence.ChangedDecisionAuthority = false;
+            f.Evidence.RevokedAction = null;
             Assert.Equal(counts, await RegistrationCounts(f.Purchase.H));
             f.Commit.Armed = true;
             Assert.Equal("IQC_OUTCOME_UNKNOWN", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(
@@ -141,9 +141,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var frozen = await Freeze(current, split: P80);
             Assert.Equal(1, frozen.Revision);
             var approved = await Approve(current, frozen);
-            f.Evidence.ChangedDecisionAuthority = true;
+            f.Evidence.RevokedAction = "DECIDE";
             Assert.Equal(403, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Decide(current, approved))).Status);
-            f.Evidence.ChangedDecisionAuthority = false;
+            f.Evidence.RevokedAction = null;
             var key = Guid.NewGuid();
             f.Commit.Aborts.Enqueue("40P01");
             f.Commit.Armed = true;
@@ -191,14 +191,19 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await Decide(d, await Approve(d, await Freeze(d, split:
                 [new("0","59","ACCEPTED"),new("59","60","REJECTED")])));
             var other = await CycleOriginals(c);
+            Assert.Equal(1, ResultHead(await d.Author.DispositionAsync(d.Task.Id, default)));
             await CorrectLeaf(d, "30", "60");
             d.Evidence.RequireFirstNew = true;
             var approval = await ApprovedCycleList(d);
+            var basis = (await d.Author.ReadReassessmentAsync(d.Task.Id, approval.Revision, default)).Basis;
+            Assert.Equal(4, basis.ResultRevision);
+            Assert.Equal(2, ResultHead(basis));
             var activated = await Activate(d, approval, Guid.NewGuid());
             var id = activated.TaskId!.Value;
             var f = await StartCycle(d, id);
             Task<IqcTaskViewV1> ReadNew() => f.Author.ReadAsync(id, default);
             var view = await ReadNew();
+            Assert.Equal(1, ResultHead(await f.Author.DispositionAsync(id, default)));
             Assert.Equal(1, view.Snapshot.Revision);
             var empty = Assert.Single(view.Snapshot.SlotEntries, s => s.Head == null);
             Assert.Null(empty.Sample);
@@ -219,9 +224,368 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await SubmitCycle(f);
             var frozen = await Freeze(f, split:
                 [new("0","20","ACCEPTED"),new("30","59","ACCEPTED"),new("59","60","REJECTED")]);
+            Assert.Equal(1, ResultHead(frozen.Packet!));
+            Assert.Equal(id, frozen.Packet!.TaskId);
             await Decide(f, await Approve(f, frozen));
             Assert.Equal(other, await CycleOriginals(c));
-            Assert.Equal("REOPEN", (await d.Author.DispositionAsync(d.Task.Id, default)).State);
+            var old = await d.Author.DispositionAsync(d.Task.Id, default);
+            Assert.Equal(("REOPEN", 2L), (old.State, ResultHead(old)));
+            Assert.Equal(1, ResultHead(await f.Author.DispositionAsync(id, default)));
+        }
+
+        private static long ResultHead<T>(T original)
+        {
+            using var body = JsonDocument.Parse(IqcEvidenceV1.Encode(original));
+            Assert.True(body.RootElement.TryGetProperty("resultSetHead", out var head), "缺少按任务分域的业务结果头");
+            return head.Deserialize<long>(IqcEvidenceV1.Json);
+        }
+
+        // 先到者已持有采购及检验根，等另一连接确实排在它之后才允许落下处置事件。
+        private sealed class CycleRace : DbCommandInterceptor
+        {
+            internal int Contender;
+            internal readonly TaskCompletionSource Held = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command,
+                CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+            {
+                if (Contender == 0 || !command.CommandText.Contains("INSERT INTO cp6_wms_iqc_v1.dispositions",
+                    StringComparison.Ordinal)) return result;
+                var pid = Contender;
+                Contender = 0;
+                Held.SetResult();
+                await using var wait = command.Connection!.CreateCommand();
+                wait.Transaction = command.Transaction;
+                wait.CommandText = $"SELECT pg_backend_pid() = ANY(pg_blocking_pids({pid}))";
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                while (await wait.ExecuteScalarAsync(timeout.Token) is not true)
+                    await Task.Delay(20, timeout.Token);
+                return result;
+            }
+        }
+
+        [CurrentPermissionPostgresFact]
+        public Task Wp0914_R1_void_first_renews_75_without_an_intermediate_decision() => RaceCycle(true);
+
+        [CurrentPermissionPostgresFact]
+        public Task Wp0914_R1_decision_first_keeps_both_originals_and_wakes_uses() => RaceCycle(false);
+
+        private async Task RaceCycle(bool voidFirst)
+        {
+            var barrier = new CycleRace();
+            await using var f = await CycleSource(null, barrier);
+            var saved = await CycleOriginals(f);
+            var predecessor = (await f.Author.DispositionAsync(f.Task.Id, default)).LastDecision!;
+            var approval = await ApprovedCycleList(f);
+            var activation = await Activate(f, approval, Guid.NewGuid());
+            var id = activation.TaskId!.Value;
+            var current = await StartCycle(f, id);
+            await SubmitCycle(current);
+            var approved = await Approve(current, await Freeze(current, split: P80));
+            var snapshot = (await f.Author.ReadAsync(id, default)).Snapshot;
+            var p = f.Purchase;
+            var db = p.H.Db;
+            await using var peer = PeerContext(f);
+            await peer.Database.OpenConnectionAsync();
+            await db.Database.OpenConnectionAsync();
+            var (_, _, gr) = Owners(p.H with { Db = peer }, peer, p.Catalog, p.Professional);
+            var reviewer = ReassessmentPeer(f, peer, true);
+            var tag = (await p.Gr.ReadReceiptAsync(f.Task.Receipt, default)).ScopeTag;
+            var correction = IssueLeafVoid(f, 2, [new("0","20"),new("45","100")], [new("20","40"),new("40","45")]);
+            Task Correct(GoodsReceiptProviderV1 writer) =>
+                writer.ApplyVoidAsync(Guid.NewGuid(), f.Task.Receipt, tag, new(correction), default);
+            var send = Guid.NewGuid();
+            barrier.Contender = ((NpgsqlConnection)peer.Database.GetDbConnection()).ProcessID;
+            Assert.NotEqual(((NpgsqlConnection)db.Database.GetDbConnection()).ProcessID, barrier.Contender);
+            var first = voidFirst ? Correct(p.Gr) : Decide(current, approved, send);
+            await barrier.Held.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            var second = voidFirst
+                ? Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Decide(current with { Reviewer = reviewer }, approved, send))
+                : Correct(gr);
+            await Task.WhenAll(first, second);
+            var reopened = await f.Author.DispositionAsync(id, default);
+            Assert.Equal("REOPEN", reopened.State);
+            Assert.Equal(saved, await CycleOriginals(f));
+            Assert.Equal(snapshot.Digest, (await f.Author.ReadAsync(id, default)).Snapshot.Digest);
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Decide(current, approved));
+            Task<int> Legs(Guid task) => db.Database.SqlQuery<int>($"""
+                SELECT count(*)::int AS "Value" FROM cp6_wms_iqc_v1.deliveries WHERE task_id={task}
+                """).SingleAsync();
+            if (!voidFirst)
+            {
+                Assert.Equal(1, reopened.Impacts);
+                Assert.Equal(2, reopened.LastDecision!.Sequence);
+                Assert.Equal(2, await Legs(id));
+                Assert.Equal(id, (await f.Reviewer.QueryAsync(send, default)).TaskId);
+                Assert.Equal(reopened.LastDecision.GrKey, (await f.Author.DeliveryAsync(id, reopened.LastDecision.GrKey, default)).Key);
+                Assert.Equal(reopened.LastDecision.StockKey, (await f.Author.DeliveryAsync(id, reopened.LastDecision.StockKey, default)).Key);
+                return;
+            }
+
+            Assert.Null(reopened.LastDecision);
+            Assert.Equal(0, await Legs(id));
+            Assert.Equal(404, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                f.Reviewer.QueryAsync(send, default))).Status);
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Activate(f, approval, Guid.NewGuid()));
+            var nextApproval = await ApprovedCycleList(current);
+            var basis = (await f.Author.ReadReassessmentAsync(id, nextApproval.Revision, default)).Basis;
+            Assert.Equal((id, 3L, 2L), (basis.TaskId, basis.ResultRevision, ResultHead(basis)));
+            Assert.Equal((f.Task.Id, 4L, 2L), (basis.IssuedTask!.TaskId, basis.IssuedTask.ResultRevision, basis.IssuedTask.ResultSetHead));
+            Assert.Equal(snapshot.Digest, basis.Snapshot.Digest);
+            var next = await Activate(current, nextApproval, Guid.NewGuid());
+            Assert.Equal(next.TaskId, (await Activate(current, nextApproval, Guid.NewGuid())).TaskId);
+            var third = await StartCycle(current, next.TaskId!.Value);
+            Assert.Equal(3, third.Task.Cycle!.Number);
+            Assert.Equal("75", third.Task.Quantity);
+            Assert.Equal(predecessor.Reference, third.Task.Cycle.Previous.Reference);
+            Assert.Equal(10, third.Task.Cycle.Reuse.Count(s => s.Head!.Evaluation == "FAIL"));
+            await SubmitCycle(third);
+            IqcSegmentV1[] p75 = [P80[0], new("45","90","ACCEPTED"), P80[2]];
+            var ready = await Approve(third, await Freeze(third, split: p75));
+            await Decide(third, ready);
+            var issued = (await f.Author.DispositionAsync(third.Task.Id, default)).LastDecision!;
+            Assert.Equal(predecessor.Reference, issued.Previous);
+            Assert.Equal((predecessor.Stream, 2L), (issued.Stream, issued.Sequence));
+            Assert.Equal(p75, issued.Partition);
+            Assert.Equal("FULL_SNAPSHOT", ready.Packet!.Kind);
+            Assert.Equal(2, await Legs(third.Task.Id));
+            Assert.Equal(0, await Legs(id));
+            Assert.Equal(404, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                f.Author.DeliveryAsync(id, issued.StockKey, default))).Status);
+            Assert.Equal(saved, await CycleOriginals(f));
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp0914_R1_other_leaf_void_preserves_approved_D_and_its_scope()
+        {
+            var leaves = await SubmitMeasuredBatch(await server.CreateIsolatedDatabaseAsync(), "100", true,
+                (h, owner) => new StockIqcResultSourceV1(h.Db, owner, ScopeFence(h)), null, [], "40", currentMove: true);
+            await using var c = leaves.Single(f => f.Task.BaseSlots.Length == 40);
+            var d = leaves.Single(f => f.Task.BaseSlots.Length == 60);
+            await Decide(c, await Approve(c, await Freeze(c)));
+            await Decide(d, await Approve(d, await Freeze(d, split:
+                [new("0","59","ACCEPTED"),new("59","60","REJECTED")])));
+            await ApplyLeafVoid(d, 1, [new("0","20"),new("30","60")], [new("20","30")]);
+            var list = await ApprovedCycleList(d);
+            var f = await StartCycle(d, (await Activate(d, list, Guid.NewGuid())).TaskId!.Value);
+            await SubmitCycle(f);
+            var packet = await Approve(f, await Freeze(f, split:
+                [new("0","20","ACCEPTED"),new("30","59","ACCEPTED"),new("59","60","REJECTED")]));
+            await ApplyLeafVoid(c, 2, [new("0","20"),new("30","40")], [new("20","30")]);
+            var other = await CycleOriginals(c);
+            await Decide(f, packet);
+            var decision = (await f.Author.DispositionAsync(f.Task.Id, default)).LastDecision!;
+            Assert.Equal(2, decision.Sequence);
+            Assert.Equal(f.Task.Cycle!.Previous.Reference, decision.Previous);
+            Assert.Equal(f.Task.Cycle.Range.ScopeTag, packet.Packet!.ScopeTag);
+            Assert.Equal(other, await CycleOriginals(c));
+            Assert.Equal("REOPEN", (await c.Author.DispositionAsync(c.Task.Id, default)).State);
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp0914_R1_shared_sample_for_mixed_characteristics()
+        {
+            await using var f = await CycleSource();
+            var receipt = await Activate(f, await ApprovedCycleList(f), Guid.NewGuid());
+            var current = await StartCycle(f, receipt.TaskId!.Value);
+            var task = current.Task;
+            var entry = task.Cycle!.Reuse[0];
+            var slot = entry.Slot with { Id = Guid.NewGuid(), RequirementId = "SECOND" };
+            var rule = task.Program.Requirements.Single() with { RequirementId = slot.RequirementId };
+            var pair = task with { BaseSlots = [entry.Slot, slot], Cycle = task.Cycle with { Reuse = [entry] },
+                Program = task.Program with { Requirements = [..task.Program.Requirements, rule] } };
+            var state = new IqcObservationStateV1(pair, []);
+            var pending = state.Slot(slot.Id);
+            var sample = entry.Sample!;
+            Assert.Equal(sample, pending.Sample);
+            Assert.Null(pending.Head);
+            Assert.Equal("IQC_SAMPLE_ALREADY_TAKEN", Assert.Throws<OrderPriceCorrectionException>(() =>
+                state.TakeSample(pending, new(slot.Id, sample.TakenAt.AddSeconds(1), sample.Scan, sample.Location, null),
+                    sample.Collector)).Message);
+            var h = f.Purchase.H;
+            await using var tx = await h.Db.Database.BeginTransactionAsync();
+            var doc = f.Professional.Document.Reference;
+            var cut = new IqcProfessionalCutV1(h.Tenant, ScopeEnvironment, h.User, tx, doc.Digest,
+                doc, null, null, true, null, null);
+            state = state.Append(state.Measure(pending, entry.Head!.Original with { SlotId = slot.Id,
+                ObservedAt = DateTimeOffset.UtcNow }, h.User, cut));
+            var review = f.Professional.First;
+            state = state.Append(state.Review(state.Slot(slot.Id), new(slot.Id, state.Slot(slot.Id).Head!.Reference,
+                "VERIFIED", "复核另一特性"), review, cut with { Actor = review }));
+            var snapshot = state.Snapshot();
+            Assert.Equal(2, snapshot.VerifiedSlots);
+            Assert.Equal(sample.Id, Assert.Single(snapshot.SlotEntries.Select(e => e.Head!.Original.SampleId).Distinct()));
+            Assert.Equal(entry.Head.Reference, state.Slot(entry.Slot.Id).Head!.Reference);
+            await tx.RollbackAsync();
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp0914_R1_void_before_sampling_keeps_pending_slots_and_last_real_decision()
+        {
+            await using var f = await CycleSource();
+            var predecessor = (await f.Author.DispositionAsync(f.Task.Id, default)).LastDecision!;
+            f.Evidence.RequireFirstNew = true;
+            var id = (await Activate(f, await ApprovedCycleList(f), Guid.NewGuid())).TaskId!.Value;
+            var task = IqcInspectionStoreV1.Decode<IqcFrozenTaskV1>(
+                (await new IqcInspectionStoreV1(f.Purchase.H.Db, ScopeEnvironment).TaskAsync(id, default))!);
+            var second = f with { Task = task };
+            var before = await f.Author.ReadAsync(id, default);
+            Assert.Equal("CREATED", before.ExecutionState);
+            var pending = Assert.Single(before.Snapshot.SlotEntries, s => s.Head == null);
+            await ApplyLeafVoid(f, 2, [new("0","20"),new("45","100")], [new("20","40"),new("40","45")]);
+            f.Evidence.RequireFirstNew = false;
+            var list = await ApprovedCycleList(second);
+            var third = await StartCycle(second, (await Activate(second, list, Guid.NewGuid())).TaskId!.Value);
+            var current = await f.Author.ReadAsync(third.Task.Id, default);
+            Assert.Equal("75", current.Quantity);
+            Assert.Equal(predecessor.Reference, third.Task.Cycle!.Previous.Reference);
+            var fresh = Assert.Single(current.Snapshot.SlotEntries, s => s.Head == null);
+            Assert.Equal(pending.Slot.MemberId, fresh.Slot.MemberId);
+            Assert.Null(fresh.Sample);
+            Assert.Equal(10, current.Snapshot.SlotEntries.Count(s => s.Head?.Evaluation == "FAIL"));
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => SubmitCycle(third));
+            Assert.Equal(before.Snapshot.Digest, (await f.Author.ReadAsync(id, default)).Snapshot.Digest);
+            var doc = f.Professional.Document.Reference;
+            var at = DateTimeOffset.UtcNow.AddSeconds(-1);
+            await f.Author.SampleAsync(Guid.NewGuid(), current.Id, current.Etag, new(fresh.Slot.Id, at, doc, doc, null), default);
+            current = await f.Author.ReadAsync(current.Id, default);
+            var sample = current.Snapshot.SlotEntries.Single(s => s.Slot.Id == fresh.Slot.Id).Sample!;
+            await f.Author.MeasureAsync(Guid.NewGuid(), current.Id, current.Etag, new(fresh.Slot.Id, sample.Id, 0, null,
+                null, at, doc, doc, doc, [], "CATEGORICAL", "MATCH", null, null, null), default);
+            await ApplyLeafVoid(f, 3, [new("0","20"),new("50","100")], [new("20","45"),new("45","50")]);
+            var again = await f.Author.ReassessmentOptionsAsync(current.Id, default);
+            var excluded = Assert.Single(again.Lines.Old, l => l.OldSlot == fresh.Slot.Id);
+            Assert.Equal(("EXCLUDE", "NOT_VERIFIED"), (excluded.Action, excluded.Reason));
+            Assert.Null(excluded.Review);
+            Assert.Null(Assert.Single(again.Lines.New, l => l.Action == "NEW_MEASUREMENT").OldSlot);
+            Assert.Equal(predecessor.Reference, again.Basis.PreviousDecision.Reference);
+        }
+
+        // 不改历史行。仅在前驱的处置查询中模拟多一次业务重开，保持事件总数、末次重开和双包不变。
+        private sealed class CycleDrift : DbCommandInterceptor
+        {
+            internal IqcDispositionEventV1? EarlierReopen;
+            internal IqcReassessmentVersionV1? SelfApproval;
+            internal int Hits;
+
+            public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
+                CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+            {
+                var sql = command.CommandText;
+                if (EarlierReopen is { } head && sql.Contains("FROM cp6_wms_iqc_v1.dispositions", StringComparison.Ordinal) &&
+                    sql.Contains("SELECT body AS", StringComparison.Ordinal) &&
+                    command.Parameters.Cast<DbParameter>().Any(p => Equals(p.Value, head.TaskId)))
+                {
+                    Hits++;
+                    command.Parameters.Add(new NpgsqlParameter("changedBody", IqcEvidenceV1.Encode(head)));
+                    command.Parameters.Add(new NpgsqlParameter("changedDigest", IqcEvidenceV1.Digest(head)));
+                    command.CommandText = sql.Replace("SELECT body AS", "SELECT CASE WHEN revision=1 THEN @changedBody ELSE body END AS",
+                        StringComparison.Ordinal).Replace(",digest AS", ",CASE WHEN revision=1 THEN @changedDigest ELSE digest END AS",
+                        StringComparison.Ordinal);
+                }
+                if (SelfApproval is { } version && command.Transaction?.IsolationLevel == System.Data.IsolationLevel.ReadCommitted &&
+                    sql.Contains("FROM cp6_wms_iqc_v1.reassessments", StringComparison.Ordinal) &&
+                    sql.Contains("ORDER BY revision DESC LIMIT 1", StringComparison.Ordinal))
+                {
+                    SelfApproval = null;
+                    Hits++;
+                    var prior = version.Receipt;
+                    var staged = version with
+                    {
+                        Input = version.Input with { ExpectedRevision = prior.Revision },
+                        PreviousTag = prior.Etag,
+                        Receipt = prior with { Revision = prior.Revision + 1, RequestKey = Guid.NewGuid(),
+                            Etag = IqcReassessmentStoreV1.Tag(prior.TaskId, prior.Revision + 1, prior.ContentDigest) }
+                    };
+                    await using var insert = command.Connection!.CreateCommand();
+                    insert.Transaction = command.Transaction;
+                    insert.CommandText = """
+                        INSERT INTO cp6_wms_iqc_v1.reassessments
+                          (tenant_id,environment_id,task_id,revision,scope_version,actor_id,operation_id,author_id,state,body,digest)
+                        SELECT tenant_id,environment_id,task_id,revision+1,scope_version,actor_id,@operation,author_id,state,@body,@digest
+                        FROM cp6_wms_iqc_v1.reassessments
+                        WHERE task_id=@task AND revision=@revision AND state='APPROVED'
+                        """;
+                    insert.Parameters.Add(new NpgsqlParameter("operation", staged.Receipt.RequestKey));
+                    insert.Parameters.Add(new NpgsqlParameter("body", IqcEvidenceV1.Encode(staged)));
+                    insert.Parameters.Add(new NpgsqlParameter("digest", IqcEvidenceV1.Digest(staged)));
+                    insert.Parameters.Add(new NpgsqlParameter("task", prior.TaskId));
+                    insert.Parameters.Add(new NpgsqlParameter("revision", prior.Revision));
+                    Assert.Equal(1, await insert.ExecuteNonQueryAsync(cancellationToken));
+                }
+                return result;
+            }
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp0914_R1_three_gates_recheck_heads_self_approval_method_and_action()
+        {
+            var probe = new CycleDrift();
+            await using var f = await CycleSource(null, probe);
+            var id = f.Task.Id;
+            var approval = await ApprovedCycleList(f);
+            var version = await f.Author.ReadReassessmentAsync(id, approval.Revision, default);
+            var db = f.Purchase.H.Db;
+            var originals = await CycleOriginals(f);
+            var old = (await new IqcDispositionStoreV1(db, ScopeEnvironment).Read(id, default)).Latest!;
+            Task<long> Effects() => db.Database.SqlQueryRaw<long>("""
+                SELECT (SELECT count(*) FROM cp6_wms_iqc_v1.tasks) + (SELECT count(*) FROM cp6_wms_iqc_v1.dispositions)
+                  + (SELECT count(*) FROM cp6_wms_iqc_v1.reassessments) + (SELECT count(*) FROM cp6_wms_iqc_v1.deliveries)
+                  + (SELECT count(*) FROM cp6_quality_policy_v1.family_cuts) + (SELECT count(*) FROM cp6_quality_policy_v1.family_outbox)
+                  + (SELECT count(*) FROM cp6_main_owner_v1.operations) AS "Value"
+                """).SingleAsync();
+            async Task Reject(string stage, Func<Task> attempt)
+            {
+                var count = await Effects();
+                foreach (var fault in new[] { "SELF", "METHOD", "REASSESS_VERIFY", stage, "HEAD" })
+                {
+                    probe.Hits = 0;
+                    probe.SelfApproval = fault == "SELF" ? version : null;
+                    probe.EarlierReopen = fault == "HEAD" ? old with { Id = Guid.NewGuid(), Revision = 1 } : null;
+                    f.Evidence.ChangedMethod = fault == "METHOD";
+                    f.Evidence.RevokedAction = fault == stage || fault == "REASSESS_VERIFY" ? fault : null;
+                    var denied = await Assert.ThrowsAsync<OrderPriceCorrectionException>(attempt);
+                    if (fault is "SELF" or "HEAD")
+                    {
+                        Assert.True(probe.Hits > 0);
+                        Assert.Equal("IQC_REASSESSMENT_CHANGED", denied.Message);
+                    }
+                    if (fault == "DECIDE") Assert.Equal((403, "IQC_PROFESSIONAL_AUTHORITY_REVOKED"), (denied.Status, denied.Message));
+                    if (fault == "METHOD") Assert.Contains(denied.Message,
+                        new[] { "IQC_OBSERVATION_PROGRAM_UNPROVEN", "IQC_REUSE_METHOD_MISMATCH" });
+                    probe.EarlierReopen = null;
+                    f.Evidence.ChangedMethod = false;
+                    f.Evidence.RevokedAction = null;
+                    Assert.Equal(count, await Effects());
+                }
+            }
+
+            Task ActivateOld() => Activate(f, approval, Guid.NewGuid());
+            await Reject("ACTIVATE_CYCLE", ActivateOld);
+            var next = await StartCycle(f, (await Activate(f, approval, Guid.NewGuid())).TaskId!.Value);
+            await SubmitCycle(next);
+            Task FreezeNext() => Freeze(next, split: P80);
+            await Reject("FREEZE", FreezeNext);
+            var packet = await Approve(next, await Freeze(next, split: P80));
+            Task Send() => Decide(next, packet);
+            await Reject("DECIDE", Send);
+            var before = await Effects();
+            probe.EarlierReopen = new(Guid.NewGuid(), old.Actor, next.Task.Id, 1, "REOPEN",
+                null, null, null, "MEASURE", null);
+            Assert.Equal("CONTENT_APPROVAL_STALE", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(Send)).Message);
+            probe.EarlierReopen = null;
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Decide(f, packet));
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Activate(next, approval, Guid.NewGuid()));
+            Assert.Equal(before, await Effects());
+            await ApplyLeafVoid(f, 2, [new("0","20"),new("45","100")], [new("20","40"),new("40","45")]);
+            before = await Effects();
+            foreach (Func<Task> stale in new Func<Task>[] { ActivateOld, FreezeNext, Send })
+            {
+                await Assert.ThrowsAsync<OrderPriceCorrectionException>(stale);
+                Assert.Equal(before, await Effects());
+            }
+            Assert.Equal(originals, await CycleOriginals(f));
+            Assert.Null((await f.Author.DispositionAsync(next.Task.Id, default)).LastDecision);
         }
 
         private sealed class AbortSecondLeg : DbCommandInterceptor

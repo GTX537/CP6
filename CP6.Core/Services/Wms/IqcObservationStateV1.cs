@@ -270,6 +270,15 @@ internal sealed class IqcObservationStateV1(IqcFrozenTaskV1 task, IReadOnlyList<
     {
         var reused = task.Cycle?.Reuse.ToDictionary(e => e.Slot.Id);
         var samples = events.Select(e => e.Sample).OfType<IqcSampleV1>().ToDictionary(s => (s.MemberId, s.Point));
+        // 样本按成员和测点共享。仅复用获批的样本身份，待测特性仍须单独采集读数并复核。
+        foreach (var prior in task.Cycle?.Reuse ?? [])
+        {
+            var address = (prior.Slot.MemberId, prior.Slot.Point);
+            if (prior.Sample is not { } sample || sample.MemberId != address.MemberId || sample.Point != address.Point ||
+                sample.MemberEvidence != prior.Slot.MemberEvidence ||
+                !samples.TryAdd(address, sample) && samples[address] != sample)
+                throw Invalid("IQC_REUSE_IMMUTABLE", 409);
+        }
         var measurements = events.SelectMany(e => e.Measurement != null ? [e.Measurement] : e.MeasurementBatch ?? [])
             .ToLookup(m => m.SlotId);
         var reviews = events.Select(e => e.Review).OfType<IqcMeasurementReviewV1>().ToLookup(r => r.Measurement.Id);
@@ -288,7 +297,10 @@ internal sealed class IqcObservationStateV1(IqcFrozenTaskV1 task, IReadOnlyList<
                 var history = measurements[slot.Id].ToArray();
                 var head = history.LastOrDefault();
                 var recorded = head == null ? [] : reviews[head.Reference.Id].ToArray();
-                return new IqcSlotEntryV1(slot, samples.GetValueOrDefault((slot.MemberId, slot.Point)), head?.Revision ?? 0,
+                var sample = samples.GetValueOrDefault((slot.MemberId, slot.Point));
+                if (reused != null && sample != null && sample.MemberEvidence != slot.MemberEvidence)
+                    throw Invalid("IQC_MEMBER_UNPROVEN");
+                return new IqcSlotEntryV1(slot, sample, head?.Revision ?? 0,
                     head, history, recorded, recorded.LastOrDefault(r => r.Measurement == head?.Reference));
             }).ToArray();
     }
