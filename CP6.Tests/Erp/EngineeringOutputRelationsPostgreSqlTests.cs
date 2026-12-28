@@ -83,10 +83,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         return new(f,new(Guid.NewGuid(),Guid.NewGuid(),"CREATE",null,"Bind real specifications and evidence",body),native,policy);
     }
     private static EngineeringOutputRelationsCommandV1 OutputCommand(OutputRelationsViewV1 view,string action)=>new(Guid.NewGuid(),view.Version.Reference.Id,action,view.Etag,"Confirm exact complete relations and quantity basis");
-    private static async Task<OutputRelationsViewV1> OutputQualified(Harness h,OutputFixture f)
+    private static async Task<OutputRelationsViewV1> OutputQualified(Harness h,OutputFixture f, TimeSpan? policyValidity = null)
     {
         var owner=Outputs(h,f.Quality.Files);await owner.CommandAsync(f.Create);var view=await owner.ReadAsync(f.Create.RelationId);
-        await owner.CommandAsync(OutputCommand(view,"POLICY") with{Policy=new(74,DateTimeOffset.UtcNow.AddHours(-1),DateTimeOffset.UtcNow.AddDays(1),"Independent engineering professional")});
+        await owner.CommandAsync(OutputCommand(view,"POLICY") with{Policy=new(74,DateTimeOffset.UtcNow.AddHours(-1),DateTimeOffset.UtcNow.Add(policyValidity ?? TimeSpan.FromDays(1)),"Independent engineering professional")});
         view=await owner.ReadAsync(f.Create.RelationId);Assert.Equal(new[]{"OUTPUT_RELATIONS_QUALIFICATION_REQUIRED"},view.Missing);
         var reviewer=Outputs(DecisionActor(h,f.Quality.First),f.Quality.Files);await reviewer.CommandAsync(OutputCommand(await reviewer.ReadAsync(f.Create.RelationId),"QUALIFY"));
         return await owner.ReadAsync(f.Create.RelationId);

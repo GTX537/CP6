@@ -15,9 +15,10 @@ namespace CP6.Tests.Erp;
 
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
-    private async Task<(CheckFixture Source, EngineeringRevisionSnapshotV1 Revision)> InternalFreezeSource(Harness h, bool toolFreeSingleOperation, bool singleOutput = false)
+    private async Task<(CheckFixture Source, EngineeringRevisionSnapshotV1 Revision)> InternalFreezeSource(Harness h, bool toolFreeSingleOperation, bool singleOutput = false,
+        TimeSpan? policyValidity = null)
     {
-        var (_, revision, route, _, _, input, files) = await PrepareToolOperationCheck(h, toolFreeSingleOperation, singleOutput);
+        var (_, revision, route, _, _, input, files) = await PrepareToolOperationCheck(h, toolFreeSingleOperation, singleOutput, policyValidity);
 
         var policy = await ConfigurationRules(h).ReadAsync(input.Policy.Id, null);
         var source = new CheckFixture(files, input, policy, async () =>
