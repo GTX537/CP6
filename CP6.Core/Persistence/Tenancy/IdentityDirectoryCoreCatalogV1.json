@@ -3784,6 +3784,7 @@
     "20261225100000_IpqcTaskEvidenceV1",
     "20261225110000_QuoteIssueAndSourceV1",
     "20261229100000_IpqcObservationV1",
-    "20261230110000_QuoteDocumentStagingV1"
+    "20261230110000_QuoteDocumentStagingV1",
+    "20261231110000_QuoteDocumentIssueV1"
   ]
 }

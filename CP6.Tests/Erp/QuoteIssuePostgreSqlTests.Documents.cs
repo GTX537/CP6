@@ -292,6 +292,21 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     [CurrentPermissionPostgresFact]
+    public async Task WP0441C_Customer_language_for_modes_rounding_and_deadlines()
+    {
+        await using var h = await Seed();
+        var f = await DirectSeal(h, saveOffer: SaveOffer, sealOffer: SealOffer, conditions: [
+            new("TOOLING", "BEFORE_EXECUTION", "投产前\t复核工装", "ENG.REV", "MANUFACTURING"),
+            new("ORDER", "APPLICABILITY", "复核尺寸", "ENG.REV", "ORDER_CONFIRM")]);
+        var version = f.Seal.State.Version!;
+        var template = TemplateFixture.Create("simhei.ttf");
+        await ParseQuotation(QuotePdfV1.Render(version, template), version.Content);
+        var content = version.Content with { Body = version.Content.Body with { Mode = "FUTURE" } };
+        Assert.Throws<OrderPriceCorrectionException>(() =>
+            QuotePdfV1.Render(version with { Content = content, Digest = Digest(content) }, template));
+    }
+
+    [CurrentPermissionPostgresFact]
     public async Task WP0441B_Conditional_seal_prints_each_requirement_and_deadline()
     {
         await using var h = await Seed();
@@ -517,15 +532,18 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Has("币种" + content.Body.Currency);
         Has("税率" + content.Sources.TaxRate + "%");
         Has("工程条件");
+        Has(content.Body.Mode == "CONDITIONAL_FORMAL" ? "附条件正式报价" : "标准正式报价");
         foreach (var condition in content.Engineering.Basis!.Conditions)
         {
-            Has($"条件要求{condition.Text}履行节点{condition.RequiredBefore}");
+            Has($"条件要求{condition.Text}履行节点{(condition.RequiredBefore == "MANUFACTURING" ? "投产前" : "确认订单前")}");
             Assert.DoesNotContain(condition.Owner, text);
             Assert.DoesNotContain(condition.ConditionId + ":", text);
         }
-        Has("F(b)-F(a)");
-        Has("G(b)-G(a)");
-        Has("HALF_EVEN");
+        Has("累计净额");
+        Has("累计税额");
+        Has("取偶数");
+        foreach (var code in new[] { "F(b)", "G(b)", "HALF_EVEN", "STANDARD_FORMAL", "CONDITIONAL_FORMAL", "MANUFACTURING", "ORDER_CONFIRM" })
+            Assert.DoesNotContain(code, text);
         if (content.Body.Terms.PaymentCondition is { } payment) Has(payment);
         var end = text.IndexOf("商务条款", StringComparison.Ordinal);
         var subtotal = text.IndexOf("合计净额", StringComparison.Ordinal);

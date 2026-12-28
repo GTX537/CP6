@@ -39,7 +39,7 @@ public sealed class QuoteIssueController(FormalQuoteOwnerV1 owner, IQuoteTemplat
         return value.Trim(' ', '\t');
     }
 
-    private async Task<IActionResult> Reply<T>(Func<Task<T>> work, bool write = false)
+    private async Task<IActionResult> Reply<T>(Func<Task<T>> work, bool write = false, bool issue = false)
     {
         Response.Headers.CacheControl = "no-store";
         try { return Ok(new { code = 0, data = await work() }); }
@@ -47,6 +47,8 @@ public sealed class QuoteIssueController(FormalQuoteOwnerV1 owner, IQuoteTemplat
         {
             var error = rollback.Refusal;
             var commandKey = rollback.CommandKey;
+            if (issue && error.Status is 401 or 403 or 404)
+                return StatusCode(404, new { code = 404, message = "RESOURCE_NOT_FOUND" });
             if (error.Status is 401 or 403 or 404)
                 return StatusCode(404, new { code = 404, message = "RESOURCE_NOT_FOUND", commandKey, noEffectProven = true });
             return StatusCode(error.Status, new { code = error.Message, commandKey, noEffectProven = true });
@@ -77,7 +79,38 @@ public sealed class QuoteIssueController(FormalQuoteOwnerV1 owner, IQuoteTemplat
         Submit(input, "SEAL", id, ct);
 
     [HttpGet("commands/{key:guid}")]
-    public Task<IActionResult> Recover(Guid key, CancellationToken ct) => Reply(() => owner.RecoverOfferAsync(key, ct));
+    public Task<IActionResult> Recover(Guid key, CancellationToken ct) => Reply(() => owner.RecoverCommand(key, ct));
+
+    [DocumentNoStore]
+    [HttpPost("{id:guid}/versions/{versionNo:long}/issues"), RequirePermission(FormalQuoteOwnerV1.Resource, "issue", HideDeniedResource = true, AllowQuoteRecovery = true)]
+    public Task<IActionResult> Issue(Guid id, long versionNo, [FromBody] QuoteIssueInputV1 input, CancellationToken ct) =>
+        Reply(() => owner.Issue(id, versionNo, input, Headers(), templates, false, ct), write: true, issue: true);
+
+    [DocumentNoStore]
+    [HttpPost("{id:guid}/versions/{versionNo:long}/issues/check"), RequirePermission(FormalQuoteOwnerV1.Resource, "command.read", HideDeniedResource = true)]
+    public Task<IActionResult> CheckIssue(Guid id, long versionNo, [FromBody] QuoteIssueInputV1 input, CancellationToken ct) =>
+        Reply(() => owner.CheckIssue(id, versionNo, input, Headers(), templates, ct));
+
+    [DocumentNoStore]
+    [HttpPost("{id:guid}/history/query"), RequirePermission(FormalQuoteOwnerV1.Resource, "audit.read", HideDeniedResource = true)]
+    public Task<IActionResult> History(Guid id, [FromBody] QuoteTemplateQueryV1 input, CancellationToken ct) =>
+        Reply(() => owner.IssueHistory(id, input.VersionNo, ct));
+
+    [DocumentNoStore]
+    [HttpGet("{id:guid}/documents/{documentId:guid}"), RequirePermission(FormalQuoteOwnerV1.Resource, "document.read", HideDeniedResource = true)]
+    public Task<IActionResult> Document(Guid id, Guid documentId, CancellationToken ct) =>
+        Reply(() => owner.Document(id, documentId, ct));
+
+    [DocumentNoStore]
+    [HttpPost("{id:guid}/documents/{documentId:guid}/download"), RequirePermission(FormalQuoteOwnerV1.Resource, "document.read", HideDeniedResource = true)]
+    public async Task<IActionResult> Download(Guid id, Guid documentId, [FromBody] QuoteDownloadRequestV1 input, CancellationToken ct)
+    {
+        Response.Headers.CacheControl = "no-store";
+        try { return File(await owner.Download(id, documentId, input, ct), "application/pdf", $"报价单-{documentId:D}.pdf"); }
+        catch (OrderPriceCorrectionException error) when (error.Status is 401 or 403 or 404)
+        { return StatusCode(404, new { code = 404, message = "RESOURCE_NOT_FOUND" }); }
+        catch (OrderPriceCorrectionException error) { return StatusCode(error.Status, new { code = error.Message }); }
+    }
 
     private string[] Values(string name) => Request.Headers[name].Select(v => v ?? "").ToArray();
     private QuoteOfferHeadersV1 Headers() => new(Values("If-Match"), Values("X-Intent-If-Match"),

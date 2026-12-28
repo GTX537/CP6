@@ -63,7 +63,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AUTH_EVENT } from '@/auth/identity'
-import { previewPrefix, previousPreviews, quoteOwner, useQuoteIdentity } from './quoteDocument'
+import { issuePrefix, previewPrefix, previousPreviews, quoteOwner, useQuoteIdentity } from './quoteDocument'
 import http from '@/api/http'
 import QuoteDocumentPreview from './QuoteDocumentPreview.vue'
 import type { QuoteBody, QuoteReceipt, QuoteReply } from './formalQuoteContract'
@@ -213,7 +213,7 @@ function sync() {
 watch([root, owner, () => props.head.eTag, () => props.head.phase, () => props.head.versionNo], sync, { flush: 'sync' })
 function changed(e: StorageEvent) {
   if (!e.key || e.key === slot() || e.key.startsWith(legacyPrefix) && e.key.endsWith('/' + root()) || stamp !== identityStamp()) sync()
-  else if (e.key.startsWith(previewPrefix(owner.value, root()))) {
+  else if (e.key.startsWith(previewPrefix(owner.value, root())) || e.key.startsWith(issuePrefix(owner.value, root()))) {
     try { previous.value = previousPreviews(props.head, owner.value) }
     catch { message.value = '本机记录不可用，请恢复浏览器存储并核对原编号' }
   }

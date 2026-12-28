@@ -12,20 +12,22 @@ export function quoteOwner(head: QuoteReceipt) {
   return parts.every(Boolean) ? parts.join('/') : ''
 }
 export const previewPrefix = (owner: string, root: string) => 'cp6.quote.preview.v2/' + owner + '/' + root + '/'
+export const issuePrefix = (owner: string, root: string) => 'cp6.quote.issue.v1/' + owner + '/' + root + '/'
 
 export function previousPreviews(head: QuoteReceipt, owner: string) {
   const root = id(head.quoteId)
   if (!root || !owner || !Number.isSafeInteger(head.versionNo) || head.versionNo < 1) return []
-  const prefix = previewPrefix(owner, root)
-  const versions: number[] = []
+  const prefixes = [previewPrefix(owner, root), issuePrefix(owner, root)]
+  const versions = new Set<number>()
   for (let index = 0; index < localStorage.length; index++) {
     const address = localStorage.key(index)
-    if (!address?.startsWith(prefix)) continue
+    const prefix = prefixes.find(p => address?.startsWith(p))
+    if (!address || !prefix) continue
     const version = Number(address.slice(prefix.length))
     if (Number.isSafeInteger(version) && version > 0 && address === prefix + version &&
-        (version < head.versionNo || version === head.versionNo && head.phase !== 'SEALED')) versions.push(version)
+        (version < head.versionNo || version === head.versionNo && head.phase !== 'SEALED')) versions.add(version)
   }
-  return versions.sort((a, b) => b - a)
+  return [...versions].sort((a, b) => b - a)
 }
 
 // 身份读取本身就会访问浏览器存储。阻断后须重新挂载，不沿用上次读到的身份。
@@ -81,7 +83,7 @@ export function validPending(v: Pending, stamp: string, root: string, number: nu
   return validTarget(v, root, number) && has(v, 'stamp', 'key', 'input', 'sent', 'status')
     && !!stamp && v.stamp === stamp && !!id(v.key) && validInput(v.input) && v.sent === true && v.status === 'UNKNOWN'
 }
-function validPlan(p: Preview, target: Target) {
+export function validPlan(p: Preview, target: Target) {
   return validTarget(p, target.quoteId, target.versionNo) && p.controlTag === target.controlTag &&
     has(p, 'commandKey', 'request', 'planId', 'documentType', 'byteLength', 'sha256', 'expiresAt') &&
     !!id(p.commandKey) && !!id(p.planId) && validInput(p.request) && !validId(p.planId, p.request.previousPlanId)
@@ -115,4 +117,49 @@ export function validCatalog(c: Catalog, root: string, number: number, tag: stri
     && (c.previousPlanId == null || !!id(c.previousPlanId)) && (c.latest == null ||
       validPlan(c.latest, c) && validId(c.latest.planId, c.previousPlanId) && Date.parse(c.latest.expiresAt) > Date.now()
       && c.templates.some(t => sameTemplate(t, c.latest!.request.template)))
+}
+
+export type IssueInput = { planId: string; template: Template; sha256: string; byteLength: number }
+export type IssuePending = Target & { key: string; stamp: string; input: IssueInput; status: 'UNKNOWN'; sent: true }
+export type IssueAttempt = Target & { commandKey: string; request: IssueInput }
+export type Issued = IssueAttempt & { status: 'ISSUED'; documentId: string; issuedTag: string; issuedAt: string }
+export type IssueCheck = { knowledge: string; result?: Issued | null; attempt?: IssueAttempt | null; reason?: string | null }
+export type PublicDocument = { quoteId: string; versionNo: number; documentId: string; issuedAt: string
+  sha256: string; byteLength: number; offerKey: string; currency: string; net: string }
+export type DocumentAccess = { document: PublicDocument; ticket: string; expiresAt: string }
+
+function validBytes(value: Pick<IssueInput, 'byteLength' | 'sha256'>) {
+  return has(value, 'sha256', 'byteLength') && hash(value.sha256) && Number.isSafeInteger(value.byteLength) &&
+    value.byteLength > 0 && value.byteLength <= 2147483647
+}
+function validIssue(v: IssueInput) {
+  return has(v, 'planId', 'template') && !!id(v.planId) && validBytes(v) && validTemplate(v.template)
+}
+export function sameIssue(a: IssueInput, b: IssueInput) {
+  return validIssue(a) && validIssue(b) && validId(a.planId, b.planId) && sameTemplate(a.template, b.template) &&
+    a.sha256 === b.sha256 && a.byteLength === b.byteLength
+}
+export function validIssuePending(i: IssuePending, stamp: string, root: string, number: number) {
+  return validTarget(i, root, number) && has(i, 'key', 'stamp', 'sent', 'status', 'input') && !!id(i.key) &&
+    !!stamp && stamp === i.stamp && i.sent === true && i.status === 'UNKNOWN' && validIssue(i.input)
+}
+export function issueMatches(i: IssuePending, v: IssueAttempt, stamp: string, root: string, number: number) {
+  return validIssuePending(i, stamp, root, number) && validTarget(v, root, number) &&
+    has(v, 'commandKey', 'request') && validId(i.key, v.commandKey) && i.controlTag === v.controlTag && sameIssue(i.input, v.request)
+}
+function utc(value: string) {
+  return typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,7})?(Z|\+00:00)$/.test(value)
+    && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value.slice(0, 10)
+}
+export function acceptsIssue(i: IssuePending, v: Issued, stamp: string, root: string, number: number) {
+  return issueMatches(i, v, stamp, root, number) && has(v, 'status', 'documentId', 'issuedTag', 'issuedAt') &&
+    v.status === 'ISSUED' && !!id(v.documentId) && !validId(v.documentId, i.input.planId) && utc(v.issuedAt) &&
+    i.controlTag === '"QTN-CONTROL:' + id(root) + ':' + number + ':1"' &&
+    v.issuedTag === '"QTN-CONTROL:' + id(root) + ':' + number + ':2"'
+}
+export function validPublic(d: PublicDocument, root: string, number: number) {
+  return has(d, 'quoteId', 'versionNo', 'documentId', 'issuedAt', 'offerKey', 'currency', 'net') &&
+    validId(d.quoteId, root) && !!id(d.documentId) && Number.isSafeInteger(number) && number > 0 && d.versionNo === number &&
+    utc(d.issuedAt) && text(d.offerKey) && typeof d.currency === 'string' && /^[A-Z]{3}$/.test(d.currency) &&
+    typeof d.net === 'string' && /^(0|[1-9]\d{0,14})(\.\d{1,4})?$/.test(d.net) && validBytes(d)
 }

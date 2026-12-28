@@ -39,6 +39,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
         internal QuoteSourcesV1 Sources = starting;
         internal bool Enabled = true;
+        internal Guid? AdditionalOperator;
         internal bool IsCurrent = true;
         internal QuoteWorkflowOriginalV1? Decision;
         internal Func<Task>? AtObservation;
@@ -59,7 +60,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
         public Task<bool> HoldScopeAsync(CP6Context context, NpgsqlTransaction transaction, Guid environmentId, Guid actorId,
             string legalEntityKey, string baseCd, string staffCd, string mode, CancellationToken ct) =>
-            Task.FromResult(Enabled && (actorId == actor || actorId == voter) && environmentId == environment &&
+            Task.FromResult(Enabled && (actorId == actor || actorId == voter || actorId == AdditionalOperator) && environmentId == environment &&
                 mode == evidence && context.CurrentTenantId == tenant && legalEntityKey == intended.LegalEntityKey &&
                 baseCd == intended.BaseCd && staffCd == intended.StaffCd &&
                 ReferenceEquals(transaction, context.Database.CurrentTransaction?.GetDbTransaction()));

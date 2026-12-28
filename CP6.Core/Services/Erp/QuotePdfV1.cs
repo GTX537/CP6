@@ -77,7 +77,7 @@ internal static class QuotePdfV1
 
     private sealed record Item(string Id, string Text);
 
-    private static List<Item> Project(QuoteSealedV1 version)
+    private static List<Item> Project(QuoteSealedV1 version, string locale)
     {
         var v = version.Content;
         var b = v.Body;
@@ -93,13 +93,25 @@ internal static class QuotePdfV1
                 c.RequiredBefore is not ("ORDER_CONFIRM" or "MANUFACTURING")) || s == null ||
             Digest(Calculate(b, s, v.SealedAt)) != Digest(v.Totals)) throw Incomplete();
 
+        var mode = (locale, b.Mode) switch
+        {
+            ("zh-CN", "STANDARD_FORMAL") => "标准正式报价",
+            ("zh-CN", "CONDITIONAL_FORMAL") => "附条件正式报价",
+            _ => throw Incomplete()
+        };
+        var tax = s.TaxKind switch
+        {
+            "EXEMPT" => "免税",
+            "ONE_RATE_EXCLUSIVE" => "不含税单价，统一税率",
+            _ => throw Incomplete()
+        };
         var items = new List<Item>
         {
             new("QUOTE", $"报价单 {b.Title}  {b.OfferKey}  第{v.VersionNo}版"),
             new("IDENTITY", $"报价标识 {v.QuoteId:D}  法人 {b.LegalEntityKey}"),
             new("CUSTOMER", $"客户 {s.CustomerDisplay}  {s.CustomerKey}"),
             new("VALIDITY", $"有效期至 {b.ValidUntilUtc.Value:O}"),
-            new("TAX", $"币种 {b.Currency}  税率 {s.TaxRate}%  {s.TaxKind}"),
+            new("TAX", $"币种 {b.Currency}  税率 {s.TaxRate}%  {tax}"),
         };
         var totals = v.Totals.Lines.ToDictionary(t => t.LineId);
         foreach (var line in b.Lines.OrderBy(l => l.DisplaySequence))
@@ -131,15 +143,21 @@ internal static class QuotePdfV1
         Term("订单类型", t.OrderType);
         Term("尺寸", t.DimensionPrint);
         for (var i = 0; i < t.QtnNotes.Length; ++i) Term($"报价条款{i + 1}", t.QtnNotes[i]);
-        items.Add(new("ENGINEERING", $"工程条件 {engineering.Mode}  {b.Mode}"));
+        items.Add(new("ENGINEERING", $"工程条件与报价模式  {mode}"));
         for (var i = 0; i < conditions.Length; ++i)
         {
             items.Add(new($"condition/{i}", $"条件要求 {conditions[i].Text}"));
-            items.Add(new($"before/{i}", $"履行节点 {conditions[i].RequiredBefore}"));
+            var deadline = conditions[i].RequiredBefore switch
+            {
+                "MANUFACTURING" => "投产前",
+                "ORDER_CONFIRM" => "确认订单前",
+                _ => throw Incomplete()
+            };
+            items.Add(new($"before/{i}", $"履行节点 {deadline}"));
         }
-        items.Add(new("ROUNDING", $"分批舍入 按原行数量区间 [a,b) 计算，保留 {s.MinorDigits} 位，采用 HALF_EVEN。"));
-        items.Add(new("RANGES", "F(x)=舍入(x*单价)，G(x)=舍入(F(x)*税率/100)，免税为零。分批净额 F(b)-F(a)，税额 G(b)-G(a)。"));
-        items.Add(new("DELTA", "尾差为分配净额减去本批数量乘单价的舍入值，保留正负号，单价不变。按批计费的整批费用不可拆分。"));
+        items.Add(new("ROUNDING", $"每次计算保留 {s.MinorDigits} 位小数，取最接近的金额。正好在两数中间时，末位取偶数。"));
+        items.Add(new("RANGES", "分批交付按原报价行累计数量计算。累计数量乘单价后舍入得到累计净额，再乘税率并舍入得到累计税额，免税时税额为零。"));
+        items.Add(new("DELTA", "本批净额和税额分别为本批结束与开始时累计金额之差。本批净额减去本批数量乘单价的舍入值即为尾差，保留正负号，单价不变。整批费用不可拆分。"));
         // 仅投影允许的排版空白，预检和绘制共用同一份文字。其他控制字符仍须拒绝。
         return items.ConvertAll(item => item with
         {
@@ -172,7 +190,7 @@ internal static class QuotePdfV1
     internal static byte[] Render(QuoteSealedV1 version, QuoteTemplateOriginalV1 template)
     {
         Verify(template);
-        var items = Project(version);
+        var items = Project(version, template.Spec.Locale);
         var spec = template.Spec;
         var layout = spec.Layout;
         var family = "CP6-" + spec.FontDigest;

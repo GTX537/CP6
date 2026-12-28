@@ -68,12 +68,20 @@ public sealed class QuoteIssueMigrationPostgreSqlTests(TenantManagementPostgresF
     }
     [CurrentPermissionPostgresFact]
     public async Task WP0441B_Staging_migration_preserves_every_original_and_direct_acl()
+        => await DocumentMigration(false);
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0441C_Issue_migration_preserves_precursors_and_never_grants_members_directly()
+        => await DocumentMigration(true);
+
+    private async Task DocumentMigration(bool issue)
     {
-        const string target = "20261230110000_QuoteDocumentStagingV1";
+        const string staging = "20261230110000_QuoteDocumentStagingV1";
+        var target = issue ? "20261231110000_QuoteDocumentIssueV1" : staging;
         var tenant = new TenantContext { CurrentTenantId = Guid.NewGuid() };
         await using var installed = server.Context(tenant);
         Assert.Contains(target, installed.Database.GetMigrations());
-        var database = await server.CreateIsolatedDatabaseAsync("20261229100000_IpqcObservationV1");
+        var database = await server.CreateIsolatedDatabaseAsync(issue ? staging : "20261229100000_IpqcObservationV1");
         await using var db = server.ContextForDatabase(database, tenant);
         await using var connection = await server.LocalCluster.OpenOwnerAsync(database);
         async Task<object?> Query(string sql)
@@ -106,10 +114,21 @@ public sealed class QuoteIssueMigrationPostgreSqlTests(TenantManagementPostgresF
             INSERT INTO cp6_quote_v1.outbox SELECT tenant_id,quote_id,1,'event',1,1,'a','b',original FROM cp6_quote_v1.bindings;
             INSERT INTO cp6_quote_v1.deliveries(tenant_id,event_id) SELECT tenant_id,event_id FROM cp6_quote_v1.outbox;
             """);
+        var tables = new List<string> { "bindings", "claims", "selections", "seals", "controls", "outbox", "deliveries" };
+        if (issue)
+        {
+            tables.Add("document_plans");
+            await Query("""
+                INSERT INTO cp6_quote_v1.document_plans
+                SELECT tenant_id,gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),quote_id,
+                    1,1,NULL,original,octet_length(original),encode(sha256(original),'hex'),now(),original,'STAGED'
+                FROM cp6_quote_v1.seals
+                """);
+        }
         async Task<string[]> Originals()
         {
             var hashes = new List<string>();
-            foreach (var table in new[] { "bindings", "claims", "selections", "seals", "controls", "outbox", "deliveries" })
+            foreach (var table in tables)
                 hashes.AddRange((string[])(await Query($"""
                     SELECT ARRAY(SELECT encode(sha256(convert_to(to_jsonb(o)::text,'UTF8')),'hex')
                         FROM cp6_quote_v1.{table} o ORDER BY 1)
@@ -117,9 +136,25 @@ public sealed class QuoteIssueMigrationPostgreSqlTests(TenantManagementPostgresF
             return hashes.ToArray();
         }
         var before = await Originals();
-        Assert.Equal(21, before.Length);
+        Assert.Equal(issue ? 24 : 21, before.Length);
         await db.GetService<IMigrator>().MigrateAsync(target);
         Assert.Equal(before, await Originals());
+        if (issue)
+        {
+            Assert.Equal(0L, await Query($"""
+                SELECT count(*) FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
+                WHERE c.oid='cp6_quote_v1.issued_documents'::regclass AND a.grantee IN (0,'{member}'::regrole,'{master}'::regrole)
+                """));
+            Assert.True((bool)(await Query($"""
+                SELECT has_table_privilege('{member}',oid,'SELECT') AND has_table_privilege('{member}',oid,'INSERT')
+                    AND NOT has_table_privilege('{member}',oid,'UPDATE,DELETE') AND has_table_privilege('{reader}',oid,'SELECT')
+                    AND NOT has_table_privilege('{reader}',oid,'INSERT') AND NOT has_table_privilege('{master}',oid,'SELECT')
+                FROM pg_class WHERE oid='cp6_quote_v1.issued_documents'::regclass
+                """))!);
+            await Query($"REVOKE {group} FROM {member}");
+            Assert.False((bool)(await Query($"SELECT has_table_privilege('{member}','cp6_quote_v1.issued_documents','SELECT')"))!);
+            return;
+        }
         Assert.Equal(0L, await Query($"""
             SELECT count(*) FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
             WHERE c.oid='cp6_quote_v1.document_plans'::regclass AND a.grantee IN (0,'{member}'::regrole,'{master}'::regrole)

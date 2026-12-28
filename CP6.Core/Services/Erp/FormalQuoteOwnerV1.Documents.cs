@@ -102,7 +102,7 @@ public sealed partial class FormalQuoteOwnerV1
         return new(root, number, tag, target.Control.ETag, choices, previous, latest);
     }, ct, document: true);
 
-    private static (Guid Key, string Tag) DocumentHeaders(QuoteOfferHeadersV1 headers)
+    internal static (Guid Key, string Tag) DocumentHeaders(QuoteOfferHeadersV1 headers)
     {
         if (headers.Keys.Length != 1 || !Guid.TryParseExact(headers.Keys[0], "D", out var key) || key == Guid.Empty ||
             headers.Intent.Length != 0 || headers.Fact.Length != 0 || headers.IfMatch.Length != 1)
@@ -142,6 +142,11 @@ public sealed partial class FormalQuoteOwnerV1
             if (await session.Offers.Original(actor, key, token) is { } offer)
             {
                 await DiscloseOffer(session, offer.Result, token);
+                throw Invalid("COMMAND_KEY_REUSED", 409);
+            }
+            if (await session.Offers.OriginalIssue(actor, key, token) is { } issued)
+            {
+                await DiscloseIssue(session, issued, token);
                 throw Invalid("COMMAND_KEY_REUSED", 409);
             }
             return null;

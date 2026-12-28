@@ -1,6 +1,6 @@
 <template>
   <p v-if="blocked" role="status">{{ t('请恢复浏览器存储并刷新页面，原编号将保留') }}</p>
-  <section v-else-if="visible && (!historicalVersion || pending || plan || message)" class="document"
+  <section v-else-if="visible" class="document"
     :data-document-history="historicalVersion" :aria-label="t('报价文件预览')">
     <h4>{{ t('报价文件预览') }} · {{ t('版本') }} {{ number() }}
       <template v-if="historicalVersion"> · {{ t('历史版本，仅可查回') }}</template>
@@ -11,7 +11,7 @@
       <button v-if="checked && !conflict && !historicalVersion" type="button" data-document-retry :disabled="busy" @click="resume(false)">{{ t('按原编号重试') }}</button>
       <button v-if="checked" type="button" data-document-end :disabled="busy" @click="resume(true)">{{ t('再次核对并结束') }}</button>
     </template>
-    <template v-else-if="!historicalVersion">
+    <template v-else-if="!historicalVersion && !issued">
       <button type="button" data-template-query :disabled="busy" @click="query">{{ t('查询获准模板') }}</button>
       <template v-if="catalog?.templates.length">
         <label>{{ t('报价模板') }}
@@ -25,18 +25,21 @@
         <button type="button" data-generate-document :disabled="busy || !selected" @click="generate">{{ t('生成预览') }}</button>
       </template>
     </template>
-    <p v-if="plan" data-document-plan>
+    <p v-if="plan && !issued" data-document-plan>
       <strong>{{ t('预览件，尚未签发') }}</strong>
       {{ plan.request.template.templateId }} · {{ plan.request.template.version }} · {{ plan.request.template.locale }}
       · {{ plan.byteLength }} {{ t('字节') }} · {{ t('到期时间') }} {{ new Date(plan.expiresAt).toLocaleString() }}
     </p>
     <p v-if="message" role="status">{{ t(message) }}</p>
+    <QuoteIssuedDocument :head="head" :number="number()" :plan="historicalVersion || pending ? undefined : plan"
+      :historical="!!historicalVersion" @issued="onIssued" />
   </section>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import QuoteIssuedDocument from './QuoteIssuedDocument.vue'
 import http from '@/api/http'
 import { AUTH_EVENT } from '@/auth/identity'
 import type { QuoteReceipt, QuoteReply } from './formalQuoteContract'
@@ -64,6 +67,15 @@ const catalog = ref<Catalog>()
 const choice = ref('')
 const selected = computed(() => choice.value === '' ? undefined : catalog.value?.templates[Number(choice.value)])
 const plan = ref<Preview>()
+const issued = ref(false)
+function onIssued() {
+  issued.value = true
+  generation++
+  busy.value = false
+  reset()
+  message.value = ''
+  sessionStorage.removeItem(slot())
+}
 let generation = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 let alive = true
@@ -116,6 +128,7 @@ function reset() {
 }
 function sync() {
   generation++
+  issued.value = false
   reset()
   pending.value = undefined
   busy.value = false

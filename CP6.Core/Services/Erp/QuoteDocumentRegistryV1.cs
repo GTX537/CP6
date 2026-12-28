@@ -51,7 +51,7 @@ internal sealed class QuoteDocumentRegistryV1(CP6Context db, Guid environment, Q
                 """, ct), ct);
     }
 
-    // 丙段必须在本行锁内登记正式引用并将状态置为 REFERENCED，提交前仍需复核共同期限。
+    // 仅作字节复核。签发还须在同一行锁内核实受保护的计划及当前版。
     internal static async Task<byte[]?> HoldUsable(CP6Context context, Guid plan, CancellationToken ct)
     {
         await Hold(context, plan, ct);
@@ -72,7 +72,7 @@ internal sealed class QuoteDocumentRegistryV1(CP6Context db, Guid environment, Q
     }
 
     internal async Task<QuotePreviewCheckV1> Read(Guid plan, Guid actor, Guid root, long number, string digest,
-        QuotePreviewCommandV1? command, CancellationToken ct)
+        QuotePreviewCommandV1? command, CancellationToken ct, QuoteControlV1? expected = null)
     {
         await Hold(db, plan, ct);
         var row = await db.Database.SqlQuery<Row>($"""
@@ -94,6 +94,11 @@ internal sealed class QuoteDocumentRegistryV1(CP6Context db, Guid environment, Q
                 p.ControlTag != c.IfMatch || p.Request != c.Body || p.Request.PreviousPlanId != row.Previous ||
                 record.SealDigest != digest || record.Revision != row.Revision || p.Request.Template.TemplateDigest != FormalQuoteRulesV1.Digest(record.Spec) ||
                 p.ExpiresAt != row.Expires || p.Sha256 != row.Sha || p.ByteLength != row.Length) throw Corrupt();
+            if (expected != null && (expected.Revision != row.Revision || expected.ETag != p.ControlTag ||
+                c.Method != "POST" || c.Route != $"/api/main/v1/quotations/{root:D}/versions/{number}/issue-preview" ||
+                c.Intent != null || c.Fact != null || c.Body.SubmitEstimate || p.DocumentType != "QUOTATION" ||
+                c.Body.Template.TemplateId != record.Spec.TemplateId || c.Body.Template.Version != record.Spec.Version ||
+                c.Body.Template.Locale != record.Spec.Locale)) throw Corrupt();
             if (command != null && command != c) throw Invalid("COMMAND_KEY_REUSED", 409);
             if (row.State != "STAGED" || row.Expires <= await db.Database.SqlQueryRaw<DateTimeOffset>(
                 """SELECT clock_timestamp() AS "Value" """).SingleAsync(ct)) return new("EXPIRED", p);
@@ -101,6 +106,32 @@ internal sealed class QuoteDocumentRegistryV1(CP6Context db, Guid environment, Q
             return new("REGISTERED", p);
         }
         finally { CryptographicOperations.ZeroMemory(record.Material); }
+    }
+
+    internal async Task<(QuotePreviewV1 Plan, byte[] Bytes)> ForIssue(Guid actor, QuoteControlV1 control,
+        QuoteIssueInputV1 request, CancellationToken ct)
+    {
+        var id = request.PlanId;
+        if (!await db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS(SELECT FROM cp6_quote_v1.document_plans WHERE tenant_id={Tenant} AND environment_id={environment}
+            AND actor_id={actor} AND plan_id={id} AND quote_id={control.QuoteId} AND version_no={control.VersionNo}) AS "Value"
+            """).SingleAsync(ct)) throw Missing();
+        var result = await Read(id, actor, control.QuoteId, control.VersionNo, control.Digest, null, ct, control);
+        if (result is not { Knowledge: "REGISTERED", Plan: { } plan }) throw Invalid("QUOTE_PREVIEW_EXPIRED", 409);
+        if (plan.Request.Template != request.Template || plan.Sha256 != request.Sha256 || plan.ByteLength != request.ByteLength ||
+            await Latest(actor, control.QuoteId, control.VersionNo, ct) != id) throw Invalid("QUOTE_PREVIEW_CHANGED", 409);
+        var pdf = await HoldUsable(db, id, ct) ?? throw Invalid("QUOTE_PREVIEW_EXPIRED", 409);
+        VerifyBytes(pdf, plan.ByteLength, plan.Sha256);
+        return (plan, pdf);
+    }
+
+    internal async Task Reference(QuotePreviewV1 plan, CancellationToken ct)
+    {
+        if (await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_quote_v1.document_plans SET state='REFERENCED'
+            WHERE tenant_id={Tenant} AND environment_id={environment} AND plan_id={plan.PlanId}
+              AND state='STAGED' AND expires_at>clock_timestamp() AND byte_length={plan.ByteLength} AND sha256={plan.Sha256}
+            """, ct) != 1) throw Invalid("QUOTE_PREVIEW_EXPIRED", 409);
     }
 
     internal async Task<QuotePreviewCheckV1> Stage(QuotePreviewCommandV1 command, QuoteOfferHeadersV1 headers,

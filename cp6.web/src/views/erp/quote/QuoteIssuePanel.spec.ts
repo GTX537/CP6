@@ -5,7 +5,7 @@ import QuoteIssuePanel from './QuoteIssuePanel.vue'
 import FormalQuotePanel from './FormalQuotePanel.vue'
 import { matchesQuote } from './formalQuote'
 import { historyFor, validReceipt } from './formalQuoteChecks'
-import { accepts, validCatalog, type Pending } from './quoteDocument'
+import { accepts, acceptsIssue, validCatalog, type Pending, type IssuePending, type Issued } from './quoteDocument'
 import { original, read } from './formalQuoteSamples'
 import type { QuoteIntent, QuoteReceipt } from './formalQuoteContract'
 
@@ -716,6 +716,131 @@ describe('报价预览原编号与内容核对', () => {
     controlTag, request: { template: { ...template }, previousPlanId: null, submitEstimate: false },
     planId: approval, documentType: 'QUOTATION', byteLength: 2315, sha256: 'a'.repeat(64),
     expiresAt: new Date(Date.now() + 600000).toISOString() })
+  async function issuePage() {
+    const panel = mountPreview()
+    const latest = plan(crypto.randomUUID())
+    const catalog = { ...options, previousPlanId: latest.planId, latest }
+    api.post.mockResolvedValueOnce({ data: catalog }).mockResolvedValueOnce({ data: catalog })
+    await panel.get('[data-template-query]').trigger('click')
+    await flushPromises()
+    return panel
+  }
+  it('丙段 签发断线后刷新只查原号，不重发或换号，切换身份撤下原件', async () => {
+    const first = await issuePage()
+    api.post.mockImplementationOnce(() => new Promise(() => {}))
+    await first.get('[data-issue]').trigger('click')
+    await flushPromises()
+    const original = stored()
+    expect(original.status).toBe('UNKNOWN')
+    expect(original.sent).toBe(true)
+    expect(original.controlTag).toBe(controlTag)
+    expect(original.input.planId).toBe(approval)
+    expect(api.post.mock.calls.at(-1)![1]).toEqual(original.input)
+    first.unmount()
+    const back = mountPreview()
+    await flushPromises()
+    expect(back.text()).toContain(original.key)
+    expect(back.find('[data-issue]').exists()).toBe(false)
+    const result = { commandKey: original.key.toUpperCase(), quoteId: root, versionNo: 1, controlTag,
+      request: original.input, status: 'ISSUED', documentId: crypto.randomUUID(),
+      issuedAt: new Date().toISOString(), issuedTag: controlTag.replace(':1:1', ':1:2') }
+    api.get.mockResolvedValueOnce({ data: result })
+    await back.get('[data-issue-recover]').trigger('click')
+    await flushPromises()
+    expect(api.get.mock.calls.at(-1)![0]).toBe('/main/v1/quotations/commands/' + original.key)
+    expect(api.post.mock.calls.filter(([url]) => url.endsWith('/issues'))).toHaveLength(1)
+    expect(localStorage.length).toBe(0)
+    expect(back.find('[data-download]').exists()).toBe(true)
+    api.stamp = '业务乙'
+    window.dispatchEvent(new Event('cp6-auth-changed'))
+    await flushPromises()
+    expect(back.find('[data-download]').exists()).toBe(false)
+    back.unmount()
+  })
+  it.each([
+    [400, 'QUOTE_COMMAND_INVALID', true], [404, 'RESOURCE_NOT_FOUND', false],
+    [409, 'QUOTE_PREVIEW_EXPIRED', true], [409, 'SOURCE_OFFER_CLAIM_REQUIRED', true],
+    [409, 'COMMAND_KEY_REUSED', false], [412, 'QUOTE_ENGINEERING_CHANGED', true],
+    [412, 'QUOTE_SOURCE_STALE', true], [422, 'QUOTE_TEMPLATE_INVALID', true],
+    [503, 'TECHNICAL_RETRY', false], [503, 'OPERATIONS_OUTCOME_UNKNOWN', false],
+  ] as const)('丙段 首发与未明后重试 %s %s 分开处理', async (status, code, clearFirst) => {
+    for (const retry of [false, true]) {
+      localStorage.clear()
+      const panel = await issuePage()
+      const reject = () => {
+        const e = failure(status, code)
+        if (clearFirst || code === 'TECHNICAL_RETRY' || status === 404)
+          Object.assign(e.response.data, { commandKey: stored().key, noEffectProven: true })
+        throw e
+      }
+      api.post.mockImplementationOnce(retry ? () => Promise.reject(Error()) : reject)
+      await panel.get('[data-issue]').trigger('click')
+      await flushPromises()
+      if (retry) {
+        const i = stored()
+        const check = { data: { knowledge: 'NOT_OBSERVED', attempt: { quoteId: i.quoteId,
+          commandKey: i.key, controlTag: i.controlTag, versionNo: i.versionNo, request: i.input } } }
+        api.get.mockRejectedValueOnce(failure(404, 'RESOURCE_NOT_FOUND'))
+        api.post.mockResolvedValueOnce(check).mockResolvedValueOnce(check).mockImplementationOnce(reject)
+        await panel.get('[data-issue-recover]').trigger('click')
+        await flushPromises()
+        await panel.get('[data-issue-retry]').trigger('click')
+        await flushPromises()
+        expect(stored()).toEqual(i)
+        expect(api.post.mock.calls.at(-1)![2].headers['Idempotency-Key']).toBe(i.key)
+      }
+      expect(localStorage.length).toBe(clearFirst && !retry ? 0 : 1)
+      panel.unmount()
+    }
+  })
+  it('丙段 两次核对均有原请求才允许本人结束，核对不依赖页面锁', async () => {
+    const panel = await issuePage()
+    api.post.mockRejectedValueOnce(Error())
+    await panel.get('[data-issue]').trigger('click')
+    await flushPromises()
+    const i = stored()
+    const locks = navigator.locks
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: undefined })
+    const check = { data: { knowledge: 'REJECTED', reason: 'QUOTE_PREVIEW_EXPIRED', attempt: {
+      quoteId: root, commandKey: i.key, controlTag, versionNo: 1, request: i.input } } }
+    api.get.mockRejectedValueOnce(failure(404, 'RESOURCE_NOT_FOUND'))
+    api.post.mockResolvedValueOnce(check)
+    await panel.get('[data-issue-recover]').trigger('click')
+    await flushPromises()
+    expect(panel.text()).toContain('预览已过期')
+    await panel.get('[data-issue-end]').trigger('click')
+    await flushPromises()
+    expect(stored()).toEqual(i)
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: locks })
+    api.post.mockRejectedValueOnce(failure(404, 'RESOURCE_NOT_FOUND')).mockResolvedValueOnce(check)
+    for (const size of [1, 0]) {
+      await panel.get('[data-issue-end]').trigger('click')
+      await flushPromises()
+      expect(localStorage.length).toBe(size)
+    }
+    panel.unmount()
+  })
+  it('丙段 当前计划改变、无缓存指令、换人后迟到的响应不能覆盖原件', async () => {
+    const panel = await issuePage()
+    const latest = { ...plan(crypto.randomUUID()), planId: crypto.randomUUID() }
+    api.post.mockReset().mockResolvedValueOnce({ data: { ...options, latest, previousPlanId: latest.planId } })
+    await panel.get('[data-issue]').trigger('click')
+    await flushPromises()
+    expect(api.post).toHaveBeenCalledOnce()
+    expect(localStorage.length).toBe(0)
+    const transform = api.post.mock.calls[0]![2].transformResponse
+    expect(() => transform('{}', {})).toThrow()
+    expect(transform('{}', { 'cache-control': 'private, no-store' })).toEqual({})
+    let resolve!: (v: unknown) => void
+    api.post.mockImplementationOnce(() => new Promise(r => { resolve = r }))
+    await panel.get('[data-issue-history]').trigger('click')
+    api.stamp = '业务乙'
+    window.dispatchEvent(new Event('cp6-auth-changed'))
+    resolve({ data: [{ ...latest, documentId: crypto.randomUUID(), issuedAt: new Date().toISOString(), offerKey: 'A', currency: 'CNY', net: '8' }] })
+    await flushPromises()
+    expect(panel.find('[data-download]').exists()).toBe(false)
+    panel.unmount()
+  })
   async function selectTemplate() {
     const panel = mountPreview()
     api.post.mockResolvedValueOnce({ data: options }).mockResolvedValueOnce({ data: options })
@@ -1149,5 +1274,64 @@ describe('对客预览序列化原件', () => {
     i.input.previousPlanId = root
     expect(check(result, i)).toBe(false)
     expect(accepts(intent(), result, '业务乙', options.quoteId, 1)).toBe(false)
+  })
+})
+
+// PostgreSQL 隔离样本，由 QuoteIssuedV1 使用服务端 Web 选项直接序列化。
+const issuedSample: Issued = {
+  "quoteId": "bf9bbd61-9c49-4067-8702-d348ac419124",
+  "versionNo": 1,
+  "controlTag": "\"QTN-CONTROL:bf9bbd61-9c49-4067-8702-d348ac419124:1:1\"",
+  "commandKey": "481488e2-bc40-4f87-9c88-0126bba591a5",
+  "request": {
+    "planId": "88f2444f-afb2-4c67-a35f-779287354515",
+    "template": {
+      "templateId": "STANDARD",
+      "version": "v1",
+      "locale": "zh-CN",
+      "templateDigest": "c0b4cd37dfc7e5e51e4c9b11944769a8ed4281536505955bd5e21b2d3fdb1def"
+    },
+    "sha256": "1764cbfb3b2bd16a829d866136479c51dead617a5e4f857edf1fb6f29609d8ab",
+    "byteLength": 42455
+  },
+  "status": "ISSUED",
+  "documentId": "0946067e-30aa-4244-bc57-027d9a38941b",
+  "issuedTag": "\"QTN-CONTROL:bf9bbd61-9c49-4067-8702-d348ac419124:1:2\"",
+  "issuedAt": "2026-12-28T17:32:40.367983+00:00"
+}
+
+describe('丙段 真实签发回执逐项核对', () => {
+  const original = (): IssuePending => ({ key: issuedSample.commandKey, input: structuredClone(issuedSample.request),
+    stamp: '本人', sent: true, status: 'UNKNOWN', quoteId: issuedSample.quoteId, versionNo: issuedSample.versionNo,
+    controlTag: issuedSample.controlTag })
+  const match = (v: Issued, i = original()) => acceptsIssue(i, v, '本人', issuedSample.quoteId, 1)
+  it('未改原件和大写标识可以核实', () => {
+    expect(match(issuedSample)).toBe(true)
+    expect(match({ ...issuedSample, quoteId: issuedSample.quoteId.toUpperCase() })).toBe(true)
+  })
+  const leaves = ['quoteId', 'versionNo', 'controlTag', 'commandKey', 'status', 'issuedTag', 'documentId', 'issuedAt',
+    'request.planId', 'request.sha256', 'request.byteLength', 'request.template.templateId', 'request.template.locale',
+    'request.template.version', 'request.template.templateDigest']
+  function change(node: object, path: string, value: unknown) {
+    const parts = path.split('.')
+    const name = parts.pop()!
+    const parent = parts.reduce<object>((v, k) => Reflect.get(v, k), node)
+    if (value === undefined) Reflect.deleteProperty(parent, name)
+    else Reflect.set(parent, name, value)
+  }
+  it.each(leaves)('回执缺少或改变 %s 不清号', field => {
+    for (const value of [undefined, null, '', NaN, '不符']) {
+      const result = structuredClone(issuedSample)
+      change(result, field, value)
+      expect(match(result)).toBe(false)
+    }
+  })
+  it.each(leaves.filter(f => f.startsWith('request.')))('提交侧或双方同时缺少 %s 不清号', field => {
+    const intent = original()
+    change(intent, field.replace('request.', 'input.'), undefined)
+    expect(match(issuedSample, intent)).toBe(false)
+    const result = structuredClone(issuedSample)
+    change(result, field, undefined)
+    expect(match(result, intent)).toBe(false)
   })
 })

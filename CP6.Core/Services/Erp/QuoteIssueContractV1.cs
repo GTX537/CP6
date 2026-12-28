@@ -66,3 +66,21 @@ public sealed record QuotePreviewV1(Guid QuoteId, long VersionNo, string Control
 public sealed record QuotePreviewAttemptV1(Guid QuoteId, long VersionNo, string ControlTag, Guid CommandKey, QuotePreviewInputV1 Request);
 public sealed record QuotePreviewCheckV1(string Knowledge, QuotePreviewV1? Plan, string? Reason = null,
     QuotePreviewAttemptV1? Attempt = null);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record QuoteIssueInputV1(Guid PlanId, QuoteTemplateChoiceV1 Template, string Sha256, int ByteLength);
+public sealed record QuoteIssueAttemptV1(Guid QuoteId, long VersionNo, string ControlTag, Guid CommandKey, QuoteIssueInputV1 Request);
+public sealed record QuoteIssuedV1(Guid QuoteId, long VersionNo, string ControlTag, Guid CommandKey, QuoteIssueInputV1 Request,
+    string Status, Guid DocumentId, string IssuedTag, DateTimeOffset IssuedAt);
+public sealed record QuoteIssueCheckV1(string Knowledge, QuoteIssuedV1? Result, string? Reason = null, QuoteIssueAttemptV1? Attempt = null);
+
+// 对客视图不含封存摘要、来源、签发经办人、用途和内部备注。
+public sealed record QuotePublicDocumentV1(Guid QuoteId, long VersionNo, Guid DocumentId, DateTimeOffset IssuedAt,
+    string Sha256, int ByteLength, string OfferKey, string Currency, string Net);
+public sealed record QuoteDownloadAccessV1(QuotePublicDocumentV1 Document, string Ticket, DateTimeOffset ExpiresAt);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record QuoteDownloadRequestV1(string Ticket);
+
+internal sealed record QuoteIssueManifestV1(Guid Tenant, Guid Environment, Guid Actor, string SealDigest,
+    QuoteIssuedV1 Issue, QuotePublicDocumentV1 Document, QuoteTemplateSpecV1 Template, QuotePreviewV1 Plan,
+    Guid UseKey, string ReceiptHash, string EvidenceDigest);

@@ -490,6 +490,16 @@ public sealed partial class FormalQuoteOwnerV1
                     throw Invalid("COMMAND_KEY_REUSED", 409);
                 return result;
             }
+            if (await session.Offers.OriginalIssue(actor, key, token) is { } issued)
+            {
+                try { await DiscloseIssue(session, issued, token); }
+                catch (OrderPriceCorrectionException e) when (e.Status is 401 or 403 or 404)
+                {
+                    if (!inspect) session.LockedNewCommand = key;
+                    throw Missing();
+                }
+                throw Invalid("COMMAND_KEY_REUSED", 409);
+            }
             if (await QuoteDocumentRegistryV1.Find(db, actor, key, token) is { } preview)
             {
                 // 占号跨环境互斥。披露冲突须核原预览的权限，不能用本次提交的目标替代。
