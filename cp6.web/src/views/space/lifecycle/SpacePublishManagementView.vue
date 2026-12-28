@@ -285,6 +285,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch, type Ref } from 'vue'
 import { useRoute } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+import { AuthenticationRecoveryRequired } from '@/auth/browserAuthentication'
+import { AuthenticationChangedError } from '@/auth/identity'
 import SpacePublicationFreeze from './SpacePublicationFreeze.vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import CpPageShell from '@/components/templates/CpPageShell.vue'
@@ -305,6 +308,7 @@ import type {
 } from '../../../../../sdk/typescript/space-design-v1/spaceDesignV1Client'
 
 const tr = useTOr()
+const { t } = useI18n()
 const route = useRoute()
 const requestedSiteId = String(route.query.siteId ?? '')
 const requestedVersionId = String(route.query.versionId ?? '')
@@ -422,23 +426,42 @@ function actionTone(action?: string): Tone {
   return 'info'
 }
 
+function errorText(value: unknown) {
+  if (typeof value !== 'string' || !value.trim()) return ''
+  const raw = value.trim()
+  const text = t(raw)
+  // 找不到译文的业务码继续回退，普通说明文字仍可直接显示。
+  return text === raw && /^[A-Z][A-Z0-9]*([_-][A-Z0-9]+)+$/.test(raw) ? '' : text
+}
+
 function errorDetail(error: unknown) {
-  const response = (error as { response?: { status?: number; data?: Record<string, unknown> } })?.response
+  const { config, response } = (error ?? {}) as {
+    config?: { method?: string; handleErrorLocally?: boolean; _retried?: boolean }
+    response?: { status?: number; data?: Record<string, unknown> }
+  }
   const data = response?.data
+  const dialog = response?.status === 409 || response?.status === 422
+  const title = errorText(data?.title)
+  const code = data?.code ? String(data.code) : ''
   return {
     status: response?.status,
-    title: String(data?.title || tr('space.publishManagement.requestFailed', '操作未完成')),
-    detail: String(data?.detail || data?.message || tr('space.publishManagement.tryAgain', '请刷新状态后重试。')),
-    code: data?.code ? String(data.code) : '',
+    handled: config && (!config.handleErrorLocally || config._retried ||
+      (response?.status === 401 && config.method === 'get')),
+    title: title || tr('space.publishManagement.requestFailed', '操作未完成'),
+    detail: errorText(data?.detail) || errorText(data?.message) ||
+      (dialog ? tr('space.publishManagement.tryAgain', '请刷新状态后重试。') : tr(code, '') || title || t('请求失败')),
+    code,
     recovery: data?.recoveryAction ? String(data.recoveryAction) : '',
   }
 }
 
 async function showError(error: unknown) {
+  // 认证恢复失败由共享层提示并跳转。写入的 401 不会重放，仍由当前页面处理。
+  if (error instanceof AuthenticationRecoveryRequired || error instanceof AuthenticationChangedError) return
   const info = errorDetail(error)
   if (info.status === 409 || info.status === 422) {
     await ElMessageBox.alert(`${info.detail}${info.recovery ? `\n\n建议：${info.recovery}` : ''}`, info.code || info.title, { type: info.status === 409 ? 'warning' : 'error' })
-  } else {
+  } else if (!info.handled) {
     ElMessage.error(info.detail)
   }
 }
@@ -615,16 +638,23 @@ function retryPublish() {
   const id = attempt.value?.id
   if (!id || !retryForm.reason.trim()) return
   if (!retryKey) retryKey = newKey('space-publish-retry')
+  const key = retryKey
+  const { reason, resolution } = retryForm
   return attemptRequests.run(async current => {
     const response = await publishManagementApi.retryAttempt(id, {
-      reason: retryForm.reason.trim(), resolution: retryForm.resolution.trim() || undefined,
-    }, retryKey)
+      reason: reason.trim(), resolution: resolution.trim() || undefined,
+    }, key)
+    // 打开其他活动只改变详情的归属，已受理的重试仍须结清原编号和未改动的表单。
+    if (retryKey === key) {
+      retryKey = ''
+      if (retryForm.reason === reason && retryForm.resolution === resolution) {
+        retryForm.reason = ''
+        retryForm.resolution = ''
+      }
+    }
     if (!current()) return
     attempt.value = response.attempt
     retryVisible.value = false
-    retryForm.reason = ''
-    retryForm.resolution = ''
-    retryKey = ''
     ElMessage.success(tr('space.publishManagement.retryQueued', '重试已进入队列。'))
     if (attempt.value?.id) await pollAttempt(attempt.value.id, current)
   }, retryLoading)
@@ -674,6 +704,7 @@ function resetCandidate() {
   approvalReference.value = ''; approvalConfirmed.value = false; warningsConfirmed.value = false; publishKey = ''
 }
 
+onBeforeUnmount(() => { retryKey = '' })
 watch(candidateId, resetCandidate, { flush: 'sync' })
 watch(siteId, () => {
   siteRequests.cancel()
