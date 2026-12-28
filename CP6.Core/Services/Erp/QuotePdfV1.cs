@@ -140,7 +140,11 @@ internal static class QuotePdfV1
         items.Add(new("ROUNDING", $"分批舍入 按原行数量区间 [a,b) 计算，保留 {s.MinorDigits} 位，采用 HALF_EVEN。"));
         items.Add(new("RANGES", "F(x)=舍入(x*单价)，G(x)=舍入(F(x)*税率/100)，免税为零。分批净额 F(b)-F(a)，税额 G(b)-G(a)。"));
         items.Add(new("DELTA", "尾差为分配净额减去本批数量乘单价的舍入值，保留正负号，单价不变。按批计费的整批费用不可拆分。"));
-        return items;
+        // 仅投影允许的排版空白，预检和绘制共用同一份文字。其他控制字符仍须拒绝。
+        return items.ConvertAll(item => item with
+        {
+            Text = item.Text.Replace("\r\n", "\n").Replace('\r', '\n').Replace('\t', ' ')
+        });
     }
 
     // 仅在本次请求的内存字体集合中检查。失败时不向 PDFsharp 的进程级解析器登记原件。
@@ -152,7 +156,7 @@ internal static class QuotePdfV1
             var font = new SixLabors.Fonts.FontCollection().Add(stream).CreateFont(12);
             var seen = new HashSet<Rune>();
             foreach (var item in items)
-            foreach (var rune in item.Text.ReplaceLineEndings("\n").EnumerateRunes())
+            foreach (var rune in item.Text.EnumerateRunes())
             {
                 if (rune.Value == '\n' || !seen.Add(rune)) continue;
                 if (Rune.IsControl(rune) || rune == Rune.ReplacementChar) throw Incomplete();
@@ -209,7 +213,7 @@ internal static class QuotePdfV1
         {
             foreach (var item in items)
             {
-                foreach (var paragraph in item.Text.ReplaceLineEndings("\n").Split('\n'))
+                foreach (var paragraph in item.Text.Split('\n'))
                 {
                     var row = new StringBuilder();
                     var used = 0d;

@@ -16,6 +16,11 @@
         {{ t('核对回滚并结束') }}
       </button>
     </template>
+    <template v-else-if="legacyBlocked">
+      <p role="status">{{ t('有未能核实的旧记录，请先核对原操作，确认前不能另起编号') }}</p>
+      <label><input v-model="confirmed" type="checkbox" data-legacy-confirm>{{ t('本人已查清旧操作，可以结束本次核对') }}</label>
+      <button type="button" data-legacy-end :disabled="!confirmed || busy" @click="endLegacy">{{ t('结束本次核对') }}</button>
+    </template>
     <template v-else-if="editable">
       <label>{{ t('来源类型') }}
         <select v-model="kind" data-offer-kind :disabled="busy">
@@ -99,6 +104,11 @@ const stamp = identityStamp() || ''
 const owner = computed(() => quoteOwner(props.head))
 const previous = ref<number[]>([])
 const slot = () => 'cp6.quote.offer.v2/' + owner.value + '/' + root()
+const legacyPrefix = 'cp6.quote.offer.v1/'
+const legacySlot = () => legacyPrefix + encodeURIComponent(stamp) + '/' + root()
+const legacyBlocked = ref(false)
+const confirmed = ref(false)
+let reviewed = ''
 let generation = 0
 let alive = true
 const current = (seq: number) => alive && visible.value && !!owner.value && seq === generation && stamp === identityStamp()
@@ -145,8 +155,50 @@ function read() {
   if (!validIntent(record)) throw Error()
   return record
 }
+// 只看其他会话的地址。不读取它们的原号、标签或正文，也不替其他人清档。
+function legacyAddresses() {
+  const found: string[] = []
+  for (let index = 0; index < localStorage.length; index++) {
+    const key = localStorage.key(index)
+    if (key?.startsWith(legacyPrefix) && key.endsWith('/' + root())) found.push(key)
+  }
+  return found.length ? JSON.stringify([slot(), ...found.sort()]) : ''
+}
+function unresolved() {
+  const keys = legacyAddresses()
+  return !!keys && keys !== reviewed
+}
+async function migrate() {
+  const seq = generation
+  await locked(async () => {
+    await navigator.locks.request(legacySlot(), async () => {
+      if (!current(seq) || !stamp) return
+      const raw = localStorage.getItem(legacySlot())
+      if (!raw) return
+      const old = JSON.parse(raw) as Intent
+      if (old?.stamp !== stamp) return
+      const next = { ...old, stamp: owner.value }
+      if (!validIntent(next)) return
+      const saved = read()
+      if (saved && !same(saved, next)) return
+      if (!saved) persist(next)
+      if (same(read(), next) && localStorage.getItem(legacySlot()) === raw) localStorage.removeItem(legacySlot())
+      legacyBlocked.value = unresolved()
+    })
+  })
+}
+async function endLegacy() {
+  if (!confirmed.value) return
+  await locked(async () => {
+    if (!confirmed.value || read()) { sync(); return }
+    reviewed = legacyAddresses()
+    legacyBlocked.value = confirmed.value = false
+  })
+}
 function sync() {
   invalidate()
+  legacyBlocked.value = confirmed.value = false
+  reviewed = ''
   pending.value = undefined
   previous.value = []
   if (stamp !== identityStamp() || blocked.value) { visible.value = false; return }
@@ -154,11 +206,13 @@ function sync() {
   try {
     previous.value = previousPreviews(props.head, owner.value)
     pending.value = read()
+    legacyBlocked.value = unresolved()
+    if (legacyBlocked.value && stamp && localStorage.getItem(legacySlot())) void migrate()
   } catch { message.value = '本机记录不可用，请恢复浏览器存储并核对原编号' }
 }
 watch([root, owner, () => props.head.eTag, () => props.head.phase, () => props.head.versionNo], sync, { flush: 'sync' })
 function changed(e: StorageEvent) {
-  if (!e.key || e.key === slot() || stamp !== identityStamp()) sync()
+  if (!e.key || e.key === slot() || e.key.startsWith(legacyPrefix) && e.key.endsWith('/' + root()) || stamp !== identityStamp()) sync()
   else if (e.key.startsWith(previewPrefix(owner.value, root()))) {
     try { previous.value = previousPreviews(props.head, owner.value) }
     catch { message.value = '本机记录不可用，请恢复浏览器存储并核对原编号' }
@@ -340,7 +394,7 @@ async function submit(input: Input, prior?: Intent) {
   busy.value = true
   try {
     await locked(async () => {
-      if (!same(read(), prior)) { sync(); return }
+      if (!same(read(), prior) || !prior && unresolved()) { sync(); return }
       try {
         const { data } = await http.get<never, QuoteReply<QuoteReceipt>>('/quotations/formal/' + root())
         if (!current(seq)) return
@@ -353,7 +407,7 @@ async function submit(input: Input, prior?: Intent) {
           return
         }
       } catch { if (current(seq)) message.value = '当前版本查询失败，请重新读取后办理'; return }
-      if (!same(read(), prior)) { sync(); return }
+      if (!same(read(), prior) || !prior && unresolved()) { sync(); return }
       const i: Intent = { key: prior?.key ?? crypto.randomUUID(), tag, stamp: owner.value, root: root(), version: props.head.versionNo,
         input: clone(input), status: 'UNKNOWN', sent: true }
       if (!validIntent(i)) return

@@ -296,7 +296,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         await using var h = await Seed();
         var f = await DirectSeal(h, saveOffer: SaveOffer, sealOffer: SealOffer, conditions: [
-            new("TOOLING", "BEFORE_EXECUTION", "投产前复核工装适用性", "ENG.REV", "MANUFACTURING"),
+            new("TOOLING", "BEFORE_EXECUTION", "投产前\t复核工装适用性", "ENG.REV", "MANUFACTURING"),
             new("ORDER", "APPLICABILITY", "确认订单前复核尺寸", "ENG.REV", "ORDER_CONFIRM")]);
         await EngineeringAction(h, FormalQuoteOwnerV1.Resource, "document.read");
         var source = new TemplateFixture();
@@ -306,6 +306,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             """).SingleAsync();
         var version = (await f.Quote.Owner.ReadAsync(f.Quote.Root, 1)).State.Version!;
         Assert.Equal(2, version.Content.Engineering.Basis!.Conditions.Length);
+        Assert.Contains('\t', version.Content.Engineering.Basis.Conditions[0].Text);
         await ParseQuotation(pdf, version.Content);
     }
 
@@ -334,7 +335,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var f = await DirectSeal(h, saveOffer: SaveOffer, sealOffer: SealOffer);
         var version = f.Seal.State.Version!;
         var v = version.Content;
-        var first = v.Body.Lines.Single() with { PrintTotal = false, LineTerms = "分批交货" };
+        var first = v.Body.Lines.Single() with { PrintTotal = false, LineTerms = "分批\t交货" };
         var second = first with { LineId = Guid.NewGuid(), DisplaySequence = first.DisplaySequence + 1,
             UnitPrice = "2300", PrintTotal = true, LineTerms = "整批交货" };
         var source = v.Sources.Lines.Single();
@@ -380,7 +381,19 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         async Task Hidden()
         {
             Assert.Equal(missing, await Reply(key, 404, recover: true));
-            Assert.Equal(missing, await Reply(key, 404, write: true));
+            var denied = await Reply(key, 404, write: true);
+            Assert.True(JsonDocument.Parse(denied).RootElement.GetProperty("noEffectProven").GetBoolean());
+            if (!q.Host.Enabled)
+            {
+                // 在同一个 PUT 里复用原号、标签和正文，仅改变该号是否被预览占用。
+                await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+                    UPDATE cp6_quote_v1.document_plans SET command_key={Guid.NewGuid()} WHERE plan_id={plan.PlanId}
+                    """);
+                Assert.Equal(denied, await Reply(key, 404, write: true));
+                await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+                    UPDATE cp6_quote_v1.document_plans SET command_key={key} WHERE plan_id={plan.PlanId}
+                    """);
+            }
             // 核对入口查空会试办并回滚，必须和该入口自身的空号答复对照。
             async Task<byte[]> Check(Guid id)
             {
@@ -496,7 +509,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var pages = JsonSerializer.Deserialize<string[]>((await output).Trim().Split('\n').Last())!;
         Assert.True(pages.Length >= (many ? 2 : 1));
         var text = string.Concat(pages).Replace(" ", "");
-        void Has(string value) => Assert.Contains(value.Replace(" ", ""), text);
+        void Has(string value) => Assert.Contains(value.Replace("\t", "").Replace(" ", ""), text);
         Has(content.Body.Title);
         Has(content.Sources.CustomerDisplay);
         Has(content.Sources.CustomerKey);
@@ -534,7 +547,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var price = $"数量{line.Quantity}{line.Unit}单价{line.UnitPrice}";
             if (line.PrintTotal) price += $"净额{total.Net}税额{total.Tax}含税{total.Gross}";
             if (!string.IsNullOrEmpty(line.LineTerms)) price += "行条款" + line.LineTerms;
-            Assert.EndsWith(price.Replace(" ", ""), section);
+            Assert.EndsWith(price.Replace("\t", "").Replace(" ", ""), section);
             if (!line.PrintTotal)
                 foreach (var label in new[] { "净额", "税额", "含税" }) Assert.DoesNotContain(label, section);
         }

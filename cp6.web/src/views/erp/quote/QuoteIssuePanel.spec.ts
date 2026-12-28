@@ -796,6 +796,33 @@ describe('报价预览原编号与内容核对', () => {
     back.unmount()
   })
 
+  it.each(['业务甲', '旧会话'])('旧地址 %s 只迁移同会话原件，其余不显示且阻止新号', async oldStamp => {
+    const key = crypto.randomUUID()
+    const legacy = 'cp6.quote.offer.v1/' + encodeURIComponent(oldStamp) + '/' + root
+    const record = { stamp: oldStamp, key, tag: label, root, version: 0, sent: true, status: 'UNKNOWN',
+      input: { action: 'SEAL', reason: '封存报价', quoteId: root, approvalId: approval } }
+    localStorage.setItem(legacy, JSON.stringify(record))
+    const panel = open()
+    await flushPromises()
+    expect(panel.find('[data-offer-seal]').exists()).toBe(false)
+    if (oldStamp === api.stamp) {
+      expect(localStorage.getItem(legacy)).toBeNull()
+      expect(stored()).toEqual({ ...record, stamp: Object.values(recoveryScope).join('/') })
+      expect(panel.text()).toContain(key)
+      expect(panel.find('[data-offer-recover]').exists()).toBe(true)
+    } else {
+      expect(panel.text()).not.toContain(key)
+      expect(panel.text()).toContain('未能核实')
+      await panel.get('[data-legacy-confirm]').setValue(true)
+      await panel.get('[data-legacy-end]').trigger('click')
+      await flushPromises()
+      expect(panel.find('[data-offer-seal]').exists()).toBe(true)
+      expect(localStorage.getItem(legacy)).toBe(JSON.stringify(record))
+    }
+    expect(api.post).not.toHaveBeenCalled()
+    panel.unmount()
+  })
+
   it('返工 甲段原号跨登录按同一主体恢复', async () => {
     api.post.mockRejectedValueOnce(Error())
     const panel = open()
