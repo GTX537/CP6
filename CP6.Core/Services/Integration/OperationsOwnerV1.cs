@@ -318,6 +318,8 @@ public sealed partial class OperationsOwnerV1
             }
             // 报价参加者及当前授权终检都可能等待。最后一次整体期限判断必须在这些等待之后。
             if (quotePartner != null) await quotePartner.Validate(subject, ct);
+            // 专业事实的有效期必须覆盖最后一次授权等待。
+            if (access.IpqcFinalCheck is { } check) await check(ct);
             ct.ThrowIfCancellationRequested();
             committing = true;
             if (write && resource == BusinessPartner && tx.GetDbTransaction() is Npgsql.NpgsqlTransaction native)

@@ -7,7 +7,7 @@ using static CP6.Core.Services.Mes.MaterialValuesV1;
 
 namespace CP6.Core.Services.Mes;
 
-internal sealed class IpqcStoreV1(CP6Context db, Guid environment, string mode)
+internal sealed partial class IpqcStoreV1(CP6Context db, Guid environment, string mode)
 {
     private const string Contract = "Main.Mes.Ipqc.v1";
     private Guid Tenant => db.CurrentTenantId;
