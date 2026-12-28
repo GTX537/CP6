@@ -173,7 +173,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
     private static async Task<DemoQuote> FormalService(Harness harness, EstimateSheetPriceFixture? estimate = null,
         QuoteFixture? registered = null, bool real = false, DirectCustomer? direct = null, DirectFx? fx = null,
-        DirectPath path = DirectPath.Standard, QuoteIntake? intake = null)
+        DirectPath path = DirectPath.Standard, QuoteIntake? intake = null, EngineeringQuoteConditionV1[]? conditions = null)
     {
         var fixture = registered ?? (estimate == null ? await ServiceQuote(harness) : await QuoteWithEstimatePolicy(harness));
         var original = fixture.Query.Subject;
@@ -216,6 +216,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         if (real && direct == null) sources = sources with { CustomerKey = estimate!.SourceFixture.Customer };
         if (fx != null) sources = sources with { Fx = fx.Basis };
         if (intake != null) body = body with { ManualOriginReason = intake.Reason };
+        if (conditions != null) body = body with { Mode = "CONDITIONAL_FORMAL" };
         var mode = real ? "REAL" : "DEMO";
         var host = new DemoQuoteHost(harness.Tenant, harness.User, voter.Id, ScopeEnvironment, original.QuoteId, body, sources, mode);
         var protection = real ? estimate!.SourceFixture.Protection : new EphemeralDataProtectionProvider();
@@ -227,7 +228,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         services.AddSingleton<IDataProtectionProvider>(protection);
         services.AddSingleton<TimeProvider>(fixture.Clock);
         services.AddSingleton(new CP6.Core.Services.Mes.QualitySpecificationRuntimeV1(mode));
-        services.AddSingleton<IEngineeringQuoteOwnerV1>(fixture.Owner);
+        services.AddSingleton<IEngineeringQuoteOwnerV1>(conditions == null ? fixture.Owner :
+            new ConditionalEngineering(fixture, conditions));
         services.AddSingleton<IQuoteCommercialSourceV1>(host);
         if (real)
         {
@@ -265,6 +267,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var created = await owner.ExecuteAsync(new(operation, original.QuoteId, "CREATE", null,
             intake?.Reason ?? "直接服务报价", incomplete));
         var selected = await owner.SelectAsync(original.QuoteId, created.ETag, body);
+        if (conditions != null)
+            return new(owner, host, body, new(fixture.Query.Policy, new("ENG.REV", original.QuoteId, "1",
+                Digest(conditions), "QUOTE_READ")), created, fixture.Clock, approval, protection, authority, catalog, voter.Id);
         var finding = fixture.Command.Finding! with { Subject = selected.Subject };
         var proof = await fixture.Owner.SubmitAsync(new(Guid.NewGuid(), estimate == null ? fixture.Query.Decision : null,
             "校准工时正式报价", Finding: finding));

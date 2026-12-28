@@ -490,8 +490,13 @@ public sealed partial class FormalQuoteOwnerV1
                     throw Invalid("COMMAND_KEY_REUSED", 409);
                 return result;
             }
-            if (await QuoteDocumentRegistryV1.Find(db, actor, key, token) != null)
-                throw Invalid("COMMAND_KEY_REUSED", 409);
+            if (await QuoteDocumentRegistryV1.Find(db, actor, key, token) is { } preview)
+            {
+                // 占号跨环境互斥。披露冲突须核原预览的权限，不能用本次提交的目标替代。
+                if (await CanDisclosePreview(session, preview, token)) throw Invalid("COMMAND_KEY_REUSED", 409);
+                if (!inspect) throw Missing();
+                // 只读核对的空号会试办并回滚。不可见时沿用该路径，不能用不同的答复暴露占号。
+            }
             session.LockedNewCommand = key;
             refusal?.Throw();
             QuoteReceiptV1 receipt;

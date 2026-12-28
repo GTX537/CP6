@@ -1,5 +1,6 @@
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Plm;
+using CP6.Core.Services.Sys;
 using Microsoft.EntityFrameworkCore;
 using static CP6.Core.Services.Erp.FormalQuoteRulesV1;
 
@@ -68,6 +69,21 @@ public sealed partial class FormalQuoteOwnerV1
 
     private QuoteDocumentRegistryV1 Documents(OfferSession session) => new(db, scope.EnvironmentId, session.Offers);
 
+    private async Task<bool> CanDisclosePreview(OfferSession session, QuoteDocumentRegistryV1.Location preview,
+        CancellationToken ct)
+    {
+        if (preview.EnvironmentId != scope.EnvironmentId) return false;
+        try
+        {
+            await RequireDocumentAccess(session.Access, ct);
+            await DocumentVersion(session, preview.QuoteId, preview.VersionNo, ct);
+            return true;
+        }
+        catch (OrderPriceCorrectionException e) when (e.Status is 401 or 403 or 404 ||
+            e.Message == "OWNER_SCOPE_MAPPING_UNAVAILABLE") { return false; }
+        catch (ScopeAuthorizationExceptionV1 e) when (e.Status is 401 or 403 or 404) { return false; }
+    }
+
     internal Task<QuoteTemplateReadV1> DocumentTemplates(Guid root, long number, string tag, IQuoteTemplateSourceV1? source,
         CancellationToken ct) => OfferRun<QuoteTemplateReadV1>(async (session, token) =>
     {
@@ -113,9 +129,9 @@ public sealed partial class FormalQuoteOwnerV1
         async Task<QuotePreviewCheckV1?> Replay(OfferSession session, DocumentTarget target, CancellationToken token)
         {
             var actor = session.Access.ActorId;
-            if (await QuoteDocumentRegistryV1.Find(db, actor, key, token) is Guid plan)
+            if (await QuoteDocumentRegistryV1.Find(db, actor, key, token) is { } location)
             {
-                var saved = await Documents(session).Read(plan, actor, root, number, target.Seal.Digest, Command(actor), token);
+                var saved = await Documents(session).Read(location.PlanId, actor, root, number, target.Seal.Digest, Command(actor), token);
                 if (saved.Knowledge == "REGISTERED")
                     session.Validation.CheckTerms = at =>
                     {

@@ -3783,7 +3783,7 @@
     "20261224090000_FundsEvidenceV1",
     "20261225100000_IpqcTaskEvidenceV1",
     "20261225110000_QuoteIssueAndSourceV1",
-    "20261228110000_QuoteDocumentStagingV1",
-    "20261229100000_IpqcObservationV1"
+    "20261229100000_IpqcObservationV1",
+    "20261230110000_QuoteDocumentStagingV1"
   ]
 }

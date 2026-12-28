@@ -1,14 +1,17 @@
 <template>
   <p v-if="blocked" role="status">{{ t('请恢复浏览器存储并刷新页面，原编号将保留') }}</p>
-  <section v-else-if="visible" class="document" :aria-label="t('报价文件预览')">
-    <h4>{{ t('报价文件预览') }}</h4>
+  <section v-else-if="visible && (!historicalVersion || pending || plan || message)" class="document"
+    :data-document-history="historicalVersion" :aria-label="t('报价文件预览')">
+    <h4>{{ t('报价文件预览') }} · {{ t('版本') }} {{ number() }}
+      <template v-if="historicalVersion"> · {{ t('历史版本，仅可查回') }}</template>
+    </h4>
     <template v-if="pending">
       <p>{{ t('预览请求编号') }} <code>{{ pending.key }}</code></p>
       <button type="button" data-document-recover :disabled="busy" @click="recover">{{ t('查回预览') }}</button>
-      <button v-if="checked && !conflict" type="button" data-document-retry :disabled="busy" @click="resume(false)">{{ t('按原编号重试') }}</button>
+      <button v-if="checked && !conflict && !historicalVersion" type="button" data-document-retry :disabled="busy" @click="resume(false)">{{ t('按原编号重试') }}</button>
       <button v-if="checked" type="button" data-document-end :disabled="busy" @click="resume(true)">{{ t('再次核对并结束') }}</button>
     </template>
-    <template v-else>
+    <template v-else-if="!historicalVersion">
       <button type="button" data-template-query :disabled="busy" @click="query">{{ t('查询获准模板') }}</button>
       <template v-if="catalog?.templates.length">
         <label>{{ t('报价模板') }}
@@ -38,17 +41,18 @@ import http from '@/api/http'
 import { AUTH_EVENT } from '@/auth/identity'
 import type { QuoteReceipt, QuoteReply } from './formalQuoteContract'
 import { id } from './formalQuoteChecks'
-import { accepts, matchesAttempt, samePrevious, sameTemplate, useQuoteIdentity, validCatalog, validPending } from './quoteDocument'
+import { accepts, matchesAttempt, previewPrefix, quoteOwner, samePrevious, sameTemplate, useQuoteIdentity, validCatalog, validPending } from './quoteDocument'
 import type { Answer, Catalog, Pending, Preview } from './quoteDocument'
 
-const props = defineProps<{ head: QuoteReceipt }>()
+const props = defineProps<{ head: QuoteReceipt; historicalVersion?: number }>()
 const { t } = useI18n()
 const { blocked, identityStamp } = useQuoteIdentity()
 const stamp = identityStamp() || ''
 const root = () => id(props.head.quoteId) ?? ''
-const number = () => props.head.versionNo
+const owner = computed(() => quoteOwner(props.head))
+const number = () => props.historicalVersion ?? props.head.versionNo
 const api = () => '/main/v1/quotations/' + root()
-const slot = () => 'cp6.quote.preview.v1/' + encodeURIComponent(stamp) + '/' + root() + '/' + number()
+const slot = () => previewPrefix(owner.value, root()) + number()
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v))
 const visible = ref(true)
 const busy = ref(false)
@@ -63,7 +67,7 @@ const plan = ref<Preview>()
 let generation = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 let alive = true
-const current = (seq: number) => alive && visible.value && !!stamp && stamp === identityStamp() && seq === generation
+const current = (seq: number) => alive && visible.value && !!owner.value && !!stamp && stamp === identityStamp() && seq === generation
 const unknown = '预览结果未确认，请保留原编号并查回'
 const storageError = '本机记录不可用，请恢复浏览器存储并核对原编号'
 const lockError = '页面锁不可用，请在支持页面锁的安全浏览器中办理'
@@ -72,6 +76,7 @@ const reasons: Record<string, string> = {
   QUOTE_TEMPLATE_CHANGED: '模板已变更，请重新查询获准模板',
   QUOTE_TEMPLATE_INVALID: '模板规格或字体原件不符合要求，请联系模板管理员',
   QUOTE_FONT_GLYPH_MISSING: '模板字体缺少所需字符，请选择其他模板',
+  QUOTE_FONT_CAPACITY_EXCEEDED: '预览服务字体容量已满，请改用已加载的模板或联系管理员',
   QUOTE_DOCUMENT_INCOMPLETE: '封存内容不完整，请核对报价',
   QUOTE_EXPIRED: '报价已过期，请核对当前版本',
   QUOTE_PREVIEW_CHANGED: '已有其他预览，请刷新模板和预览信息',
@@ -95,7 +100,7 @@ function read() {
   const raw = localStorage.getItem(slot())
   if (!raw) return undefined
   const value = JSON.parse(raw) as Pending
-  if (!validPending(value, stamp, root(), number())) throw Error(storageError)
+  if (!validPending(value, owner.value, root(), number())) throw Error(storageError)
   return value
 }
 function unchanged(i?: Pending) {
@@ -115,15 +120,15 @@ function sync() {
   pending.value = undefined
   busy.value = false
   message.value = ''
-  visible.value = !!stamp && stamp === identityStamp()
+  visible.value = !!owner.value && !!stamp && stamp === identityStamp()
   if (!visible.value) return
   try {
     pending.value = read()
-    if (!pending.value && sessionStorage.getItem(slot()) === props.head.eTag) void query()
+    if (!props.historicalVersion && !pending.value && sessionStorage.getItem(slot()) === props.head.eTag) void query()
   } catch { message.value = storageError }
 }
 function changed(e: StorageEvent) { if (!e.key || e.key === slot() || stamp !== identityStamp()) sync() }
-watch([root, number, () => props.head.eTag], sync, { flush: 'sync' })
+watch([owner, root, number, () => props.head.eTag, () => props.head.phase], sync, { flush: 'sync' })
 onMounted(() => { sync(); window.addEventListener(AUTH_EVENT, sync); window.addEventListener('storage', changed) })
 onBeforeUnmount(() => {
   alive = false
@@ -186,13 +191,13 @@ function clear(i: Pending) {
   checked.value = false
 }
 function accept(i: Pending, answer: Answer) {
-  if (!accepts(i, answer, stamp, root(), number())) return false
+  if (!accepts(i, answer, owner.value, root(), number())) return false
   if (answer.knowledge === 'EXPIRED') {
     show()
     message.value = reason('QUOTE_PREVIEW_EXPIRED')
   } else {
     show(answer.plan)
-    sessionStorage.setItem(slot(), props.head.eTag)
+    if (!props.historicalVersion) sessionStorage.setItem(slot(), props.head.eTag)
   }
   return true
 }
@@ -206,6 +211,7 @@ function failure(error: unknown) {
     r.status === 409 && ['QUOTE_TEMPLATE_CHANGED', 'QUOTE_PREVIEW_CHANGED', 'QUOTE_EXPIRED', 'QUOTE_PREVIEW_EXPIRED'].includes(code) }
 }
 function request(i: Pending, check: boolean) {
+  if (props.historicalVersion && !check) throw Error(unknown)
   return http.post<never, QuoteReply<Answer>>(api() + '/versions/' + i.versionNo + '/issue-preview' + (check ? '/check' : ''),
     clone(i.input), { headers: { 'If-Match': i.controlTag, 'Idempotency-Key': i.key }, transformResponse })
 }
@@ -238,9 +244,9 @@ function generate() {
       message.value = '模板或预览已变化，请重新选择'
       return
     }
-    const i: Pending = { stamp, quoteId: root(), versionNo: number(), controlTag: c.controlTag, key: crypto.randomUUID(),
+    const i: Pending = { stamp: owner.value, quoteId: root(), versionNo: number(), controlTag: c.controlTag, key: crypto.randomUUID(),
       status: 'UNKNOWN', sent: true, input: { template: clone(option), previousPlanId: c.previousPlanId ?? null, submitEstimate: false } }
-    if (!validPending(i, stamp, root(), number())) return
+    if (!validPending(i, owner.value, root(), number())) return
     localStorage.setItem(slot(), JSON.stringify(i))
     pending.value = i
     reset()
@@ -271,11 +277,12 @@ async function inspect(i: Pending, seq: number, action: 'check' | 'retry' | 'end
   conflict.value = answer.knowledge === 'CONFLICT'
   if (action === 'end') {
     clear(i)
-    message.value = '本次预览已结束，可以重新选择模板'
+    message.value = props.historicalVersion ? '本次预览已结束' : '本次预览已结束，可以重新选择模板'
   } else if (action === 'retry' && !conflict.value) await send(i, seq, false)
   else {
     checked.value = true
-    message.value = answer.reason ? reason(answer.reason) : '尚未查到登记，可以按原编号重试或再次核对并结束'
+    message.value = props.historicalVersion ? '旧版未查到匹配的登记，请再次核对后结束' :
+      answer.reason ? reason(answer.reason) : '尚未查到登记，可以按原编号重试或再次核对并结束'
   }
 }
 function recover() {

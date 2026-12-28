@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using CP6.Core.Auth;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Sys;
@@ -80,6 +81,21 @@ public sealed class FormalQuoteController(FormalQuoteOwnerV1 owner) : Controller
             ? owner.ExecuteAsync(command, ct)
             : throw new OrderPriceCorrectionException("QUOTE_COMMAND_INVALID", 400), includeRequest: true);
 
+    // 报价读门已核实租户与环境。恢复地址只能取本次请求主体，不能取报价创建人或浏览器显示名。
+    private object? RecoveryScope(QuoteStateV1 state)
+    {
+        if (state.EvidenceMode != "REAL" || User?.Identity?.IsAuthenticated != true ||
+            !Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub"), out var actorId) ||
+            actorId == Guid.Empty) return null;
+        var impersonatorId = "SELF";
+        if (User.FindFirstValue("impersonator_id") is { } claim)
+        {
+            if (!Guid.TryParse(claim, out var id) || id == Guid.Empty) return null;
+            impersonatorId = id.ToString("D");
+        }
+        return new { state.TenantId, state.EnvironmentId, actorId, impersonatorId };
+    }
+
     private async Task<IActionResult> Reply(Func<Task<QuoteReceiptV1>> run, bool includeRequest = false)
     {
         try
@@ -95,6 +111,7 @@ public sealed class FormalQuoteController(FormalQuoteOwnerV1 owner) : Controller
                 {
                     receipt.OperationId, receipt.Action, receipt.IntentDigest, receipt.ETag, receipt.Outcome, state.QuoteId,
                     state.Revision, state.Phase, state.VersionNo, state.EvidenceMode, state.Body, state.Sources,
+                    recoveryScope = RecoveryScope(state),
                     submissionId = state.Review?.SubmissionId, decisionId = state.Review?.DecisionId,
                     decision = state.Review?.Decision, applicationId = state.Review?.ApplicationId,
                     state.CopiedFrom, state.CopiedVersion, state.Legacy, state.LegacyFields,

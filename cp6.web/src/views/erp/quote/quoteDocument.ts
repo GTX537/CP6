@@ -1,6 +1,32 @@
 import { id, revisionOf } from './formalQuoteChecks'
 import { ref } from 'vue'
 import { identityStamp as readIdentity } from '@/auth/identity'
+import type { QuoteReceipt } from './formalQuoteContract'
+
+// 仅采用本次已核权报价回包的身份。会话戳只作在途校验，不作为跨登录地址。
+export function quoteOwner(head: QuoteReceipt) {
+  const s = head.recoveryScope
+  if (!s || !has(s, 'tenantId', 'environmentId', 'actorId', 'impersonatorId')) return ''
+  const parts = [id(s.tenantId), id(s.environmentId), id(s.actorId),
+    s.impersonatorId === 'SELF' ? 'SELF' : id(s.impersonatorId)]
+  return parts.every(Boolean) ? parts.join('/') : ''
+}
+export const previewPrefix = (owner: string, root: string) => 'cp6.quote.preview.v2/' + owner + '/' + root + '/'
+
+export function previousPreviews(head: QuoteReceipt, owner: string) {
+  const root = id(head.quoteId)
+  if (!root || !owner || !Number.isSafeInteger(head.versionNo) || head.versionNo < 1) return []
+  const prefix = previewPrefix(owner, root)
+  const versions: number[] = []
+  for (let index = 0; index < localStorage.length; index++) {
+    const address = localStorage.key(index)
+    if (!address?.startsWith(prefix)) continue
+    const version = Number(address.slice(prefix.length))
+    if (Number.isSafeInteger(version) && version > 0 && address === prefix + version &&
+        (version < head.versionNo || version === head.versionNo && head.phase !== 'SEALED')) versions.push(version)
+  }
+  return versions.sort((a, b) => b - a)
+}
 
 // 身份读取本身就会访问浏览器存储。阻断后须重新挂载，不沿用上次读到的身份。
 export function useQuoteIdentity() {

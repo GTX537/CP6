@@ -1,8 +1,10 @@
 using System.Security.Cryptography;
+using System.Security.Claims;
 using System.Text.Json;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Common;
 using CP6.Core.Services.Erp;
+using CP6.Core.Services.Plm;
 using CP6.Tests.Platform;
 using CP6.WebApi.Controllers.Erp;
 using Microsoft.AspNetCore.Http;
@@ -15,6 +17,27 @@ namespace CP6.Tests.Erp;
 
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
+    // 仅模拟工程方给出的条件裁定。报价仍经选源、送审、审批、封存和数据库原版读取。
+    private sealed class ConditionalEngineering(QuoteFixture fixture, EngineeringQuoteConditionV1[] conditions)
+        : IEngineeringQuoteOwnerV1
+    {
+        public Task<EngineeringQuoteDecisionV1?> QueryForAdmissionAsync(CP6Context context, NpgsqlTransaction transaction,
+            EngineeringQuoteQueryV1 query, CancellationToken ct) => QueryAsync(query, ct);
+        public Task<EngineeringQuoteDecisionV1?> QueryAsync(EngineeringQuoteQueryV1 query, CancellationToken ct)
+        {
+            var p = fixture.Policy;
+            Assert.Equal("CONDITIONAL_FORMAL", query.Subject.Mode);
+            var basis = new EngineeringQuoteBasisV1(query.Decision, p.Product, p.Specification, p.Mapping,
+                p.ProductType, query.Subject.Mode, null, "CONDITIONAL", [], conditions, p.ValidUntil);
+            return Task.FromResult<EngineeringQuoteDecisionV1?>(new(Digest(query), query.Subject.Mode, basis,
+                true, [], query.Policy, query.Decision, Digest(basis), fixture.Clock.Now));
+        }
+        public Task<EngineeringQuoteDecisionV1> RecheckForAdmissionAsync(CP6Context context, NpgsqlTransaction transaction,
+            EngineeringQuoteQueryV1 query, EngineeringQuoteDecisionV1 observed, CancellationToken ct) => Task.FromResult(observed);
+        public Task<EngineeringQuoteOriginalV1?> ReadAsync(EngineeringQuoteRefV1 reference, CancellationToken ct) =>
+            throw new NotSupportedException();
+    }
+
     // 隔离 I16 夹具。只提供明确指定的字体原件，生产不装配。
     private sealed class TemplateFixture : IQuoteTemplateSourceV1
     {
@@ -268,6 +291,189 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
     }
 
+    [CurrentPermissionPostgresFact]
+    public async Task WP0441B_Conditional_seal_prints_each_requirement_and_deadline()
+    {
+        await using var h = await Seed();
+        var f = await DirectSeal(h, saveOffer: SaveOffer, sealOffer: SealOffer, conditions: [
+            new("TOOLING", "BEFORE_EXECUTION", "投产前复核工装适用性", "ENG.REV", "MANUFACTURING"),
+            new("ORDER", "APPLICABILITY", "确认订单前复核尺寸", "ENG.REV", "ORDER_CONFIRM")]);
+        await EngineeringAction(h, FormalQuoteOwnerV1.Resource, "document.read");
+        var source = new TemplateFixture();
+        var plan = await Generate(f, source, Guid.NewGuid(), await Templates(f, source));
+        var pdf = await h.Db.Database.SqlQuery<byte[]>($"""
+            SELECT payload AS "Value" FROM cp6_quote_v1.document_plans WHERE tenant_id={h.Tenant} AND plan_id={plan.PlanId}
+            """).SingleAsync();
+        var version = (await f.Quote.Owner.ReadAsync(f.Quote.Root, 1)).State.Version!;
+        Assert.Equal(2, version.Content.Engineering.Basis!.Conditions.Length);
+        await ParseQuotation(pdf, version.Content);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0441B_Conditional_seal_without_requirements_leaves_no_plan()
+    {
+        await using var h = await Seed();
+        var f = await DirectSeal(h, saveOffer: SaveOffer, sealOffer: SealOffer, conditions: []);
+        await EngineeringAction(h, FormalQuoteOwnerV1.Resource, "document.read");
+        var source = new TemplateFixture();
+        var options = await Templates(f, source);
+        var controller = DocumentController(f.Quote, Guid.NewGuid(), options.ControlTag, source);
+        var response = Assert.IsType<ObjectResult>(await controller.IssuePreview(f.Quote.Root, 1,
+            new(options.Templates.Single(), null, false), default));
+        Assert.Equal(422, response.StatusCode);
+        Assert.Contains("QUOTE_DOCUMENT_INCOMPLETE", JsonSerializer.Serialize(response.Value));
+        Assert.False(await h.Db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS(SELECT FROM cp6_quote_v1.document_plans WHERE tenant_id={h.Tenant}) AS "Value"
+            """).SingleAsync());
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0441B_Line_subtotals_are_independent_of_grand_total()
+    {
+        await using var h = await Seed();
+        var f = await DirectSeal(h, saveOffer: SaveOffer, sealOffer: SealOffer);
+        var version = f.Seal.State.Version!;
+        var v = version.Content;
+        var first = v.Body.Lines.Single() with { PrintTotal = false, LineTerms = "分批交货" };
+        var second = first with { LineId = Guid.NewGuid(), DisplaySequence = first.DisplaySequence + 1,
+            UnitPrice = "2300", PrintTotal = true, LineTerms = "整批交货" };
+        var source = v.Sources.Lines.Single();
+        var sources = v.Sources with { Lines = [source, source with { LineId = second.LineId,
+            Price = source.Price! with { UnitPrice = second.UnitPrice } }] };
+        foreach (var print in new[] { true, false })
+        {
+            var body = v.Body with { Lines = [first, second], Terms = v.Body.Terms with { PrintTotal = print } };
+            var content = v with { Body = body, Sources = sources, Totals = Calculate(body, sources, v.SealedAt) };
+            Assert.NotEqual(content.Totals.Lines[1].Net, content.Totals.Net);
+            await ParseQuotation(QuotePdfV1.Render(version with { Content = content, Digest = Digest(content) },
+                TemplateFixture.Create("simhei.ttf")), content);
+        }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0441B_Offer_collision_checks_actual_preview_scope_before_conflict()
+    {
+        await using var h = await Seed();
+        var f = await DirectSeal(h, saveOffer: SaveOffer, sealOffer: SealOffer);
+        await EngineeringAction(h, FormalQuoteOwnerV1.Resource, "document.read");
+        var source = new TemplateFixture();
+        var key = Guid.NewGuid();
+        var plan = await Generate(f, source, key, await Templates(f, source));
+        var q = f.Quote;
+        var draft = await q.Owner.ExecuteAsync(q.Command(f.Seal, "REVISE"));
+        var selected = await q.Owner.LookupOfferAsync(q.Root, draft.ETag, new("MANUAL", q.Body));
+        var input = new QuoteOfferRequestV1("SAVE", q.Root, "核对旧编号", q.Body, selected.Context);
+        var old = DocumentController(q, key, plan.ControlTag, source);
+        Assert.Equal(plan, DocumentData<QuotePreviewCheckV1>(
+            await old.CheckPreview(q.Root, 1, plan.Request, default), old).Plan);
+        async Task<byte[]> Reply(Guid id, int status, bool write = false, bool recover = false)
+        {
+            var controller = OfferController(q, id, draft.ETag);
+            var result = recover ? await controller.Recover(id, default) : write
+                ? await controller.Save(input.QuoteId, input, default) : await controller.Check(id, input, default);
+            var response = Assert.IsType<ObjectResult>(result);
+            Assert.Equal(status, response.StatusCode);
+            Assert.Equal("no-store", controller.Response.Headers.CacheControl.ToString());
+            return JsonSerializer.SerializeToUtf8Bytes(response.Value);
+        }
+        var missing = await Reply(Guid.NewGuid(), 404, recover: true);
+        async Task Hidden()
+        {
+            Assert.Equal(missing, await Reply(key, 404, recover: true));
+            Assert.Equal(missing, await Reply(key, 404, write: true));
+            // 核对入口查空会试办并回滚，必须和该入口自身的空号答复对照。
+            async Task<byte[]> Check(Guid id)
+            {
+                var c = OfferController(q, id, draft.ETag);
+                var response = Assert.IsType<OkObjectResult>(await c.Check(id, input, default));
+                Assert.Equal(200, response.StatusCode);
+                Assert.Equal("no-store", c.Response.Headers.CacheControl.ToString());
+                return JsonSerializer.SerializeToUtf8Bytes(response.Value);
+            }
+            Assert.Equal(await Check(Guid.NewGuid()), await Check(key));
+            if (q.Host.Enabled) Assert.Equal(draft.ETag, (await q.Owner.ReadAsync(q.Root)).ETag);
+        }
+        Assert.Contains("COMMAND_KEY_REUSED", System.Text.Encoding.UTF8.GetString(await Reply(key, 409)));
+        Assert.Equal(await Reply(key, 409), await Reply(key, 409, write: true));
+        q.Host.Enabled = false;
+        await Hidden();
+        q.Host.Enabled = true;
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_quote_v1.document_plans SET environment_id={Guid.NewGuid()} WHERE plan_id={plan.PlanId}
+            """);
+        await Hidden();
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_quote_v1.document_plans SET environment_id={ScopeEnvironment} WHERE plan_id={plan.PlanId}
+            """);
+        var absentVersion = DocumentController(q, key, plan.ControlTag, source);
+        var absent = Assert.IsType<ObjectResult>(await absentVersion.CheckPreview(q.Root, 9, plan.Request, default));
+        Assert.Equal(404, absent.StatusCode);
+        Assert.Equal(missing, JsonSerializer.SerializeToUtf8Bytes(absent.Value));
+        var menu = await h.Db.Sys_Menus.SingleAsync(x => x.MenuKey == FormalQuoteOwnerV1.Resource);
+        await h.Db.Sys_RoleActions.Where(a => a.MenuId == menu.MenuId && a.ActionCode == "document.read").ExecuteDeleteAsync();
+        await Hidden();
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0441B_Recovery_scope_uses_authenticated_actor_and_delegation()
+    {
+        await using var h = await Seed();
+        var f = await DirectSeal(h, saveOffer: SaveOffer, sealOffer: SealOffer);
+        var principal = Guid.NewGuid();
+        foreach (var acting in new[] { null, principal.ToString("D"), "无效" })
+        {
+            var identity = new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, h.User.ToString("D"))], "隔离身份");
+            if (acting != null) identity.AddClaim(new Claim("impersonator_id", acting));
+            var controller = new FormalQuoteController(f.Quote.Owner)
+            {
+                ControllerContext = new() { HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(identity) } }
+            };
+            var reply = Assert.IsType<OkObjectResult>(await controller.Read(f.Quote.Root, null, default));
+            var scope = JsonSerializer.SerializeToElement(reply.Value, JsonSerializerOptions.Web)
+                .GetProperty("data").GetProperty("recoveryScope");
+            if (acting == "无效") { Assert.Equal(JsonValueKind.Null, scope.ValueKind); continue; }
+            Assert.Equal(h.Tenant, scope.GetProperty("tenantId").GetGuid());
+            Assert.Equal(ScopeEnvironment, scope.GetProperty("environmentId").GetGuid());
+            Assert.Equal(h.User, scope.GetProperty("actorId").GetGuid());
+            Assert.Equal(acting ?? "SELF", scope.GetProperty("impersonatorId").GetString());
+        }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0441B_Font_rotation_is_bounded_before_global_registration()
+    {
+        await using var h = await Seed();
+        var f = await DirectSeal(h, saveOffer: SaveOffer, sealOffer: SealOffer);
+        var version = f.Seal.State.Version!;
+        var original = TemplateFixture.Create("simhei.ttf");
+        QuotePdfV1.Render(version, original);
+        var latin = TemplateFixture.Create("arial.ttf");
+        var missing = Assert.Throws<OrderPriceCorrectionException>(() => QuotePdfV1.Render(version, latin));
+        Assert.Equal("QUOTE_FONT_GLYPH_MISSING", missing.Message);
+        var resolver = PdfSharp.Fonts.GlobalFontSettings.FontResolver!;
+        Assert.Throws<OrderPriceCorrectionException>(() => resolver.GetFont("CP6-" + latin.Spec.FontDigest));
+        // 用同一接纳器的独立实例压满两种限额，避免耗尽其他用例共享的进程名额。
+        Assert.Equal(8, QuotePdfV1.MaxFonts);
+        Assert.Equal(128 * 1024 * 1024, QuotePdfV1.MaxFontBytes);
+        var count = new QuotePdfV1.Fonts();
+        var accepted = await Task.WhenAll(Enumerable.Range(0, 16).Select(i => Task.Run(() =>
+        {
+            try { count.Admit($"face-{i}", [(byte)i]); return true; }
+            catch (OrderPriceCorrectionException e) when (e.Message == "QUOTE_FONT_CAPACITY_EXCEEDED") { return false; }
+        })));
+        Assert.Equal(8, accepted.Count(x => x));
+        var bytes = new QuotePdfV1.Fonts(maxBytes: 5);
+        bytes.Admit("A", [1, 2, 3]);
+        bytes.Admit("B", [4, 5]);
+        var full = Assert.Throws<OrderPriceCorrectionException>(() => bytes.Admit("C", [6]));
+        Assert.Equal(422, full.Status);
+        Assert.Equal("QUOTE_FONT_CAPACITY_EXCEEDED", full.Message);
+        bytes.Admit("A", [1, 2, 3]);
+        Assert.Equal(new byte[] { 1, 2, 3 }, bytes.GetFont("A"));
+        Assert.Throws<OrderPriceCorrectionException>(() => bytes.GetFont("C"));
+        Assert.NotEmpty(QuotePdfV1.Render(version, original));
+    }
+
     private static async Task ParseQuotation(byte[] pdf, QuoteVersionV1 content, bool many = false)
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);
@@ -298,22 +504,39 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Has("币种" + content.Body.Currency);
         Has("税率" + content.Sources.TaxRate + "%");
         Has("工程条件");
-        foreach (var condition in content.Engineering.UnmetConditions) Has(condition);
+        foreach (var condition in content.Engineering.Basis!.Conditions)
+        {
+            Has($"条件要求{condition.Text}履行节点{condition.RequiredBefore}");
+            Assert.DoesNotContain(condition.Owner, text);
+            Assert.DoesNotContain(condition.ConditionId + ":", text);
+        }
         Has("F(b)-F(a)");
         Has("G(b)-G(a)");
         Has("HALF_EVEN");
         if (content.Body.Terms.PaymentCondition is { } payment) Has(payment);
-        Assert.Equal(content.Body.Lines.Length, text.Split("单价" + content.Body.Lines[0].UnitPrice).Length - 1);
-        var offset = 0;
-        foreach (var line in content.Body.Lines.OrderBy(x => x.DisplaySequence))
+        var end = text.IndexOf("商务条款", StringComparison.Ordinal);
+        var subtotal = text.IndexOf("合计净额", StringComparison.Ordinal);
+        Assert.Equal(content.Body.Terms.PrintTotal, subtotal >= 0);
+        if (subtotal >= 0)
+        {
+            Assert.Equal($"合计净额{content.Totals.Net}税额{content.Totals.Tax}含税{content.Totals.Gross}{content.Body.Currency}",
+                text[subtotal..end]);
+            end = subtotal;
+        }
+        foreach (var line in content.Body.Lines.OrderByDescending(x => x.DisplaySequence))
         {
             var marker = $"第{line.DisplaySequence}行{line.ItemName1}".Replace(" ", "");
-            var index = text.IndexOf(marker, offset, StringComparison.Ordinal);
-            Assert.True(index >= offset);
-            offset = index + marker.Length;
+            var index = text.IndexOf(marker, StringComparison.Ordinal);
+            Assert.InRange(index, 0, end - 1);
+            var section = text[index..end];
+            end = index;
             var total = content.Totals.Lines.Single(t => t.LineId == line.LineId);
-            Has($"数量{line.Quantity}{line.Unit}单价{line.UnitPrice}净额{total.Net}税额{total.Tax}含税{total.Gross}");
-            if (line.LineTerms != null) Has(line.LineTerms);
+            var price = $"数量{line.Quantity}{line.Unit}单价{line.UnitPrice}";
+            if (line.PrintTotal) price += $"净额{total.Net}税额{total.Tax}含税{total.Gross}";
+            if (!string.IsNullOrEmpty(line.LineTerms)) price += "行条款" + line.LineTerms;
+            Assert.EndsWith(price.Replace(" ", ""), section);
+            if (!line.PrintTotal)
+                foreach (var label in new[] { "净额", "税额", "含税" }) Assert.DoesNotContain(label, section);
         }
         Assert.DoesNotContain("仅内部", text);
         Assert.DoesNotContain(Digest(content), text);

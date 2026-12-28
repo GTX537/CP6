@@ -69,11 +69,11 @@ public sealed class QuoteIssueMigrationPostgreSqlTests(TenantManagementPostgresF
     [CurrentPermissionPostgresFact]
     public async Task WP0441B_Staging_migration_preserves_every_original_and_direct_acl()
     {
-        const string target = "20261228110000_QuoteDocumentStagingV1";
+        const string target = "20261230110000_QuoteDocumentStagingV1";
         var tenant = new TenantContext { CurrentTenantId = Guid.NewGuid() };
         await using var installed = server.Context(tenant);
         Assert.Contains(target, installed.Database.GetMigrations());
-        var database = await server.CreateIsolatedDatabaseAsync("20261225110000_QuoteIssueAndSourceV1");
+        var database = await server.CreateIsolatedDatabaseAsync("20261229100000_IpqcObservationV1");
         await using var db = server.ContextForDatabase(database, tenant);
         await using var connection = await server.LocalCluster.OpenOwnerAsync(database);
         async Task<object?> Query(string sql)

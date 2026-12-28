@@ -1,5 +1,6 @@
 <template>
   <p v-if="blocked" role="status">{{ t('请恢复浏览器存储并刷新页面，原编号将保留') }}</p>
+  <p v-else-if="!owner" role="status">{{ t('无法核实报价操作身份，请重新读取报价') }}</p>
   <section v-else-if="visible" class="offer" :aria-label="t('正式报价来源')">
     <h4>{{ t('正式报价来源') }}</h4>
     <template v-if="pending">
@@ -49,6 +50,7 @@
     </button>
     <p v-if="message" role="status">{{ t(message) }}</p>
     <QuoteDocumentPreview v-if="head.phase === 'SEALED'" :head="head" />
+    <QuoteDocumentPreview v-for="version in previous" :key="version" :head="head" :historical-version="version" />
   </section>
 </template>
 
@@ -56,7 +58,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AUTH_EVENT } from '@/auth/identity'
-import { useQuoteIdentity } from './quoteDocument'
+import { previewPrefix, previousPreviews, quoteOwner, useQuoteIdentity } from './quoteDocument'
 import http from '@/api/http'
 import QuoteDocumentPreview from './QuoteDocumentPreview.vue'
 import type { QuoteBody, QuoteReceipt, QuoteReply } from './formalQuoteContract'
@@ -94,10 +96,12 @@ const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value))
 const root = () => id(props.head.quoteId) ?? ''
 const { blocked, identityStamp } = useQuoteIdentity()
 const stamp = identityStamp() || ''
-const slot = () => 'cp6.quote.offer.v1/' + encodeURIComponent(stamp) + '/' + root()
+const owner = computed(() => quoteOwner(props.head))
+const previous = ref<number[]>([])
+const slot = () => 'cp6.quote.offer.v2/' + owner.value + '/' + root()
 let generation = 0
 let alive = true
-const current = (seq: number) => alive && visible.value && seq === generation && stamp === identityStamp()
+const current = (seq: number) => alive && visible.value && !!owner.value && seq === generation && stamp === identityStamp()
 const string = (s: unknown): s is string => typeof s === 'string' && !!s.trim()
 const fields = (v: object, ...names: string[]) => !!v && names.every(k =>
   Object.hasOwn(v, k) && Reflect.get(v, k) != null && Reflect.get(v, k) !== '')
@@ -113,7 +117,7 @@ function validInput(input: Input) {
     && string(c.offerKey) && string(c.baseCd) && string(c.staffCd) && !input.body && !input.context && !input.approvalId
 }
 function validIntent(i: Intent) {
-  return fields(i, 'key', 'input', 'stamp', 'tag', 'root', 'status', 'version', 'sent') && string(i.stamp) && i.stamp === stamp
+  return fields(i, 'key', 'input', 'stamp', 'tag', 'root', 'status', 'version', 'sent') && string(i.stamp) && i.stamp === owner.value
     && !!id(i.key) && validId(i.root, root()) && !!revisionOf(i.tag, i.root) && validInput(i.input)
     && validId(i.input.copy?.parent ?? i.input.quoteId, i.root) && Number.isSafeInteger(i.version) && i.version >= 0
     && ['UNKNOWN', 'RETRY'].includes(i.status) && i.sent === true
@@ -143,11 +147,23 @@ function read() {
 }
 function sync() {
   invalidate()
-  if (stamp !== identityStamp() || blocked.value) { visible.value = false; pending.value = undefined; return }
-  try { pending.value = read() } catch { message.value = '本机记录不可用，请恢复浏览器存储并核对原编号' }
+  pending.value = undefined
+  previous.value = []
+  if (stamp !== identityStamp() || blocked.value) { visible.value = false; return }
+  if (!owner.value || !root()) return
+  try {
+    previous.value = previousPreviews(props.head, owner.value)
+    pending.value = read()
+  } catch { message.value = '本机记录不可用，请恢复浏览器存储并核对原编号' }
 }
-watch(() => props.head.eTag, sync, { flush: 'sync' })
-function changed(e: StorageEvent) { if (!e.key || e.key === slot() || stamp !== identityStamp()) sync() }
+watch([root, owner, () => props.head.eTag, () => props.head.phase, () => props.head.versionNo], sync, { flush: 'sync' })
+function changed(e: StorageEvent) {
+  if (!e.key || e.key === slot() || stamp !== identityStamp()) sync()
+  else if (e.key.startsWith(previewPrefix(owner.value, root()))) {
+    try { previous.value = previousPreviews(props.head, owner.value) }
+    catch { message.value = '本机记录不可用，请恢复浏览器存储并核对原编号' }
+  }
+}
 onMounted(() => { sync(); window.addEventListener(AUTH_EVENT, sync); window.addEventListener('storage', changed) })
 onBeforeUnmount(() => { alive = false; generation++; window.removeEventListener(AUTH_EVENT, sync); window.removeEventListener('storage', changed) })
 const headers = () => ({ 'If-Match': props.head.eTag })
@@ -328,7 +344,7 @@ async function submit(input: Input, prior?: Intent) {
       try {
         const { data } = await http.get<never, QuoteReply<QuoteReceipt>>('/quotations/formal/' + root())
         if (!current(seq)) return
-        if (!validId(root(), data.quoteId) || data.eTag !== tag || props.head.eTag !== tag || prior && prior.tag !== tag ||
+        if (quoteOwner(data) !== owner.value || !validId(root(), data.quoteId) || data.eTag !== tag || props.head.eTag !== tag || prior && prior.tag !== tag ||
           data.phase !== props.head.phase || data.versionNo !== props.head.versionNo ||
           !string(data.body?.offerKey) || data.body.offerKey !== props.head.body.offerKey ||
           input.body && input.body.offerKey !== data.body.offerKey ||
@@ -338,7 +354,7 @@ async function submit(input: Input, prior?: Intent) {
         }
       } catch { if (current(seq)) message.value = '当前版本查询失败，请重新读取后办理'; return }
       if (!same(read(), prior)) { sync(); return }
-      const i: Intent = { key: prior?.key ?? crypto.randomUUID(), tag, stamp, root: root(), version: props.head.versionNo,
+      const i: Intent = { key: prior?.key ?? crypto.randomUUID(), tag, stamp: owner.value, root: root(), version: props.head.versionNo,
         input: clone(input), status: 'UNKNOWN', sent: true }
       if (!validIntent(i)) return
       persist(i)

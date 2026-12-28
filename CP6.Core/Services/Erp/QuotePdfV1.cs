@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using PdfSharp.Drawing;
@@ -17,12 +16,33 @@ internal static class QuotePdfV1
     internal static string Sha(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 
     // PDFsharp 按字体名缓存解析结果。名称仅由已校验的原件摘要决定，绝不查询操作系统字体。
-    private sealed class Fonts : IFontResolver
+    internal const int MaxFonts = 8;
+    internal const int MaxFontBytes = 128 * 1024 * 1024;
+    internal sealed class Fonts(int maxBytes = MaxFontBytes) : IFontResolver
     {
-        internal readonly ConcurrentDictionary<string, byte[]> Originals = new(StringComparer.OrdinalIgnoreCase);
-        public byte[] GetFont(string faceName) => Originals.TryGetValue(faceName, out var bytes) ? bytes : throw BadTemplate();
-        public FontResolverInfo ResolveTypeface(string familyName, bool isBold, bool isItalic) =>
-            !isBold && !isItalic && Originals.ContainsKey(familyName) ? new(familyName) : throw BadTemplate();
+        private readonly Dictionary<string, byte[]> originals = new(StringComparer.OrdinalIgnoreCase);
+        private int totalBytes;
+
+        internal void Admit(string family, byte[] bytes)
+        {
+            lock (originals)
+            {
+                if (originals.ContainsKey(family)) return;
+                if (originals.Count >= MaxFonts || bytes.Length > maxBytes - totalBytes)
+                    throw Invalid("QUOTE_FONT_CAPACITY_EXCEEDED");
+                originals.Add(family, bytes.ToArray());
+                totalBytes += bytes.Length;
+            }
+        }
+
+        public byte[] GetFont(string faceName)
+        {
+            lock (originals) return originals.TryGetValue(faceName, out var bytes) ? bytes : throw BadTemplate();
+        }
+        public FontResolverInfo ResolveTypeface(string familyName, bool isBold, bool isItalic)
+        {
+            lock (originals) return !isBold && !isItalic && originals.ContainsKey(familyName) ? new(familyName) : throw BadTemplate();
+        }
     }
 
     private static readonly Lazy<Fonts> Resolver = new(() =>
@@ -64,8 +84,13 @@ internal static class QuotePdfV1
         var s = v.Sources;
         if (v.QuoteId == Guid.Empty || v.VersionNo <= 0 || version.Digest != Digest(v) || v.EvidenceMode != "REAL" ||
             b?.Customer == null || b.ValidUntilUtc == null || b.Lines is not { Length: > 0 } ||
-            v.Engineering is not { AllowedForQuote: true, UnmetConditions: not null } engineering ||
-            engineering.UnmetConditions.Any(string.IsNullOrWhiteSpace) || s == null ||
+            v.Engineering is not { AllowedForQuote: true, UnmetConditions.Length: 0,
+                Basis: { Conditions: { } conditions } basis } engineering ||
+            engineering.Mode != b.Mode || basis.Mode != b.Mode ||
+            (b.Mode == "CONDITIONAL_FORMAL") != (basis.VerificationState == "CONDITIONAL") ||
+            (b.Mode == "CONDITIONAL_FORMAL") != (conditions.Length > 0) ||
+            conditions.Any(c => c == null || string.IsNullOrWhiteSpace(c.Text) ||
+                c.RequiredBefore is not ("ORDER_CONFIRM" or "MANUFACTURING")) || s == null ||
             Digest(Calculate(b, s, v.SealedAt)) != Digest(v.Totals)) throw Incomplete();
 
         var items = new List<Item>
@@ -82,7 +107,9 @@ internal static class QuotePdfV1
             var total = totals[line.LineId];
             var key = line.LineId.ToString("D");
             items.Add(new($"item/{key}", $"第{line.DisplaySequence}行 {line.ItemName1} {line.ItemName2}"));
-            items.Add(new($"price/{key}", $"数量 {line.Quantity} {line.Unit}  单价 {line.UnitPrice}  净额 {total.Net}  税额 {total.Tax}  含税 {total.Gross}"));
+            items.Add(new($"price/{key}", $"数量 {line.Quantity} {line.Unit}  单价 {line.UnitPrice}"));
+            if (line.PrintTotal)
+                items.Add(new($"subtotal/{key}", $"净额 {total.Net}  税额 {total.Tax}  含税 {total.Gross}"));
             if (!string.IsNullOrEmpty(line.LineTerms)) items.Add(new($"terms/{key}", $"行条款 {line.LineTerms}"));
         }
         if (b.Terms.PrintTotal)
@@ -105,12 +132,37 @@ internal static class QuotePdfV1
         Term("尺寸", t.DimensionPrint);
         for (var i = 0; i < t.QtnNotes.Length; ++i) Term($"报价条款{i + 1}", t.QtnNotes[i]);
         items.Add(new("ENGINEERING", $"工程条件 {engineering.Mode}  {b.Mode}"));
-        for (var i = 0; i < engineering.UnmetConditions.Length; ++i)
-            items.Add(new($"condition/{i}", $"未满足条件 {engineering.UnmetConditions[i]}"));
+        for (var i = 0; i < conditions.Length; ++i)
+        {
+            items.Add(new($"condition/{i}", $"条件要求 {conditions[i].Text}"));
+            items.Add(new($"before/{i}", $"履行节点 {conditions[i].RequiredBefore}"));
+        }
         items.Add(new("ROUNDING", $"分批舍入 按原行数量区间 [a,b) 计算，保留 {s.MinorDigits} 位，采用 HALF_EVEN。"));
         items.Add(new("RANGES", "F(x)=舍入(x*单价)，G(x)=舍入(F(x)*税率/100)，免税为零。分批净额 F(b)-F(a)，税额 G(b)-G(a)。"));
         items.Add(new("DELTA", "尾差为分配净额减去本批数量乘单价的舍入值，保留正负号，单价不变。按批计费的整批费用不可拆分。"));
         return items;
+    }
+
+    // 仅在本次请求的内存字体集合中检查。失败时不向 PDFsharp 的进程级解析器登记原件。
+    private static void RequireGlyphs(byte[] bytes, List<Item> items)
+    {
+        try
+        {
+            using var stream = new MemoryStream(bytes, writable: false);
+            var font = new SixLabors.Fonts.FontCollection().Add(stream).CreateFont(12);
+            var seen = new HashSet<Rune>();
+            foreach (var item in items)
+            foreach (var rune in item.Text.ReplaceLineEndings("\n").EnumerateRunes())
+            {
+                if (rune.Value == '\n' || !seen.Add(rune)) continue;
+                if (Rune.IsControl(rune) || rune == Rune.ReplacementChar) throw Incomplete();
+                if (!font.TryGetGlyphs(new SixLabors.Fonts.Unicode.CodePoint(rune.Value), out var glyphs) ||
+                    glyphs.Count == 0 || glyphs.Any(g => g.GlyphMetrics.GlyphId == 0))
+                    throw Invalid("QUOTE_FONT_GLYPH_MISSING");
+            }
+        }
+        catch (SixLabors.Fonts.FontException) { throw BadTemplate(); }
+        catch (EndOfStreamException) { throw BadTemplate(); }
     }
 
     internal static byte[] Render(QuoteSealedV1 version, QuoteTemplateOriginalV1 template)
@@ -120,7 +172,8 @@ internal static class QuotePdfV1
         var spec = template.Spec;
         var layout = spec.Layout;
         var family = "CP6-" + spec.FontDigest;
-        Resolver.Value.Originals.TryAdd(family, template.Font.ToArray());
+        RequireGlyphs(template.Font, items);
+        Resolver.Value.Admit(family, template.Font);
         using var doc = new PdfDocument();
         doc.RenderEvents.RenderTextEvent += (_, args) =>
         {
@@ -132,8 +185,12 @@ internal static class QuotePdfV1
         var outstanding = items.Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
         if (!outstanding.IsSupersetOf(["QUOTE", "IDENTITY", "CUSTOMER", "VALIDITY", "TAX", "TERMS",
                 "ENGINEERING", "ROUNDING", "RANGES", "DELTA"]) ||
+            outstanding.Contains("TOTAL") != version.Content.Body.Terms.PrintTotal ||
+            Enumerable.Range(0, version.Content.Engineering.Basis!.Conditions.Length).Any(i =>
+                !outstanding.Contains($"condition/{i}") || !outstanding.Contains($"before/{i}")) ||
             version.Content.Body.Lines.Any(l => !outstanding.Contains($"item/{l.LineId:D}") ||
                 !outstanding.Contains($"price/{l.LineId:D}") ||
+                outstanding.Contains($"subtotal/{l.LineId:D}") != l.PrintTotal ||
                 !string.IsNullOrEmpty(l.LineTerms) && !outstanding.Contains($"terms/{l.LineId:D}"))) throw Incomplete();
         XGraphics? graphics = null;
         var y = 0;

@@ -22,9 +22,12 @@ internal sealed class QuoteDocumentRegistryV1(CP6Context db, Guid environment, Q
     private static byte[] Fingerprint(byte[] material, QuotePreviewCommandV1 command) =>
         HMACSHA256.HashData(material, Encode(new { contract = "QTN-PREVIEW/1", command }));
 
-    internal static Task<Guid?> Find(CP6Context context, Guid actor, Guid key, CancellationToken ct) =>
-        context.Database.SqlQuery<Guid?>($"""
-            SELECT plan_id AS "Value" FROM cp6_quote_v1.document_plans
+    internal sealed record Location(Guid PlanId, Guid EnvironmentId, Guid QuoteId, long VersionNo);
+
+    internal static Task<Location?> Find(CP6Context context, Guid actor, Guid key, CancellationToken ct) =>
+        context.Database.SqlQuery<Location>($"""
+            SELECT plan_id AS "PlanId", environment_id AS "EnvironmentId", quote_id AS "QuoteId", version_no AS "VersionNo"
+            FROM cp6_quote_v1.document_plans
             WHERE tenant_id={context.CurrentTenantId} AND actor_id={actor} AND command_key={key}
             """).SingleOrDefaultAsync(ct);
 

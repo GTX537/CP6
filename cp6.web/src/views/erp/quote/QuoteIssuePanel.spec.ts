@@ -17,8 +17,10 @@ vi.mock('@/auth/identity', () => ({ AUTH_EVENT: 'cp6-auth-changed', identityStam
 } }))
 const root = '4729c2f0-8b72-4a0e-b601-992e45cca841'
 const approval = '1476ff64-3ccd-4ce5-8ad6-ebe87ee50791'
+const recoveryScope = { tenantId: crypto.randomUUID(), environmentId: crypto.randomUUID(),
+  actorId: crypto.randomUUID(), impersonatorId: 'SELF' }
 const label = '"QTN1:' + root + ':5:' + 'a'.repeat(64) + '"'
-const head = { quoteId: root, phase: 'APPROVED', eTag: label, applicationId: approval, versionNo: 0,
+const head = { recoveryScope, quoteId: root, phase: 'APPROVED', eTag: label, applicationId: approval, versionNo: 0,
   body: { offerKey: 'A', staffCd: 'S', baseCd: 'B' } } as QuoteReceipt
 
 function open() {
@@ -253,7 +255,7 @@ function rolledBack(status: number, code: string, cache = 'no-store') {
 const unavailable = rolledBack(503, 'QUOTE_SOURCE_UNAVAILABLE')
 
 describe('VA41 新组件与正式报价工作区', () => {
-  const real = (name: string): QuoteReceipt => ({ ...read(name), evidenceMode: 'REAL' })
+  const real = (name: string): QuoteReceipt => ({ ...read(name), recoveryScope, evidenceMode: 'REAL' })
   function workbench() {
     return mount(FormalQuotePanel, { props: { legacy: {} },
       global: { plugins: [createI18n({ legacy: false, locale: 'zh-CN', missingWarn: false, fallbackWarn: false })] } })
@@ -484,7 +486,7 @@ describe('按原编号重发', () => {
       api.stamp = '业务乙'
       window.dispatchEvent(new Event('cp6-auth-changed'))
     } else if (changed === '报价') {
-      const other = read('copy')
+      const other = { ...read('copy'), recoveryScope }
       await panel.setProps({ head: other, draft: other.body })
     } else localStorage.clear()
     reject(failure(404, 'RESOURCE_NOT_FOUND'))
@@ -677,7 +679,7 @@ describe('原编号去留', () => {
     const panel = open()
     await panel.get('[data-offer-seal]').trigger('click')
     await flushPromises()
-    const other = read('copy')
+    const other = { ...read('copy'), recoveryScope }
     await panel.setProps({ head: other, draft: other.body })
     release()
     await flushPromises()
@@ -706,7 +708,7 @@ describe('报价预览原编号与内容核对', () => {
   const controlTag = '"QTN-CONTROL:' + root + ':1:1"'
   const options = { quoteId: root, versionNo: 1, ifMatch: label, controlTag, templates: [template], previousPlanId: null, latest: null }
   const sealed = { ...head, phase: 'SEALED', versionNo: 1 }
-  const mountPreview = () => mount(QuoteIssuePanel, { props: { head: sealed, draft: sealed.body },
+  const mountPreview = (value = sealed) => mount(QuoteIssuePanel, { props: { head: value, draft: value.body },
     global: { plugins: [createI18n({ legacy: false, locale: 'zh-CN', missingWarn: false, fallbackWarn: false })] } })
   const stored = () => JSON.parse(localStorage.getItem(localStorage.key(0)!)!)
   const attempt = () => ({ quoteId: root, versionNo: 1, controlTag, commandKey: stored().key, request: stored().input })
@@ -726,6 +728,122 @@ describe('报价预览原编号与内容核对', () => {
     await panel.get('[data-generate-document]').trigger('click')
     await flushPromises()
   }
+  it.each(['DRAFT', 'SEALED'])('返工 旧版未决在后继 %s 可按原体查回并结束，不能重发', async phase => {
+    const panel = await selectTemplate()
+    api.post.mockRejectedValueOnce(Error())
+    await generate(panel)
+    const original = stored()
+    panel.unmount()
+    const next = mountPreview({ ...sealed, phase, versionNo: phase === 'DRAFT' ? 1 : 2,
+      eTag: label.replace(':5:', ':8:') })
+    await flushPromises()
+    expect(next.text()).toContain(original.key)
+    expect(next.find('[data-template-query]').exists()).toBe(phase === 'SEALED')
+    expect(api.post).toHaveBeenCalledTimes(3)
+    const response = { data: { knowledge: 'NOT_OBSERVED', plan: null, attempt: attempt() } }
+    api.post.mockResolvedValueOnce(response).mockResolvedValueOnce(response)
+    await next.get('[data-document-recover]').trigger('click')
+    await flushPromises()
+    expect(next.find('[data-document-retry]').exists()).toBe(false)
+    expect(stored()).toEqual(original)
+    await next.get('[data-document-end]').trigger('click')
+    await flushPromises()
+    expect(localStorage.length).toBe(0)
+    expect(api.post).toHaveBeenCalledTimes(5)
+    for (const [path, body, config] of api.post.mock.calls.slice(3)) {
+      expect(path).toBe('/main/v1/quotations/' + root + '/versions/1/issue-preview/check')
+      expect(body).toEqual(original.input)
+      expect(config.headers).toEqual({ 'Idempotency-Key': original.key, 'If-Match': original.controlTag })
+    }
+    next.unmount()
+  })
+
+  it('返工 甲乙甲重新登录只恢复本人预览，旧会话回包作废，撤权不清号', async () => {
+    const panel = await selectTemplate()
+    let complete!: (v: unknown) => void
+    api.post.mockImplementationOnce(() => new Promise(resolve => { complete = resolve }))
+    await generate(panel)
+    const original = stored()
+    api.stamp = '业务乙'
+    window.dispatchEvent(new Event('cp6-auth-changed'))
+    complete({ data: { knowledge: 'REGISTERED', plan: plan(original.key) } })
+    await flushPromises()
+    expect(panel.text()).not.toContain(original.key)
+    expect(stored()).toEqual(original)
+    panel.unmount()
+    for (const field of ['actorId', 'tenantId', 'environmentId', 'impersonatorId']) {
+      const other = mountPreview({ ...sealed, recoveryScope: { ...recoveryScope, [field]: crypto.randomUUID() } })
+      await flushPromises()
+      expect(other.find('[data-document-recover]').exists()).toBe(false)
+      other.unmount()
+    }
+    api.stamp = '业务甲新会话'
+    const back = mountPreview({ ...sealed, recoveryScope: { ...recoveryScope, actorId: recoveryScope.actorId.toUpperCase() } })
+    await flushPromises()
+    expect(back.text()).toContain(original.key)
+    expect(api.post).toHaveBeenCalledTimes(3)
+    api.post.mockRejectedValueOnce(failure(404, 'RESOURCE_NOT_FOUND'))
+    await back.get('[data-document-recover]').trigger('click')
+    await flushPromises()
+    expect(stored()).toEqual(original)
+    expect(back.find('[data-document-plan]').exists()).toBe(false)
+    api.post.mockResolvedValueOnce({ data: { knowledge: 'REGISTERED', plan: plan(original.key) } })
+    await back.get('[data-document-recover]').trigger('click')
+    await flushPromises()
+    expect(back.text()).toContain('2315')
+    expect(localStorage.length).toBe(0)
+    expect(api.post.mock.calls.slice(3).every(([url]) => url.endsWith('/issue-preview/check'))).toBe(true)
+    back.unmount()
+  })
+
+  it('返工 甲段原号跨登录按同一主体恢复', async () => {
+    api.post.mockRejectedValueOnce(Error())
+    const panel = open()
+    await panel.get('[data-offer-seal]').trigger('click')
+    await flushPromises()
+    const original = stored()
+    panel.unmount()
+    api.stamp = '业务甲新会话'
+    const back = open()
+    await flushPromises()
+    expect(back.text()).toContain(original.key)
+    expect(api.post).toHaveBeenCalledOnce()
+    back.unmount()
+  })
+
+  it.each(['actorId', 'tenantId', 'environmentId', 'impersonatorId'])('服务端身份缺少 %s 时不读取或另起编号', async field => {
+    const scope = { ...recoveryScope }
+    Reflect.deleteProperty(scope, field)
+    const panel = mountPreview({ ...sealed, recoveryScope: scope })
+    await flushPromises()
+    expect(panel.find('[data-template-query]').exists()).toBe(false)
+    expect(panel.find('[data-offer-preview]').exists()).toBe(false)
+    expect(api.post).not.toHaveBeenCalled()
+    panel.unmount()
+  })
+
+  it('旧版与当前版未决同时保留，查回旧版不改变当前版', async () => {
+    const panel = await selectTemplate()
+    api.post.mockRejectedValueOnce(Error())
+    await generate(panel)
+    const first = stored()
+    const address = localStorage.key(0)!
+    const second = { ...first, versionNo: 2, key: crypto.randomUUID(), controlTag: controlTag.replace(':1:1', ':2:1') }
+    localStorage.setItem(address.replace(/\/1$/, '/2'), JSON.stringify(second))
+    panel.unmount()
+    const next = mountPreview({ ...sealed, versionNo: 2 })
+    await flushPromises()
+    expect(next.text()).toContain(first.key)
+    expect(next.text()).toContain(second.key)
+    api.post.mockResolvedValueOnce({ data: { knowledge: 'REGISTERED', plan: plan(first.key) } })
+    await next.get('[data-document-history] [data-document-recover]').trigger('click')
+    await flushPromises()
+    expect(next.get('[data-document-history]').text()).toContain('2315')
+    expect(localStorage.length).toBe(1)
+    expect(stored()).toEqual(second)
+    expect(next.text()).toContain(second.key)
+    next.unmount()
+  })
   it('保存原体后发出，刷新只查回，查回不依赖页面锁', async () => {
     const panel = await selectTemplate()
     api.post.mockImplementationOnce(() => new Promise(() => {}))
@@ -783,7 +901,7 @@ describe('报价预览原编号与内容核对', () => {
   const cases = [
     [400, 'QUOTE_COMMAND_INVALID'], [404, 'RESOURCE_NOT_FOUND'], [409, 'COMMAND_KEY_REUSED'],
     [409, 'LOCK_BUSY'], [409, 'QUOTE_TEMPLATE_CHANGED'], [409, 'QUOTE_PREVIEW_EXPIRED'],
-    [412, 'QUOTE_STALE'], [422, 'QUOTE_FONT_GLYPH_MISSING'], [503, 'TECHNICAL_RETRY'],
+    [412, 'QUOTE_STALE'], [422, 'QUOTE_FONT_GLYPH_MISSING'], [422, 'QUOTE_FONT_CAPACITY_EXCEEDED'], [503, 'TECHNICAL_RETRY'],
     [503, 'OPERATIONS_OUTCOME_UNKNOWN'], [0, 'NETWORK'],
   ] as const
   for (const retry of [false, true]) {
@@ -809,6 +927,7 @@ describe('报价预览原编号与内容核对', () => {
         const clear = [400, 412, 422].includes(status) || ['QUOTE_TEMPLATE_CHANGED', 'QUOTE_PREVIEW_EXPIRED'].includes(code)
         expect(localStorage.length).toBe(clear ? 0 : 1)
       }
+      if (code === 'QUOTE_FONT_CAPACITY_EXCEEDED') expect(panel.text()).toContain('字体容量已满')
       expect(panel.text()).not.toContain('预览件，尚未签发')
       panel.unmount()
     })
