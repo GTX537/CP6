@@ -122,11 +122,13 @@ public sealed partial class GoodsReceiptProviderV1
 
     private sealed record StoredVoid(FulfilmentRefV1 Correction, GoodsReceiptLineScopeV1[] Scope);
 
-    public Task<GoodsReceiptCommandV1> ApplyVoidAsync(Guid key, Guid receiptId, string? ifMatch,
+    internal GrResumeSignalsV1? ResumeSignals { get; set; }
+
+    public async Task<GoodsReceiptCommandV1> ApplyVoidAsync(Guid key, Guid receiptId, string? ifMatch,
         GoodsReceiptVoidInputV1 input, CancellationToken ct)
     {
         if (receiptId == Guid.Empty || !Reference(input.Correction)) throw Error("GR_REQUEST_INVALID", 400);
-        return CommandAsync(key, "VOID", new { receiptId, ifMatch, correction = CanonicalReference(input.Correction) }, async (actor, token) =>
+        var result = await CommandAsync(key, "VOID", new { receiptId, ifMatch, correction = CanonicalReference(input.Correction) }, async (actor, token) =>
         {
             var receipt = await ReceiptForRead(receiptId, actor, await store.Capture(token), token);
             await RequireAction(actor, "scope.void", token);
@@ -157,6 +159,8 @@ public sealed partial class GoodsReceiptProviderV1
                 StableId(new { receiptId, revision }), "SCOPE_CHANGED", new { receiptId, revision, saved.Correction }, token);
             return Result(key, "VOID", receiptId, View(receipt, [.. facts, new("VOID", revision, Serialize(saved))]));
         }, ct);
+        ResumeSignals?.Notify(db.CurrentTenantId, receiptId);
+        return result;
     }
 
     public static string CurrentScopeTag(GoodsReceiptViewV1 receipt) => Tag(receipt);

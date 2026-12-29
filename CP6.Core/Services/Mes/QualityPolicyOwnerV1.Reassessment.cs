@@ -14,7 +14,11 @@ public sealed partial class QualityPolicyOwnerV1
         QualityTaskContextV1 Context, QualityPolicyResolutionV1 Policy, QualityFamilyHeadV1 Head, string SourceDigest,
         EnlistedPurchaseAdmission Admission);
 
-    internal async Task<ReassessmentPlan> HoldReassessmentPlan(OperationsAccessV1 caller,
+    // 整单验收先为全部叶准备专业依据，最后统一持目录和政策头。单叶重评仍按原顺序立即持锁。
+    internal sealed record PendingPolicy(OperationsAccessV1 Reader, QualityFamilyCutV1 Family,
+        QualityPolicyResolutionV1 Resolution, Func<CancellationToken, Task<EnlistedPurchaseAdmission>> Confirm);
+
+    internal async Task<(ReassessmentPlan Plan, PendingPolicy Pending)> PlanReassessment(OperationsAccessV1 caller,
         GoodsReceiptProviderV1.ReceiptAdmission held, GoodsReceiptProviderV1.ReassessmentSource corrected,
         IqcFrozenTaskV1 task, long directory, Func<ReassessmentPlan, CancellationToken, Task> qualify, CancellationToken ct,
         bool familyWriter = false, long? activeDirectory = null)
@@ -78,11 +82,12 @@ public sealed partial class QualityPolicyOwnerV1
             original.Membership!, context, policy, head, AdmissionDigest(evidence),
             new(evidence, new(policy, current), live, familyWriter));
         await qualify(plan, ct);
-        await CurrentStore().HoldDirectory(cut.Key, familyWriter, ct);
-        await HoldCatalog(reader, Store(), policy.Catalog, ct);
-        await Check(ct, false);
-        caller.AtCommit(t => Check(t, familyWriter));
-        return plan;
+        return (plan, new(reader, live, policy, async t =>
+        {
+            await Check(t, false);
+            caller.AtCommit(final => Check(final, familyWriter));
+            return plan.Admission;
+        }));
 
         async Task Check(CancellationToken t, bool allowAppend)
         {
@@ -92,6 +97,40 @@ public sealed partial class QualityPolicyOwnerV1
             if (!allowAppend || row == null || (await CurrentStore().Directory(cut.Key, live.Revision, t))?.Digest != current.DirectoryDigest)
                 throw Error("STALE_FAMILY_PROOF", 409);
         }
+    }
+
+    internal async Task<PendingPolicy> PlanUnchangedCommercial(OperationsAccessV1 caller,
+        IqcPurchaseSourceV1.Held held, CancellationToken ct)
+    {
+        RequireParticipant(db, caller);
+        CurrentStore().RequireSourcePrefix();
+        await fence.ValidateAsync(held.Admission.Lease, ct);
+        var basis = held.Basis;
+        var source = basis.Population.Source;
+        var control = basis.Population.Control;
+        var part = held.Leaf.Part.Id;
+        if (runtime.EvidenceMode != "REAL" || basis.Part != part ||
+            !ReferenceEquals(held.Admission.Provider, PurchaseAdapter(source, control, part, held.Admission.Actor, caller)))
+            throw Hidden();
+        var commercial = RequireCommercial(basis.Commercial, source, control);
+        var evidence = PurchaseEvidence(commercial, new(basis.Population, basis.Mapping, commercial.Transaction),
+            basis.Population, source, control, part.ToString("D"));
+        var reader = await caller.SourceAsync(OperationsOwnerV1.Quality, ct);
+        var (_, plan) = await PlanPurchase(caller, reader, evidence, source, control, part, false, ct);
+        return new(reader, plan.Cut, plan.Resolution, async t =>
+            new(evidence, await ApplyMapping(reader, plan, null, false, t), plan.Cut, false));
+    }
+
+    internal async Task<EnlistedPurchaseAdmission[]> HoldPlannedPolicies(PendingPolicy[] plans, bool writer, CancellationToken ct)
+    {
+        foreach (var key in plans.Select(p => p.Family.Key).Distinct()
+            .OrderBy(k => k.Domain.Owner, StringComparer.Ordinal).ThenBy(k => k.Domain.Id).ThenBy(k => k.Stage, StringComparer.Ordinal))
+            await CurrentStore().HoldDirectory(key, writer, ct);
+        if (plans.Select(p => p.Resolution.Catalog).Distinct().Count() != 1) throw Error("EXPECTED_MISMATCH", 409);
+        await HoldCatalog(plans[0].Reader, Store(), plans[0].Resolution.Catalog, ct);
+        var result = new EnlistedPurchaseAdmission[plans.Length];
+        for (var i = 0; i < plans.Length; i++) result[i] = await plans[i].Confirm(ct);
+        return result;
     }
 
     internal static QualityRangeV1[] LocalEffective(GoodsReceiptRangeResolutionV1 range, IqcFrozenTaskV1 task)

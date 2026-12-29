@@ -557,6 +557,7 @@ builder.Services.AddScoped<CP6.Core.Services.Pur.Contracts.IWmsReceiveService, C
 builder.Services.AddScoped<CP6.Core.Services.Pur.Contracts.IWmsQcQuery, CP6.Core.Services.Pur.Contracts.WmsQcQueryAdapter>(); // P-D1 WMS 检收适配器（真实；按 InboundNo 查 QcInspection 判定，无记录→全合格保持桩语义）
 builder.Services.AddScoped<CP6.Core.Services.Pur.IGoodsReceiptService, CP6.Core.Services.Pur.GoodsReceiptService>(); // 章03 双基准收货 + 委托入库 + 回写三累计锚
 CP6.Core.Services.Pur.GoodsReceiptProviderV1.Register(builder.Services);
+builder.Services.Configure<CP6.Core.Services.Pur.GrResumeOptionsV1>(builder.Configuration.GetSection("GoodsReceiptResume"));
 builder.Services.AddScoped<CP6.Core.Services.Pur.Contracts.IFinApService, CP6.Core.Services.Pur.Contracts.FinApServiceAdapter>(); // 章04 建应付适配器（委托财务 IFinAp，借方按 GL 角色 INVENTORY）
 builder.Services.AddScoped<CP6.Core.Services.Pur.IThreeWayMatchService, CP6.Core.Services.Pur.ThreeWayMatchService>(); // 章04 ★三单匹配→自动建应付/挂起
 builder.Services.AddScoped<CP6.Core.Services.Pur.IPrGenerationService, CP6.Core.Services.Pur.PrGenerationService>(); // 章05 采购申请 PR 需求驱动生成（缺料反流/工单 BOM 缺料）
@@ -1237,7 +1238,9 @@ builder.Services.AddScoped<CP6.Core.Services.Plan.DemandSourceIntake>();
 builder.Services.AddScoped(sp => new OrderWriteOwnerV1(sp.GetRequiredService<CP6Context>(),
     sp.GetRequiredService<IHttpContextAccessor>(), ct => CP6.WebApi.Services.OrderPriceCorrectionAuthenticationV1
         .CurrentActor(sp.GetRequiredService<IHttpContextAccessor>().HttpContext, ct)));
-builder.Services.AddScoped(sp => new CP6.Core.Services.Integration.OperationsOwnerV1(sp.GetRequiredService<CP6Context>(),
+builder.Services.AddScoped(sp => sp.GetRequiredService<CP6.Core.Services.Pur.GrResumeIdentityV1>()
+    .Owner(sp.GetRequiredService<CP6Context>(), CP6.Core.Services.Sys.AuthorizationCatalogV1.Capture) ??
+    new CP6.Core.Services.Integration.OperationsOwnerV1(sp.GetRequiredService<CP6Context>(),
     sp.GetRequiredService<IHttpContextAccessor>(), ct => CP6.WebApi.Services.OrderPriceCorrectionAuthenticationV1
         .CurrentActor(sp.GetRequiredService<IHttpContextAccessor>().HttpContext, ct),
     CP6.Core.Services.Sys.AuthorizationCatalogV1.Capture, new CP6.WebApi.Services.MesCompletionSessionAuthorityV1(sp)));

@@ -31,13 +31,21 @@ public sealed partial class GoodsReceiptProviderV1 : IQualityPurchaseSourceV1
 
     public static void Register(IServiceCollection services)
     {
+        services.AddOptions<GrResumeOptionsV1>();
+        services.TryAddScoped<GrResumeIdentityV1>();
+        services.TryAddSingleton<GrResumeSignalsV1>();
+        services.AddHostedService<GoodsReceiptResumeWorkerV1>();
         services.AddScoped(sp => new GoodsReceiptAcceptanceV1(sp.GetRequiredService<CP6Context>(),
             sp.GetRequiredService<OperationsOwnerV1>(), sp.GetRequiredService<Sys.ScopeAuthorizationFenceV1>(),
             sp.GetRequiredService<GoodsReceiptProviderV1>(), sp.GetRequiredService<IqcInspectionOwnerV1>())
-            { Controls = sp.GetService<IStockNonQualityRestrictionsV1>() });
+            {
+                Controls = sp.GetService<IStockNonQualityRestrictionsV1>(),
+                ResumeSignals = sp.GetRequiredService<GrResumeSignalsV1>()
+            });
         services.AddScoped(sp => new GoodsReceiptProviderV1(sp.GetRequiredService<CP6Context>(),
             sp.GetRequiredService<OperationsOwnerV1>(), sp.GetRequiredService<PurchaseOrderCommercialOwner>(),
-            sp.GetServices<IGoodsReceiptProfessionalSourceV1>().SingleOrDefault()));
+            sp.GetServices<IGoodsReceiptProfessionalSourceV1>().SingleOrDefault())
+            { ResumeSignals = sp.GetRequiredService<GrResumeSignalsV1>() });
         services.AddScoped<IInboundReceiptSourceV1>(sp => sp.GetRequiredService<GoodsReceiptProviderV1>());
         services.AddScoped<Func<PoWorkParticipants>>(sp => () => new(sp.GetRequiredService<GoodsReceiptProviderV1>(),
             (sp.GetRequiredService<IInboundService>() as InboundService)?.ReceiptProtocol ?? throw Error("PO_OWNER_ATOMICITY_UNAVAILABLE", 503)));

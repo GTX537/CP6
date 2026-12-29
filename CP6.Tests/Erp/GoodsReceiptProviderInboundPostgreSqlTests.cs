@@ -481,6 +481,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         internal FulfilmentRefV1? MoveSerial { get; set; }
         internal Guid? MissingQualityPart { get; set; }
         internal bool SameInventoryLot { get; init; }
+        internal int? UnitsPerBox { get; init; }
         internal bool HasQuality { get; set; }
         internal bool Disclose { get; set; } = true;
         internal Guid? EvidenceTenant { get; set; }
@@ -511,11 +512,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 var quality = !HasQuality ? "UNKNOWN" : RequiresInspection ? "REQUIRES_INSPECTION" : "EXPLICIT_SKIP";
                 var available = !HasQuality ? "UNKNOWN" : RequiresInspection ? "PENDING" : "RELEASED";
                 var decision = MoveDecisions.GetValueOrDefault(part.Id, proof);
+                var conversion = UnitsPerBox is { } size
+                    ? new StockPostingConversionV1(part.Unit, dimensions.BaseUomRef, size, 1) : null;
+                var conversionRef = conversion == null ? null : GrTestRef("SIMULATED_GR_UOM", line);
+                var physical = conversion == null ? part.Quantity :
+                    InboundReceiptContractV1.Fixed(InboundReceiptContractV1.Quantity(part.Quantity) * UnitsPerBox!.Value);
                 var input = new ReturnStockReceiptLineV1(line, dimensions, destination, part.Quantity,
-                    new(part.Source, proof, part.Unit, null), new(quality, decision));
+                    new(part.Source, proof, part.Unit, conversionRef), new(quality, decision));
                 var authority = new StockPostingLineAuthorityV1(line, dimensions, part.Item, lot, null, proof,
-                    part.Unit, part.Quantity, use, proof, decision, available, null, null, [], [place]);
-                return new GoodsReceiptStockLeafV1(part.Id, input, authority, part.Quantity, null);
+                    dimensions.BaseUomRef, physical, use, proof, decision, available, null, null, [], [place]);
+                return new GoodsReceiptStockLeafV1(part.Id, input, authority, physical, conversion);
             }).ToArray();
             return Task.FromResult<GoodsReceiptStockOriginalV1?>(new(proof, db.CurrentTenantId, ScopeEnvironment, "REAL",
                 db.Database.CurrentTransaction!, receipt.Site, dimension.SiteId, use, new("SIMULATED-GR-SITE", proof, proof.Digest), [], lines));

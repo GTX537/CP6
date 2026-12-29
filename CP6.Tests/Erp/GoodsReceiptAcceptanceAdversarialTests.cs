@@ -226,6 +226,31 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
 
         [Fact]
+        public void Wp0707_R1Z_inspected_units_reach_stock_and_order_units_exactly_or_stop()
+        {
+            // 四箱合十公斤。每箱二点五公斤可以精确表示，回到订单仍是整箱。
+            IqcSegmentV1[] boxes = [new("0","1","ACCEPTED"),new("2","3","ACCEPTED"),new("3","4","REJECTED")];
+            var stock = GoodsReceiptReductionV1.InStockUnit(boxes, "4", "10");
+            Assert.Equal([new IqcSegmentV1("0.00000000","2.50000000","ACCEPTED"),
+                new("5.00000000","7.50000000","ACCEPTED"),new("7.50000000","10.00000000","REJECTED")], stock);
+            var scope = new GoodsReceiptLineScopeV1(Guid.NewGuid(), [new("0","2.5"),new("5","10")], [new("2.5","5")]);
+            GoodsReceiptReductionV1.ValidatePartition(scope, stock, "10", false);
+            var line = new GrAcceptancePartV1(scope.PartId, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), new("0","4"),
+                new("KG","1"), new("BOX","1"), "10", "4", Guid.NewGuid(), scope, null, stock, "5","2.5","0","0");
+            var order = Assert.Single(PurchaseOrderAcceptanceV1.Project(new(Guid.NewGuid(),Guid.NewGuid(),Guid.NewGuid(),
+                Guid.NewGuid(),Guid.NewGuid(),1,null,"2","隔离原件","隔离分区",[line])).Lines);
+            Assert.Equal(("BOX", "2.000000"), (order.Unit, order.AcceptedQty));
+            Assert.Equal([new FulfilmentRangeV1("0.000000","1.000000"),new("2.000000","3.000000")], order.AcceptedRanges);
+
+            // 三箱合一公斤，整叶可以换算，单箱的边界除不尽。拦住整份，不取近似值。
+            Assert.Equal("UNIT_NOT_EXACT", Assert.Throws<OrderPriceCorrectionException>(() =>
+                GoodsReceiptReductionV1.InStockUnit([new("0","1","ACCEPTED"),new("1","3","REJECTED")], "3", "1")).Message);
+            Assert.Equal("1.00000000", Assert.Single(GoodsReceiptReductionV1.InStockUnit([new("0","3","ACCEPTED")], "3", "1")).To);
+            Assert.Equal("GR_QUALITY_SCOPE_MISMATCH", Assert.Throws<OrderPriceCorrectionException>(() =>
+                GoodsReceiptReductionV1.InStockUnit([new("0","5","ACCEPTED")], "4", "10")).Message);
+        }
+
+        [Fact]
         public void Wp0707_references_are_required_and_only_the_transport_alias_can_change()
         {
             var original = Guid.NewGuid();
