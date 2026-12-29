@@ -1,0 +1,255 @@
+{
+  "page": {
+    "jobId": "5bc6b1f8-4c36-4816-b942-e5778b5c50a7",
+    "modelVersionId": "bd1fad2e-6219-4a85-9dc1-aecd05fd68a3",
+    "jobStatus": "Succeeded",
+    "processorVersion": "space-excel-cad-match-v1",
+    "excelSourceId": "013edc11-a72e-465d-986d-a1fc745d56c8",
+    "preflightJobId": "092b9ab3-05a8-42ae-aba4-cbfd37ee5fdc",
+    "cadSourceId": "10c162e5-df37-4db8-afab-e03ae423c85d",
+    "cadParseJobId": "2346887c-d77e-4f91-a89c-9806721a0ea6",
+    "floorLogicalId": "2b723dc9-0f87-421e-bce0-7beefc0bb2c2",
+    "expectedContentRevision": 0,
+    "artifactId": "b3da71bb-b279-4c72-9602-f69450da26d9",
+    "artifactPayloadSha256": "d11f1b649a54e4a69577d81add50a74aabed1d538cfebbf09cea6147862bb286",
+    "fileSha256": "9851481d6cfe302b4fb52f898c47b04d929f90c623d12e12681ea089c9aa8f26",
+    "canConfirm": false,
+    "summary": {
+      "excelRackRowCount": 1,
+      "newCount": 1,
+      "updateCount": 0,
+      "unchangedCount": 0,
+      "unmatchedCount": 0,
+      "conflictCount": 0,
+      "errorCount": 0,
+      "locatableCount": 1
+    },
+    "totalRowCount": 1,
+    "returnedRowCount": 1,
+    "nextCursor": null,
+    "rows": [
+      {
+        "excelRowId": "excel-row-73dae0416cce71f8c327dfddc397c0b4",
+        "sourceSheet": "Racks",
+        "rowNumber": 2,
+        "values": {
+          "floorCode": "F1",
+          "zoneCode": "Z1",
+          "rackCode": "R-001",
+          "xMillimeters": 0,
+          "yMillimeters": 0,
+          "zMillimeters": 0,
+          "widthMillimeters": 1000,
+          "depthMillimeters": 1200,
+          "heightMillimeters": 5000,
+          "rotationZDegrees": 0,
+          "rackTemplateCode": null,
+          "lifecycleStatus": "Active"
+        },
+        "disposition": "New",
+        "cadPreviewObjectId": "cad-preview-fdad1a5cc562503e561a72975af40757",
+        "editorLogicalId": null,
+        "matchedSourceRef": "H:160",
+        "cadConfidence": 0.95,
+        "cadConfidenceBand": "High",
+        "keyEvidence": [
+          {
+            "kind": "CadRackCode",
+            "value": "R-001",
+            "candidateId": "cad-preview-fdad1a5cc562503e561a72975af40757"
+          }
+        ],
+        "differenceFields": [],
+        "errorCodes": [],
+        "location": {
+          "kind": "Entity",
+          "floorLogicalId": "2b723dc9-0f87-421e-bce0-7beefc0bb2c2",
+          "layerId": "RACK",
+          "blockName": null,
+          "sourceRef": "H:160",
+          "previewObjectId": "cad-preview-fdad1a5cc562503e561a72975af40757",
+          "bounds": {
+            "minX": 0,
+            "minY": 0,
+            "maxX": 1000,
+            "maxY": 1200
+          },
+          "anchor": {
+            "x": 500,
+            "y": 600,
+            "z": 0
+          },
+          "suggestedPaddingMillimeters": 250,
+          "canFocusCanvas": true
+        },
+        "matchEvidenceSha256": "36391a374e35aa0d5b85dc13de0b7fd94ca01d5be485a42d46a6cd4cb10732b7"
+      }
+    ],
+    "lastErrorCode": null,
+    "lastErrorSummary": null,
+    "importPreview": {
+      "schemaVersion": 1,
+      "siteId": "0b2a01e0-1332-4856-8282-07054cafd7ad",
+      "excel": {
+        "sourceId": "013edc11-a72e-465d-986d-a1fc745d56c8",
+        "fileId": "d716445a-96c6-4469-a947-8fb460adb5ce",
+        "originalName": "racks.xlsx",
+        "sha256": "34633f60e29e89893d97b99424882018ee2875d3197a83394945e45c43de7b21",
+        "sizeBytes": 9647,
+        "jobId": "092b9ab3-05a8-42ae-aba4-cbfd37ee5fdc",
+        "attemptId": "b4782603-98bb-4cae-acaa-2a749a8c739e",
+        "parserVersion": "space-excel-preflight-v1",
+        "mappingProfileId": "00000000-0000-0000-0000-000000030001",
+        "mappingProfileVersion": 1,
+        "mappingDefinitionSha256": "648cb9956bcd87732e1407f9dbcea008ae9c4ee760b41cac7d9478e2ddd92a7a"
+      },
+      "cad": {
+        "sourceId": "10c162e5-df37-4db8-afab-e03ae423c85d",
+        "fileId": "94c5e893-8032-42b4-b724-aece8ecd7c7e",
+        "originalName": "survey.dxf",
+        "sha256": "dc919c8f27c3229e9c4a240278f07819b2ed960642d983ceefc6604750b621f2",
+        "sizeBytes": 36,
+        "jobId": "2346887c-d77e-4f91-a89c-9806721a0ea6",
+        "attemptId": "e08aa7e7-3483-47e5-b859-9a44d0612c81",
+        "parserVersion": "space-cad-parse-v1",
+        "mappingProfileId": "dff018e8-3f8b-4342-b3a3-0b9eb4ea0d78",
+        "mappingProfileVersion": 1,
+        "mappingDefinitionSha256": "a573db269d38b3493da5f5c07e302cf740983e0f79916a062d277084f57fd2cf"
+      },
+      "artifactFileId": "b64badcf-5e83-4208-ad3d-20bebc5dc595",
+      "cadArtifactId": "6c97a200-c8c8-40c9-9931-e3e3ae23de82",
+      "cadArtifactFileId": "fc6cd1c4-b00f-4595-86c6-c3399e38b55c",
+      "cadArtifactFileSha256": "0f18f60deb505fae7d0e0213cdcf9d33ac549e707de75b9ddc21ae9253b11072",
+      "cadProducerJobId": "2346887c-d77e-4f91-a89c-9806721a0ea6",
+      "previewSetSha256": "b7175aea009873cc28b61fda953b14b3d46f98f19e411e2d26dedb84074821ba",
+      "providerKey": "fixture",
+      "providerVersion": "1.0",
+      "providerStatus": "UNKNOWN",
+      "coordinates": {
+        "schemaVersion": 1,
+        "sourceSha256": "dc919c8f27c3229e9c4a240278f07819b2ed960642d983ceefc6604750b621f2",
+        "unitConfirmed": true,
+        "detectedUnit": "Millimeter",
+        "detectedScaleToMillimeters": 1,
+        "confirmedUnit": "Millimeter",
+        "confirmedScaleToMillimeters": 1,
+        "sourceOriginInSourceUnits": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "floorOriginMillimeters": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "rotationZDegrees": 0,
+        "targetFloor": {
+          "floorLogicalId": "2b723dc9-0f87-421e-bce0-7beefc0bb2c2",
+          "floorCode": "F1",
+          "level": 1,
+          "elevationMillimeters": 0,
+          "coordinateSystem": "LOCAL_MM_Z_UP",
+          "boundaryBounds": {
+            "minX": -10000,
+            "minY": -10000,
+            "maxX": 20000,
+            "maxY": 20000
+          }
+        },
+        "sourceToFloorTransform": {
+          "m11": 1,
+          "m12": 0,
+          "m21": 0,
+          "m22": 1,
+          "offsetX": 0,
+          "offsetY": 0,
+          "offsetZ": 0
+        },
+        "sourceBounds": {
+          "minX": 0,
+          "minY": 0,
+          "maxX": 1000,
+          "maxY": 1200
+        },
+        "preparedBounds": {
+          "minX": 0,
+          "minY": 0,
+          "maxX": 1000,
+          "maxY": 1200
+        },
+        "transformSha256": "2f4d2d369494375411edda5669bfd0c4ea0b2402ee29ca104b9b5f192fd0ab78"
+      },
+      "originalProjectionSha256": "0ef59719b0538da4daf076dd23257b45e5b7ff61bdba05357ad3a5662b59d9ae",
+      "memberCount": 1,
+      "findingCount": 0,
+      "isCurrent": true,
+      "successorJobId": null,
+      "reviews": []
+    }
+  },
+  "lookup": {
+    "operationId": "b43ea11b-7e9a-4581-9431-adbc84edb5fe",
+    "parentJobId": "5bc6b1f8-4c36-4816-b942-e5778b5c50a7",
+    "artifactPayloadSha256": "d11f1b649a54e4a69577d81add50a74aabed1d538cfebbf09cea6147862bb286",
+    "state": "REGISTERED",
+    "reason": null,
+    "jobId": "e82bfc7e-360c-4701-b1b3-3f8d278b2509",
+    "review": {
+      "parentJobId": "5bc6b1f8-4c36-4816-b942-e5778b5c50a7",
+      "artifactPayloadSha256": "d11f1b649a54e4a69577d81add50a74aabed1d538cfebbf09cea6147862bb286",
+      "excelRowId": "excel-row-73dae0416cce71f8c327dfddc397c0b4",
+      "matchEvidenceSha256": "36391a374e35aa0d5b85dc13de0b7fd94ca01d5be485a42d46a6cd4cb10732b7",
+      "decision": "Correct",
+      "reason": "现场复尺",
+      "actorId": "f7b520d1-eec4-4b0a-93b1-2861430533be",
+      "reviewedAtUtc": "2026-12-29T19:15:43.2672914Z",
+      "before": {
+        "floorCode": "F1",
+        "zoneCode": "Z1",
+        "rackCode": "R-001",
+        "xMillimeters": 0,
+        "yMillimeters": 0,
+        "zMillimeters": 0,
+        "widthMillimeters": 1000,
+        "depthMillimeters": 1200,
+        "heightMillimeters": 5000,
+        "rotationZDegrees": 0,
+        "rackTemplateCode": null,
+        "lifecycleStatus": "Active"
+      },
+      "after": {
+        "floorCode": "F1",
+        "zoneCode": "Z1",
+        "rackCode": "R-001",
+        "xMillimeters": 27,
+        "yMillimeters": 30,
+        "zMillimeters": 0,
+        "widthMillimeters": 1000,
+        "depthMillimeters": 1200,
+        "heightMillimeters": 5000,
+        "rotationZDegrees": 0,
+        "rackTemplateCode": null,
+        "lifecycleStatus": "Active"
+      }
+    }
+  },
+  "request": {
+    "excelSourceId": "013edc11-a72e-465d-986d-a1fc745d56c8",
+    "preflightJobId": "092b9ab3-05a8-42ae-aba4-cbfd37ee5fdc",
+    "cadSourceId": "10c162e5-df37-4db8-afab-e03ae423c85d",
+    "cadParseJobId": "2346887c-d77e-4f91-a89c-9806721a0ea6",
+    "floorLogicalId": "2b723dc9-0f87-421e-bce0-7beefc0bb2c2",
+    "expectedContentRevision": 0,
+    "review": {
+      "parentJobId": "5bc6b1f8-4c36-4816-b942-e5778b5c50a7",
+      "artifactPayloadSha256": "d11f1b649a54e4a69577d81add50a74aabed1d538cfebbf09cea6147862bb286",
+      "excelRowId": "excel-row-73dae0416cce71f8c327dfddc397c0b4",
+      "matchEvidenceSha256": "36391a374e35aa0d5b85dc13de0b7fd94ca01d5be485a42d46a6cd4cb10732b7",
+      "decision": "Correct",
+      "reason": "现场复尺",
+      "xMillimeters": 27,
+      "yMillimeters": 30
+    }
+  }
+}

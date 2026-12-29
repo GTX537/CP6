@@ -71,7 +71,10 @@ public static class SpaceCadCoordinatePreparation
         ValidateConfirmation(package.Document, confirmation);
 
         var confirmedScale = ScaleToMillimeters(confirmation.ConfirmedUnit);
-        var detectedScale = package.Document.ScaleToMillimeters ?? 1m;
+        if (package.Document.Unit == SpaceCadUnit.Unknown ||
+            package.Document.ScaleToMillimeters is not > 0)
+            throw new InvalidDataException("原图单位或比例未核实，不能生成坐标变换。");
+        var detectedScale = package.Document.ScaleToMillimeters.Value;
         var scaleCorrection = confirmedScale / detectedScale;
         var rotation = NormalizeDegrees(confirmation.RotationZDegrees);
         var radians = decimal.ToDouble(rotation) * Math.PI / 180d;
@@ -163,7 +166,12 @@ public static class SpaceCadCoordinatePreparation
         if (metadata.SchemaVersion != SpaceCadCoordinateVersions.SchemaVersion
             || !metadata.UnitConfirmed
             || metadata.ConfirmedUnit == SpaceCadUnit.Unknown
-            || metadata.ConfirmedScaleToMillimeters <= 0
+            || metadata.DetectedUnit == SpaceCadUnit.Unknown
+            || metadata.DetectedScaleToMillimeters is not > 0
+            || metadata.DetectedScaleToMillimeters != ScaleToMillimeters(metadata.DetectedUnit)
+            || metadata.ConfirmedScaleToMillimeters != ScaleToMillimeters(metadata.ConfirmedUnit)
+            || metadata.TargetFloor?.CoordinateSystem != SpaceCadCoordinateVersions.TargetCoordinateSystem
+            || metadata.SourceToFloorTransform == null
             || string.IsNullOrWhiteSpace(metadata.TransformSha256)
             || !metadata.TransformSha256.Equals(
                 ComputeSha256(CanonicalMetadata(metadata with { TransformSha256 = string.Empty })),
@@ -293,9 +301,9 @@ public static class SpaceCadCoordinatePreparation
         SpaceCadBoundsV1? normalizedBounds,
         decimal? detectedScale)
     {
-        if (normalizedBounds is null)
+        if (normalizedBounds is null || detectedScale is not > 0)
             return null;
-        var scale = detectedScale ?? 1m;
+        var scale = detectedScale.Value;
         return new SpaceCadBoundsV1(
             normalizedBounds.MinX / scale,
             normalizedBounds.MinY / scale,

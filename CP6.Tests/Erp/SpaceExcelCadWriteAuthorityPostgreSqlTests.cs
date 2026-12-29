@@ -35,7 +35,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         await using var writer = await Seed();
         await using var administrator = await TenantManagementSeed();
-        await GrantSpaceDesignActions(writer, "model:edit");
+        await GrantSpaceDesignActions(writer, "model:edit", "model:read");
         var connection = writer.Db.Database.GetConnectionString()!;
         var execution = new SpaceDesignExecution(writer.Tenant, writer.User);
         var site = Guid.NewGuid();
@@ -46,6 +46,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
         var settings = SpaceDesignSettings(writer.Tenant, site);
         settings["Space__Files__RootPath"] = fileRoot;
+        settings[ImportFixtureStartup.Flag] = "1";
+        settings["ASPNETCORE_HOSTINGSTARTUPASSEMBLIES"] = "CP6.Tests";
+        settings["DOTNET_STARTUP_HOOKS"] = typeof(ImportFixtureStartup).Assembly.Location;
         if (Environment.GetEnvironmentVariable("CP6_SPACE_EXCEL_CAD_HTTP_PORT") is { } port)
             settings["ASPNETCORE_URLS"] = $"http://127.0.0.1:{port}";
         await using var host = await AuthenticationApiProcess.Start(connection, settings);
@@ -158,8 +161,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
         using var started = await SendExcelCadWrite(host, actor, start);
         var match = await ReadExcelCadResponse<StartSpaceExcelCadMatchResponse>(started, HttpStatusCode.Accepted);
-        using var files = new ServiceCollection().AddSingleton<ISpaceFileStore>(store)
-            .AddSingleton<ISpaceQuarantineStore>(store).BuildServiceProvider();
+        var registrations = new ServiceCollection().AddSingleton<ISpaceFileStore>(store)
+            .AddSingleton<ISpaceQuarantineStore>(store);
+        if (command != "preview") registrations.AddSingleton<ISpaceImportQualification, SimulatedImportQualification>();
+        using var files = registrations.BuildServiceProvider();
         using var mainAuthority = new ServiceCollection()
             .AddScoped<ITenantContext, TenantContext>()
             .AddScoped(provider => new CP6Context(
@@ -175,14 +180,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await using var content = await store.OpenQuarantinedReadAsync(execution.TenantId, matchFile.Id, matchFile.StorageKey);
         using var streamReader = new StreamReader(content);
         var preview = SpaceExcelCadMatchArtifact.Deserialize(await streamReader.ReadToEndAsync());
-        Assert.True(preview.Preview.CanConfirm, JsonSerializer.Serialize(preview.Preview));
+        Assert.Equal(command != "preview", preview.Preview.CanConfirm);
         Assert.Equal(1, preview.Preview.Summary.NewCount);
         var confirmRequest = new ConfirmSpaceExcelCadMatchRequest(true, artifact.Id, preview.ArtifactPayloadSha256,
             version.ContentRevision, lease.ClientInstanceId, lease.LeaseId, floor.Revision);
         var confirmPath = $"{matchPath}/{match.JobId:D}/confirmations";
         var confirm = new ExcelCadWriteInput(confirmPath, confirmRequest, Guid.NewGuid().ToString("N"), "Space_Job", HttpStatusCode.Accepted,
             $"excel-cad-apply:{version.Id:N}:{match.JobId:N}", "space.excel-cad-match.confirm", "applyJobId", request.ExcelSourceId, SpaceJobType.ExcelCadApply);
-        if (command == "confirm")
+        if (command is "confirm" or "preview")
             return confirm;
 
         using var confirmed = await SendExcelCadWrite(host, actor, confirm);
@@ -202,13 +207,37 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
     private static async Task<StartSpaceExcelCadMatchRequest> SeedExcelCadPreviewReady(SpaceContext space, SpaceDesignExecution execution,
         SpaceModelVersion version, SpaceFloorRevision floor, FileSystemSpaceFileStore store, SpaceExcelMappingProfileDto excelProfile,
-        byte[]? workbook = null)
+        byte[]? workbook = null, Guid? uploadedExcel = null, Guid? uploadedCad = null)
     {
         var tenant = execution.TenantId;
         const string workbookMediaType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-        var excelFile = await WriteExcelCadFixtureFile(store, tenant, "racks.xlsx", workbookMediaType,
-            SpaceFileRetentionClass.Source, workbook ?? BuildExcelCadWorkbook(floor.FloorCode, excelProfile.Definition));
-        var excel = SpaceModelSource.CreateFileSource(tenant, version.Id, SpaceSourceType.Excel, excelFile, "racks.xlsx");
+        async Task<(SpaceFile File, SpaceModelSource Source)> Scanned(Guid? id, string name, string mediaType,
+            SpaceSourceType type, byte[] bytes)
+        {
+            if (id == null)
+            {
+                var file = await WriteExcelCadFixtureFile(store, tenant, name, mediaType, SpaceFileRetentionClass.Source, bytes);
+                var source = SpaceModelSource.CreateFileSource(tenant, version.Id, type, file, name);
+                space.AddRange(file, source);
+                return (file, source);
+            }
+            var pending = await space.Sources.SingleAsync(s => s.Id == id);
+            var original = await space.Files.SingleAsync(f => f.Id == pending.FileId);
+            Assert.Equal(ExcelCadHash(bytes), original.Sha256);
+            Assert.Equal(SpaceSourceState.Scanning, pending.State);
+            original.BeginScanning();
+            original.MarkClean("fixture", "1.0");
+            pending.CompleteFileScan(original);
+            var scan = await space.Jobs.SingleAsync(j => j.JobType == SpaceJobType.FileScan && j.SubjectId == original.Id);
+            var now = DateTime.UtcNow;
+            var attempt = scan.Claim("fixture", "1.0", now, TimeSpan.FromMinutes(1));
+            attempt.Succeed(now);
+            scan.Complete(attempt.Id, attempt.WorkerId, now, "{}");
+            space.Add(attempt);
+            return (original, pending);
+        }
+        var (_, excel) = await Scanned(uploadedExcel, "racks.xlsx", workbookMediaType, SpaceSourceType.Excel,
+            workbook ?? BuildExcelCadWorkbook(floor.FloorCode, excelProfile.Definition));
         excel.ConfigureImport(SpaceExcelPreflightJobProcessor.Version, excelProfile.Id, excelProfile.Version, null, null, null);
         excel.BeginParsing();
         excel.MarkPreviewReady();
@@ -216,8 +245,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             new SpaceExcelPreflightJobPayload(1, version.Id, excel.Id, excelProfile.Id, excelProfile.Version, excelProfile.DefinitionHash));
 
         var cadSample = SourceUploadSample.For("cad", version.Id);
-        var cad = await WriteExcelCadFixtureFile(store, tenant, cadSample.Name, cadSample.ContentType, SpaceFileRetentionClass.Source, cadSample.Bytes);
-        var cadSource = SpaceModelSource.CreateFileSource(tenant, version.Id, SpaceSourceType.Dxf, cad, cadSample.Name);
+        var (cad, cadSource) = await Scanned(uploadedCad, cadSample.Name, cadSample.ContentType, SpaceSourceType.Dxf, cadSample.Bytes);
         var conversion = new SpaceCadConversionRequest(tenant, Guid.NewGuid(), cadSource.Id, cad.Sha256!, SpaceCadSourceFormat.Dxf, "fixture", "1.0");
         var bounds = new SpaceCadBoundsV1(0, 0, 1000, 1200);
         var entity = new SpaceCadIrEntityV1("H:160", SpaceCadIrEntityType.ClosedPolyline, "LWPOLYLINE", "RACK", null,
@@ -248,7 +276,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             new SpaceCadParseJobPayload(SpaceCadParsePayloadVersions.Current, version.Id, cadSource.Id, cad.Id, cad.Sha256!,
                 SpaceCadSourceFormat.Dxf, floor.LogicalId, SpaceCadUnit.Millimeter, 1, coordinates, semantic.CoordinateTransformSha256,
                 profile.ProfileId, profile.Version, profile.DefinitionSha256, semantic.MappingPreviewSha256,
-                version.ContentRevision, version.ContentHash, null, null));
+                version.ContentRevision, version.ContentHash, conversion.ConverterId, semantic.SemanticPreviewSha256,
+                PreferredProviderVersion: conversion.ConverterVersion));
         var preview = SpaceCadPreviewSet.Create(tenant, version.Id, cadSource.Id, cadParse.Id, semantic, diagnostics,
             version.ContentRevision, version.ContentHash);
         var previewFile = await WriteExcelCadFixtureFile(store, tenant, "cad-preview.json", "application/json",
@@ -257,7 +286,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             SpaceArtifactType.PreviewSet, SpaceCadPreviewSetVersions.ArtifactSchema);
         artifact.AttachToJob(cadParse);
         var zone = SpaceZoneRevision.Create(tenant, version.Id, Guid.NewGuid(), floor.LogicalId, "Z1", 0, "Zone 1");
-        space.AddRange(excelFile, excel, cad, cadSource, previewFile, artifact, zone);
+        space.AddRange(previewFile, artifact, zone);
         await space.SaveChangesAsync();
         space.ChangeTracker.Clear();
         return new(excel.Id, preflight.Id, cadSource.Id, cadParse.Id, floor.LogicalId, version.ContentRevision);

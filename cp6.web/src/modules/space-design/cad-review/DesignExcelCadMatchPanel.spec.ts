@@ -2,16 +2,25 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
+import fixture from './importPreview.fixture.json'
+import { matchesLookup, reviewable, sameId, samePreview, type PendingReview } from './importReview'
+import type { MatchPage, ReviewLookup } from '@/api/space/designExcelCadMatch'
 import { designExcelCadMatchApi } from '@/api/space/designExcelCadMatch'
 import DesignExcelCadMatchPanel from './DesignExcelCadMatchPanel.vue'
 
 vi.mock('@/api/space/designExcelCadMatch', () => ({
   designExcelCadMatchApi: {
     get: vi.fn(),
+    start: vi.fn(),
+    lookup: vi.fn(),
+    download: vi.fn(),
     confirm: vi.fn(),
     getConfirmation: vi.fn(),
   },
 }))
+
+const identity = vi.hoisted(() => ({ value: 'test-A' }))
+vi.mock('@/auth/identity', () => ({ identityStamp: () => identity.value, AUTH_EVENT: 'test-identity' }))
 
 const response = {
   jobId: 'job-1',
@@ -70,10 +79,13 @@ const editableProps = {
 }
 
 describe('DesignExcelCadMatchPanel', () => {
-  afterEach(() => vi.useRealTimers())
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
   beforeEach(() => {
     vi.clearAllMocks()
+    identity.value = 'test-A'
+    localStorage.clear()
+    vi.stubGlobal('navigator', { locks: { request: async (_: string, _options: unknown, action: (lock: object) => Promise<void>) => action({}) } })
     vi.mocked(designExcelCadMatchApi.get).mockResolvedValue(response as never)
     vi.mocked(designExcelCadMatchApi.confirm).mockResolvedValue({
       matchJobId: 'job-1',
@@ -96,6 +108,51 @@ describe('DesignExcelCadMatchPanel', () => {
         historyCommandCount: 3,
       },
     } as never)
+  })
+
+  it('换作业后忽略迟到的成功和失败，撤去前一份预览', async () => {
+    let complete!: (value: never) => void
+    let fail!: (error: Error) => void
+    vi.mocked(designExcelCadMatchApi.get)
+      .mockReturnValueOnce(new Promise(resolve => { complete = resolve }))
+      .mockReturnValueOnce(new Promise((_, reject) => { fail = reject }))
+      .mockResolvedValueOnce({ ...response, jobId: 'job-3',
+        rows: [{ ...response.rows[0], values: { rackCode: 'R-003' } }] } as never)
+    const wrapper = mount(DesignExcelCadMatchPanel, {
+      props: editableProps, global: { plugins: [ElementPlus] },
+    })
+    await wrapper.setProps({ jobId: 'job-2' })
+    await wrapper.setProps({ jobId: 'job-3' })
+    await flushPromises()
+    expect(wrapper.text()).toContain('R-003')
+    complete(response as never)
+    fail(new Error('旧作业失败'))
+    await flushPromises()
+    expect(wrapper.text()).toContain('R-003')
+    expect(wrapper.text()).not.toContain('R-001')
+    expect(wrapper.find('[data-test="match-error"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('只读显示固定来源和坐标，未知许可不能确认', async () => {
+    vi.mocked(designExcelCadMatchApi.get).mockResolvedValueOnce({
+      ...response, canConfirm: false,
+      importPreview: {
+        providerStatus: 'UNKNOWN', memberCount: 3, isCurrent: true,
+        excel: { originalName: '货架.xlsx', parserVersion: 'excel-v1', mappingProfileVersion: 2 },
+        cad: { originalName: '仓库.dxf', parserVersion: 'cad-v3', mappingProfileVersion: 7 },
+        coordinates: { confirmedUnit: 'Meter', confirmedScaleToMillimeters: 1000,
+          targetFloor: { coordinateSystem: 'LOCAL_MM_Z_UP' } },
+      },
+    } as never)
+    const wrapper = mount(DesignExcelCadMatchPanel, {
+      props: editableProps, global: { plugins: [ElementPlus] },
+    })
+    await flushPromises()
+    for (const field of ['货架.xlsx', '仓库.dxf', 'cad-v3', 'LOCAL_MM_Z_UP', '1000', '许可未核实'])
+      expect(wrapper.text()).toContain(field)
+    expect(wrapper.get('[data-test="confirm-match"]').attributes('disabled')).toBeDefined()
+    wrapper.unmount()
   })
 
   it('loads only server-authoritative rows and emits a locate intent', async () => {
@@ -223,5 +280,208 @@ describe('DesignExcelCadMatchPanel', () => {
         historyCommandCount: 3,
       },
     })
+  })
+
+  function fullPage() {
+    const source = (name: string, sourceId: string, jobId: string) => ({
+      sourceId, jobId, fileId: name, attemptId: 'attempt-1', originalName: name,
+      sha256: 'b'.repeat(64), parserVersion: 'v1', mappingProfileVersion: 1,
+      mappingDefinitionSha256: 'e'.repeat(64), mappingProfileId: 'mapping', sizeBytes: 300,
+    })
+    return {
+      ...response, canConfirm: false,
+      rows: [{ ...response.rows[0], values: { rackCode: 'R-001', xMillimeters: 0, yMillimeters: 20 } }],
+      importPreview: {
+        schemaVersion: 1, siteId: 'site-1', providerStatus: 'UNKNOWN', isCurrent: true, reviews: [], memberCount: 1,
+        excel: source('原表.xlsx', 'excel-1', 'preflight-1'), cad: source('原图.dxf', 'cad-1', 'cad-job-1'),
+        coordinates: { unitConfirmed: true, confirmedUnit: 'Millimeter', confirmedScaleToMillimeters: 1,
+          sourceSha256: 'b'.repeat(64), transformSha256: 'f'.repeat(64),
+          targetFloor: { coordinateSystem: 'LOCAL_MM_Z_UP', floorLogicalId: 'floor-1' } },
+      },
+    } as unknown as MatchPage
+  }
+
+  function accepted(record: PendingReview): ReviewLookup {
+    return { operationId: record.key, parentJobId: 'JOB-1', artifactPayloadSha256: 'a'.repeat(64),
+      state: 'REGISTERED', jobId: 'job-4', review: {
+        ...record.body.review, actorId: 'user-1', reviewedAtUtc: '2026-12-29T12:34:00.000Z',
+        before: record.before, after: { ...record.before, xMillimeters: 22, yMillimeters: 20 },
+      } }
+  }
+
+  it('提交时先保存原编号，卸载重挂只读查回，换身份立即撤下原预览', async () => {
+    const current = fullPage()
+    vi.mocked(designExcelCadMatchApi.get).mockResolvedValue(current)
+    let resume!: (response: never) => void
+    vi.mocked(designExcelCadMatchApi.start).mockImplementationOnce(() => {
+      expect(localStorage.length).toBe(1)
+      return new Promise(resolve => { resume = resolve })
+    })
+    const open = () => mount(DesignExcelCadMatchPanel, { props: editableProps, global: { plugins: [ElementPlus] } })
+    const first = open()
+    await flushPromises()
+    await first.get('[aria-label="审核原行"]').setValue('row-1')
+    await first.get('[aria-label="校正 X"]').setValue(22)
+    await first.get('[aria-label="审核理由"]').setValue('现场复尺')
+    await first.get('[data-test="review"]').trigger('click')
+    await flushPromises()
+    expect(designExcelCadMatchApi.start).toHaveBeenCalledTimes(1)
+    const saved = JSON.parse(localStorage.getItem(localStorage.key(0)!)!) as PendingReview
+    expect(saved.body.review).toMatchObject({ xMillimeters: 22, yMillimeters: 20, reason: '现场复尺' })
+    expect(designExcelCadMatchApi.start).toHaveBeenCalledWith('version-1', saved.body, saved.key)
+    first.unmount()
+    vi.mocked(designExcelCadMatchApi.lookup).mockResolvedValueOnce(accepted(saved))
+    const again = open()
+    await flushPromises()
+    expect(designExcelCadMatchApi.lookup).toHaveBeenCalledWith('version-1', 'job-1', saved.key)
+    expect(again.find('[data-test="open-successor"]').exists()).toBe(true)
+    expect(localStorage.length).toBe(0)
+    expect(designExcelCadMatchApi.start).toHaveBeenCalledTimes(1)
+    identity.value = 'test-B'
+    window.dispatchEvent(new Event('test-identity'))
+    resume({ jobId: 'job-4' } as never)
+    await flushPromises()
+    expect(again.text()).not.toContain('原图.dxf')
+    expect(again.text()).not.toContain('R-001')
+    expect(designExcelCadMatchApi.lookup).toHaveBeenCalledTimes(1)
+    again.unmount()
+  })
+
+  it('校正回执要求两侧原行、证据和坐标存在，不能两侧同缺或单侧缺失', () => {
+    const page = fullPage()
+    const record: PendingReview = {
+      stamp: 'test-A', key: 'key', version: 'VERSION-1', before: { xMillimeters: 0, yMillimeters: 20 },
+      body: { ...response, review: { parentJobId: 'job-1', artifactPayloadSha256: 'a'.repeat(64),
+        excelRowId: 'row-1', matchEvidenceSha256: 'c'.repeat(64), decision: 'Correct',
+        reason: '复尺', xMillimeters: 22, yMillimeters: 20 } },
+    }
+    expect(sameId('{A03D2097-38D3-4261-8230-99A5407C13E4}', 'a03d209738d34261823099a5407c13e4')).toBe(true)
+    expect(sameId(undefined, undefined)).toBe(false)
+    expect(samePreview(page, record)).toBe(true)
+    expect(matchesLookup(record, accepted(record))).toBe(true)
+    for (const key of ['parentJobId', 'artifactPayloadSha256', 'excelRowId', 'matchEvidenceSha256',
+      'decision', 'reason', 'xMillimeters', 'yMillimeters']) {
+      const input = structuredClone(record)
+      const result = structuredClone(accepted(record))
+      const after = key.endsWith('Millimeters') ? result.review!.after : result.review!
+      Reflect.deleteProperty(after, key)
+      expect(matchesLookup(input, result), key).toBe(false)
+      Reflect.deleteProperty(input.body.review, key)
+      expect(matchesLookup(input, result), key).toBe(false)
+    }
+    const damaged = accepted(record)
+    damaged.review!.before = { xMillimeters: Number.NaN, yMillimeters: 20 }
+    expect(matchesLookup(record, damaged)).toBe(false)
+    Reflect.deleteProperty(page, 'floorLogicalId')
+    Reflect.deleteProperty(record.body, 'floorLogicalId')
+    expect(samePreview(page, record)).toBe(false)
+  })
+
+  it('刷新撤权后清空来源、坐标、前次结果和按钮', async () => {
+    vi.mocked(designExcelCadMatchApi.get).mockResolvedValueOnce(fullPage()).mockRejectedValueOnce(new Error('404'))
+    const wrapper = mount(DesignExcelCadMatchPanel, { props: editableProps, global: { plugins: [ElementPlus] } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('原图.dxf')
+    await wrapper.findAll('button').find(b => b.text().includes('应用筛选'))!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('原图.dxf')
+    expect(wrapper.text()).not.toContain('R-001')
+    expect(wrapper.find('[data-test="review"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it.each([400, 404, 409, 422, 503, 0])('首次与重试收到 %i 后，只按原编号查回，断线或撤权不清记录', async status => {
+    vi.mocked(designExcelCadMatchApi.get).mockResolvedValue(fullPage())
+    const error = status ? { response: { status, data: { code: 'SPACE_CONCURRENCY_CONFLICT' } } } : new Error()
+    vi.mocked(designExcelCadMatchApi.start).mockRejectedValue(error)
+    vi.mocked(designExcelCadMatchApi.lookup).mockImplementation(async (_, parentJobId, operationId) => ({
+      operationId, parentJobId, state: 'UNREGISTERED', artifactPayloadSha256: 'a'.repeat(64),
+    }))
+    const wrapper = mount(DesignExcelCadMatchPanel, { props: editableProps, global: { plugins: [ElementPlus] } })
+    await flushPromises()
+    await wrapper.get('[aria-label="审核原行"]').setValue('row-1')
+    await wrapper.get('[aria-label="校正 X"]').setValue(22)
+    await wrapper.get('[aria-label="审核理由"]').setValue('现场复尺')
+    await wrapper.get('[data-test="review"]').trigger('click')
+    await flushPromises()
+    const original = localStorage.getItem(localStorage.key(0)!)
+    expect(original).toBeTruthy()
+    const retry = wrapper.findAll('button').find(b => b.text() === '原编号重试')!
+    await retry.trigger('click')
+    await flushPromises()
+    expect(designExcelCadMatchApi.start).toHaveBeenCalledTimes(2)
+    const calls = vi.mocked(designExcelCadMatchApi.start).mock.calls
+    expect(calls[0]).toEqual(calls[1])
+    expect(localStorage.getItem(localStorage.key(0)!)).toBe(original)
+    vi.mocked(designExcelCadMatchApi.lookup).mockRejectedValueOnce(error)
+    await wrapper.findAll('button').find(b => b.text() === '查回审核记录')!.trigger('click')
+    await flushPromises()
+    expect(localStorage.getItem(localStorage.key(0)!)).toBe(original)
+    expect(wrapper.text()).toContain('审核结果尚未核实')
+    vi.spyOn(window, 'confirm').mockReturnValueOnce(true)
+    await wrapper.findAll('button').find(b => b.text() === '核实后结束')!.trigger('click')
+    await flushPromises()
+    expect(localStorage.length).toBe(0)
+    wrapper.unmount()
+  })
+
+  it.each(['SOURCE_STALE', 'SUCCESSOR_EXISTS'])('查回明确未登记并拒绝 %s，核实结束时再查一次', async reason => {
+    vi.mocked(designExcelCadMatchApi.get).mockResolvedValue(fullPage())
+    vi.mocked(designExcelCadMatchApi.start).mockRejectedValueOnce(new Error())
+    vi.mocked(designExcelCadMatchApi.lookup).mockImplementation(async (_, parentJobId, operationId) => ({
+      operationId, parentJobId, reason, state: 'REJECTED', artifactPayloadSha256: 'a'.repeat(64),
+    }))
+    const wrapper = mount(DesignExcelCadMatchPanel, { props: editableProps, global: { plugins: [ElementPlus] } })
+    await flushPromises()
+    await wrapper.get('[aria-label="审核原行"]').setValue('row-1')
+    await wrapper.get('[aria-label="校正 X"]').setValue(22)
+    await wrapper.get('[aria-label="审核理由"]').setValue('现场复尺')
+    await wrapper.get('[data-test="review"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('来源已变化或已有后续预览')
+    expect(localStorage.length).toBe(1)
+    vi.spyOn(window, 'confirm').mockReturnValueOnce(true)
+    vi.mocked(designExcelCadMatchApi.lookup).mockRejectedValueOnce(new Error())
+    await wrapper.findAll('button').find(b => b.text() === '核实后结束')!.trigger('click')
+    await flushPromises()
+    expect(designExcelCadMatchApi.lookup).toHaveBeenCalledTimes(2)
+    expect(localStorage.length).toBe(1)
+    wrapper.unmount()
+  })
+
+  it('隔离主机真实序列化样本逐字段核对原件与查回', () => {
+    const page = fixture.page as unknown as MatchPage
+    const record: PendingReview = {
+      stamp: 'test-A', key: fixture.lookup.operationId, version: fixture.page.modelVersionId,
+      body: fixture.request as PendingReview['body'],
+      before: fixture.page.rows[0]!.values as unknown as PendingReview['before'],
+    }
+    const result = fixture.lookup as unknown as ReviewLookup
+    expect(reviewable(page)).toBe(true)
+    expect(samePreview(page, record)).toBe(true)
+    expect(matchesLookup(record, result)).toBe(true)
+    for (const field of ['jobId', 'modelVersionId', 'artifactPayloadSha256', 'expectedContentRevision',
+      'excelSourceId', 'cadSourceId', 'cadParseJobId', 'preflightJobId', 'floorLogicalId']) {
+      const bad = structuredClone(page)
+      Reflect.deleteProperty(bad, field)
+      expect(samePreview(bad, record), field).toBe(false)
+    }
+    for (const field of ['operationId', 'parentJobId', 'artifactPayloadSha256', 'jobId', 'state', 'review']) {
+      const bad = structuredClone(result)
+      Reflect.deleteProperty(bad, field)
+      expect(matchesLookup(record, bad), field).toBe(false)
+    }
+    for (const field of Object.keys(result.review!)) {
+      const bad = structuredClone(result)
+      Reflect.deleteProperty(bad.review!, field)
+      expect(matchesLookup(record, bad), field).toBe(false)
+    }
+    for (const group of ['before', 'after'] as const) {
+      for (const field of Object.keys(result.review![group])) {
+        const bad = structuredClone(result)
+        Reflect.set(bad.review![group], field, '变更')
+        expect(matchesLookup(record, bad), group + field).toBe(false)
+      }
+    }
   })
 })

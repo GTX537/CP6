@@ -1,3 +1,4 @@
+using CP6.Core.Persistence;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -31,137 +32,168 @@ public sealed class SpaceExcelCadMatchService(
         ArgumentNullException.ThrowIfNull(request);
         EnsureExecutionContext();
         ValidateRequest(versionId, request);
-        if (await SpaceFrozenWriteGate.IsFrozenAsync(context, versionId, cancellationToken))
+        return await RunAsync(true, async () =>
         {
-            var model = await (from v in context.Versions.AsNoTracking() join m in context.Models.AsNoTracking()
-                on v.ModelId equals m.Id where v.Id == versionId select m).SingleOrDefaultAsync(cancellationToken)
-                ?? throw NotFound();
+            var model = await (from v in context.Versions.AsNoTracking()
+                join m in context.Models.AsNoTracking() on v.ModelId equals m.Id
+                where v.Id == versionId select m).SingleOrDefaultAsync(cancellationToken) ?? throw NotFound();
             EnsureWritable(model);
-            await SpaceFrozenWriteGate.DiscloseAsync(context, versionId, writeAuthority, cancellationToken);
-            var frozenOperation = $"excel-cad-match:{versionId:N}";
-            return await ReadReplayAsync(frozenOperation, IdempotencyKeyHash(frozenOperation, idempotencyKey),
-                Hash(JsonSerializer.Serialize(request, JsonOptions)), cancellationToken) ?? throw SpaceFrozenWriteGate.Rejected();
-        }
-        await ValidateStartAuthorityAsync(versionId, request, cancellationToken);
-
-        var payload = new SpaceExcelCadMatchJobPayload(
-            SpaceExcelCadMatchArtifactVersions.SchemaVersion,
-            versionId,
-            request.ExcelSourceId,
-            request.PreflightJobId,
-            request.CadSourceId,
-            request.CadParseJobId,
-            request.FloorLogicalId,
-            request.ExpectedContentRevision);
-        var payloadJson = JsonSerializer.Serialize(payload, JsonOptions);
-        var inputHash = Hash(payloadJson);
-        var enqueue = new SpaceJobEnqueueRequest(
-            SpaceJobType.ExcelCadMatch,
-            SpaceJobSubjectType.ModelSource,
-            request.ExcelSourceId,
-            inputHash,
-            SpaceExcelCadMatchJobProcessor.Version,
-            VariantKey: $"{versionId:N}:{request.FloorLogicalId:N}",
-            MaxAttempts: 5,
-            PayloadJson: payloadJson);
-        var businessKey = SpaceJobBusinessKey.Create(enqueue);
-        var operation = $"excel-cad-match:{versionId:N}";
-        var keyHash = IdempotencyKeyHash(operation, idempotencyKey);
-        var requestHash = Hash(JsonSerializer.Serialize(request, JsonOptions));
-        var replay = await ReadReplayAsync(
-            operation,
-            keyHash,
-            requestHash,
-            cancellationToken);
-        if (replay is not null)
-            return replay;
-
-        await using var transaction = context.Database.IsRelational()
-            ? await SpaceDesignWriteTransaction.BeginForPermissionAsync(
-                context, writeAuthority, SpaceDesignWriteTransaction.ModelEditPermission, cancellationToken)
-            : null;
-        var committing = false;
-        try
-        {
-            var concurrentReplay = await ReadReplayAsync(
-                operation,
-                keyHash,
-                requestHash,
-                cancellationToken);
-            if (concurrentReplay is not null)
+            var operation = $"excel-cad-match:{versionId:N}";
+            var keyHash = IdempotencyKeyHash(operation, idempotencyKey);
+            var requestHash = Hash(JsonSerializer.Serialize(request, JsonOptions));
+            var replay = await ReadReplayAsync(operation, keyHash, requestHash, cancellationToken);
+            if (replay != null)
             {
-                if (transaction is not null)
-                {
-                    committing = true;
-                    await SpaceDesignWriteTransaction.CommitAsync(context, writeAuthority, transaction, cancellationToken);
-                }
-                return concurrentReplay;
+                await LoadReadableJobAsync(versionId, replay.JobId, cancellationToken);
+                return replay;
             }
-
-            await ValidateStartAuthorityAsync(versionId, request, cancellationToken);
-            var job = await context.Jobs.SingleOrDefaultAsync(
-                item =>
-                    item.JobType == SpaceJobType.ExcelCadMatch &&
-                    item.BusinessKey == businessKey &&
-                    (item.Status == SpaceJobStatus.Queued ||
-                     item.Status == SpaceJobStatus.Running),
-                cancellationToken);
-            var reused = job is not null;
+            var input = await ValidateStartAuthorityAsync(versionId, request, cancellationToken);
             var now = RequireUtcNow();
-            if (job is null)
+            SpaceImportReviewV1? review = null;
+            if (request.Review is { } change)
             {
-                job = SpaceJob.CreateQueued(
-                    execution.TenantId,
-                    enqueue.JobType,
-                    enqueue.SubjectType,
-                    enqueue.SubjectId,
-                    businessKey,
-                    enqueue.InputHash,
-                    enqueue.Priority,
-                    enqueue.MaxAttempts,
-                    execution.ActorId,
-                    now,
-                    CorrelationId(),
-                    enqueue.PayloadJson);
+                var scope = await LoadReadableJobAsync(versionId, change.ParentJobId, cancellationToken);
+                if (scope.Job.Status != SpaceJobStatus.Succeeded || scope.Payload.Input != input ||
+                    scope.Payload.FloorLogicalId != request.FloorLogicalId ||
+                    scope.Payload.ExcelSourceId != request.ExcelSourceId || scope.Payload.CadSourceId != request.CadSourceId ||
+                    scope.Payload.PreflightJobId != request.PreflightJobId || scope.Payload.CadParseJobId != request.CadParseJobId ||
+                    await SpaceImportPreviewService.SuccessorAsync(context, change.ParentJobId, cancellationToken) != null)
+                    throw SpaceImportPreviewService.Stale();
+                var parent = (await CompletedAsync(scope, cancellationToken)).Value;
+                if (parent.Import?.SiteId != model.SiteId ||
+                    !await SpaceImportPreviewService.CurrentAsync(context, scope.Version, parent, cancellationToken))
+                    throw SpaceImportPreviewService.Stale();
+                review = SpaceImportPreviewService.Review(parent, change, execution.ActorId, now);
+            }
+            var payload = new SpaceExcelCadMatchJobPayload(SpaceExcelCadMatchArtifactVersions.SchemaVersion,
+                versionId, request.ExcelSourceId, request.PreflightJobId, request.CadSourceId, request.CadParseJobId,
+                request.FloorLogicalId, request.ExpectedContentRevision) { Input = input, Review = review };
+            var payloadJson = JsonSerializer.Serialize(payload, JsonOptions);
+            var enqueue = new SpaceJobEnqueueRequest(SpaceJobType.ExcelCadMatch, SpaceJobSubjectType.ModelSource,
+                request.ExcelSourceId, Hash(payloadJson), SpaceExcelCadMatchJobProcessor.Version,
+                VariantKey: $"{versionId:N}:{request.FloorLogicalId:N}", MaxAttempts: 5, PayloadJson: payloadJson);
+            // 同一原预览只能有一个在途或已成功的审核后继。不同审核人也争用同一业务键。
+            var businessKey = review == null ? SpaceJobBusinessKey.Create(enqueue) :
+                SpaceImportPreviewService.ReviewKey(review.ParentJobId);
+            var job = review != null ? null : await context.Jobs.SingleOrDefaultAsync(item =>
+                item.JobType == SpaceJobType.ExcelCadMatch && item.BusinessKey == businessKey &&
+                (item.Status == SpaceJobStatus.Queued || item.Status == SpaceJobStatus.Running), cancellationToken);
+            var reused = job != null;
+            if (job == null)
+            {
+                job = SpaceJob.CreateQueued(execution.TenantId, enqueue.JobType, enqueue.SubjectType,
+                    enqueue.SubjectId, businessKey, enqueue.InputHash, enqueue.Priority, enqueue.MaxAttempts,
+                    execution.ActorId, now, CorrelationId(), payloadJson);
                 context.Jobs.Add(job);
-                await context.SaveChangesAsync(cancellationToken);
             }
-
             var response = Response(job, versionId, replay: reused);
-            context.IdempotencyRecords.Add(SpaceIdempotencyRecord.Create(
-                execution.TenantId,
-                execution.ActorId,
-                operation,
-                keyHash,
-                requestHash,
-                JsonSerializer.Serialize(response, JsonOptions),
-                202,
-                now.AddHours(24),
-                now.AddDays(90)));
+            context.IdempotencyRecords.Add(SpaceIdempotencyRecord.Create(execution.TenantId, execution.ActorId,
+                operation, keyHash, requestHash, JsonSerializer.Serialize(response, JsonOptions), 202,
+                now.AddHours(24), now.AddDays(90)));
             await context.SaveChangesAsync(cancellationToken);
-            if (transaction is not null)
-            {
-                committing = true;
-                await SpaceDesignWriteTransaction.CommitAsync(context, writeAuthority, transaction, cancellationToken);
-            }
             return response;
-        }
-        catch (DbUpdateException) when (!committing)
+        }, cancellationToken);
+    }
+
+    private async Task<T> RunAsync<T>(bool write, Func<Task<T>> action, CancellationToken ct)
+    {
+        if (!context.Database.IsRelational()) return await action();
+        if (context.Database.IsNpgsql() && writeAuthority == null) throw NotFound();
+        if (context.Database.CurrentTransaction != null || System.Transactions.Transaction.Current != null ||
+            context.ChangeTracker.HasChanges())
+            throw Conflict("导入预览需要独立的事务。", "reload-match-inputs");
+        for (var attempt = 1; ; attempt++)
         {
-            if (transaction is not null)
-                await transaction.RollbackAsync(CancellationToken.None);
-            context.ChangeTracker.Clear();
-            var concurrentReplay = await ReadReplayAsync(
-                operation,
-                keyHash,
-                requestHash,
-                cancellationToken);
-            if (concurrentReplay is not null)
-                return concurrentReplay;
-            throw Conflict(
-                "The model or authoritative inputs changed while matching was queued.",
-                "reload-match-inputs");
+            try
+            {
+                await using var transaction = await SpaceDesignWriteTransaction.BeginAsync(context, writeAuthority,
+                    ct, write ? SpaceDesignWriteTransaction.ModelEditPermission : null, "space:model:read");
+                var result = await action();
+                try
+                {
+                    await SpaceDesignWriteTransaction.CommitAsync(context, writeAuthority, transaction, ct);
+                    return result;
+                }
+                catch
+                {
+                    if (result is SpaceImportDownload file) await file.Content.DisposeAsync();
+                    throw;
+                }
+            }
+            catch (Exception error) when (DatabaseFailureClassifier.Classify(error).SqlState is "40001" or "40P01" or "23505")
+            {
+                context.ChangeTracker.Clear();
+                if (attempt >= 3) throw Conflict("预览或权限发生变化，请重新核对。", "reload-match-inputs");
+            }
+            catch (SpaceProblemException e) when (e.StatusCode is 403 or 404) { throw NotFound(); }
+            finally
+            {
+                if (write) context.ChangeTracker.Clear();
+            }
         }
+    }
+
+    public Task<SpaceImportReviewLookup> LookupReviewAsync(Guid versionId, Guid jobId, Guid operationId, CancellationToken ct)
+    {
+        EnsureExecutionContext();
+        return RunAsync(false, async () =>
+        {
+            var scope = await LoadReadableJobAsync(versionId, jobId, ct);
+            if (scope.Job.Status != SpaceJobStatus.Succeeded || operationId == Guid.Empty) throw NotFound();
+            var original = (await CompletedAsync(scope, ct)).Value;
+            if (original.Import == null) throw NotFound();
+            var operation = $"excel-cad-match:{versionId:N}";
+            var key = IdempotencyKeyHash(operation, operationId.ToString("D"));
+            var recorded = await context.IdempotencyRecords.AsNoTracking().SingleOrDefaultAsync(x =>
+                x.Operation == operation && x.PrincipalId == execution.ActorId && x.IdempotencyKeyHash == key, ct);
+            if (recorded == null)
+            {
+                var reason = !await SpaceImportPreviewService.CurrentAsync(context, scope.Version, original, ct)
+                    ? "SOURCE_STALE" : await SpaceImportPreviewService.SuccessorAsync(context, jobId, ct) != null
+                    ? "SUCCESSOR_EXISTS" : null;
+                return new SpaceImportReviewLookup(operationId, jobId, original.ArtifactPayloadSha256,
+                    reason == null ? "UNREGISTERED" : "REJECTED", reason, null, null);
+            }
+            var accepted = JsonSerializer.Deserialize<StartSpaceExcelCadMatchResponse>(recorded.ResponseJson, JsonOptions)
+                ?? throw ArtifactInvalid("无法读取原审核受理记录。");
+            var successor = await LoadReadableJobAsync(versionId, accepted.JobId, ct);
+            if (successor.Payload.Review is not { } review || review.ParentJobId != jobId ||
+                review.ArtifactPayloadSha256 != original.ArtifactPayloadSha256 ||
+                review.ActorId != execution.ActorId || successor.Job.RequestedBy != execution.ActorId ||
+                successor.Payload.Input != scope.Payload.Input)
+                throw NotFound();
+            return new SpaceImportReviewLookup(operationId, jobId, original.ArtifactPayloadSha256,
+                "REGISTERED", null, accepted.JobId, review);
+        }, ct);
+    }
+
+    public Task<SpaceImportDownload> DownloadAsync(Guid versionId, Guid jobId, Guid fileId,
+        CancellationToken cancellationToken = default)
+    {
+        EnsureExecutionContext();
+        return RunAsync(false, async () =>
+        {
+            var scope = await LoadReadableJobAsync(versionId, jobId, cancellationToken);
+            if (scope.Job.Status != SpaceJobStatus.Succeeded) throw NotFound();
+            var original = await CompletedAsync(scope, cancellationToken);
+            if (original.Value.Import is not { } proof || proof.SiteId != scope.SiteId) throw NotFound();
+            // 只允许这份原件精确指向的四个文件，不能凭同名、同摘要或其他作业的文件号访问。
+            var expected = fileId == proof.Excel.FileId ? proof.Excel.Sha256 :
+                fileId == proof.Cad.FileId ? proof.Cad.Sha256 :
+                fileId == proof.CadArtifactFileId ? proof.CadArtifactFileSha256 :
+                fileId == original.File.Id ? original.File.Sha256 : null;
+            if (expected == null) throw NotFound();
+            var file = await context.Files.AsNoTracking().SingleOrDefaultAsync(f =>
+                f.Id == fileId && f.Sha256 == expected && f.State == SpaceFileState.Clean, cancellationToken)
+                ?? throw NotFound();
+            var store = services.GetService(typeof(ISpaceFileStore)) as ISpaceFileStore ?? throw NotFound();
+            try
+            {
+                return new SpaceImportDownload(await SpaceImportPreviewService.OpenVerifiedAsync(store, file, cancellationToken),
+                    file.OriginalName);
+            }
+            catch (Exception e) when (e is IOException or InvalidDataException) { throw NotFound(); }
+        }, cancellationToken);
     }
 
     public async Task<SpaceExcelCadMatchDto> GetAsync(
@@ -178,19 +210,105 @@ public sealed class SpaceExcelCadMatchService(
         EnsureExecutionContext();
         if (versionId == Guid.Empty || jobId == Guid.Empty)
             throw NotFound();
-        limit = NormalizeLimit(limit);
-        var parsedDisposition = ParseDisposition(disposition);
-        var scope = await LoadReadableJobAsync(
-            versionId,
-            jobId,
-            cancellationToken);
-        if (scope.Job.Status != SpaceJobStatus.Succeeded)
+        return await RunAsync(false, async () =>
         {
-            if (!string.IsNullOrWhiteSpace(cursor))
-                throw Invalid("A cursor cannot be used before matching succeeds.");
-            return Empty(scope.Job, scope.Payload);
-        }
+            limit = NormalizeLimit(limit);
+            var parsedDisposition = ParseDisposition(disposition);
+            var scope = await LoadReadableJobAsync(
+                versionId,
+                jobId,
+                cancellationToken);
+            if (scope.Job.Status != SpaceJobStatus.Succeeded)
+            {
+                if (!string.IsNullOrWhiteSpace(cursor))
+                    throw Invalid("A cursor cannot be used before matching succeeds.");
+                return Empty(scope.Job, scope.Payload);
+            }
 
+            var persisted = await CompletedAsync(scope, cancellationToken);
+            var artifact = persisted.Value;
+            var normalizedRack = NormalizeOptional(rackCode, 100, "rackCode");
+            var normalizedSource = NormalizeOptional(sourceRef, 500, "sourceRef");
+            var filterHash = Hash(string.Join(
+                '\n',
+                persisted.Artifact.Id.ToString("N"),
+                parsedDisposition?.ToString() ?? string.Empty,
+                normalizedRack ?? string.Empty,
+                normalizedSource ?? string.Empty,
+                onlyLocatable.ToString(),
+                limit.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            var offset = ReadOffset(cursor, filterHash);
+            SpaceExcelCadMatchPageV1 page;
+            try
+            {
+                page = SpaceExcelCadMatching.Query(
+                    artifact.Preview,
+                    new SpaceExcelCadMatchQueryV1(
+                        parsedDisposition,
+                        normalizedRack,
+                        normalizedSource,
+                        onlyLocatable,
+                        offset,
+                        limit));
+            }
+            catch (ArgumentOutOfRangeException exception)
+            {
+                throw Invalid(exception.Message);
+            }
+
+            var nextCursor = offset + page.Items.Count < page.TotalCount
+                ? cursorCodec.Encode(new SpaceCursorState(
+                    CursorResource,
+                    filterHash,
+                    checked(offset + page.Items.Count)))
+                : null;
+            var successor = await SpaceImportPreviewService.SuccessorAsync(context, jobId, cancellationToken);
+            var current = await SpaceImportPreviewService.CurrentAsync(context, scope.Version, artifact, cancellationToken);
+            SpaceImportPreviewDto? details = null;
+            var approved = false;
+            if (artifact.Import is { } proof)
+            {
+                approved = proof.ProviderStatus == SpaceImportProof.Qualified &&
+                    SpaceImportPreviewService.Approved(services, execution.TenantId, scope.SiteId, proof.ProviderKey,
+                        proof.ProviderVersion, proof.Cad);
+                details = new(proof.SchemaVersion, scope.SiteId, proof.Excel, proof.Cad, persisted.File.Id,
+                    artifact.CadPreviewSetArtifactId, proof.CadArtifactFileId, proof.CadArtifactFileSha256,
+                    proof.CadProducerJobId, proof.PreviewSetSha256, proof.ProviderKey, proof.ProviderVersion,
+                    approved ? SpaceImportProof.Qualified : SpaceImportProof.Unknown, proof.Coordinates,
+                    proof.OriginalProjectionSha256, proof.Members.Count, proof.Findings.Count, current,
+                    successor?.Id, proof.Reviews);
+            }
+            return new SpaceExcelCadMatchDto(
+                scope.Job.Id,
+                versionId,
+                scope.Job.Status.ToString(),
+                SpaceExcelCadMatchJobProcessor.Version,
+                artifact.ExcelSourceId,
+                artifact.PreflightJobId,
+                artifact.CadSourceId,
+                artifact.CadParseJobId,
+                artifact.FloorLogicalId,
+                artifact.ExpectedContentRevision,
+                persisted.Artifact.Id,
+                artifact.ArtifactPayloadSha256,
+                persisted.File.Sha256,
+                artifact.Preview.CanConfirm && current && approved && successor == null,
+                artifact.Preview.Summary,
+                page.TotalCount,
+                page.Items.Count,
+                nextCursor,
+                page.Items,
+                scope.Job.LastErrorCode,
+                scope.Job.LastErrorSummary) { ImportPreview = details };
+        }, cancellationToken);
+    }
+
+    private sealed record Completed(SpaceArtifact Artifact, SpaceFile File, SpaceExcelCadMatchArtifactV1 Value);
+
+    private async Task<Completed> CompletedAsync(ReadableJob scope, CancellationToken cancellationToken)
+    {
+        var jobId = scope.Job.Id;
+        var versionId = scope.Version.Id;
         var persistedRows = await (
                 from storedArtifact in context.Artifacts.AsNoTracking()
                 join file in context.Files.AsNoTracking()
@@ -240,69 +358,11 @@ public sealed class SpaceExcelCadMatchService(
                 "The Match Artifact no longer matches its frozen Job input.");
         }
 
-        var normalizedRack = NormalizeOptional(rackCode, 100, "rackCode");
-        var normalizedSource = NormalizeOptional(sourceRef, 500, "sourceRef");
-        var filterHash = Hash(string.Join(
-            '\n',
-            persisted.Artifact.Id.ToString("N"),
-            parsedDisposition?.ToString() ?? string.Empty,
-            normalizedRack ?? string.Empty,
-            normalizedSource ?? string.Empty,
-            onlyLocatable.ToString(),
-            limit.ToString(System.Globalization.CultureInfo.InvariantCulture)));
-        var offset = ReadOffset(cursor, filterHash);
-        SpaceExcelCadMatchPageV1 page;
-        try
-        {
-            page = SpaceExcelCadMatching.Query(
-                artifact.Preview,
-                new SpaceExcelCadMatchQueryV1(
-                    parsedDisposition,
-                    normalizedRack,
-                    normalizedSource,
-                    onlyLocatable,
-                    offset,
-                    limit));
-        }
-        catch (ArgumentOutOfRangeException exception)
-        {
-            throw Invalid(exception.Message);
-        }
-
-        var nextCursor = offset + page.Items.Count < page.TotalCount
-            ? cursorCodec.Encode(new SpaceCursorState(
-                CursorResource,
-                filterHash,
-                checked(offset + page.Items.Count)))
-            : null;
-        var stillCurrent = scope.Version.Status == SpaceVersionStatus.Draft &&
-                           scope.Version.ContentRevision ==
-                           artifact.ExpectedContentRevision;
-        return new SpaceExcelCadMatchDto(
-            scope.Job.Id,
-            versionId,
-            scope.Job.Status.ToString(),
-            SpaceExcelCadMatchJobProcessor.Version,
-            artifact.ExcelSourceId,
-            artifact.PreflightJobId,
-            artifact.CadSourceId,
-            artifact.CadParseJobId,
-            artifact.FloorLogicalId,
-            artifact.ExpectedContentRevision,
-            persisted.Artifact.Id,
-            artifact.ArtifactPayloadSha256,
-            persisted.File.Sha256,
-            artifact.Preview.CanConfirm && stillCurrent,
-            artifact.Preview.Summary,
-            page.TotalCount,
-            page.Items.Count,
-            nextCursor,
-            page.Items,
-            scope.Job.LastErrorCode,
-            scope.Job.LastErrorSummary);
+        if (artifact.Import != null && artifact.Import.SiteId != scope.SiteId) throw NotFound();
+        return new(persisted.Artifact, persisted.File, artifact);
     }
 
-    private async Task ValidateStartAuthorityAsync(
+    private async Task<SpaceImportInputV1> ValidateStartAuthorityAsync(
         Guid versionId,
         StartSpaceExcelCadMatchRequest request,
         CancellationToken cancellationToken)
@@ -401,7 +461,7 @@ public sealed class SpaceExcelCadMatchService(
         var producerJobIds = cadParse.RetryOfJobId.HasValue
             ? new[] { cadParse.Id, cadParse.RetryOfJobId.Value }
             : new[] { cadParse.Id };
-        var previewSetExists = await (
+        var candidates = await (
                 from artifact in context.Artifacts.AsNoTracking()
                 join file in context.Files.AsNoTracking()
                     on artifact.FileId equals file.Id
@@ -412,13 +472,19 @@ public sealed class SpaceExcelCadMatchService(
                       artifact.SchemaVersion ==
                           SpaceCadPreviewSetVersions.ArtifactSchema &&
                       file.State == SpaceFileState.Clean
-                select artifact.Id)
-            .AnyAsync(cancellationToken);
-        if (!previewSetExists)
-        {
-            throw Invalid(
-                "The selected CAD parse has no authoritative PreviewSet artifact.");
-        }
+                select new { artifact.Id, artifact.JobId, file.Sha256 })
+            .Take(3).ToArrayAsync(cancellationToken);
+        if (candidates.Length == 0 || candidates.GroupBy(x => x.JobId).Any(g => g.Count() != 1))
+            throw Invalid("未找到唯一的 CAD 解析原件。");
+        var selected = candidates.SingleOrDefault(x => x.JobId == cadParse.Id) ?? candidates.Single();
+        if (cadPayload.FileId != cad.FileId || cadPayload.SourceSha256 != cad.Sha256 ||
+            cadPayload.MappingProfileId != cad.MappingProfileId || cadPayload.MappingProfileVersion != cad.MappingProfileVersion ||
+            await context.Files.AsNoTracking().CountAsync(f => f.State == SpaceFileState.Clean &&
+                ((f.Id == excel.FileId && f.Sha256 == excel.Sha256) ||
+                 (f.Id == cad.FileId && f.Sha256 == cad.Sha256)), cancellationToken) != 2)
+            throw Invalid("来源文件未完成扫描或与原解析版本不符。");
+        return new(excel.FileId.Value, excel.Sha256, cad.FileId.Value, cad.Sha256, preflight.InputHash,
+            cadParse.InputHash, selected.Id, selected.Sha256!);
     }
 
     private async Task<ReadableJob> LoadReadableJobAsync(
@@ -449,14 +515,14 @@ public sealed class SpaceExcelCadMatchService(
             ?? throw NotFound();
         EnsureReadable(result.Model);
         var payload = DeserializeMatch(result.Job.PayloadJson);
-        if (payload.SchemaVersion !=
-                SpaceExcelCadMatchArtifactVersions.SchemaVersion ||
+        if (Hash(result.Job.PayloadJson) != result.Job.InputHash ||
+            payload.SchemaVersion != SpaceExcelCadMatchArtifactVersions.SchemaVersion ||
             payload.ModelVersionId != versionId ||
             payload.ExcelSourceId != result.Source.Id)
         {
             throw ArtifactInvalid("The stored Match Job payload is invalid.");
         }
-        return new ReadableJob(result.Job, result.Version, payload);
+        return new ReadableJob(result.Job, result.Version, payload, result.Model.SiteId);
     }
 
     private async Task<SpaceExcelCadMatchArtifactV1> ReadArtifactAsync(
@@ -791,5 +857,5 @@ public sealed class SpaceExcelCadMatchService(
     private sealed record ReadableJob(
         SpaceJob Job,
         SpaceModelVersion Version,
-        SpaceExcelCadMatchJobPayload Payload);
+        SpaceExcelCadMatchJobPayload Payload, Guid SiteId);
 }

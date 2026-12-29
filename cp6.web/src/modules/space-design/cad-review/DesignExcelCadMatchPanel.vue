@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { designExcelCadMatchApi } from '@/api/space/designExcelCadMatch'
+import { AUTH_EVENT, identityStamp } from '@/auth/identity'
+import DesignImportPreview from './DesignImportPreview.vue'
+import { sameId } from './importReview'
+import { designExcelCadMatchApi, type MatchPage } from '@/api/space/designExcelCadMatch'
 import type {
   ISpaceExcelCadApplyDto,
-  ISpaceExcelCadMatchDto,
   ISpaceExcelCadRackMatchV1,
 } from '../../../../../sdk/typescript/space-design-v1/spaceDesignV1Client'
 
@@ -22,7 +24,29 @@ const emit = defineEmits<{
   close: []
 }>()
 
-const result = ref<ISpaceExcelCadMatchDto | null>(null)
+const result = ref<MatchPage | null>(null)
+const activeJob = ref(props.jobId)
+let requestSequence = 0
+function readStamp() {
+  try { return identityStamp() } catch { return undefined }
+}
+function clearPage() {
+  ++requestSequence
+  ++matchPollGeneration
+  ++confirmationPollGeneration
+  result.value = null
+  confirmation.value = null
+  confirming.value = false
+  loading.value = false
+  applyJobId.value = ''
+  confirmationError.value = ''
+  error.value = ''
+}
+function onIdentityChange() {
+  clearPage()
+  error.value = '身份已变化，请重新打开匹配作业。'
+}
+window.addEventListener(AUTH_EVENT, onIdentityChange)
 const loading = ref(false)
 const error = ref('')
 const confirming = ref(false)
@@ -48,33 +72,40 @@ const terminal = computed(() => [
   'DeadLetter',
 ].includes(result.value?.jobStatus ?? ''))
 const stale = computed(() =>
-  props.currentContentRevision !== undefined
+  result.value?.importPreview?.isCurrent === false || props.currentContentRevision !== undefined
   && result.value?.expectedContentRevision !== undefined
   && props.currentContentRevision !== result.value.expectedContentRevision,
 )
 const canConfirm = computed(() => result.value?.canConfirm === true
-  && !stale.value
+  && !stale.value && !result.value.importPreview?.successorJobId
+  && (!result.value.importPreview || result.value.importPreview.providerStatus === 'QUALIFIED')
   && props.currentFloorRevision !== undefined
   && Boolean(props.clientInstanceId)
   && Boolean(props.leaseId))
 
 watch(
-  () => [props.versionId, props.jobId],
-  () => resetAndLoad(),
-  { immediate: true },
+  () => [props.versionId, props.jobId, props.currentContentRevision],
+  () => {
+    activeJob.value = props.jobId
+    void resetAndLoad()
+  },
+  { immediate: true, flush: 'sync' },
 )
 
 onBeforeUnmount(() => {
-  matchPollGeneration += 1
-  confirmationPollGeneration += 1
+  window.removeEventListener(AUTH_EVENT, onIdentityChange)
+  clearPage()
 })
 
+async function openJob(job: string) {
+  activeJob.value = job
+  await resetAndLoad()
+}
+
 async function resetAndLoad(): Promise<void> {
-  const generation = ++matchPollGeneration
-  confirmation.value = null
-  applyJobId.value = ''
+  clearPage()
+  const generation = matchPollGeneration
   emittedApplyJobId.value = ''
-  confirmationError.value = ''
   currentCursor.value = undefined
   previousCursors.value = []
   await loadPage()
@@ -98,12 +129,15 @@ async function confirmMatch(): Promise<void> {
       || props.currentFloorRevision === undefined
       || !props.clientInstanceId
       || !props.leaseId) return
+  const generation = matchPollGeneration
+  const stamp = readStamp()
+  if (!stamp) { confirmationError.value = '无法核实当前身份，请恢复浏览器存储后重试。'; return }
   confirming.value = true
   confirmationError.value = ''
   try {
     const accepted = await designExcelCadMatchApi.confirm(
       props.versionId,
-      props.jobId,
+      activeJob.value,
       {
         confirmed: true,
         artifactId: match.artifactId,
@@ -113,14 +147,17 @@ async function confirmMatch(): Promise<void> {
         leaseId: props.leaseId,
         expectedFloorRevision: props.currentFloorRevision,
       },
-      `excel-cad-apply:${props.jobId}:${match.artifactPayloadSha256}`,
+      `excel-cad-apply:${activeJob.value}:${match.artifactPayloadSha256}`,
     )
+    if (generation !== matchPollGeneration || stamp !== readStamp()) return
+    if (!sameId(accepted.matchJobId, activeJob.value) || !accepted.applyJobId?.trim()) throw new Error()
     applyJobId.value = accepted.applyJobId ?? ''
     if (applyJobId.value) await monitorConfirmation()
   } catch {
-    confirmationError.value = '确认写入失败；草稿未发生部分写入，请刷新后重试。'
+    if (generation === matchPollGeneration && stamp === readStamp())
+      confirmationError.value = '写入结果未核实，请先刷新原作业。'
   } finally {
-    confirming.value = false
+    if (generation === matchPollGeneration) confirming.value = false
   }
 }
 
@@ -140,13 +177,18 @@ async function monitorConfirmation(): Promise<void> {
 
 async function refreshConfirmation(): Promise<void> {
   if (!applyJobId.value) return
+  const generation = confirmationPollGeneration
+  const stamp = readStamp()
   confirmationError.value = ''
   try {
     const loaded = await designExcelCadMatchApi.getConfirmation(
       props.versionId,
-      props.jobId,
+      activeJob.value,
       applyJobId.value,
     )
+    if (generation !== confirmationPollGeneration || stamp !== readStamp()) return
+    if (!sameId(loaded.matchJobId, activeJob.value) || !sameId(loaded.applyJobId, applyJobId.value))
+      throw new Error()
     confirmation.value = loaded
     if (loaded.jobStatus === 'Succeeded'
       && loaded.applyJobId
@@ -155,18 +197,22 @@ async function refreshConfirmation(): Promise<void> {
       emit('applied', loaded)
     }
   } catch {
-    confirmationError.value = '确认任务状态加载失败，请稍后刷新。'
+    if (generation === confirmationPollGeneration && stamp === readStamp())
+      confirmationError.value = '确认任务状态加载失败，请稍后刷新。'
   }
 }
 
 async function loadPage(cursor = currentCursor.value): Promise<void> {
-  if (!props.versionId || !props.jobId) return
+  if (!props.versionId || !activeJob.value) return
+  const sequence = ++requestSequence
+  const stamp = readStamp()
+  const current = () => sequence === requestSequence && stamp === readStamp()
   loading.value = true
   error.value = ''
   try {
-    result.value = await designExcelCadMatchApi.get(
+    const loaded = await designExcelCadMatchApi.get(
       props.versionId,
-      props.jobId,
+      activeJob.value,
       {
         disposition: disposition.value || undefined,
         rackCode: rackCode.value.trim() || undefined,
@@ -176,11 +222,20 @@ async function loadPage(cursor = currentCursor.value): Promise<void> {
         cursor,
       },
     )
+    if (!current()) return
+    if (!sameId(loaded.jobId, activeJob.value) || !sameId(loaded.modelVersionId, props.versionId) ||
+        (loaded.jobStatus === 'Succeeded' && (!loaded.artifactPayloadSha256 ||
+          !loaded.artifactId || !Number.isSafeInteger(loaded.expectedContentRevision) ||
+          !Array.isArray(loaded.rows) || loaded.rows.length !== loaded.returnedRowCount)))
+      throw new Error()
+    result.value = loaded
     currentCursor.value = cursor
   } catch {
+    if (!current()) return
+    result.value = null
     error.value = '权威匹配结果加载失败，请检查权限或稍后重试。'
   } finally {
-    loading.value = false
+    if (current()) loading.value = false
   }
 }
 
@@ -230,7 +285,7 @@ function delay(milliseconds: number): Promise<void> {
     <header class="panel-header">
       <div>
         <h2>Excel–CAD 权威匹配</h2>
-        <p>任务 {{ jobId }} · {{ result?.jobStatus ?? '加载中' }}</p>
+        <p>任务 {{ activeJob }} · {{ result?.jobStatus ?? '加载中' }}</p>
       </div>
       <el-button text aria-label="关闭权威匹配面板" @click="emit('close')">
         关闭
@@ -277,6 +332,17 @@ function delay(milliseconds: number): Promise<void> {
       <span>产物 {{ shortHash(result?.artifactPayloadSha256) }}</span>
       <span>文件 {{ shortHash(result?.fileSha256) }}</span>
     </div>
+
+    <DesignImportPreview
+      v-if="result?.importPreview && !error"
+      :key="activeJob"
+      :page="result"
+      :proof="result.importPreview"
+      :read-only="stale || loading"
+      @open="openJob"
+      @refresh="resetAndLoad"
+    />
+    <el-button v-if="activeJob !== jobId" @click="openJob(jobId)">返回原预览</el-button>
 
     <div class="confirmation" data-test="match-confirmation">
       <el-button
@@ -349,6 +415,9 @@ function delay(milliseconds: number): Promise<void> {
         </span>
         <span>Excel {{ row.sourceSheet }} / 第 {{ row.rowNumber }} 行</span>
         <span>CAD {{ row.matchedSourceRef || '未匹配' }}</span>
+        <span>坐标（毫米） X {{ row.values?.xMillimeters ?? '未知' }}
+          · Y {{ row.values?.yMillimeters ?? '未知' }} · Z {{ row.values?.zMillimeters ?? '未知' }}</span>
+        <span v-if="row.keyEvidence?.length">候选 {{ row.keyEvidence.map(k => k.candidateId).join('、') }}</span>
         <span v-if="row.differenceFields?.length">
           差异：{{ row.differenceFields.join('、') }}
         </span>

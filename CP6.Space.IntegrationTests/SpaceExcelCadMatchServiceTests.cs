@@ -1328,7 +1328,7 @@ public sealed class SpaceExcelCadMatchServiceTests
             1,
             new string('d', 64));
         var preflight = SucceededJob(
-            tenantId,
+            context, tenantId,
             execution.ActorId,
             SpaceJobType.ExcelPreview,
             excel.Id,
@@ -1351,10 +1351,10 @@ public sealed class SpaceExcelCadMatchServiceTests
             cadAuthority.Preview.MappingPreviewSha256,
             version.ContentRevision,
             version.ContentHash,
-            PreferredProviderKey: null,
-            ExpectedSemanticPreviewSha256: null);
+            PreferredProviderKey: "fixture",
+            ExpectedSemanticPreviewSha256: null, PreferredProviderVersion: "1.0");
         var cadParse = SucceededJob(
-            tenantId,
+            context, tenantId,
             execution.ActorId,
             SpaceJobType.CadParse,
             cad.Id,
@@ -1494,7 +1494,7 @@ public sealed class SpaceExcelCadMatchServiceTests
         fixture.InitialFloorRevision);
 
     private static SpaceJob SucceededJob(
-        Guid tenantId,
+        SpaceContext context, Guid tenantId,
         Guid actorId,
         SpaceJobType type,
         Guid subjectId,
@@ -1515,10 +1515,11 @@ public sealed class SpaceExcelCadMatchServiceTests
             payloadJson);
         var attempt = job.Claim(
             "test-worker",
-            "test-processor",
+            type == SpaceJobType.ExcelPreview ? SpaceExcelPreflightJobProcessor.Version : SpaceCadParseJobProcessor.Version,
             Now,
             TimeSpan.FromMinutes(5));
         attempt.Succeed(Now);
+        context.JobAttempts.Add(attempt);
         job.Complete(
             attempt.Id,
             attempt.WorkerId,
@@ -2137,9 +2138,13 @@ public sealed class SpaceExcelCadMatchServiceTests
     private sealed class FileServiceProvider(
         MemoryFileStore files,
         ISpaceExcelBindingAuthorityResolver? bindingAuthority = null) :
-        IServiceProvider
+        IServiceProvider, ISpaceImportQualification
     {
+        public bool IsApproved(Guid tenantId, Guid siteId, string provider, string version, Guid mappingId,
+            int mappingVersion, string definitionSha256) => provider == "fixture" && version == "1.0";
+
         public object? GetService(Type serviceType) =>
+            serviceType == typeof(ISpaceImportQualification) ? this :
             serviceType == typeof(ISpaceFileStore) ||
             serviceType == typeof(ISpaceQuarantineStore)
                 ? files

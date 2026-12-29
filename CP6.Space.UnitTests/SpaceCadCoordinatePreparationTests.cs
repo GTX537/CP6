@@ -47,6 +47,16 @@ public sealed class SpaceCadCoordinatePreparationTests
     }
 
     [Fact]
+    public void Import_preview_never_substitutes_one_for_missing_drawing_scale()
+    {
+        var request = Request();
+        var package = Package(request, unit: SpaceCadUnit.Unknown, scaleToMillimeters: null,
+            startX: 0, endX: 2_000);
+        Assert.Throws<InvalidDataException>(() =>
+            SpaceCadCoordinatePreparation.Prepare(request, package, Confirmation(request.SourceSha256)));
+    }
+
+    [Fact]
     public void Analysis_reports_raw_source_bounds_separately_from_suggested_millimeters()
     {
         var request = Request();
