@@ -19,8 +19,9 @@ internal sealed class IqcInspectionStoreV1(CP6Context db, Guid environment)
 
     internal Task<Original?> LeafAsync(Guid receipt, Guid part, CancellationToken ct) => db.Database.SqlQuery<Original>($"""
         SELECT body AS "Body",digest AS "Digest" FROM cp6_wms_iqc_v1.tasks
-        WHERE tenant_id={db.CurrentTenantId} AND environment_id={environment} AND receipt_id={receipt} AND part_id={part} AND cycle=1
+        WHERE tenant_id={db.CurrentTenantId} AND environment_id={environment} AND receipt_id={receipt} AND part_id={part}
           AND writer_xid IS DISTINCT FROM pg_catalog.pg_current_xact_id_if_assigned()
+        ORDER BY cycle DESC LIMIT 1
         """).SingleOrDefaultAsync(ct);
 
     internal Task<Original?> WrittenTaskAsync(Guid task, CancellationToken ct) => db.Database.SqlQuery<Original>($"""
@@ -42,7 +43,7 @@ internal sealed class IqcInspectionStoreV1(CP6Context db, Guid environment)
         var digest = MainOwnerOperationJournalV1.Digest(bytes);
         return db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_wms_iqc_v1.tasks(tenant_id,environment_id,id,receipt_id,part_id,cycle,actor_id,body,digest)
-            VALUES ({db.CurrentTenantId},{environment},{task.Id},{task.Receipt},{task.Part},1,{task.Actor},{bytes},{digest})
+            VALUES ({db.CurrentTenantId},{environment},{task.Id},{task.Receipt},{task.Part},{task.Cycle?.Number ?? 1L},{task.Actor},{bytes},{digest})
             """, ct);
     }
 

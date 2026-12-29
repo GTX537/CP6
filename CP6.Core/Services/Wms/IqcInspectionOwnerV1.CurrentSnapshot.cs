@@ -26,22 +26,27 @@ public sealed partial class IqcInspectionOwnerV1
         var task = TaskFrom(await Store.TaskAsync(taskId, ct) ?? throw Hidden());
         var observed = await Store.Read(task, ct);
         RequireTaskScope(gate, task, observed.Assignee);
-        var held = await Hold(reader, lease, task.Receipt, task.Part, ct);
-        await EngineeringBaselineSourceFenceV1.Begin(db, ct);
+        var held = task.Cycle == null ? await Hold(reader, lease, task.Receipt, task.Part, ct) : null;
+        if (held != null) await EngineeringBaselineSourceFenceV1.Begin(db, ct);
         _ = await View(reader, task, observed, ct);
         IqcObservationProgramV1? program = null;
-        var context = await Enlist(reader, held, false, async (policy, token) =>
+        async Task Qualify(CancellationToken token)
         {
-            if (policy.Mode != "REQUIRED") return;
-            program = await HoldProgram(reader, held, policy, token);
             var snapshot = observed.Snapshot();
             var evidence = VerifiedEvidence(snapshot);
             if (evidence.Length == 0) return;
             var cut = await HoldAction(reader, Request(task, "SUBMIT", null, null, evidence, null, new { snapshot.Digest }), token);
             if (!cut.EvaluationUsable) throw Invalid("IQC_QUALIFICATION_CHANGED", 409);
+        }
+        var context = held == null ? await HoldCycle(reader, gate, lease, task, "CURRENT", false, Qualify, ct)
+            : await Enlist(reader, held, false, async (policy, token) =>
+        {
+            if (policy.Mode != "REQUIRED") return;
+            program = await HoldProgram(reader, held, policy, token);
+            await Qualify(token);
         }, ct);
         await Store.HoldTask(task.Part, ct);
-        RequireCurrent(task, held, context, program);
+        if (held != null) RequireCurrent(task, held, context, program);
         var current = await Store.Read(task, ct);
         RequireTaskScope(gate, task, current.Assignee);
         if (current.ExecutionState != "AWAITING_REVIEW" || current.Revision != observed.Revision ||

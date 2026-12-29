@@ -30,6 +30,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         private sealed partial class SimulatedIqcObservations : IIqcReassessmentSourceV1
         {
             internal bool RequireFirstNew;
+            internal string[] RequireNewFrom = [];
             internal bool RuleUnavailable;
             internal bool WrongRuleOwner;
             public string RuleOwner => "SIMULATED_IQC_REUSE";
@@ -49,7 +50,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 var rule = new EngineeringSourceRefV1(WrongRuleOwner ? "OTHER" : RuleOwner, source.Id, "1",
                     IqcEvidenceV1.Digest(new { source, request.InputDigest, RequireFirstNew }));
                 return Task.FromResult<IqcReuseCutV1?>(new(h.Tenant, environment, "REAL", actor,
-                    db.Database.CurrentTransaction!, request.InputDigest, rule, RequireFirstNew ? [request.Selection[0].Id] : []));
+                    db.Database.CurrentTransaction!, request.InputDigest, rule, RequireFirstNew ? [request.Selection[0].Id] :
+                        request.Selection.Where(s => RequireNewFrom.Contains(s.MemberRange!.From)).Select(s => s.Id).ToArray()));
             }
         }
 
@@ -811,7 +813,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 lost, lost with { ReuseEvaluation = null }, corrected with { ReuseEvaluation = "PASS" },
                 corrected with { Evaluation = "FAIL" },
                 corrected with { PriorFailures = [] }, corrected with { PriorFailures = null },
-                corrected with { PriorFailures = [new(prior.Reference, corrected.Review)] },
+                corrected with { PriorFailures = [new(prior.Reference, Assert.IsType<Guid>(corrected.Review))] },
                 corrected with { PriorFailures = [new(revised.Reference, priorReview.Id)] }
             })
                 Assert.Equal("IQC_REASSESSMENT_INCOMPLETE", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
@@ -836,8 +838,24 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             {
                 SlotEntries = options.Basis.Snapshot.SlotEntries.Select(e => e.Slot.Id == prior.SlotId ? incomplete : e).ToArray()
             };
-            Assert.Equal("IQC_FAILED_REVIEW_REQUIRED", Assert.Throws<OrderPriceCorrectionException>(() =>
-                IqcInspectionOwnerV1.ReassessmentLines(f.Task, options.Basis with { Snapshot = snapshot })).Message);
+            // 已签发说明当前头已经复核，不代表被更正的旧失败也曾复核。按实际状态列明，不能借当前复核或抹去失败。
+            var unreviewed = IqcInspectionOwnerV1.ReassessmentLines(f.Task, options.Basis with { Snapshot = snapshot });
+            var reusedFailure = Assert.Single(unreviewed.Old, l => l.OldSlot == prior.SlotId);
+            Assert.Equal("FAIL", reusedFailure.ReuseEvaluation);
+            Assert.Equal(new IqcPriorFailureV1(prior.Reference, null, "UNREVIEWED"), Assert.Single(reusedFailure.PriorFailures!));
+            foreach (var invalid in new[] { original with { Reviews = [priorReview with { Id = Guid.Empty }, original.CurrentReview!] },
+                original with { CurrentReview = null, Reviews = [priorReview] } })
+                Assert.Throws<OrderPriceCorrectionException>(() => IqcInspectionOwnerV1.ReassessmentLines(f.Task,
+                    options.Basis with { Snapshot = snapshot with { SlotEntries = snapshot.SlotEntries.Select(e =>
+                        e.Slot.Id == prior.SlotId ? invalid : e).ToArray() } }));
+            foreach (var bad in new[] { prior.Reference with { Owner = "OTHER" }, prior.Reference with { Id = Guid.Empty },
+                prior.Reference with { Version = "2" }, prior.Reference with { Digest = revised.Reference.Digest } })
+            {
+                var tampered = incomplete with { History = [prior with { Reference = bad }, revised] };
+                Assert.Throws<OrderPriceCorrectionException>(() => IqcInspectionOwnerV1.ReassessmentLines(f.Task,
+                    options.Basis with { Snapshot = snapshot with { SlotEntries = snapshot.SlotEntries.Select(e =>
+                        e.Slot.Id == prior.SlotId ? tampered : e).ToArray() } }));
+            }
         }
 
         // 从隔离库的真实任务取连续两槽，用观察内核逐格生成测量、复核和裁决。
@@ -919,11 +937,24 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                         Snapshot = snapshot, Context = basis.Context with { CanonicalRanges = [new("0", end)] },
                         Slots = basis.Slots.Where(s => s.MemberRange!.From == "0" || retain && s.MemberRange!.From == "1").ToArray()
                     };
-                    if (snapshot.Episodes.Length != 0 && (retain || result == null))
+                    if (snapshot.Episodes.Length != 0 && retain)
                     {
                         Assert.Equal(result == null ? "IQC_RETEST_INCOMPLETE" : "IQC_RETEST_REUSE_UNSUPPORTED",
                             Assert.Throws<OrderPriceCorrectionException>(() =>
                             IqcInspectionOwnerV1.ReassessmentLines(task, selection)).Message);
+                        continue;
+                    }
+                    // 未裁决不能作为已签发前驱。用未签发周期核对整件作废后的排除，无需补裁决。
+                    if (result == null)
+                    {
+                        var interrupted = task with { Cycle = new(2, Guid.NewGuid(), null!, source, source,
+                            basis.HeadDigest, basis.Range, basis.PreviousDecision, [], default, default) };
+                        var removed = IqcInspectionOwnerV1.ReassessmentLines(interrupted, selection with
+                        {
+                            IssuedTask = new(interrupted.Cycle!.Root, 1, 1, 1, Guid.NewGuid(), snapshot.Digest)
+                        });
+                        Assert.Equal("VOID", Assert.Single(removed.ExcludedRetests!).Reason);
+                        Assert.Equal(3, removed.Old.Count(l => l is { Reason: "VOID", Action: "EXCLUDE" }));
                         continue;
                     }
                     var lines = IqcInspectionOwnerV1.ReassessmentLines(task, selection);
@@ -1100,8 +1131,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Refuse(snapshot with { Episodes = [episode with { BaseSlotId = Guid.NewGuid() }] });
             Refuse(snapshot with { SlotEntries = snapshot.SlotEntries.Where(e => e.Slot.Id != episode.SlotIds[1]).ToArray() });
             Refuse(snapshot with { Episodes = [] });
-            Refuse(snapshot with { Rulings = [] });
-            Refuse(snapshot with { Rulings = [snapshot.Rulings[0] with { Reviews = [] }] });
+            foreach (var absent in new[] { snapshot with { Rulings = [] },
+                snapshot with { Rulings = [snapshot.Rulings[0] with { Reviews = [] }] } })
+            {
+                var removed = IqcInspectionOwnerV1.ReassessmentLines(f.Task, options.Basis with { Snapshot = absent });
+                Assert.All(removed.Old.Where(l => episode.SlotIds.Contains(l.OldSlot)), line => Assert.Equal("VOID", line.Reason));
+            }
             Refuse(snapshot with { Rulings = [..snapshot.Rulings, snapshot.Rulings[0] with { EpisodeId = Guid.NewGuid() }] });
             var frozen = await FreezeList(f, options);
             var receipt = await f.Reviewer.ApproveReassessmentAsync(Guid.NewGuid(), id, frozen.Etag, Approval(options, frozen), default);
@@ -1120,7 +1155,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 Assert.Equal("IQC_RETEST_REUSE_UNSUPPORTED", body.GetProperty("code").GetString());
                 Assert.Equal(slots[0].Slot.MemberId, body.GetProperty("memberId").GetString());
                 Assert.Contains("有效", body.GetProperty("message").GetString());
-                Assert.Contains("原检验任务", body.GetProperty("message").GetString());
+                Assert.Contains("质量负责人", body.GetProperty("message").GetString());
+                Assert.DoesNotContain("原检验任务", body.GetProperty("message").GetString());
                 var absent = Assert.IsType<NotFoundObjectResult>(await controller.ReassessmentOptions(f.Author, Guid.NewGuid(), default));
                 f.Evidence.HideDisposition = true;
                 var hidden = Assert.IsType<NotFoundObjectResult>(await controller.ReassessmentOptions(f.Author, id, default));

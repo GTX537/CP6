@@ -11,7 +11,7 @@ public sealed partial class IqcInspectionOwnerV1
     private IqcDispositionStoreV1 Dispositions => new(db, scope.EnvironmentId);
 
     private sealed record CurrentDisposition(IqcFrozenTaskV1 Task, IqcObservationStateV1 Observations,
-        IqcObservationSnapshotV1 Snapshot, IqcPurchaseSourceV1.Held Held, QualityPolicyOwnerV1.EnlistedPurchaseAdmission Admission,
+        IqcObservationSnapshotV1 Snapshot, IqcPurchaseSourceV1.Held? Held, QualityPolicyOwnerV1.EnlistedPurchaseAdmission Admission,
         QualityFamilyHeadV1 Head, IqcDispositionHistoryV1 History, IqcEffectUseV1[] Uses, IqcProfessionalCutV1 Cut);
 
     private async Task<IqcDispositionHistoryV1> ReadDispositionHistory(OperationsAccessV1 reader, IqcFrozenTaskV1 task,
@@ -45,7 +45,7 @@ public sealed partial class IqcInspectionOwnerV1
         return new IqcDispositionViewV1(id, state.Revision, history.Revision, DispositionTag(task, state, history),
             history.State, history.Packet, history.Current?.Decision?.Reference, last, await Leg("GR", last?.GrKey),
             await Leg("STOCK", last?.StockKey), null, (await Dispositions.Uses(id, t)).Length, await Dispositions.Impacts(id, t),
-            task.Context.CanonicalRanges, history.Latest?.CorrectedScope, history.Latest?.Review?.Reason);
+            task.Context.CanonicalRanges, history.Latest?.CorrectedScope, history.Latest?.Review?.Reason, history.ResultSetHead);
     }, ct);
 
     public Task<IqcDeliveryV1> DeliveryAsync(Guid id, Guid key, CancellationToken ct) => ReadHistory(async (reader, gate, t) =>
@@ -86,9 +86,9 @@ public sealed partial class IqcInspectionOwnerV1
         var task = TaskFrom(await Store.TaskAsync(id, ct) ?? throw Hidden());
         var observed = await Store.Read(task, ct);
         RequireTaskScope(gate, task, observed.Assignee);
-        var held = await IqcPurchaseSourceV1.HoldAsync(db, reader, scope, lease, purchase, inbound,
+        var held = task.Cycle != null ? null : await IqcPurchaseSourceV1.HoldAsync(db, reader, scope, lease, purchase, inbound,
             task.Receipt, task.Part, ct, participant);
-        await EngineeringBaselineSourceFenceV1.Begin(db, ct);
+        if (held != null) await EngineeringBaselineSourceFenceV1.Begin(db, ct);
         _ = await View(reader, task, observed, ct);
         var history = await ReadDispositionHistory(reader, task, ct);
         var snapshot = observed.Snapshot();
@@ -102,20 +102,24 @@ public sealed partial class IqcInspectionOwnerV1
         var request = DispositionRequest(task, snapshot, action, packet, review, command);
         IqcObservationProgramV1? program = null;
         IqcProfessionalCutV1? permission = null;
-        var admission = await Enlist(reader, held, false, async (policy, t) =>
+        var admission = held == null ? await HoldCycle(reader, gate, lease, task, action, action == "DECIDE",
+            async t => { permission = await HoldAction(reader, request, t); }, ct)
+            : await Enlist(reader, held, false, async (policy, t) =>
         {
             if (policy.Mode != "REQUIRED") return;
             program = await HoldProgram(reader, held, policy, t);
             permission = await HoldAction(reader, request, t);
         }, ct, familyWriter: action == "DECIDE");
         await Store.HoldTask(task.Part, ct);
-        RequireCurrent(task, held, admission, program);
+        if (held != null) RequireCurrent(task, held, admission, program);
         var actual = await Store.Read(task, ct);
         var current = await ReadDispositionHistory(reader, task, ct);
         RequireTaskScope(gate, task, actual.Assignee);
         if (actual.Revision != observed.Revision || current.Revision != history.Revision ||
             actual.Snapshot().Digest != snapshot.Digest) throw Invalid("IQC_DISPOSITION_CHANGED", 412);
         var cut = Required(permission);
+        if (!cut.EvaluationUsable && task.Cycle != null && action == "DECIDE")
+            throw Invalid("IQC_PROFESSIONAL_AUTHORITY_REVOKED", 403);
         if (!cut.EvaluationUsable) throw Invalid("IQC_CONTENT_APPROVAL_REQUIRED", 409);
         var head = admission.Family.Heads.SingleOrDefault(h => h.FamilyId == task.Context.FamilyId)
             ?? throw Invalid("FAMILY_CURRENT_UNAVAILABLE");
@@ -148,13 +152,15 @@ public sealed partial class IqcInspectionOwnerV1
         if (packet == null || packet.Id != id) throw Hidden();
         if (current.History.State != state || packet.Digest != digest || PacketDigest(packet) != digest ||
             packet.TaskId != current.Task.Id || packet.TaskRevision != current.Observations.Revision ||
+            current.Task.Cycle != null && packet.ResultSetHead != current.History.ResultSetHead ||
             packet.SnapshotRef != current.Snapshot.Digest || packet.ScopeTag != current.Task.ScopeTag ||
             packet.BasisDigest != IqcEvidenceV1.Digest(current.Task) ||
             packet.DirectoryRevision != current.Admission.Family.Revision ||
             packet.DirectoryDigest != Digest(current.Admission.Family) || packet.FamilyHeadDigest != Digest(current.Head) ||
             packet.Kind == "TRANSFER" && (packet.Transfer == null ||
                 !EqualsTransfer(packet.Transfer, IqcPartitionV1.TransferScope(current.Head, packet.DeclaredRanges))) ||
-            packet.UseDigest != IqcEvidenceV1.Digest(current.Uses) || packet.Previous != current.History.LastDecision?.Reference)
+            packet.UseDigest != IqcEvidenceV1.Digest(current.Uses) ||
+            packet.Previous != (current.History.LastDecision ?? current.Task.Cycle?.Previous)?.Reference)
             throw Invalid("CONTENT_APPROVAL_STALE", 409);
         return packet;
     }

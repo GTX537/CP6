@@ -11,11 +11,13 @@ namespace CP6.Core.Services.Mes;
 public sealed partial class QualityPolicyOwnerV1
 {
     internal sealed record ReassessmentPlan(QualityPopulationV1 Population, QualityMembershipV1 OriginalMembership,
-        QualityTaskContextV1 Context, QualityPolicyResolutionV1 Policy, QualityFamilyHeadV1 Head, string SourceDigest);
+        QualityTaskContextV1 Context, QualityPolicyResolutionV1 Policy, QualityFamilyHeadV1 Head, string SourceDigest,
+        EnlistedPurchaseAdmission Admission);
 
     internal async Task<ReassessmentPlan> HoldReassessmentPlan(OperationsAccessV1 caller,
         GoodsReceiptProviderV1.ReceiptAdmission held, GoodsReceiptProviderV1.ReassessmentSource corrected,
-        IqcFrozenTaskV1 task, long directory, Func<ReassessmentPlan, CancellationToken, Task> qualify, CancellationToken ct)
+        IqcFrozenTaskV1 task, long directory, Func<ReassessmentPlan, CancellationToken, Task> qualify, CancellationToken ct,
+        bool familyWriter = false, long? activeDirectory = null)
     {
         RequireParticipant(db, caller);
         CurrentStore().RequireSourcePrefix();
@@ -54,7 +56,10 @@ public sealed partial class QualityPolicyOwnerV1
             await HoldQualityDeviationAsync(db, reader, deviation, original.Binding.UseAuthorization, canonical, ct);
         var population = full with { Ranges = canonical, PopulationQuantity = Text(Ranges(canonical).Sum(r => r.To - r.From)) };
         var members = PopulationMembers(population);
-        var cut = await ReadDirectory(reader, new(map.Domain, map.Stage), null, ct);
+        var live = await ReadDirectory(reader, new(map.Domain, map.Stage), null, ct);
+        if (live.Revision != (activeDirectory ?? directory)) throw Error("STALE_FAMILY_PROOF", 409);
+        // 复用依据固定在来源重开版。已经签发的周期另核本任务最近一次推进的当前目录。
+        var cut = live.Revision == directory ? live : await ReadDirectory(reader, live.Key, directory, ct);
         var head = cut.Heads.SingleOrDefault(h => h.FamilyId == task.Context.FamilyId);
         if (cut.Key.Domain != map.Domain || cut.Unit != map.CanonicalUnit || cut.Revision != directory ||
             head is not { State: "OPEN", Disposition: null } || head.Cause != map.SourceMapping ||
@@ -68,18 +73,23 @@ public sealed partial class QualityPolicyOwnerV1
             throw Error(policy.Reason ?? "IQC_INSPECTION_NOT_REQUIRED");
         var context = task.Context with { PopulationQuantity = population.PopulationQuantity, PopulationRanges = canonical,
             LocalRanges = local, CanonicalRanges = canonical, DirectoryRevision = directory, DirectoryDigest = Digest(cut) };
+        var current = context with { DirectoryRevision = live.Revision, DirectoryDigest = Digest(live) };
         var plan = new ReassessmentPlan(population with { Members = members, Membership = Membership(members) },
-            original.Membership!, context, policy, head, AdmissionDigest(evidence));
+            original.Membership!, context, policy, head, AdmissionDigest(evidence),
+            new(evidence, new(policy, current), live, familyWriter));
         await qualify(plan, ct);
-        await CurrentStore().HoldDirectory(cut.Key, false, ct);
+        await CurrentStore().HoldDirectory(cut.Key, familyWriter, ct);
         await HoldCatalog(reader, Store(), policy.Catalog, ct);
-        await Check(ct);
-        caller.AtCommit(Check);
+        await Check(ct, false);
+        caller.AtCommit(t => Check(t, familyWriter));
         return plan;
 
-        async Task Check(CancellationToken t)
+        async Task Check(CancellationToken t, bool allowAppend)
         {
-            if ((await CurrentStore().Directory(cut.Key, null, t))?.Digest != context.DirectoryDigest)
+            var row = await CurrentStore().Directory(cut.Key, null, t);
+            if (row?.Digest == current.DirectoryDigest) return;
+            // 签发在本事务追加下一版。自写行由 ApplyIqcFamilyAsync 按完整预期摘要单独验回。
+            if (!allowAppend || row == null || (await CurrentStore().Directory(cut.Key, live.Revision, t))?.Digest != current.DirectoryDigest)
                 throw Error("STALE_FAMILY_PROOF", 409);
         }
     }

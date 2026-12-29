@@ -42,6 +42,14 @@ export interface IqcSlotEntry {
   head: IqcMeasurement | null
   history: IqcMeasurement[]
   currentReview: { disposition: string } | null
+  retestFailures?: {
+    taskId: string
+    episodeId: string
+    slotId: string
+    measurement: IqcRef
+    review: string | null
+    reviewDisposition: 'UNREVIEWED' | 'RETURN' | 'VERIFIED'
+  }[]
 }
 
 interface IqcMeasurement {
@@ -132,10 +140,11 @@ export interface IqcDisposition {
   taskId: string
   taskRevision: number
   revision: number
+  resultSetHead: number
   etag: string
   state: string
   packet: { id: string; taskId: string; taskRevision: number; digest: string; kind: string; reason: string; author: string; partition: IqcSegment[]
-    declaredRanges: IqcRange[]; successor: string | null
+    declaredRanges: IqcRange[]; successor: string | null; resultSetHead?: number
     transfer?: { familyId: string; openRanges: IqcRange[]; retainedRanges: IqcRange[] }
     snapshotRef: string; useDigest: string; scopeTag: string; directoryRevision: number } | null
   currentDisposition: IqcRef | null
