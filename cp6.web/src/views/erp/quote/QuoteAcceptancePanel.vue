@@ -44,7 +44,7 @@
         </button>
       </div>
     </template>
-    <template v-else-if="head.versionNo > 0 && !company && !stopped && !change">
+    <template v-else-if="head.versionNo > 0 && !company && !stopped && !currentChange">
       <p>{{ t('仅登记客户对已签发整版报价的答复，不创建订单，不占用数量。') }}</p>
       <div class="actions">
         <label>{{ t('客户证据编号') }}
@@ -79,9 +79,9 @@
         </button>
       </div>
     </template>
-    <template v-if="!pending && change?.action !== 'NEGOTIATE'">
+    <template v-if="!pending && currentChange?.action !== 'NEGOTIATE'">
       <div class="actions">
-        <button v-if="!result && !change && !stopped && currentRead?.knowledge !== 'KNOWN'" type="button"
+        <button v-if="!currentResult && !currentChange && !stopped && currentRead?.knowledge !== 'KNOWN'" type="button"
           data-quote-withdraw :disabled="busy" @click="choose('WITHDRAW')">{{ t('公司撤回') }}</button>
         <button v-if="head.phase === 'SEALED'" type="button" data-quote-negotiate :disabled="busy"
           @click="choose('NEGOTIATE')">{{ t('重新谈价') }}</button>
@@ -141,10 +141,12 @@ const pending = ref<PendingCommand>()
 const company = ref<CompanyAction>()
 const reason = ref('')
 const change = ref<ActionReceipt>()
+const currentChange = computed(() => change.value?.versionNo === props.head.versionNo ? change.value : undefined)
 const stopped = ref<ActionReceipt>()
 const votes = { ACCEPT: '整版接受', REJECT: '客户拒绝', REVOKE_ACCEPTANCE: '客户撤销' }
 const outcomes = { REJECT: '已登记客户拒绝', REVOKE_ACCEPTANCE: '已登记客户撤销', WITHDRAW: '公司已撤回', NEGOTIATE: '已建立后继草稿' }
 const result = ref<Acceptance>()
+const currentResult = computed(() => result.value?.versionNo === props.head.versionNo ? result.value : undefined)
 const historical = ref<Acceptance>()
 const currentRead = ref<AcceptanceCurrent>()
 const message = ref('')
@@ -439,8 +441,13 @@ async function check(i: PendingCommand, seq: number, mode: 'read' | 'retry' | 'e
   if (!v?.attempt || !Object.hasOwn(v, 'attempt') || !Object.hasOwn(v, 'knowledge') || v.result != null ||
       !matchesCommand(i, v.attempt, props.head)) { message.value = verifyError; return }
   if (v.knowledge === 'NOT_OBSERVED' && v.reason == null) {
-    retryable.value = true
-    if (mode === 'retry' && props.head.versionNo === i.version) {
+    // 停止操作可以针对历史版，接受和重新谈价仍须是当前版。
+    const action = 'action' in i ? i.action : i.input.evidence.action
+    const historicalStop = i.version < props.head.versionNo &&
+      (action === 'WITHDRAW' || action === 'REJECT' || action === 'REVOKE_ACCEPTANCE')
+    retryable.value = i.version === props.head.versionNo || historicalStop
+    if (!retryable.value) { message.value = reasons.QUOTE_STALE!; return }
+    if (mode === 'retry') {
       await send(i, seq, false)
       return
     }
@@ -509,8 +516,8 @@ function history() {
     if (items.length !== Number(!!accepted) + Number(!!stop) ||
         accepted && (!doc || !validHistory(accepted, props.head, doc)) ||
         stop && (!validStopHistory(stop, props.head, doc) || (stop.action === 'REVOKE_ACCEPTANCE') !== !!accepted) ||
-        result.value && result.value.versionNo === n && !same(result.value, accepted) ||
-        change.value && change.value.action !== 'NEGOTIATE' && change.value.versionNo === n && !same(change.value, stop) ||
+        currentResult.value && !same(currentResult.value, accepted) ||
+        currentChange.value && currentChange.value.action !== 'NEGOTIATE' && !same(currentChange.value, stop) ||
         currentRead.value?.knowledge === 'KNOWN' && !same(currentRead.value.fact, accepted?.fact)) {
       message.value = '历史原件未确认，请重新核对'
       return
@@ -526,7 +533,7 @@ function refresh() {
     const v = (await http.post<never, QuoteReply<AcceptanceCurrent>>(base() + '/readiness/query',
       { versionNo: props.head.versionNo }, { transformResponse })).data
     if (!active(seq) || !unchanged(pending.value)) return
-    if (!validCurrent(v, props.head, result.value ?? historical.value)) { message.value = '状态未确认，请重新核对'; return }
+    if (!validCurrent(v, props.head, currentResult.value ?? historical.value)) { message.value = '状态未确认，请重新核对'; return }
     if (v.knowledge === 'KNOWN') read.value = plan.value = undefined
     currentRead.value = v
   })

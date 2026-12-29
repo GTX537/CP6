@@ -345,13 +345,17 @@ describe('整版接受', () => {
     expect(panel.text()).not.toContain('当前已签发版本')
     panel.unmount()
   })
-  it.each(['WITHDRAW', 'NEGOTIATE'])('公司操作 %s 在锁内重读，原号查回核实原文，错误回执不清号', async action => {
+  function unissuedSeal() {
     const seal = formalReceipt('seal') as QuoteReceipt
     seal.evidenceMode = 'REAL'
     seal.recoveryScope = head.recoveryScope
     const control = { quoteId: seal.quoteId, versionNo: seal.versionNo, status: 'DRAFT', revision: 1,
       net: seal.totals!.net, currency: seal.body.currency, digest: seal.versionDigest,
       eTag: '"QTN-CONTROL:' + seal.quoteId + ':' + seal.versionNo + ':1"' }
+    return { seal, control }
+  }
+  it.each(['WITHDRAW', 'NEGOTIATE'])('公司操作 %s 在锁内重读，原号查回核实原文，错误回执不清号', async action => {
+    const { seal, control } = unissuedSeal()
     const panel = mountOffer(seal)
     await flushPromises()
     const reason = '按原版本重新核对报价'
@@ -396,6 +400,142 @@ describe('整版接受', () => {
     expect(localStorage.length).toBe(0)
     expect(again.get('[data-action-result]').text()).toContain(withdraw ? '公司已撤回' : '已建立后继草稿')
     again.unmount()
+  })
+  it.each(['成功', '拒绝后复核结束', '换身份', '换报价'])('新版封存后按原号重发旧版撤回：%s', async outcome => {
+    const { seal, control } = unissuedSeal()
+    const panel = mountOffer(seal)
+    await flushPromises()
+    const reason = '撤回未签发的原报价'
+    await panel.get('[data-quote-withdraw]').trigger('click')
+    await panel.get('[data-action-reason]').setValue(reason)
+    api.get.mockResolvedValueOnce({ data: seal })
+    api.post.mockResolvedValueOnce({ data: control }).mockRejectedValueOnce(Error('请求未送达'))
+    await panel.get('[data-action-submit]').trigger('click')
+    await flushPromises()
+    const original = saved()
+    const url = '/main/v1/quotations/' + seal.quoteId + '/versions/' + seal.versionNo + '/control'
+    const headers = { 'If-Match': control.eTag, 'Idempotency-Key': original.key }
+    const attempt = { quoteId: seal.quoteId, versionNo: seal.versionNo, commandKey: original.key,
+      ifMatch: control.eTag, action: 'WITHDRAW', reason, request: null }
+    const receipt = { ...actions.find(x => x.action === 'WITHDRAW')!, ...attempt, recordedBy: sample.recordedBy,
+      controlTag: control.eTag.replace(':1"', ':2"') }
+    const newer = { ...seal, versionNo: seal.versionNo + 1, revision: seal.revision + 5,
+      eTag: '"QTN1:' + seal.quoteId + ':' + (seal.revision + 5) + ':' + 'b'.repeat(64) + '"' }
+    await panel.setProps({ head: newer })
+    expect(panel.find('[data-evidence-query]').exists()).toBe(false)
+    expect(panel.find('[data-quote-withdraw]').exists()).toBe(false)
+    const missing = { data: { knowledge: 'NOT_OBSERVED', attempt } }
+    api.post.mockResolvedValueOnce(missing)
+    await panel.get('[data-accept-check]').trigger('click')
+    await flushPromises()
+    expect(api.post).toHaveBeenLastCalledWith(url + '/check', { reason }, expect.objectContaining({ headers }))
+    let finish!: (reply: unknown) => void
+    let refuse!: (error: unknown) => void
+    api.post.mockResolvedValueOnce(missing).mockImplementationOnce(() => new Promise((resolve, reject) => {
+      finish = resolve
+      refuse = reject
+    }))
+    await panel.get('[data-accept-retry]').trigger('click')
+    await flushPromises()
+    expect(api.post).toHaveBeenNthCalledWith(4, url + '/check', { reason }, expect.objectContaining({ headers }))
+    expect(api.post).toHaveBeenNthCalledWith(5, url, { reason }, expect.objectContaining({ headers }))
+    expect(saved()).toEqual(original)
+    if (outcome === '换身份' || outcome === '换报价') {
+      if (outcome === '换身份') {
+        api.stamp = '报价乙'
+        window.dispatchEvent(new Event('cp6-auth-changed'))
+      } else await panel.setProps({ head: { ...newer, quoteId: crypto.randomUUID() } })
+      finish({ data: receipt })
+      await flushPromises()
+      expect(panel.text()).not.toContain(original.key)
+      expect(panel.find('[data-action-result]').exists()).toBe(false)
+      expect(saved()).toEqual(original)
+      panel.unmount()
+      return
+    }
+    if (outcome === '成功') {
+      finish({ data: receipt })
+      await flushPromises()
+      expect(panel.get('[data-action-result]').text()).toContain('公司已撤回 · 版本 ' + seal.versionNo)
+    } else {
+      refuse(failure(412, 'QUOTE_STALE', true))
+      await flushPromises()
+      expect(saved()).toEqual(original)
+      expect(panel.find('[data-accept-end]').exists()).toBe(false)
+      const rejected = { data: { knowledge: 'REJECTED', reason: 'ACCEPTANCE_PLAN_SUPERSEDED', attempt } }
+      api.post.mockResolvedValueOnce(rejected).mockResolvedValueOnce(rejected)
+      await panel.get('[data-accept-check]').trigger('click')
+      await flushPromises()
+      expect(saved()).toEqual(original)
+      await panel.get('[data-accept-end]').trigger('click')
+      await flushPromises()
+      expect(api.post).toHaveBeenNthCalledWith(7, url + '/check', { reason }, expect.objectContaining({ headers }))
+    }
+    expect(localStorage.length).toBe(0)
+    expect(panel.find('[data-evidence-query]').exists()).toBe(true)
+    expect(panel.find('[data-quote-withdraw]').exists()).toBe(true)
+    expect(panel.find('[data-quote-negotiate]').exists()).toBe(true)
+    panel.unmount()
+  })
+  it.each(['REJECT', 'REVOKE_ACCEPTANCE'])('旧版客户决定 %s 仅在锁内复核原文相符后重发', async action => {
+    const r = actions.find(x => x.action === action)!
+    const newer = { ...head, quoteId: r.quoteId, versionNo: r.versionNo + 1,
+      recoveryScope: { ...head.recoveryScope!, actorId: r.recordedBy } }
+    const stamp = quoteOwner(newer)
+    const original = { root: r.quoteId, version: r.versionNo, tag: r.ifMatch, key: r.commandKey,
+      stamp, sent: true, status: 'UNKNOWN', input: r.request }
+    localStorage.setItem('cp6.quote.acceptance.v1/' + stamp + '/' + r.quoteId, JSON.stringify(original))
+    const panel = mountOffer(newer)
+    await flushPromises()
+    const attempt = { quoteId: r.quoteId, versionNo: r.versionNo, commandKey: r.commandKey, ifMatch: r.ifMatch,
+      action, reason: null, request: r.request }
+    const missing = { data: { knowledge: 'NOT_OBSERVED', attempt } }
+    const changed = { ...attempt, request: { ...r.request, planId: crypto.randomUUID() } }
+    for (const check of [{ data: { knowledge: 'NOT_OBSERVED', attempt: changed } }, missing]) {
+      api.post.mockResolvedValueOnce(missing).mockResolvedValueOnce(check)
+      await panel.get('[data-accept-check]').trigger('click')
+      await flushPromises()
+      if (check === missing) api.post.mockResolvedValueOnce({ data: r })
+      await panel.get('[data-accept-retry]').trigger('click')
+      await flushPromises()
+      if (check !== missing) {
+        expect(writes()).toHaveLength(0)
+        expect(saved()).toEqual(original)
+      }
+    }
+    expect(writes()).toHaveLength(1)
+    expect(writes()[0]![0]).toBe('/main/v1/quotations/' + r.quoteId + '/versions/' + r.versionNo + '/customer-decisions')
+    expect(writes()[0]![1]).toEqual(r.request)
+    expect(writes()[0]![2].headers).toEqual({ 'If-Match': r.ifMatch, 'Idempotency-Key': r.commandKey })
+    expect(localStorage.length).toBe(0)
+    expect(panel.find('[data-evidence-query]').exists()).toBe(true)
+    expect(panel.find('[data-quote-withdraw]').exists()).toBe(true)
+    panel.unmount()
+  })
+  it.each(['已登记', '已被后继替代'])('旧版接受%s时不重新提交，核实后允许办理新版', async status => {
+    const panel = await unknown()
+    const original = saved()
+    await panel.setProps({ head: { ...head, versionNo: 2 } })
+    if (status === '已登记') {
+      api.get.mockResolvedValueOnce({ data: reply() })
+      await panel.get('[data-accept-recover]').trigger('click')
+      await flushPromises()
+      expect(panel.get('[data-accept-result]').text()).toContain('版本 1')
+    } else {
+      const rejected = { data: { knowledge: 'REJECTED', reason: 'ACCEPTANCE_PLAN_SUPERSEDED', attempt: attempt() } }
+      api.post.mockResolvedValueOnce(rejected).mockResolvedValueOnce(rejected)
+      await panel.get('[data-accept-check]').trigger('click')
+      await flushPromises()
+      expect(saved()).toEqual(original)
+      expect(panel.find('[data-accept-retry]').exists()).toBe(false)
+      await panel.get('[data-accept-end]').trigger('click')
+      await flushPromises()
+    }
+    expect(writes()).toHaveLength(1)
+    expect(localStorage.length).toBe(0)
+    expect(panel.find('[data-evidence-query]').exists()).toBe(true)
+    expect(panel.find('[data-quote-withdraw]').exists()).toBe(true)
+    panel.unmount()
   })
   it('客户撤销保留原接受和首事实，拒绝把撤销当第二次接受', async () => {
     const panel = mountOffer()

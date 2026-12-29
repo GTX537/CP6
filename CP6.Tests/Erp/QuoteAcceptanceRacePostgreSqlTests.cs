@@ -314,6 +314,58 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     [CurrentPermissionPostgresFact]
+    public async Task WP0411B_Withdraw_then_issue_and_accept_successor_preserves_first_history()
+    {
+        await using var h = await Seed();
+        var templates = new TemplateFixture();
+        var first = await PublishOffer(h, await DirectSeal(h, saveOffer: SaveOffer, sealOffer: SealOffer), templates);
+        var q = first.Fixture.Quote;
+        await EngineeringAction(h, FormalQuoteOwnerV1.Resource, "control");
+        var withdraw = AcceptanceApi(q.Owner, Guid.NewGuid(), first.Issued.IssuedTag);
+        var stop = AcceptanceData<QuoteActionReceiptV1>(withdraw,
+            await withdraw.Withdraw(q.Root, 1, new("撤回原报价后重新协商"), default));
+        Assert.Equal("WITHDRAWN", stop.Status);
+        var control = await q.Owner.ControlHistory(q.Root, 1, default);
+        Assert.Equal(stop, Assert.Single(await q.Owner.CustomerHistory(q.Root, 1, default)));
+
+        var next = AcceptanceApi(q.Owner, Guid.NewGuid(), first.Fixture.Seal.ETag);
+        var start = AcceptanceData<QuoteActionReceiptV1>(next, await next.Negotiate(q.Root, 1, new("重新协商"), default));
+        var draft = await q.Owner.ReadAsync(q.Root);
+        Assert.Equal(start.DraftTag, draft.ETag);
+        var saved = await SaveOffer(q with { Created = draft });
+        var review = await q.Owner.ExecuteAsync(q.Command(saved, "SUBMIT") with { Engineering = q.Technical });
+        var seal = await first.Fixture.Approve(review);
+        Assert.Equal(2, seal.State.VersionNo);
+        Assert.Equal(1, seal.State.Version!.Content.ParentVersion);
+
+        var list = DocumentController(q, Guid.NewGuid(), seal.ETag, templates);
+        var options = DocumentData<QuoteTemplateReadV1>(await list.Templates(q.Root, new(2), default), list);
+        var preview = DocumentController(q, Guid.NewGuid(), options.ControlTag, templates);
+        var plan = DocumentData<QuotePreviewCheckV1>(await preview.IssuePreview(q.Root, 2,
+            new(options.Templates.Single(), options.PreviousPlanId, false), default), preview).Plan!;
+        var issue = DocumentController(q, Guid.NewGuid(), plan.ControlTag, templates);
+        var issued = DocumentData<QuoteIssuedV1>(await issue.Issue(q.Root, 2, IssueInput(plan), default), issue);
+        Assert.NotEqual(first.Issued.DocumentId, issued.DocumentId);
+        var doc = DocumentData<QuotePublicDocumentV1>(await issue.VersionDocument(q.Root, 2, default), issue);
+        var basis = QuoteAcceptanceStoreV1.Basis(seal.State.Version, doc);
+        // 仅模拟客户对第二版签发文件的独立整版答复。
+        var source = new CustomerReply(new(new("CustomerEvidenceOwner", Guid.NewGuid(), "1", Digest(basis), "ACCEPT"),
+            basis, Guid.NewGuid(), "ACCEPT", "WHOLE_VERSION", false, issued.IssuedAt, issued.IssuedAt));
+        var owner = DirectOwner(h, first.Fixture with { Seal = seal }, evidence: source);
+        var c = AcceptanceApi(owner, Guid.NewGuid(), issued.IssuedTag);
+        var read = AcceptanceData<QuoteEvidenceReadV1>(c, await c.Evidence(q.Root, new(2, source.Value!.Reference.Id), default));
+        var decision = AcceptanceData<QuoteAcceptancePlanV1>(c, await c.Preview(q.Root, 2, new(read), default));
+        var accepted = AcceptanceData<QuoteAcceptanceReceiptV1>(c, await c.Accept(q.Root, 2, decision.Request, default));
+        Assert.Equal((2L, "ACCEPTED"), (accepted.VersionNo, accepted.Status));
+        Assert.Equal(accepted, Assert.Single(await owner.CustomerHistory(q.Root, 2, default)));
+        Assert.Equal(Digest(first.Fixture.Seal.State), Digest((await owner.ReadAsync(q.Root, 1)).State));
+        Assert.Equal(control, await owner.ControlHistory(q.Root, 1, default));
+        Assert.Equal(stop, Assert.Single(await owner.CustomerHistory(q.Root, 1, default)));
+        Assert.Equal(stop, await owner.RecoverCommand(stop.CommandKey, default));
+        Assert.Equal(first.Issued, await owner.RecoverCommand(first.Issued.CommandKey, default));
+    }
+
+    [CurrentPermissionPostgresFact]
     public Task WP0411B_Acceptance_wins_before_withdrawal() => AcceptanceWithdrawal(true);
 
     [CurrentPermissionPostgresFact]

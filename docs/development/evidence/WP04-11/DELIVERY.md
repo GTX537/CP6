@@ -150,13 +150,15 @@ Q32、Q19、Q20、原号核对、Q25、Q28、Q29 均经 ExecuteOfferAsync 和 Re
 
 受理来源取同一冻结路由，只对该版 ISSUED 发 ACCEPTED。按原单价格、币种、有效期和前驱摘要登记第三序。净额固定四位，税和含税额为 null，核 I13 全链、回放、重投和原号。普通组成员从续证到提交及查回，撤组后失权。隔离用例将验时时钟推进至初始观察的十分钟右端点，再用真实独立续证和指定证明办理。单做 CONFIRM、只续未选、等待后到期都不放行。未把该时间探针计为真实连续数日或全部其他来源同时跨日的成功联验。未在生产注册模拟源，未连接生产证据、真实客户机构或 CRM 接收端。F08 经过 FIN-FX 版本、适用日期、用途、币对、账套、控制和时间线核对，未调用 F09 冻结。过期与已接受报价不能借本次登记自动撤回或替代。
 
-### 当前状态的已知限制
+### 当前状态与受理报价重新谈价的已知限制
 
 受理报价的 Q28 依赖十分钟有效期内的客户关系证明。证明过期后页面显示“当前接受状态未确认”，已登记的接受和历史仍然保留，不能据此判定接受失效。WP04-12 下单前须重新续证并复核当前关系、报价和接受事实，不能仅凭本页状态放行。核对使用续证登记的接受时，缺少 customer.decide 权限的人员会收到 404，不能据此认定没有登记。
 
+受理来源的首版和后继版在保存草稿、封存、签发时，每一步都要核实客户关系证明仍在十分钟有效期内。签发数日后再谈，即使原版已拒绝或已撤回，Q22 可以建后继草稿，原证明过期仍会卡在保存草稿。同版 CONFIRM 不延长证明期限。目前只有登记接受能由经办人明确选用续证。乙段保留这项原有限制，保存、封存、签发选用续证由 WP04-11 丙段处理。受理来源的后继用例在原证明有效期内连续执行，未验证跨日再谈成功。
+
 ## 页面核对与原号去留
 
-工作稿沿用最近封存版号。页面单列当前已签发版本和版号，送审、待撤回及待应用决定期间也可办理。查证和提交前均按版读取封存原件，核对当前主体、报价根、修订先后与签发文件，客户、币种和金额取自封存版。原号重试仍须在页面锁内核实原请求可办且版号一致。
+工作稿沿用最近封存版号。页面单列当前已签发版本和版号，送审、待撤回及待应用决定期间也可办理。查证和提交前均按版读取封存原件，核对当前主体、报价根、修订先后与签发文件，客户、币种和金额取自封存版。接受重试仍须在页面锁内核实原请求可办且版号与当前版一致。历史版停止操作见乙段原号处理。
 
 普通成员用例按服务端真实类型序列化接受回执，隔离样本 acceptance.json 已固化进 QuoteAcceptancePanel.spec.ts。界面按 head 的 recoveryScope 和报价根存最小可重发原件，身份戳只用于在途检查。身份切换撤下界面并按主体隔离保留记录。存档包含原号、原正文、版本、强标签、状态及已发送标志，不持久化查询证明、文件或下载票据。
 
@@ -207,7 +209,7 @@ catalog 的身份目录和依赖检查 2/2。按 TRX 用例名取末次结果，
 |---|---|---|
 |Q32、Q19、Q20|从 I08 取准确动作。REJECT 只接 ISSUED，REVOKE_ACCEPTANCE 要求同版原接受和后来独立的撤销证据。另核客户、代表、法人、整版文件、文档字节摘要、内容摘要、时间、授权和计划。只有接受需要 SALES_CONFIRM 和新交易有效期。|原 ACCEPT、首个 PROVEN、原文件、报价正文、金额、原 BP 和 EST 用途。|
 |Q21|公司凭原因及该版控制强标签撤回 DRAFT 或 ISSUED。客户已接受时请办理客户撤销。到期不会自动撤回。|当前工作稿、其他版本的控制和活跃接受指针。|
-|Q22、已登记的 REVISE、Q13|当前封版的根标签和准确原版建立同根后继工作稿，保留行身份和父摘要，清旧审查及选源。旧入口不能跳过协商权限。重选来源、重新审批后才可封存，ParentVersion 精确指向前版。核每个祖先的终结和采用清单。|建稿不改变前版承诺。已签发先撤回，仅事实未证不能替代，有在用来源或缺清单不能封新版。|
+|Q22、已登记的 REVISE、Q13|当前封版的根标签和准确原版建立同根后继工作稿，保留行身份和父摘要，清旧审查及选源。旧入口不能跳过协商权限。重选来源、重新审批后才可封存，ParentVersion 精确指向前版。受理来源另受上文十分钟证明限制。核每个祖先的终结和采用清单。|建稿不改变前版承诺。已签发先撤回，仅事实未证不能替代，有在用来源或缺清单不能封新版。|
 |Q25、Q29、Q28|原号披露和正式历史使用当前身份与读权。历史按第 3 次控制与 Fact1 查回原接受。includeDecisions 返回依序的决定，includeControl 返回准确版控制。当前门仍须有效指针，停止后不提供当前接受证明。|历史有效不代表现在可新用。没有用浏览器时钟或更新时间推断状态。|
 
 ### 锁和持久化
@@ -224,18 +226,22 @@ catalog 的身份目录和依赖检查 2/2。按 TRX 用例名取末次结果，
 
 |入口|附加动作和逐表权限|
 |---|---|
-|Q32 停止证据|customer.evidence.read、document.read，I08 原件和代表权，controls、issued_documents、document_plans、operations、use_receipts、customer_decisions、acceptance_facts、active_acceptances 读。|
-|Q19 停止预览|Q32 加 customer.decide 和 acceptance_plans 读增。|
-|Q20 停止和核对|Q19 读权与动作，加 operations、customer_decisions、controls 读增，只有撤销才精确删除指向原接受的 active_acceptances。计划只读。逐单影响写 operations。|
-|Q21 和核对|control、bindings、claims、controls、operations 读，controls、operations 增。已签发时还核 document.read、issued_documents、document_plans、use_receipts 原件。未签发时核没有签发清单。|
-|Q22 和核对|negotiate、edit、金额单价写权，bindings、claims、controls 读，operations 读增。REVISE 在已登记封版上另核 negotiate。未登记仍沿用旧合同。|
+|Q32 停止证据|customer.evidence.read、document.read，I08 原件和代表权，controls、issued_documents、document_plans、operations、use_receipts、customer_decisions、acceptance_facts、active_acceptances 读。页面先按版读签发文件，工作稿还先按版读正式报价。确认前锁内重读。|
+|Q19 停止预览|Q32 加 customer.decide 和 acceptance_plans 读增。停止证据及预览不经受理读门，预览成功不保证能提交。|
+|Q20 停止和核对|Q19 读权与动作，加 bindings、claims 读，operations、customer_decisions、controls 读增，只有撤销才精确删除指向原接受的 active_acceptances。计划只读。逐单影响写 operations。受理来源按下文区分当前版和历史版。|
+|Q21 公司撤回和核对|control、bindings、claims、controls、operations 读，controls、operations 增。已签发时还核 document.read、issued_documents、document_plans、use_receipts 原件。未签发时核没有签发清单。页面提交前先读正式工作头，工作稿还读原封版，再以 includeControl 读控制，须 audit.read，受理来源还须 commercial-intake 的 query、result 和伙伴 mapping.read。|
+|Q22 重新谈价和核对|negotiate、edit、金额单价写权，bindings、claims、controls 读，operations 读增。页面锁内先读正式工作头。受理来源建稿及核对还须 commercial-intake 的 query、result 和伙伴 mapping.read。已登记封版的旧 REVISE 另核 negotiate。未登记仍沿用旧合同。|
 |Q13|原封存全部权限另加 controls、customer_decisions、active_acceptances、acceptance_facts、operations 读。|
-|Q25 与 Q29|原号按本人，历史按 audit.read。查客户决定加 customer.evidence.read、document.read、acceptance_plans、customer_decisions、acceptance_facts 读。原接受仍需上文“历史用途和完整准入”的历史披露项。受理来源另核受理读权和对应关系读权。|
-|受理与冲突|受理停止加上文“受理、续证和有条件的工程来源”中受理原件、发布控制、消息登记各行，含冻结路由、目录与流锁、outbox 读增、deliveries 增。不增续证或新用途。跨入口原号冲突再按命中原件的披露清单核权。|
+|Q25 原号与 Q29 历史|原号按本人核 command.read。历史须 audit.read，includeDecisions 即使为空或只有公司撤回也须 customer.evidence.read、document.read。页面查客户决定历史还按版读签发文件。读 bindings、claims、controls、operations，客户决定另读 acceptance_plans、customer_decisions、acceptance_facts 和对应证据。原接受沿用上文历史用途披露。受理来源另核下文受理读权。|
+|Q28 核对当前状态|页面按当前版读 readiness，沿用上文 Q28 的 query、customer.evidence.read、document.read 和当前依赖复核，不能用历史记录替代。|
+|受理读权|ReadOrigin 核 commercial-intake 的 query、result，均须覆盖法人、必读字段和 requestReason，并核伙伴 mapping.read、法人和据点范围，见上文 BP 读门。适用于控制读取、Q22、历史版停止、动作原号查回及历史披露。无需选用当前映射证明。|
+|受理停止与冲突|当前版停止核 commercial-intake 的 query、result 和上文受理原件、受理发布、消息登记各行，含冻结路由、目录与流锁、outbox 读增、deliveries 增。历史版停止只核受理读权，不续发消息。两者均不增续证或新用途。核对未命中时按办理路径试写再回滚，已登记及跨入口原号冲突按命中原件的披露清单核权。|
 
 ### 乙段页面核对与原号处理
 
 同一报价和同一办理身份共用一份未决记录。登记前在页面锁内重新读取客户证据，或完整读取工作头并复核封版控制。新请求只在这些检查完成后分配编号。在网络写入前同步保存 UNKNOWN、主体、根、版号、原编号、原文和强标签。刷新只恢复，不自动发送。换身份撤下视图，原记录按租户、环境、经办人及代办人隔离。对本人标识 SELF 使用 quoteOwner 规则，金额和来源等原件逐项核对。
+
+新版封存后，先按原编号查回或核对。公司撤回、客户拒绝、客户撤销仍针对原版。只有本人选择重试，且锁内再次核对返回与原请求完整匹配的 NOT_OBSERVED，页面才按原版地址、原编号、原强标签和原文发送。重试收到 412 也要保留原号。若核对确认原控制已变或出现其他终局，由本人点击“再次核对并结束原请求”，复核仍为终局才清号。接受和重新谈价不能越过已封存的后继版重发。旧版回执标明所属版本，处理完原号后不再挡住新版的客户答复和公司撤回。
 
 |页面路径|核对和作废入口|缺字段处理|
 |---|---|---|
@@ -278,11 +284,18 @@ catalog 的身份目录和依赖检查 2/2。按 TRX 用例名取末次结果，
 
 本机只向登记分支交付。本轮开工后跟踪引用 origin/main 前进至 `5da8cbd27283cb2219099c5dee73a532a8286ef7`，#1578 新增差异 22 个路径，与本段 25 个路径无交集。未将该主线合入分支，也未将组合输入计作本轮实测。按派工不自行推送、操作 PR、台账、席位、生产库或部署。
 
+### 乙段第一轮返工增量
+
+本次基于已合入 #1578 的 `70a09b1d2`，证据在 `D:/CP6-test-artifacts/WP04-11/r1b-20261229T110043Z/`。未修改服务端实现和迁移。
+
+- red-ui 的 4 项、red-votes 的 2 项均复现锁内核对后没有重发。red-accepted 另复现旧版接受回执挡住新版撤回。修后 green-ui 选中 29 项均通过，含 8 项新增用例，另外 6 项未选中。type 退出 0。组件使用模拟网络，覆盖旧版停止原号重发、明确拒绝后复核、改原文、换人、换报价、迟到响应及新版入口恢复。
+- 十项目 Release 构建一次，316 条警告、0 个错误。successor-pg 只跑新增的 WP0411B_Withdraw_then_issue_and_accept_successor_preserves_first_history，隔离 PostgreSQL 通过 1/1。直接报价第一版签发后撤回，第二版重新审批、封存、签发并登记整版接受。核对第一版封存摘要、控制、撤回历史及签发和撤回原号，均未改变。客户答复及外部来源沿用隔离夹具，未联验跨日受理报价。
+
 ## 其余验收出口
 
 |责任方|范围|
 |---|---|
-|WP04-11 丙段|正二及反二的接受更正、证据修订、影响事件、争议和历史补证。|
+|WP04-11 丙段|正二及反二的接受更正、证据修订、影响事件、争议和历史补证。受理报价保存草稿、封存、签发时允许经办人明确选用续证，补跨日再谈验收。|
 |WP04-12（任务定义 6006）|还需 WP04-14 和本卡余项完成，接 Q23、Q24、Q33–35、I10、I11、H07，订单草稿、配额、尾差和不重复扣量。以真实销售原件联验报价采用登记、完整性和整单释放。|
 |WP14-02（35554）|CRM 入站、转化、商业交接和原链恢复。|
 |WP14-03（35666）|报价订单、需求释放与计划转单联验。|
