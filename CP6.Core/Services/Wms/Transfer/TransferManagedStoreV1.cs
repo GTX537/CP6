@@ -15,15 +15,41 @@ internal sealed class TransferManagedStoreV1(CP6Context db, TransferDeploymentV1
     private Guid Sandbox => space.SandboxScopeId ?? Guid.Empty;
     private Guid Tenant => db.CurrentTenantId;
 
-    internal async Task LockCommand(Guid operation, Guid actor, string? draft, CancellationToken ct)
+    internal async Task LockCommand(Guid operation, Guid actor, string? draft, CancellationToken ct,
+        Guid[]? future = null)
     {
-        await db.Database.ExecuteSqlInterpolatedAsync($"""
-            SELECT pg_advisory_xact_lock(hashtextextended({$"TF/command/{Tenant:D}/{operation:D}"},0))
-            """, ct);
+        // 签发一次取齐三个号。所有写者先按同一顺序锁命令，之后才可锁草稿、请求和预算。
+        Guid[] numbers = [operation, .. future ?? []];
+        if (numbers.Contains(Guid.Empty) || numbers.Distinct().Count() != numbers.Length)
+            throw TransferEnvironmentStoreV1.Error("TRANSFER_OPERATION_RESERVED", 409);
+        foreach (var number in numbers.Order())
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                SELECT pg_advisory_xact_lock(hashtextextended({$"TF/command/{Tenant:D}/{number:D}"},0))
+                """, ct);
+        // 等锁之后另起语句，读取刚提交的别名、普通命令和此前签发的未来号。
+        if (future is { Length: > 0 } && (await db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS(SELECT FROM cp6_main_owner_v1.operations
+                WHERE tenant_id={Tenant} AND owner={JournalOwner} AND operation_id=ANY({future})) AS "Value"
+            """).SingleAsync(ct) || await ReservedBy(future, ct) != null))
+            throw TransferEnvironmentStoreV1.Error("TRANSFER_OPERATION_RESERVED", 409);
         if (draft != null)
             await db.Database.ExecuteSqlInterpolatedAsync($"""
                 SELECT pg_advisory_xact_lock(hashtextextended({$"TF/create/{Tenant:D}/{space.EnvironmentId:D}/{Sandbox:D}/{actor:D}/{draft}"},0))
                 """, ct);
+    }
+
+    // 日志键跨环境共用。首签审计随受管版本原子追加，别名没有 Move，停止后也不回收旧号。
+    internal Task<Guid?> ReservedBy(Guid[] numbers, CancellationToken ct)
+    {
+        var ids = numbers.Select(n => n.ToString("D")).ToArray();
+        return db.Database.SqlQuery<Guid?>($"""
+            SELECT object_ids[1] AS "Value" FROM cp6_main_owner_v1.operations
+            WHERE tenant_id={Tenant} AND owner={JournalOwner} AND contract={JournalContract}
+              AND audit_json->>'permission'='managed-issue'
+              AND (audit_json->'Move'->>'PrepareOperationId'=ANY({ids})
+                OR audit_json->'Move'->>'ExecuteOperationId'=ANY({ids}))
+            LIMIT 1
+            """).SingleOrDefaultAsync(ct);
     }
 
     internal Task<Guid?> Creation(Guid actor, string draft, CancellationToken ct) =>

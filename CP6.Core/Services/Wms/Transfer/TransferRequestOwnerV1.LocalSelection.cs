@@ -47,7 +47,7 @@ public sealed partial class TransferRequestOwnerV1
             plan.Intent.Digest != Formal.Digest(plan.Request)) throw Error("TRANSFER_INSTRUCTION_MISMATCH", 409);
         var address = StockPostingProviderV1.Validate(db, reader, source, order.Intent, plan);
         var effects = StockPostingLegsV1.Plan(plan.Manifest, plan.Request, plan.Conversions);
-        await MatchSelection(reader, v, stage, plan, effects, ct);
+        var approvedLines = await MatchSelection(reader, v, stage, plan, effects, ct);
         var claims = plan.Lines.SelectMany(l => l.Claims).ToArray();
         if (!claims.Select(c => c.ClaimId).ToHashSet().SetEquals(signed.Uses.Select(u => u.ClaimId)))
             throw Error("USE_GROUP_INCOMPLETE", 409);
@@ -70,6 +70,9 @@ public sealed partial class TransferRequestOwnerV1
             if (final.Scope != plan.Scope || StockMoveBatchV1.PlanDigest(final) != planDigest ||
                 await source.RegistrationAsync(db, reader, order.Intent, t) != registration)
                 throw Error("TRANSFER_INSTRUCTION_CONFLICT", 409);
+            // 执行后实物已换位置，只复核已配对的行和不可变身份，不再要求原库位仍有货。
+            foreach (var fact in final.Lines)
+                CheckPlanIdentity(v, approvedLines[fact.LineKey], fact);
         });
         var original = Formal.Encode(new { order, approval, stage.Lines, registration, plan.Manifest, plan.Request,
             facts = plan.Lines, conversions = plan.Conversions.Select(p => new { p.Key, p.Value }),
@@ -77,25 +80,42 @@ public sealed partial class TransferRequestOwnerV1
         return new(signed, plan, address, effects, capacity, capacityDigest, group, orderDigest, digest, original);
     }
 
-    private async Task MatchSelection(OperationsAccessV1 reader, TransferManagedViewV1 v, TransferManagedStageV1 stage,
+    private static void CheckPlanIdentity(TransferManagedViewV1 v, int index, StockPostingLineAuthorityV1 fact)
+    {
+        var line = v.Lines[index];
+        RequireStockIdentity(line.Request.Product, line.Identity, fact.Dimensions, index + 1);
+        if (!RsvRules.Code(fact.Use.PurposeRef) ||
+            !SameIdentity(fact.Use.PurposeRef.Id, fact.Dimensions.OriginPurposeRef.Id))
+            throw PurposeMismatch(index + 1);
+    }
+
+    private async Task<Dictionary<string, int>> MatchSelection(OperationsAccessV1 reader, TransferManagedViewV1 v, TransferManagedStageV1 stage,
         StockPostingAuthorityV1 plan, StockPostingLineEffectV1[] effects, CancellationToken ct)
     {
         var rows = stage.Lines.Select(p => p.Selection.StockId).Distinct().ToArray();
         var current = await reader.InventoryStocks().Where(x => rows.Contains(x.Id)).ToDictionaryAsync(x => x.Id, ct);
         var pieces = stage.Lines.ToDictionary(p => (p.RootId, N(p.RootFrom), N(p.RootTo)));
         if (effects.Select(e => e.Unit).Distinct().Count() != 1) throw Error("TRANSFER_MIXED_UNIT", 422);
-        if (plan.Lines.Select(l => l.Dimensions.Owner).Distinct().Count() != 1 ||
-            v.Lines.Where(l => rows.Contains(l.Route.StockId)).Select(l => l.Request.Product.Owner).Distinct().Count() != 1)
-            throw Error("TRANSFER_OWNER_MISMATCH", 409);
+        var approvedLines = new Dictionary<string, int>(StringComparer.Ordinal);
+        ReturnStockOwnerV1? groupOwner = null, groupCatalogue = null;
         foreach (var e in effects)
         {
             if (e.Spans is not [var span] || !pieces.Remove((span.RootId, N(span.From), N(span.To)), out var piece))
                 throw Error("TRANSFER_SELECTION_MISMATCH", 409);
-            var line = v.Lines.Single(l => l.Request.Id == piece.Selection.RequestLineId);
+            var index = Array.FindIndex(v.Lines, l => l.Request.Id == piece.Selection.RequestLineId);
+            if (index < 0) throw Error("TRANSFER_SELECTION_MISMATCH", 409);
+            var line = v.Lines[index];
             var from = line.Route.Origin;
             var to = line.Route.Destination;
             var fact = plan.Lines.Single(l => l.LineKey == e.LineKey);
             if (!current.TryGetValue(line.Route.StockId, out var stockRow)) throw HiddenManaged();
+            CheckPlanIdentity(v, index, fact);
+            var catalogue = CatalogueOwner(line.Request.Product.Owner);
+            if (!SameOwner(groupOwner ??= fact.Dimensions.Owner, fact.Dimensions.Owner) ||
+                !SameOwner(groupCatalogue ??= catalogue, catalogue) ||
+                fact.Dimensions.Owner.Kind != stockRow.OwnerType || fact.OwnerCode != stockRow.OwnerCd)
+                throw OwnerMismatch(index + 1);
+            approvedLines.Add(e.LineKey, index);
             if (piece.Selection.StockId != stockRow.Id || e.From.Kind != "LOCATION" || e.To.Kind != "LOCATION" ||
                 e.From.Location != from.LocationId || e.From.Warehouse != from.WarehouseId ||
                 e.To.Location != to.LocationId || e.To.Warehouse != to.WarehouseId ||
@@ -103,12 +123,12 @@ public sealed partial class TransferRequestOwnerV1
                 fact.Places.Single(p => p.Location == from.LocationId).Site != from.SiteId ||
                 fact.Places.Single(p => p.Location == to.LocationId).Site != to.SiteId ||
                 fact.LotCode != from.Lot || fact.ProductCode != stockRow.ProductCd || fact.Unit.Id != stockRow.UnitCd ||
-                fact.Unit.Version != from.Unit.Version || fact.Dimensions.Owner.Kind != stockRow.OwnerType ||
-                fact.OwnerCode != stockRow.OwnerCd || fact.Use.PurposeRef != fact.Dimensions.OriginPurposeRef)
+                fact.Unit.Version != from.Unit.Version)
                 throw Error("TRANSFER_SELECTION_MISMATCH", 409);
             await RequirePosition(line, span, ct);
         }
         if (pieces.Count != 0) throw Error("TRANSFER_SELECTION_MISMATCH", 409);
+        return approvedLines;
     }
 
     private ReservationSessionV1 TransferUses(OperationsAccessV1 root, LocalPlan selected, Guid operation,

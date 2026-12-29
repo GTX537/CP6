@@ -4,21 +4,35 @@
 
 2026-12-29 接合主线 `fd39299006646ef2431049080ea435aa0a0e357c`（#1571），保留后继周期与撤回核查，未作废且已应用的合格段沿用原移动准入，作废后的跨任务库存应用与移动仍受 [WP09-14 库存接收交接](../WP09-14/DELIVERY.md#库存接收交接) 所列限制，证据见 `D:/CP6-test-artifacts/WP10-10/joinb1-20261229T041730Z/`。
 
+### 乙一段返工第一轮
+
+在 `840e713903c34f8528254df7e6d36f0416dd8a6e` 上普通接合 `225c51f78381ebd8c0163df36fb985d59b8614ef`，只有四份台账文档变化。增量证据在 `D:/CP6-test-artifacts/WP10-10/r1b-20261229T044845Z/`。本轮覆盖下述固定编号、逐行身份对应及部署前条件权限。其余交付范围和未覆盖项沿用乙一段。
+
 ## 现场指令、准备与执行
 
 [决定入口](../../../../CP6.WebApi/Controllers/Wms/TransferManagedRequestController.cs) 的同一封闭正文增加 ISSUE、PREPARE、EXECUTE 三个动作值。StageId 必填，Lines 为空。正文不接收预留、计划、价款、完成量或回执。首次提交仍以正文 OperationId 和请求头 Idempotency-Key 的同一 UUID 为准。修订、强标签和内容摘要来自当前请求。签发返回固定的 PrepareOperationId 与 ExecuteOperationId，未明或断线按各自原号走 GET operations，禁止改用其他编号。缺少来源登记时不能签发。
 
 |步骤|生效依据|持久结果与恢复|
 |---|---|---|
-|签发|有 managed-issue 权限，对已批准且已分配阶段签发。核原批准人当前权限、登记环境、现场设备、扫描、执行人、阶段全部片段、真实根位置、库存清单、容量和预留清单。|阶段为 ISSUED。相同操作返回原件。同主体同文换号只写别名，返回首签原件。改稿冲突。|
+|签发|有 managed-issue 权限，对已批准且已分配阶段签发。核原批准人当前权限、登记环境、现场设备、扫描、执行人、阶段全部片段、真实根位置、货主、用途、库存清单、容量和预留清单。|阶段为 ISSUED。相同操作返回原件。同主体同文换未占用的号只写别名，返回首签原件。改稿冲突。准备号和执行号从首签提交起专用。|
 |准备|managed-prepare 和原指令执行人。用已提交的实际占用双向核对，按原名册、版本和段映射登记并保护整组。无预留选择也反查实际占用。|阶段为 PREPARED。保留准备前冻结的清单、请求、容量、转换、使用组、两个原号和预留逐笔引用。保守占用记入 Unknown，不能按未发生直接关闭。准备不挪动实物或扣第二次预留。|
 |执行|managed-execute、库存 edit 及各参加者当前权限。保留唯一原生库存写根，使用 PostSourceWithinOwnerAsync，核对当笔 writer_xid、命令、库存原件原文、语义摘要、每行真实数量和双腿。|阶段为 COMPLETED，库存为 POSTED。完成量按实际回执 Roots 合计。来源、预留执行结果、质量使用、容量、审计与阶段同一外层提交。确定回滚的 40001 或 40P01 仅整笔重试一次。|
 |查回|按当前请求 query、库存 query、原主体、环境、部门、地点、库存历史行和流水披露。先核可见性，再判异体。|仅原编号日志与准确已提交修订相符才披露。新写权限撤回不抹去原件。请求现状可单独显示与库存事件精确对应的 Planning 收件证据。RECEIVED 仅表示已收，不能触发库存重做或推断已应用。|
 |停止|managed-stop。准备前仍可停止，准备后拒绝简单停止。已完成段保持完成。|整单关闭时在原预算锁内释放整行中的未执行份额。部分完成时关闭整行原绑定并重绑准确完成段，全部完成时保留原绑定。后续同一签发范围只能申请剩余段。库存根能否再移动取决于真实库存落点。|
 
+### 批准行与实物
+
+[采购签发](../../../../CP6.Core/Services/Pur/GoodsReceiptProviderV1.Inbound.cs#L56) 取得专业来源的收货行和库存授权，核两份 Dimensions 一致后保留原引用。[库存出生登记](../../../../CP6.Core/Services/Wms/StockKernel/StockPostingLegsV1.cs#L67) 将其写到 root_identities，后续沿用。货主是类型加 FulfilmentRef，原用途是带版本的代码。[商品目录](../../../../CP6.Core/Services/Wms/InventoryIdentityOwnerV1.cs#L137) 对 SELF 返回 PARTY，对 CUSTOMER 返回客户引用，用途取 PURPOSE 的 UUID。收货合同没有保证这两套编号共用。
+
+[调拨规则](../../../../CP6.Core/Services/Wms/Transfer/TransferManagedContractV1.cs) 对准确目录版本、来源和根签发 Identity，列明目录货主、目录用途、库存货主、库存原用途。该字段只来自受信规则源，进入申请行、内容摘要、批准人看到的原文和原号恢复。两端同一编号体系时可直接核身份。只有签发的对应关系能解释不同命名方或不同用途代码。两边保留各自版本和适用摘要，按类型、所有方和编号核身份，UUID 按值比较，同版本引用还要核摘要。不同版本本身不构成错配。批准后替换已签的对应原文仍会使原审批失效。隔离采购使用的外部货主登记在目录，RETURN 按实际退回用途登记，业务规则来源模拟签发对应关系。生产尚无默认签发来源。
+
+建申请、送审、批准、分配和三个移动动作在[来源复核](../../../../CP6.Core/Services/Wms/Transfer/TransferRequestOwnerV1.ManagedSources.cs)按同一库存切点读已提交出生原件，先核整组历史行读权。正式路径缺根或不可见统一隐藏，原模拟需求在未登记实物时仍可先申请，不能据此签发正式移动。[选段复核](../../../../CP6.Core/Services/Wms/Transfer/TransferRequestOwnerV1.LocalSelection.cs)按根和准确区间配回批准行，核每个选段的货主、原始用途和计划 Use，并维持整组同一货主。提交前按配对重核计划，复读同一登记、规则和签发依据。错误用 TRANSFER_OWNER_MISMATCH 或 TRANSFER_PURPOSE_MISMATCH 加申请原文行号和中文提示，不回传实际货主、用途、库存行或根编号。
+
 ## 锁次序与准入
 
 签发、准备和执行的根均为 OperationsOwnerV1 的 Stock/query 写事务，调拨 query 是同一根的派生参加者。普通读回和停止保留甲段 TransferRequest 根。两种根共用认证根、运营表有序写门与主数据门。其后依次取得 Scope 根及租约、环境门、原号锁、请求和原批准者与签发者披露、站点及单位、商品目录、预算键全序。只读查回不取命令和预算锁。重放跳过新写准入。停止只走预算收窄路径。
+
+[命令锁](../../../../CP6.Core/Services/Wms/Transfer/TransferManagedStoreV1.cs#L18)在环境门之后、草稿和请求处理之前取得。签发一次生成候选准备号和执行号，与传入号互异且非空，按 Guid 全序逐个取同一租户的 TF/command 事务咨询锁。其他写者只取传入号，创建随后才锁草稿。等锁后的独立语句检查主日志既有命令和别名，并按首签 audit_json 中 Move 的两个号查占用。首签与请求版本同提交，原日志只追加，停止后也不复用。读占用和出生依据不额外取行锁，不在预算或库存之后回取命令锁。准备和执行还须命中当前请求、阶段、动作、执行人和原号。已经记入原命令的号按既有原件重放及异体冲突处理。
 
 准备对已提交原件执行 ReservationSessionV1.CheckStage、ReservationUseGateV1.Admit 与实际名册复核。在预留表门内写入整组、原槽、逐份登记和保护，持容量来源及目录门复验两端、父链和转换。准备事务不取采购前缀。各登记只随外层提交，读原件始终排除当前顶层事务写入。库存执行是新的单一事务，不能把准备写集当成已提交事实。
 
@@ -49,7 +63,26 @@
 - 受控文档与质量使用 `cp6_quality_specification_v1.ready()`、`cp6_controlled_document_v1.ready()`、`availability_ready()`、`cp6_file_content_v1.ready()`、`workflow_ready()`，以及 cp6_document_review_application_v1、cp6_document_review_fact_v1、cp6_document_review_v1、cp6_approval_decision_v2、cp6_approval_tasks_v2、cp6_approval_start_v2、cp6_approval_intake_v2、cp6_approval_binding_v2、cp6_workflow_authoring_v2 的 ready()。含 cp6_approval_decision_v2.ready_before_recovery()、cp6_approval_start_v2.ready_before_subflows()、cp6_workflow_authoring_v2.activation_ready() 和 publication_ready()。子流程、空间和库存写门的名称解析另核 cp6_approval_runtime_v2、cp6_space_bin_v1、cp6_stock_ordinary_authority_v1、cp6_rma_formal_v1、cp6_storage_core。需检时读 cp6_quality_policy_v1 的 revisions、family_cuts、task_contexts 和决定映射，读 cp6_wms_iqc_v1 的 tasks、dispositions、observation_events 以及收件、应用原件。两模式的 effect_uses 分别核读和 INSERT，撤回或影响记录不由移动写。
 - 触发链逐项核 cp6_authentication_v1.before_change()、cp6_operations_owner_v1.mapping_revision() 和 mapping_validate()、cp6_authentication_v1.bump_admission_revision(uuid,text)、cp6_capacity_v1.balance_validate()、domain_update()、use_validate()、cp6_privacy_disposition_v1.gate()、cp6_privacy_security_fields_v1.native_row()、cp6_stock_move_v1.reject_legacy_writer()、cp6_stock_ordinary_authority_v1.before_write()、cp6_stock_posting_v1.check_pool_write()、cp6_storage_core.set_rowversion_v1()、cp6_warehouse_draft_v1.use_guard()，以及下方预算和主日志的延迟约束。内置函数按原入口保留 pg_advisory_xact_lock、pg_advisory_xact_lock_shared、pg_locks、hashtextextended、pg_current_snapshot、pg_current_xact_id、pg_current_xact_id_if_assigned、pg_visible_in_snapshot、pg_xact_status 和 clock_timestamp。普通数据库身份须核租户和继承，不能用库主或超级用户结果代替。
 
-**普通身份与实测边界。** 在隔离 PostgreSQL 库中使用普通组成员，在申请第一道门之前 SET ROLE，实跑签发、准备、执行、按原号查回与关闭，撤组后按关系 OID 核表权并实查 42501。夹具给测试组批量授予隔离模式下的查询、锁和函数调用权，写集另列。这验证了普通成员可以走到真实提交和撤组失权，没有验证最小授权或生产连接身份。原件为 role/results/p001.trx，提取到 role-verified.txt 的 841 条不重复入口记录，签发 150、准备 153、执行 335、查回 109、停止 94。按关系和锁级去掉入口重复后为 348 项，含模拟表。下表按入口合并，覆盖本次两根免检、无预留、无额外计量域样本。其他分支按前述条件追加。
+**普通身份与实测边界。** 在隔离 PostgreSQL 库中使用普通组成员，在申请第一道门之前 SET ROLE，实跑签发、准备、执行、按原号查回与关闭，撤组后按关系 OID 核表权并实查 42501。夹具给测试组批量授予隔离模式下的查询、锁和函数调用权，写集另列。这验证了普通成员可以走到真实提交和撤组失权，没有验证最小授权或生产连接身份。乙一段首轮 role/results/p001.trx 记录 841 条。R1 以增量证据 posting/results/p001.trx 和 role-verified.txt 更新附表，共 846 条不重复入口记录，签发 151、准备 157、执行 335、查回 109、停止 94。新增签发及准备各一次 root_identities 读取，准备另观察到三项已有的主日志延迟触发函数。三者按调用者权限运行，调拨 Owner 不进入相应业务表分支。按关系和锁级去掉入口重复后为 348 项，含模拟表。下表按入口合并，覆盖本次两根免检、无预留、无额外计量域样本。其他分支按前述条件追加。
+
+### 五入口的条件权限补表（R1 静态核对）
+
+以下按实际原件叠加到实测附表。每个身份对本列涉及的模式核 USAGE，对所读表核 SELECT，对普通函数及内层调用核 EXECUTE。未写锁级的读为 ACCESS SHARE。取 FOR SHARE 或 FOR UPDATE 的身份还要有目标表至少一列 UPDATE，显式 SHARE、SHARE ROW EXCLUSIVE 表锁核 MAINTAIN 或相应写权。SECURITY DEFINER 内部由函数定义者取得权限。触发函数由数据库触发，安装时核建触发器者的 TRIGGER 和函数 EXECUTE，运行时按函数执行身份核内层依赖。以下核对未做最小授权实测。
+
+|执行条件|调用者要核的模式、表、锁和函数|定义者、内层调用与触发器|
+|---|---|---|
+|直接采购订单，或直接采购及询价转单带采购申请份额|在 `cp6_po_v1` 读 orders、site_access、events、evidence、evidence_readers、rates、tax_uses，按订单取事务咨询锁。非 RFQ 还读 revisions、授权包 evidence。有关联 PR 时读 `cp6_main_owner_v1.pr_heads`，按头、站点、份额顺序执行同模式的 `pr_hold_receipt_head(uuid,uuid)`、`pr_receipt_site_for(uuid,uuid,text,text,boolean)`、`pr_hold_receipt_grant(uuid,uuid)`。重读 PR 叶另读 pr_installations、pr_slots、pr_revisions、pr_assignments、pr_lines、pr_shares、pr_roots，核 pur-pr:query 和对象、字段读权。调用者执行 `cp6_pur_gr_v1.committed_tuple(xid)`。|三个 PR 函数均以定义者在 `cp6_main_owner_v1` 分别读并锁 pr_heads、pr_access（末参 true）、pr_shares 的行，均为 FOR SHARE。false 分支只读。定义者也须能调用 `cp6_pur_gr_v1.committed_tuple(xid)`，内层用 pg_current_xact_id_if_assigned、age、pg_xact_status。无需为这三个锁给调用者直授表写权。|
+|订单或询价有外币使用原件|读 `cp6_po_v1.rates`、`cp6_fin_fx_v1` 的 consumer_intents、business_uses、consumer_results、use_bindings 和 `cp6_fin_mfg_v1` 的 contexts、ledgers、members。执行 `cp6_fin_fx_v1.gate(uuid)` 及 `pin_context(uuid,uuid,uuid,uuid)`。询价准确汇率另读 series、facts，条款有选择原件另读 observations。|调用者查 pg_locks，gate 内用 hashtextextended、pg_advisory_xact_lock。上下文锁登记还用 current_setting、set_config。pin_context 以定义者在 `cp6_fin_mfg_v1` 对 ledgers、members、contexts 取 FOR SHARE，并用 clock_timestamp 核期限。终检按当前主体复读上下文。无新汇率使用写入。|
+|采购税回执，独立于外币分支|在 `cp6_po_v1` 读 tax_uses、evidence、evidence_readers、commands。在 `cp6_fin_mfg_v1` 复读 contexts、members、ledgers。在 `cp6_fin_gl_v1` 读 books、use_registrations、use_intents、use_receipts、use_results，执行 `pin_use_scope(uuid,uuid)`。询价税码历史另读 versions。|调用者查 pg_locks、pg_backend_pid，用 hashtextextended、pg_try_advisory_xact_lock_shared 取得账套共享咨询锁。pin_use_scope 的定义者读并对 `cp6_fin_gl_v1.use_scope_fences` 取 FOR SHARE NOWAIT，锁冲突返回 40001。回执按 pg_current_xact_id 排除本事务，回调再读采购原命令及主体权限。无税使用写入。|
+|需检、决定已应用|在 `cp6_wms_iqc_v1` 读 tasks、dispositions、**deliveries**、observation_events、effect_uses。在 `cp6_quality_policy_v1` 读 revisions、source_originals、family_cuts、task_contexts、effect_uses。读 `cp6_main_owner_v1.operations` 的收件和应用原件、`cp6_stock_posting_v1` 的 executions、outbox、pool_writes、legs、root_legs。|调用者以 hashtextextended、pg_advisory_xact_lock_shared 锁质量族目录和政策头，再以 pg_advisory_xact_lock 锁任务。交付只读，按 pg_current_xact_id_if_assigned 和 pg_visible_in_snapshot 核已提交切点。两份 effect_uses 核 INSERT 和外键，qap_immutable 仅拦改删及清表。移动不追加 deliveries、收件或应用原件。|
+|已安装库存创建写者，尤其新建目标库存行|调用者对 `cp6_stock_creation_writer_v2` 要有 USAGE，库存写门用 to_regnamespace、to_regprocedure 解析 `note_insert()`，核 pg_trigger、pg_proc、pg_namespace 与 pg_get_userbyid。新建行另核 `public."T_Stock"` 的 INSERT 和原库存写门。|AFTER INSERT 触发 `note_insert()`，定义者 `cp6_stock_creation_executor_v2` 读 pg_proc、pg_roles，用 aclexplode 核 session_user 是否直接持有 `record_department(uuid,uuid,uuid,uuid)` 的 EXECUTE。命中且租户符合 `cp6_tenancy_v1.current_tenant_id()` 才插入同模式 inserted_stock。该表插入后延迟触发 `clear_insert()`，同一定义者须有模式 USAGE、函数调用权和表 INSERT、SELECT、DELETE。移动不主动调用 record_department 或 record_audit，不给普通调用者直授两项触发函数。|
+
+其余条件按入口核对如下。
+
+- 签发、准备、执行及有实物根的创建、送审、批准、分配均在 `cp6_stock_posting_v1` 读 root_identities、executions 和历史 legs、root_legs、pool_writes。固定号占用核 `cp6_main_owner_v1.operations` 的原签发记录，创建、决定及别名沿用同一读权。准备有预留时对 `cp6_reservation_v1` 的 entries、commands、demand_map、outbox 取 SHARE ROW EXCLUSIVE。准备对 `cp6_capacity_v1.domains` 取 SHARE，执行的容量写门见上表。
+- 执行遇 RFQ 时，`cp6_rfq_v1` 另核 source_readers、source_versions、records、rfqs、edits、states、links、site_access 的读取，按资源、组取咨询锁。直接采购和 RFQ 均按引用叠加以下读权。商品引用读 `cp6_product_identity_v1` 的 heads、versions 和 public 的 T_ProductMaster。币种读 `cp6_currency_policy_v1` 的 heads、versions，取 SHARE。供应商读 `main_bp` 的 heads、profile_revisions、bases、base_grants、scopes 及 public 的 T_WebBusinessPartner 和 M_Base，按 BasesAsync 对 bases、base_grants、M_Base 取 FOR SHARE。采购申请、汇率和税码按上表叠加。
+- 执行调用 `cp6_pur_gr_v1.hold_arrival`、`hold_receipt` 与 `cp6_inbound_receipt_v1.hold_source`、`hold_request`，定义者分别对 arrivals、receipts、source_roots、requests 取 FOR UPDATE。`cp6_pur_gr_v1.committed_facts` 由调用者读 facts 及快照。`cp6_engineering_baseline_v1.hold_source` 的定义者核 pg_trigger 和 source_before_write 触发器登记，对相应 source_guard_* 取 SHARE NOWAIT。
+- 查回与停止都按已有指令复核历史库存行，已过账再读 public 的 T_StockTransaction。仅当前请求有已过账回执时联查 `cp6_stock_posting_v1.outbox` 和 `cp6_main_owner_v1.operations` 的 Planning 收件。按号查回不补写收件。停止有部分完成才重绑，整行完成只保留原绑定，无完成则仅释放。两入口均不因历史订单带外币或采购税重新参加财税使用。
 
 ### 五入口关系锁与函数实测附表
 
@@ -70,7 +103,8 @@
 |执行|AccessShareLock|`cp6_quality_policy_v1.task_contexts`、`cp6_quality_specification_v1.controls`、`cp6_quality_specification_v1.heads`、`cp6_quality_specification_v1.records`、`cp6_quality_specification_v1.versions`|
 |执行|AccessShareLock|`cp6_reservation_v1.entries`、`cp6_rfq_v1.edits`、`cp6_rfq_v1.links`、`cp6_rfq_v1.records`、`cp6_rfq_v1.rfqs`|
 |执行|AccessShareLock|`cp6_rfq_v1.site_access`、`cp6_rfq_v1.source_versions`、`cp6_rfq_v1.states`、`cp6_stock_move_v1.writer_bindings`、`cp6_stock_posting_v1.aliases`|
-|执行|AccessShareLock|`cp6_stock_posting_v1.command_keys`、`cp6_stock_posting_v1.results`、`cp6_stock_posting_v1.root_identities`、`cp6_stock_posting_v1.source_uses`、`cp6_stock_return_v1.movement_sequences`|
+|执行|AccessShareLock|`cp6_stock_posting_v1.command_keys`、`cp6_stock_posting_v1.results`、`cp6_stock_posting_v1.source_uses`、`cp6_stock_return_v1.movement_sequences`|
+|签发、准备、执行|AccessShareLock|`cp6_stock_posting_v1.root_identities`|
 |执行|AccessShareLock|`cp6_warehouse_draft_v1.consumer_fences`、`cp6_warehouse_draft_v1.warehouses`、`cp6_wms_iqc_v1.dispositions`、`cp6_wms_iqc_v1.observation_events`、`cp6_wms_iqc_v1.tasks`|
 |执行|AccessShareLock|`public.T_InboundOrder`、`public.T_InboundReceipt`、`public.T_InboundReceiptDetail`、`public.T_StockTake`、`public.T_StockTakeDetail`|
 |执行|AccessShareLock|`public.T_WmsSequence`、`public.T_WorkOrder`|
@@ -95,7 +129,7 @@
 |执行|EXECUTE|`cp6_pur_gr_v1.hold_receipt`、`cp6_quality_specification_v1.ready`、`cp6_stock_move_v1.reject_legacy_writer`、`cp6_stock_ordinary_authority_v1.before_write`、`cp6_storage_core.set_rowversion_v1`|
 |执行|EXECUTE|`cp6_warehouse_draft_v1.use_guard`、`cp6_workflow_authoring_v2.activation_ready`、`cp6_workflow_authoring_v2.publication_ready`、`cp6_workflow_authoring_v2.ready`|
 |执行、停止|EXECUTE|`cp6_transfer_local_v1.budget_guard`|
-|签发|EXECUTE|`cp6_controlled_document_v1.availability_complete`、`cp6_location_rule_review_control_v1.command_complete`、`cp6_requirement_impact_v1.complete`|
+|签发、准备|EXECUTE|`cp6_controlled_document_v1.availability_complete`、`cp6_location_rule_review_control_v1.command_complete`、`cp6_requirement_impact_v1.complete`|
 |签发、准备、执行|EXECUTE|`cp6_inventory_identity_v1.ready`、`cp6_physical_site_identity_v1.payload`、`cp6_product_identity_v1.payload`|
 |签发、准备、执行、停止|EXECUTE|`cp6_authentication_v1.before_change`|
 |签发、准备、执行、查回、停止|EXECUTE|`cp6_authentication_v1.acquire`、`cp6_platform_admin_guard_v1.acquire`、`cp6_scope_authorization_v1.writers_ready`、`cp6_transfer_environment_v1.ready`、`cp6_transfer_environment_v1.source_profiles`|
@@ -152,7 +186,10 @@
 |原项|乙一段验证路径|责任边界|
 |---|---|---|
 |001、002、003、012、020|真实创建、独立审批和阶段分配后进入 ISSUE、PREPARE、EXECUTE。二十件实物移动、两个预留、两根整组、末腿回滚、相邻成功、交叠和漏选拒绝。|原根 100 及 Claim 30 的精确样本和同根分处两地的 4、6 样本沿用并复核库存参加者。正式请求的两根样本按各自 StockId 分行。|
-|005、006、007、010、011、014、015、016、017、019|使用登记不扣第二次，漏 Claim、预留事实不全、错误用途、货主、位置容量超限、半份串号均拒绝。主路径与库存、预留参加者的实测分列。|没有把本卡未跑的全部容量域组合、跨站或多分配矩阵计入正式阶段验收。|
+|005、007、014、015、016、017、019|使用登记不扣第二次，漏 Claim、预留事实不全、错误用途、货主、位置容量超限、半份串号均拒绝。|未覆盖全部容量域组合、跨站或多分配矩阵。|
+|006|正式阶段实测两份 Claim 各 10、两份 Use 同组保护和完成。|单 Claim 跨两个 Binding 的 4＋6 只生成一个 Use 见 [WP10-56](../WP10-56/DELIVERY.md#L69)、[WP10-62](../WP10-62/DELIVERY.md#L47)。该组合尚未走正式 Stage。|
+|010|正式阶段实测容量准备、目标超限拒绝和双腿提交。|同域出入各 10、净零仍持锁并核对两端见 [WP10-59](../WP10-59/DELIVERY.md#L72)。正式阶段未逐锁验证该组合。|
+|011|正式阶段实测第二根末腿失败整组回滚，未引入另一商品抢占同一容量域。|不同池同域竞争、规则变化见 [WP10-59](../WP10-59/DELIVERY.md#L73)。正式阶段等待后重读并拒绝的组合仍待联验。|
 |023、036|真实执行对同一 Allowance 归并 4 和 7，对上限 10 拒绝。已完成 20 的绑定在关闭后仍保留，释放的尾段 10 可新申请。|同来源换版和旧入口切换留乙二。|
 |024–028、034、098、106|签发、准备和执行重新核当前批准、签发、授权与内容，异体冲突。真实过账后撤新写权仍能按原号读取，跨环境或无权不能制造效果。|撤回换人留乙二。|
 |029–032、047–056、107–112|登记及保护整组提交，准备保留原号，回包丢失查回原结果，拒绝换号，确证中止按原号整笔重试。|停止与执行并发矩阵、已准备未执行关闭和永久拒绝后继留乙二。跨仓及差异、补链仍归 WP10-11。|
@@ -166,6 +203,8 @@
 |观察|首次发送|原先未明后重试|
 |---|---|---|
 |成功或原号已登记|保留原结果。请求现状另读。|同号同体取原结果，库存在同一阶段只应用一次。|
+|TRANSFER_OPERATION_RESERVED|先核所选指令。误用固定号的命令未登记，不占用该号，准备、执行仍按原指令继续。|保留原编号与原文，先读原操作和当前阶段。不能因别名被拒就把原动作判为失败或换执行号。|
+|行货主或用途不对应|写入前拒绝，按行号核对签发依据。无权查看时仅返回 404。|保留原号，查原件及阶段，恢复原依据后同号重试。被拒的尝试不改份额和实物。|
 |登记前输入错误、超限或缺原件|核实原因并修正。准备和执行继续使用首签固定编号。|保留原号和原正文，先读日志及阶段，避免把迟到提交当成无效果。|
 |异体冲突、过时修订或强标签|查原指令并按最新版本核实。不得让异体覆盖已有原件。|先查原号，可读时对照首次原件，未核实前不重做。|
 |确定回滚、暂时失败或容量不足|40001、40P01 由服务整笔再试一次，复核余额和准入后仍用原号。|未决仍查原号，同一阶段和原准备不换号。|
@@ -173,7 +212,23 @@
 |撤权、跨租户或不可读|无新写。恢复原身份和可读范围后查询。|保留编号。仅撤新写权时，原结果仍按当前可读性查回。|
 |来源变化、过期或撤回待决|拒绝新效果。依据恢复后核原阶段和版本。|先核既有原件，无原件时保持占用，待恢复后同号处理。永久关闭留乙二。|
 
-## 本轮验证记录
+## 乙一段返工第一轮验证
+
+增量证据根内，red-build 和 green-build 为十项目 Release /m:2，均为 0 错误、318 警告。每次构建和每组测试独立经 heavy-guard。隔离 PostgreSQL 采用 --no-build、--jobs 1，每组限 900 秒。按最后一次适用的 TRX 核对，WP1010_B1_ 的 14 个方法共 18 项通过，跳过 0 项。详见 b1-coverage.txt 和分组原件。
+
+|组|实测与复用|
+|---|---|
+|red|4 项均复现旧实现未拒绝。签发重发占用执行号，单根、两根整组指向另一法人，计划用途自洽却不符批准依据。|
+|identity|3 项错配和 1 项规则对应通过，拒绝前后对比实物、份额、原件及版本。覆盖建请求缺失或错误依据、分配前及提交前改依据、恢复原依据。客户和 UUID 大小写在同一比较函数验证，未做客户收货到过账全链。固定号用例走到最终余额断言时失败，误将无预留的目标已分配量期望为 20。|
+|fixed-build、fixed|仅改该断言并补来源余额。重编 0 错误、241 警告，8 份变动源码均与最终 PDB 匹配。只重验该单例，通过。核候选号碰撞、两种别名、停止、另一请求、建稿和双连接争同号。原执行重放无新增写入，两端实物 80 和 20，已分配量均为 0。沿用 identity 其余 4 项。|
+|posting|6 项通过。有预留时目标实物和已分配量均为 20，带质量使用的回滚重试、串号半份拒绝、两根末腿失败、40001、40P01 和超额拒绝均实测。role-check.txt 对照五入口，去除模拟表 7 条后为 839 条，差异 0。|
+|quality|4 项库存历史与质量裁定、3 项动作权限和原件保留通过。未改迁移、身份或权限目录。|
+|managed|9 项受管请求回归通过，覆盖并发创建别名、坐标与领退料分流、丢确认、单位 UUID、交叠需求、保存点未提交、普通组读写、HTTP 隐藏同体和两根未明。|
+|stock|WP1060C_BothEndsAndAncestors、WP1060C_OwnerAndMetadata 均通过，沿库存入口核两端和父链、货主及元数据。|
+
+按本轮最后一次适用的结果合计 29 项通过、0 失败、0 跳过。verified-counts.txt、observations.json 和 last-results.json 保留历次观察和采用结果，已核对每份 TRX 的 SHA256、发现数、列出数及执行数。受脱敏影响的单例由分区唯一差集和总数核对。未重跑原输入成功项、全量或远端 Actions，未验证生产签发、生产最小授权或大规模历史日志下的占号查询性能。底层库存对已落库维度及移动证明原文的完整性检查保持不变。
+
+## 乙一段首轮验证记录
 
 本机只执行[任务定义](../../task-definitions.json#L19884) 范围内的 PostgreSQL 定向验证。每个构建和测试组分别经 heavy-guard，十项目 Release /m:2，测试为 --no-build、--jobs 1、单组 900 秒，使用 55952–55960。最后一次 role-build 为 0 错误、318 警告。role-pdb.json 与提交前摘要检查包含本轮全部 31 份 C# 文件。没有运行全量或外部 Actions。
 

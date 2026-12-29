@@ -23,8 +23,12 @@ public sealed record TransferManagedCreateV1(Guid OperationId, string DraftKey, 
 public sealed record TransferManagedDecisionV1(Guid OperationId, string ExpectedRevision, string Etag, string ContentDigest,
     string Reason, [property: JsonRequired] Guid? StageId, TransferStageSelectionV1[] Lines);
 
+// 由调拨规则来源对该目录和根签发，随申请展示给批准人。客户端没有填写对应关系的入口。
+public sealed record TransferStockIdentityV1(InventoryOwnerIdentityV1 CatalogueOwner, InventoryCodeRefV1 CataloguePurpose,
+    ReturnStockOwnerV1 StockOwner, ReturnStockCodeV1 StockPurpose);
 public sealed record TransferManagedLineV1(TransferRequestLineV1 Request, TransferManagedRouteV1 Route,
-    EngineeringSourceRefV1 TransitSiteRef, Guid[] StockRows);
+    EngineeringSourceRefV1 TransitSiteRef, Guid[] StockRows,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TransferStockIdentityV1? Identity = null);
 public sealed record TransferManagedPieceV1(Guid SegmentId, TransferStageSelectionV1 Selection,
     string RequestTo, string DemandFrom, string DemandTo, Guid RootId, string RootFrom, string RootTo);
 public sealed record TransferManagedStageV1(Guid Id, Guid AllocatedBy, string State,
@@ -46,7 +50,7 @@ public sealed record TransferManagedResultV1(Guid OperationId, TransferManagedVi
 // 由签发方在本机同一工作单元内查当前原件。客户端不能提供签发结果或领退料判定。
 internal sealed record TransferManagedRuleV1(Guid Tenant, TransferDeploymentV1 Deployment, string Kind,
     TransferManagedRouteV1 Route, InventoryIdentityRefV1 Catalogue, string Quantity, Guid[] StockRows,
-    DateTimeOffset ValidUntil, MatEvidence? MatLink = null);
+    DateTimeOffset ValidUntil, MatEvidence? MatLink = null, TransferStockIdentityV1? Identity = null);
 internal interface ITransferManagedRulesV1
 {
     Task<TransferManagedRuleV1?> CurrentAsync(CP6Context db, OperationsAccessV1 reader, Guid id, CancellationToken ct);

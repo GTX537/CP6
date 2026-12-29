@@ -79,6 +79,7 @@ public sealed partial class TransferRequestOwnerV1
         var v = await store.Current(id, ct);
         await ManagedVisible(a, v, ct);
         if (c.StageId is { } stageId && !v.Stages.Any(s => s.Id == stageId)) throw HiddenManaged();
+        await RequireUnreserved(a, store, c.OperationId, ct);
         if (string.IsNullOrEmpty(c.ExpectedRevision) || string.IsNullOrEmpty(c.Etag)) throw Error("TRANSFER_EXPECTED_REQUIRED", 428);
         if (v.Revision != c.ExpectedRevision || v.Etag != c.Etag) throw Error("TRANSFER_REQUEST_CHANGED", 412);
         if (v.ContentDigest != c.ContentDigest) throw Error("TRANSFER_CONTENT_CHANGED", 412);
@@ -158,7 +159,8 @@ public sealed partial class TransferRequestOwnerV1
             var signed = demand.RootElement;
             if (signed.GetProperty("quantity").GetString() != current[i].Rule.Quantity ||
                 signed.GetProperty("authorizedRanges")[0].GetProperty("from").GetString() != current[i].Rule.Route.DemandFrom ||
-                original.Request.Product != l.Product || original.Request.SourceSiteRef != l.SourceSiteRef
+                original.Request.Product != l.Product || original.Identity != current[i].Rule.Identity
+                || original.Request.SourceSiteRef != l.SourceSiteRef
                 || original.Request.DestinationSiteRef != l.DestinationSiteRef || original.TransitSiteRef != current[i].Transit
                 || original.Request.BaseQuantity != l.BaseQuantity || !original.StockRows.SequenceEqual(current[i].Rule.StockRows))
                 throw Error("TRANSFER_SOURCE_CHANGED", 412);

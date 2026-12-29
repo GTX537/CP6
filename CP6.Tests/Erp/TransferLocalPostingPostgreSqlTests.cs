@@ -80,8 +80,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 await LocalIdentities(approver).CommandAsync(IdentityAction(await maker.ReadAsync(input.Id), "APPROVE"));
                 return (await maker.ReadAsync(input.Id)).Reference;
             }
-            var party = await Issue(SelfIdentity());
-            var purpose = await Issue(PurposeIdentity());
+            // 隔离采购的货主由专业来源签发，目录登记其外部编号和实际退回用途。
+            Assert.Equal("SELF", birth.Dimensions.Owner.Kind);
+            Assert.Equal("RETURN", birth.Dimensions.OriginPurposeRef.Id);
+            var party = await Issue(SelfIdentity("GR-" + birth.Dimensions.Owner.Reference.Id));
+            var purpose = await Issue(new("PURPOSE", "RETURN", "退回库存", "沿用采购入库原用途",
+                null, new("OTHER", "退回库存移动时保留原用途"), null));
             var catalogue = await Issue(new("PRODUCT", "MOVE-B1", "本地调拨", "核实原收货", null, null,
                 new(business.Reference, new("Main.Erp.ProductUnit.v1", productId, binding.Version, binding.Digest), confirmed.Reference,
                     "NOT_APPLICABLE", null, "无单独工程基线", party, purpose)));
@@ -113,7 +117,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             }
         }
 
-        private static async Task<LocalCase> LocalRequest(MoveFixture f, StockPostingPlaceAuthorityV1 target)
+        private static async Task<LocalCase> LocalRequest(MoveFixture f, StockPostingPlaceAuthorityV1 target,
+            Func<LocalCase, Task>? beforeCreation = null)
         {
             var h = f.H;
             var first = await BirthAsync(f, f.Roots[0]);
@@ -131,16 +136,20 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                     source.Warehouse, source.Location, target.Warehouse, target.Location);
                 TransferCoordinateV1 Place(StockPostingPlaceAuthorityV1 p) =>
                     new(p.Site, p.Warehouse, p.Location, root, birth.LotCode, product.Product.BaseUomRef);
-                var reference = new EngineeringSourceRefV1("WMS_TRANSFER", Guid.NewGuid(), "1", Formal.Digest(input));
+                var identity = new TransferStockIdentityV1(product.Product.Owner, product.Product.OriginPurposeRef,
+                    first.Dimensions.Owner, first.Dimensions.OriginPurposeRef);
+                var reference = new EngineeringSourceRefV1("WMS_TRANSFER", Guid.NewGuid(), "1",
+                    Formal.Digest(new { input, root, identity }));
                 var route = new TransferManagedRouteV1(reference, row.Id, "80.00000000", "0.00000000",
                     Place(source), Place(target), Place(transit));
                 rules.Rules.Add(reference.Id, new(h.Tenant, new(ScopeEnvironment, "PRODUCTION", null),
-                    "LOCAL", route, catalogue, input.InputQuantity, [row.Id], DateTimeOffset.UtcNow.AddHours(1)));
+                    "LOCAL", route, catalogue, input.InputQuantity, [row.Id], DateTimeOffset.UtcNow.AddHours(1), Identity: identity));
                 inputs.Add(new(input, route));
             }
             var local = new LocalCase(f, new() { WarehouseSites = [new(source.Warehouse, source.Site)] },
                 rules, new(), new(Guid.NewGuid(), "调拨乙一", null, [.. inputs], "本地正式移动"), null!);
             var service = local.Service();
+            if (beforeCreation != null) await beforeCreation(local);
             var draft = (await service.CreateManagedAsync(local.Create)).Request;
             var submitted = (await service.DecideManagedAsync(draft.Id, "SUBMIT", ManagedCommand(draft))).Request;
             var approved = (await local.Service(reviewer).DecideManagedAsync(draft.Id, "APPROVE", ManagedCommand(submitted))).Request;
@@ -186,6 +195,202 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             ManagedCommand(v, v.Stages.Single().Id) with { OperationId = v.Stages.Single().Move!.PrepareOperationId };
         private static TransferManagedDecisionV1 ExecuteCommand(TransferManagedViewV1 v) =>
             ManagedCommand(v, v.Stages.Single().Id) with { OperationId = v.Stages.Single().Move!.ExecuteOperationId };
+
+        private static async Task<string> LocalFootprint(Harness h)
+        {
+            var shares = await h.Db.Database.SqlQuery<string>($"""
+                SELECT to_jsonb(b)::text AS "Value" FROM cp6_transfer_local_v1.bindings b
+                WHERE tenant_id={h.Tenant} ORDER BY 1
+                """).ToArrayAsync();
+            return Formal.Digest(new { stock = await FootprintAsync(h), shares });
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task WP1010_B1_fixed_operations_exclude_aliases_other_requests_and_concurrent_reuse()
+        {
+            await using var f = await LocalPurchase(false);
+            var target = await TargetAsync(f, "B1-FIXED");
+            var local = await LocalRequest(f, target);
+            var owner = local.Service();
+            var line = local.Create.Lines.Single();
+            var route = line.Route with { SourceRef = line.Route.SourceRef with { Id = Guid.NewGuid() } };
+            local.Rules.Rules.Add(route.SourceRef.Id, local.Rules.Rules[line.Route.SourceRef.Id] with { Route = route });
+            var other = (await owner.CreateManagedAsync(local.Create with { OperationId = Guid.NewGuid(),
+                DraftKey = "另一申请", Lines = [line with { Route = route }] })).Request;
+            var (allocated, stage) = await AllocateLocal(local, SelectRange(local.Draft, 0, 0, 20));
+            var birth = await BirthAsync(f, f.Roots[0]);
+            var plan = await MovePlanAsync(f, [new(birth, birth.Places.Single(), target, [new(f.Roots[0], "0", "20")])],
+                instruction: TransferRequestOwnerV1.MoveApproval(allocated, stage));
+            var move = await PrepareMoveAsync(f, plan);
+            local.Issuer.Current = Evidence(local, allocated, stage, move.Source, move.Plan, []);
+            var issue = ManagedCommand(allocated, stage.Id);
+            var signed = (await owner.DecideManagedAsync(allocated.Id, "ISSUE", issue)).Request;
+            var bound = signed.Stages.Single().Move!;
+            Assert.Equal(3, new[] { issue.OperationId, bound.PrepareOperationId, bound.ExecuteOperationId }.Distinct().Count());
+            // 直接让签发用的取锁入口碰撞，避免靠随机数偶然重复才能覆盖。
+            foreach (var occupied in new[] { issue.OperationId, bound.ExecuteOperationId, bound.PrepareOperationId })
+            {
+                await using var tx = await f.H.Db.Database.BeginTransactionAsync();
+                var store = new TransferManagedStoreV1(f.H.Db, signed.Deployment);
+                await ManagedFailure("TRANSFER_OPERATION_RESERVED", () => store.LockCommand(Guid.NewGuid(), f.H.User,
+                    null, default, [occupied, Guid.NewGuid()]));
+                await tx.RollbackAsync();
+            }
+            var before = await LocalFootprint(f.H);
+            foreach (var id in new[] { bound.ExecuteOperationId, bound.PrepareOperationId })
+            {
+                Task Rejected(Func<Task> call) => ManagedFailure("TRANSFER_OPERATION_RESERVED", call);
+                await Rejected(() => owner.DecideManagedAsync(signed.Id, "ISSUE", issue with { OperationId = id }));
+                await Rejected(() => owner.DecideManagedAsync(signed.Id, "STOP", ManagedCommand(signed) with { OperationId = id }));
+                await Rejected(() => owner.DecideManagedAsync(other.Id, "SUBMIT", ManagedCommand(other) with { OperationId = id }));
+                await Rejected(() => owner.CreateManagedAsync(local.Create with { OperationId = id }));
+                await Rejected(() => owner.CreateManagedAsync(local.Create with { OperationId = id, DraftKey = "禁止新建" }));
+                await ManagedFailure("TRANSFER_NOT_FOUND", () => owner.ManagedOperationAsync(id));
+            }
+            await ManagedFailure("TRANSFER_ORIGINAL_OPERATION_REQUIRED", () => owner.DecideManagedAsync(signed.Id,
+                "PREPARE", PrepareCommand(signed) with { OperationId = bound.ExecuteOperationId }));
+            Assert.Equal(before, await LocalFootprint(f.H));
+            Assert.Equal(other.Etag, (await owner.ReadManagedAsync(other.Id)).Etag);
+            await using var peer = server.ContextForDatabase(f.H.Db.Database.GetDbConnection().Database,
+                new TenantContext { CurrentTenantId = f.H.Tenant });
+            await peer.Database.OpenConnectionAsync();
+            var second = local.Service(f.H with { Db = peer });
+            f.Commit.Enabled = true;
+            var preparing = owner.DecideManagedAsync(signed.Id, "PREPARE", PrepareCommand(signed));
+            Task<TransferManagedResultV1> alias;
+            try
+            {
+                if (await Task.WhenAny(preparing, f.Commit.Staged.Task) == preparing) await preparing;
+                await f.Commit.Staged.Task.WaitAsync(TimeSpan.FromSeconds(20));
+                alias = second.DecideManagedAsync(signed.Id, "ISSUE", issue with { OperationId = bound.PrepareOperationId });
+                Assert.False(alias.IsCompleted);
+            }
+            finally { f.Commit.Release.TrySetResult(); }
+            var prepared = (await preparing).Request;
+            await ManagedFailure("ORIGINAL_OPERATION_INPUT_CONFLICT", () => alias);
+            var execute = ExecuteCommand(prepared);
+            var done = await owner.DecideManagedAsync(signed.Id, "EXECUTE", execute);
+            var after = await LocalFootprint(f.H);
+            Assert.Equal(TransferJson(done), TransferJson(await second.DecideManagedAsync(signed.Id, "EXECUTE", execute)));
+            Assert.Equal(after, await LocalFootprint(f.H));
+            Assert.Equal("20.00000000", done.Request.Completed);
+            Assert.Equal(2, done.Request.Stages.Single().Move!.Movements.Length);
+            Assert.Equal((80m, 0m), await TransferCostBalance(f.H, "RMA-Q", birth.LotCode));
+            Assert.Equal((20m, 0m), await TransferCostBalance(f.H, "B1-FIXED", birth.LotCode));
+        }
+
+        [TenantManagementPostgresTheory]
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        public async Task WP1010_B1_approved_identity_must_match_every_root_and_the_whole_plan(bool two, bool purpose)
+        {
+            await using var f = await LocalPurchase(two);
+            var target = await TargetAsync(f, "B1-IDENTITY");
+            var local = await LocalRequest(f, target);
+            var v = local.Draft;
+            var (allocated, stage) = await AllocateLocal(local, v.Lines.Select((_, i) => SelectRange(v, i, 0, 4)).ToArray());
+            var wrong = Guid.NewGuid().ToString("D");
+            var rows = new List<MoveRow>();
+            foreach (var p in stage.Lines)
+            {
+                var birth = await BirthAsync(f, p.RootId);
+                var d = birth.Dimensions;
+                var changed = purpose ? d with { OriginPurposeRef = new("OTHER", "1") }
+                    : d with { Owner = d.Owner with { Reference = d.Owner.Reference with { Id = wrong } } };
+                rows.Add(new(birth with { Dimensions = changed }, birth.Places.Single(), target, [new(p.RootId, "0", "4")]));
+            }
+            // 用改过的完整维度重签移动、用途、容量与放行，不能靠计划内部自洽过关。
+            var plan = await MovePlanAsync(f, [.. rows], instruction: TransferRequestOwnerV1.MoveApproval(allocated, stage));
+            var move = await PrepareMoveAsync(f, plan);
+            local.Issuer.Current = Evidence(local, allocated, stage, move.Source, move.Plan, []);
+            var owner = local.Service();
+            var issue = ManagedCommand(allocated, stage.Id);
+            var before = await LocalFootprint(f.H);
+            var error = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => owner.DecideManagedAsync(v.Id, "ISSUE", issue));
+            Assert.Equal(409, error.Status);
+            Assert.StartsWith(purpose ? "TRANSFER_PURPOSE_MISMATCH" : "TRANSFER_OWNER_MISMATCH", error.Message);
+            Assert.Matches(two ? "第 [12] 行货主" : purpose ? "第 1 行用途" : "第 1 行货主", error.Message);
+            await ManagedFailure("TRANSFER_NOT_FOUND", () => owner.ManagedOperationAsync(issue.OperationId));
+            Assert.Equal(before, await LocalFootprint(f.H));
+            Assert.Equal(allocated.Etag, (await owner.ReadManagedAsync(v.Id)).Etag);
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task WP1010_B1_identity_mapping_is_approved_and_checked_before_writes_and_at_commit()
+        {
+            var hook = new StartWriteHook();
+            await using var f = await LocalPurchase(false, hook);
+            var target = await TargetAsync(f, "B1-MAP");
+            async Task BeforeCreation(LocalCase c)
+            {
+                var rule = c.Rules.Rules.Values.Single();
+                var link = Assert.IsType<TransferStockIdentityV1>(rule.Identity);
+                var stock = link.StockOwner;
+                var before = await LocalFootprint(f.H);
+                foreach (var wrong in new[] { null, link with { StockOwner = null! },
+                    link with { CatalogueOwner = link.CatalogueOwner with { Reference = link.CatalogueOwner.Reference with { Id = Guid.NewGuid() } } },
+                    link with { StockOwner = stock with { Reference = stock.Reference with { Owner = "OTHER" } } },
+                    link with { StockOwner = stock with { Reference = stock.Reference with { Id = "" } } },
+                    link with { StockOwner = stock with { Reference = stock.Reference with { Version = "" } } },
+                    link with { StockOwner = stock with { Reference = stock.Reference with { Digest = "" } } } })
+                {
+                    c.Rules.Rules[rule.Route.SourceRef.Id] = rule with { Identity = wrong };
+                    var error = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => c.Service().CreateManagedAsync(c.Create));
+                    Assert.StartsWith("TRANSFER_OWNER_MISMATCH", error.Message);
+                    Assert.Contains("第 1 行货主", error.Message);
+                }
+                c.Rules.Rules[rule.Route.SourceRef.Id] = rule with { Identity = link with { StockPurpose = new("OTHER", "1") } };
+                var purpose = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => c.Service().CreateManagedAsync(c.Create));
+                Assert.StartsWith("TRANSFER_PURPOSE_MISMATCH", purpose.Message);
+                Assert.Equal(before, await LocalFootprint(f.H));
+                await ManagedFailure("TRANSFER_NOT_FOUND", () => c.Service().ManagedOperationAsync(c.Create.OperationId));
+                c.Rules.Rules[rule.Route.SourceRef.Id] = rule;
+            }
+            var local = await LocalRequest(f, target, BeforeCreation);
+            var v = local.Draft;
+            var rule = local.Rules.Rules.Values.Single();
+            var link = Assert.IsType<TransferStockIdentityV1>(v.Lines.Single().Identity);
+            Assert.Equal(rule.Identity, link);
+            Assert.NotEqual(link.CatalogueOwner.Reference.Version, link.StockOwner.Reference.Version);
+            Assert.NotEqual(link.CataloguePurpose.Version, link.StockPurpose.Version);
+            Assert.Equal(v.ContentDigest, v.Approval!.ContentDigest);
+            // 同编号体系直接核身份。用同一比较入口覆盖客户、不同版本和 UUID 文本差异。
+            var product = v.Lines.Single().Request.Product;
+            var customer = new InventoryOwnerIdentityV1("CUSTOMER", product.Owner.Reference with
+                { Owner = "Main.Erp.BusinessPartnerIdentity.v1" });
+            var direct = product with { Owner = customer };
+            var reference = new FulfilmentRefV1(customer.Reference.Owner, customer.Reference.Id.ToString("D").ToUpperInvariant(),
+                "1", customer.Reference.Digest);
+            var dimensions = (await BirthAsync(f, f.Roots[0])).Dimensions with
+            {
+                Owner = new("CUSTOMER", reference), OriginPurposeRef = new(product.OriginPurposeRef.Id.ToUpperInvariant(), "1")
+            };
+            TransferRequestOwnerV1.RequireStockIdentity(direct, null, dimensions, 1);
+            var different = dimensions with { Owner = new("CUSTOMER", reference with { Id = Guid.NewGuid().ToString("D") }) };
+            Assert.Contains("第 1 行货主", Assert.Throws<OrderPriceCorrectionException>(() =>
+                TransferRequestOwnerV1.RequireStockIdentity(direct, null, different, 1)).Message);
+            var owner = local.Service();
+            var allocate = ManagedCommand(v, null, SelectRange(v, 0, 0, 4));
+            var other = rule with { Identity = link with { CataloguePurpose = new(Guid.NewGuid().ToString("D"), "1") } };
+            var before = await LocalFootprint(f.H);
+            local.Rules.Rules[rule.Route.SourceRef.Id] = other;
+            var error = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => owner.DecideManagedAsync(v.Id, "ALLOCATE", allocate));
+            Assert.Contains("第 1 行用途", error.Message);
+            local.Rules.Rules[rule.Route.SourceRef.Id] = rule;
+            hook.Before = command =>
+            {
+                if (command.CommandText.Contains("INSERT INTO cp6_transfer_request_v1.managed_versions", StringComparison.Ordinal))
+                    local.Rules.Rules[rule.Route.SourceRef.Id] = other;
+                return Task.CompletedTask;
+            };
+            await ManagedFailure("TRANSFER_SOURCE_CHANGED", () => owner.DecideManagedAsync(v.Id, "ALLOCATE", allocate));
+            hook.Before = null;
+            local.Rules.Rules[rule.Route.SourceRef.Id] = rule;
+            Assert.Equal(before, await LocalFootprint(f.H));
+            await ManagedFailure("TRANSFER_NOT_FOUND", () => owner.ManagedOperationAsync(allocate.OperationId));
+            Assert.Equal("4.00000000", (await owner.DecideManagedAsync(v.Id, "ALLOCATE", allocate)).Request.Allocated);
+        }
 
         // 只给隔离库的组授予权限。成员在取公共锁以前切换，撤组后直接表权限为零。
         private static async Task<string> LocalRole(Harness h)
@@ -513,8 +718,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 { Reference = authorized.Dimensions.Owner.Reference with { Id = Guid.NewGuid().ToString("D") } };
             move.Source.Quantity.Plans[plan.Intent.Id] = move.Plan with { Lines = [
                 authorized with { Dimensions = authorized.Dimensions with { Owner = foreignOwner } }, move.Plan.Lines[1]] };
-            await ManagedFailure("TRANSFER_OWNER_MISMATCH", () => owner.DecideManagedAsync(v.Id, "ISSUE",
-                ManagedCommand(allocated, stage.Id)));
+            var mismatch = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => owner.DecideManagedAsync(v.Id,
+                "ISSUE", ManagedCommand(allocated, stage.Id)));
+            var index = Array.FindIndex(v.Lines, l => l.Route.Origin.RootId == stage.Lines[0].RootId);
+            Assert.StartsWith("TRANSFER_OWNER_MISMATCH", mismatch.Message);
+            Assert.Contains($"第 {index + 1} 行货主", mismatch.Message);
             move.Source.Quantity.Plans[plan.Intent.Id] = move.Plan;
             var signed = await IssueLocal(local, allocated, stage);
             if (role != null) probe.Path = "PREPARE";

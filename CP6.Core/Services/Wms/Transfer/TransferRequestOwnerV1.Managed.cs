@@ -62,9 +62,11 @@ public sealed partial class TransferRequestOwnerV1
         if (await a.TransferLocations().CountAsync(x => locations.Contains(x.Id), ct) != locations.Length)
             throw HiddenManaged();
         await StockQuantityControlV1.RequireReadablePools(reader, pools, ct);
-        if (view.Stages.Any(s => s.Move != null))
+        var roots = view.Lines.Where(l => l.Identity != null).Select(l => l.Route.Origin.RootId)
+            .Concat(view.Stages.Where(s => s.Move != null).SelectMany(s => s.Lines).Select(p => p.RootId)).Distinct().ToArray();
+        if (roots.Length != 0)
         {
-            await ReadMovePools(reader, view.Deployment, view.Stages.Where(s => s.Move != null).SelectMany(s => s.Lines), ct);
+            await StockIqcStoreV1.RequireReadableHistory(db, reader, roots, await StockCommittedCutV1.Capture(db, ct), ct);
             var movements = view.Stages.SelectMany(s => s.Move?.Movements ?? []).Distinct().ToArray();
             if (movements.Length != 0 &&
                 await reader.InventoryTransactions().CountAsync(row => movements.Contains(row.Id), ct) != movements.Length)
@@ -156,6 +158,15 @@ public sealed partial class TransferRequestOwnerV1
             (a, registration, store, t) => ChangeManaged(a, registration, store, id, action, c, t), ct);
     }
 
+    private async Task RequireUnreserved(OperationsAccessV1 a, TransferManagedStoreV1 store, Guid operation,
+        CancellationToken ct)
+    {
+        if (await store.ReservedBy([operation], ct) is not { } request) return;
+        var view = await store.Current(request, ct);
+        await CheckManagedVisibility(a, view, ct);
+        throw Error("TRANSFER_OPERATION_RESERVED", 409);
+    }
+
     private Task<TransferManagedResultV1> WriteManaged(Guid operation, string permission, string? draft, object command,
         Func<OperationsAccessV1, TransferEnvironmentRegistrationV1, TransferManagedStoreV1, CancellationToken, Task<TransferManagedViewV1>> change,
         CancellationToken ct)
@@ -170,10 +181,14 @@ public sealed partial class TransferRequestOwnerV1
                 return await ManagedOriginal(a, original, bytes, false, t);
             TransferManagedResultV1 result;
             if (draft != null && await store.Creation(a.ActorId, draft, t) is { } first)
+            {
                 result = await ManagedOriginal(a, await journal.ReadCommitted(JournalOwner, first, t), bytes, true, t);
+                await RequireUnreserved(a, store, operation, t);
+            }
             else
             {
                 await a.ActionAsync(OperationsOwnerV1.TransferRequest, permission, t);
+                if (draft != null) await RequireUnreserved(a, store, operation, t);
                 var view = await change(a, registration, store, t);
                 result = new(operation, view);
                 await store.Append(result, t);

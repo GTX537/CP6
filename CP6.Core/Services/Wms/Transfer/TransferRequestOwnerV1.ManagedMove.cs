@@ -48,7 +48,8 @@ public sealed partial class TransferRequestOwnerV1
             await a.RequireManagedTransferScope(t);
             var registration = await EnvironmentStore().Acquire(a, t);
             var store = new TransferManagedStoreV1(db, registration.Original.Deployment);
-            await store.LockCommand(c.OperationId, a.ActorId, null, t);
+            Guid[] future = action == "ISSUE" ? [Guid.NewGuid(), Guid.NewGuid()] : [];
+            await store.LockCommand(c.OperationId, a.ActorId, null, t, future);
             var journal = new Journal(db);
             if (await journal.ReadCommitted(JournalOwner, c.OperationId, t) is { } original)
                 return await ManagedOriginal(a, original, bytes, false, t);
@@ -56,6 +57,7 @@ public sealed partial class TransferRequestOwnerV1
             await ManagedVisible(a, v, t);
             var stage = v.Stages.SingleOrDefault(s => s.Id == stageId) ?? throw HiddenManaged();
             await a.ActionAsync(OperationsOwnerV1.TransferRequest, permission, t);
+            if (action == "ISSUE") await RequireUnreserved(a, store, c.OperationId, t);
             if (action == "ISSUE" && stage.Move is { } prior)
             {
                 var issued = await journal.ReadCommitted(JournalOwner, prior.IssueOperationId, t);
@@ -71,8 +73,9 @@ public sealed partial class TransferRequestOwnerV1
             if (v.ContentDigest != c.ContentDigest) throw Error("TRANSFER_CONTENT_CHANGED", 412);
             if (v.State != "APPROVED" || (action, stage.State) is not (("ISSUE", "ALLOCATED")
                 or ("PREPARE", "ISSUED") or ("EXECUTE", "PREPARED"))) throw Error("TRANSFER_STATE_CONFLICT", 409);
-            if (stage.Move is { } bound)
+            if (action != "ISSUE")
             {
+                var bound = stage.Move ?? throw Error("TRANSFER_INSTRUCTION_MISMATCH", 409);
                 if (a.ActorId != bound.Performer) throw HiddenManaged();
                 if (c.OperationId != (action == "PREPARE" ? bound.PrepareOperationId : bound.ExecuteOperationId))
                     throw Error("TRANSFER_ORIGINAL_OPERATION_REQUIRED", 409);
@@ -90,7 +93,7 @@ public sealed partial class TransferRequestOwnerV1
             var selected = await LocalSelection(root, a, v, stage, t);
             var order = selected.Evidence.Order;
             var instruction = stage.Move ?? new TransferManagedMoveV1(c.OperationId, a.ActorId, order.Performer,
-                order.Device, order.Scan, Guid.NewGuid(), Guid.NewGuid(), order.Intent, selected.Digest,
+                order.Device, order.Scan, future[0], future[1], order.Intent, selected.Digest,
                 StockMoveBatchV1.PlanDigest(selected.Plan), selected.CapacityDigest, [], null, "NOT_POSTED", null, [], null, null);
             if (instruction.InstructionDigest != selected.Digest) throw Error("TRANSFER_INSTRUCTION_CONFLICT", 409);
             TransferManagedStageV1 next;
