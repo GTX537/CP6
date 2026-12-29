@@ -198,6 +198,26 @@ class RegistryTests(unittest.TestCase):
                             with self.assertRaisesRegex(ValueError, f'^QUOTA: Windows 最多同时启用 {limit} 个'):
                                 manage.registry_config.load(fixture, platform=platform)
 
+    def test_registry_rejects_seat_kind_that_does_not_match_its_id(self):
+        path = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
+        source = path.read_text(encoding='utf-8')
+        with tempfile.TemporaryDirectory() as temp:
+            fixture = Path(temp) / 'registry.json'
+            for host, changes in (
+                    # 互换后四仓仍为 4 开发、2 集成，只能靠编号与类型的对应关系拒绝。
+                    ('windows', {'DEV-3': 'integration', 'INTEGRATION-2': 'development'}),
+                    ('windows', {'DEV-3': 'integration'}), ('windows', {'INTEGRATION-2': 'development'}),
+                    ('linux', {'DEV-1': 'integration', 'INTEGRATION-1': 'development'}),
+                    ('linux', {'DEV-3': 'integration'}), ('windows', {'DEV-4': 'unknown'})):
+                registry = json.loads(source)
+                for seat in registry['platforms'][host]['slots']:
+                    seat['kind'] = changes.get(seat['id'], seat['kind'])
+                fixture.write_text(json.dumps(registry), encoding='utf-8')
+                for platform in ('windows', 'linux'):
+                    with self.subTest(host=host, changes=changes, platform=platform):
+                        with self.assertRaisesRegex(ValueError, '^POLICY: .*类型无效'):
+                            manage.registry_config.load(fixture, platform=platform)
+
     def test_windows_rejects_shared_paths_including_retained_and_replacement_paths(self):
         path = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
         source = path.read_text(encoding='utf-8')

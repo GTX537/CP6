@@ -25,7 +25,11 @@
 | 构建、每周全量回归 | 独占，同时持有 `D:/CP6-locks/heavy.lock` 和 `heavy2.lock`。 |
 | 测试 | 最多两组同时跑，各持一把锁。第二组要求正在运行的也是测试，且剩余内存不少于 3.5 GB，否则退回一次一组，继续排队。 |
 
-三个开发席位、INTEGRATION-2 和每周全量统一使用 `D:/CP6-local/tools/heavy-guard.ps1`。锁仍只覆盖单次构建或测试，超时退出 75。并行的两组测试各用本席登记的端口、独立的 PostgreSQL 实例和输出目录。
+三个开发席位、INTEGRATION-2 和每周全量统一使用 `D:/CP6-local/tools/heavy-guard.ps1`。锁仍只覆盖单次构建或测试，超时退出 75。
+
+锁工具只看标签，不检查实际命令。构建步骤的标签须含 `build`、`compile`、`restore`、`publish`、`pack` 之一，全量的标签用 `NIGHTLY` 前缀，或设置 `HEAVY_KIND=build`。其余标签一律按测试处理，可能与另一组测试同时跑。每周全量也沿用 `NIGHTLY` 前缀，不用 `WEEKLY`。
+
+并行的两组测试各用本席登记的端口、独立的 PostgreSQL 实例和输出目录。
 
 ## 退回和到期
 

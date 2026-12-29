@@ -32,9 +32,11 @@ Linux 席位长期采用[方案 B](LINUX.md#长期运行方式)，端口仍以 [
 
 ## 活动主机与跨主机配额
 
-四仓跨主机合计最多 4 个开发席位和 2 个集成席位。本机上限 3 开发 + 1 复核（试行期 2026-12-29 至 2027-01-05，退回后为 2 开发 + 1 复核），复核席为 INTEGRATION-2。主副总控共同核对两端占用，禁止一卡多席。[两机决定](../decisions/DECISION-20261216-two-host.md)、[试行决定](../decisions/DECISION-20261229-third-seat-trial.md)
+四仓目前只在本机开发，由本机主总控独立核对卡号、占用和互斥资源。服务器开发和副总控暂停，恢复须由用户另行决定。[本机开发决定](../decisions/DECISION-20261224-local-only.md)
 
-`DUAL_LANE_SERIAL` 下 Main 用 DEV-1、DEV-3、DEV-4，CRM 用 DEV-2，每线一次一卡。试行期本机 Main 用 DEV-3、DEV-4，每席一次一卡，DEV-3 只派与其他在途卡没有同文件、同互斥资源的卡。仅在 CRM 线无可开工卡时，总控才可经 `bind` 将 DEV-2 借给 Main 并记日志。借位后 Main 并行卡数不超过本机开发席位数，试行期最多 3 卡。一卡只占一个开发席位，并行各卡的互斥资源（`exclusive_resources`）不得重叠。实际写入任务须经 `start` 领取。跨主机续接已暂缓的原分支时，按[交接步骤](LINUX.md#跨主机续接暂缓任务)使用 `handoff` 和 `start --continue-from`。满额排队，超额按[统一政策](POLICY.md)申请。
+四仓跨主机合计最多 4 个开发席位和 2 个集成席位。本机上限 3 开发 + 1 复核（试行期 2026-12-29 至 2027-01-05，退回后为 2 开发 + 1 复核），复核席为 INTEGRATION-2。禁止一卡多席。[两机决定](../decisions/DECISION-20261216-two-host.md)、[试行决定](../decisions/DECISION-20261229-third-seat-trial.md)
+
+`DUAL_LANE_SERIAL` 下 Main 用 DEV-1、DEV-3、DEV-4，CRM 用 DEV-2，每线一次一卡。试行期本机 Main 用 DEV-3、DEV-4，每席一次一卡，DEV-3 只派与其他在途卡没有同文件、同互斥资源的卡。仅在 CRM 线无可开工卡时，总控才可经 `bind` 将 DEV-2 借给 Main 并记日志。借位后 Main 并行卡数不超过本机开发席位数，试行期最多 3 卡。一卡只占一个开发席位，并行各卡的互斥资源（`exclusive_resources`）不得重叠。实际写入任务须经 `start` 领取。恢复服务器开发后，跨主机续接已暂缓的原分支时，按[交接步骤](LINUX.md#跨主机续接暂缓任务)使用 `handoff` 和 `start --continue-from`。满额排队，超额按[统一政策](POLICY.md)申请。
 
 schema 3 的顶层 `active_platforms` 为每个固定席位指定唯一的活动主机，值使用小写 `windows` 或 `linux`。DEV-1 和 INTEGRATION-1 只在 Linux 登记，DEV-4 和 INTEGRATION-2 只在 Windows 登记。DEV-2、DEV-3 在两端保留路径，活动主机为 `windows`。Windows 默认最多启用 2 个开发席位，仅当 DEV-3 的活动主机为 `windows` 时允许 3 个，改回 `linux` 即恢复原上限。旧登记缺少整个 `active_platforms` 时按 `windows` 处理，以保留既有 Windows 席位并避免 Linux 自动取得席位。映射须覆盖全部固定席位，且席位须在其活动主机上有路径登记，缺项或无效值返回 `ACTIVE_PLATFORM_CONFIG`。
 
@@ -46,7 +48,7 @@ schema 3 的顶层 `active_platforms` 为每个固定席位指定唯一的活动
 
 DEV-4 和 INTEGRATION-2 分别复用原 Windows DEV-1 和 INTEGRATION-1 的 CP6 工作树，不新建、不移动，同一路径不得登记给两个席位。宿主总控先核对原任务已释放、仓库和路径相符、无未完成的跨仓替换。新版工具按 `previous_slot` 识别旧 DEV-1 和 INTEGRATION-1，发现不符时以 `SLOT_STATE` 停止，先核对并处理原占用。只读 `status` 不改写状态，下一次正常持锁写入才更新席位清单，保留历史任务和 DEV-2 的原绑定。实体席位工作树缺失时会报告布局错误。
 
-每次迁移一个席位。总控按[统一政策](POLICY.md)完成旧主机的任务收尾，停止该席位的派发与 PostgreSQL 服务，核对两端占用，再提交只改 `active_platforms` 中该席位值的小 PR。合并后先让两台主机的可信工具和登记同步到采用提交，核对两侧 `status`，再在新主机领取席位。
+恢复服务器开发后，每次迁移一个席位。总控按[统一政策](POLICY.md)完成旧主机的任务收尾，停止该席位的派发与 PostgreSQL 服务，核对两端占用，再提交只改 `active_platforms` 中该席位值的小 PR。合并后先让两台主机的可信工具和登记同步到采用提交，核对两侧 `status`，再在新主机领取席位。
 
 ## 开工、状态、收尾
 
@@ -68,7 +70,7 @@ DEV-4 和 INTEGRATION-2 分别复用原 Windows DEV-1 和 INTEGRATION-1 的 CP6 
 & D:/CP6/tools/worktrees/manage.ps1 bind --slot DEV-2 --repository CP6.CRM --owner COORD
 ```
 
-服务器集成验证在 Bash 中使用已保存到 `origin` 的候选 SHA，保持 detached，不为验证另建功能分支。
+恢复服务器开发后，服务器集成验证在 Bash 中使用已保存到 `origin` 的候选 SHA，保持 detached，不为验证另建功能分支。
 
 ```bash
 ~/CP6/tools/worktrees/manage.sh start --repository CP6 --slot INTEGRATION-1 --task BUG-999-CHECK --owner COORD --source <远端已保存源SHA> --depends-on CP6:BUG-999
@@ -77,7 +79,7 @@ DEV-4 和 INTEGRATION-2 分别复用原 Windows DEV-1 和 INTEGRATION-1 的 CP6 
 
 入口选用现有Python≥3.10（本机离线uv管理的3.13），不联网安装或建虚拟环境。Git和gh需已可用/认证。start可带`--baseline <完整SHA>`核实预期基线，`--depends-on CP6:任务编号`登记依赖；省略target使用所属仓配置，Handoff实际为`codex/t02c-entry-handoff-20260921`，没有main。
 
-finish成功返回分支处置、目录状态和席位释放；失败保留占用。合并收尾按准确旧SHA定向删除本任务远端/本地分支，远端发生新提交则拒绝。本机不配置 GitHub 写令牌。副总控按政策核实并处置 GitHub 远端分支后，本机再核对远端和收尾。中断finish核对记录可重试；中断bind须总控核对remove/add阶段，不自动重放删除。有价值依赖缓存阻止bind删除，先安排保留策略。没有强删或超额绕过开关。
+finish成功返回分支处置、目录状态和席位释放；失败保留占用。合并收尾按准确旧SHA定向删除本任务远端/本地分支，远端发生新提交则拒绝。本机主总控按政策核实并处置 GitHub 远端分支，再核对远端和收尾。中断finish核对记录可重试；中断bind须总控核对remove/add阶段，不自动重放删除。有价值依赖缓存阻止bind删除，先安排保留策略。没有强删或超额绕过开关。
 
 每台主机的实时记录位于本机 CP6 Git 公共目录下的 `cp6-workspaces/state.json`。Windows 登记位置为 `D:/CP6/.git/cp6-workspaces/state.json`。OS 锁及原子替换保护本机四仓共同领取，禁止清空或复制来抢占。`--registry` 仅供候选验证或经审查的策略变更，状态仍由配置中的 CP6 主目录确定。验证候选工具时使用隔离的临时状态。任务记录含 PR、保存证明、原因和下一步。PR 在创建前为 null，由 `record-pr` 登记，`finish` 再次核实。
 

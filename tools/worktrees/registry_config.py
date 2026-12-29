@@ -109,23 +109,27 @@ def load(path, *, platform=None, home=None, windows_root=None):
     for slot, host in active_platforms.items():
         if host not in ('windows', 'linux') or slot not in platform_slots.get(host, ()):
             raise ValueError(f'ACTIVE_PLATFORM_CONFIG: {slot} 的活动主机须为登记了该席位的 windows 或 linux')
+    # 编号决定席位类型，两端登记都要相符，避免复核席占用开发名额。
+    for slots in platform_slots.values():
+        for slot, seat in slots.items():
+            if seat['kind'] != ('integration' if slot.startswith('INTEGRATION-') else 'development'):
+                raise ValueError(f'POLICY: {slot} 的固定席位类型无效')
     # 每个席位只计活动主机上的登记，两端都有路径的席位仍只计一次。
     counts = dict(development=0, integration=0)
-    windows_development = 0
+    # 第三个 Windows 开发席位仅限试行的 DEV-3，活动主机改回 linux 后上限恢复为 2。
+    windows_development, windows_limit = 0, 2
     for slot, host in active_platforms.items():
         kind = platform_slots[host][slot]['kind']
-        if kind not in counts:
-            raise ValueError(f'POLICY: {slot} 的固定席位类型无效')
         counts[kind] += 1
         if host == 'windows' and kind == 'development':
             windows_development += 1
+            if slot == 'DEV-3':
+                windows_limit = 3
     limits = registry['limits'] if 'limits' in registry else platforms[platform]['limits']
     for kind, count in counts.items():
         limit = limits[f'{kind}_worktrees']
         if count > limit:
             raise ValueError(f'QUOTA: 固定 {kind} 席位登记 {count} 个，四仓上限 {limit} 个')
-    # 第三个 Windows 开发席位仅限试行的 DEV-3，活动主机改回 linux 后上限恢复为 2。
-    windows_limit = 3 if active_platforms.get('DEV-3') == 'windows' else 2
     if windows_development > windows_limit:
         raise ValueError(f'QUOTA: Windows 最多同时启用 {windows_limit} 个开发席位')
     validate_seat_ids(all_slots)
