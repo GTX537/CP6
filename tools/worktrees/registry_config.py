@@ -109,23 +109,29 @@ def load(path, *, platform=None, home=None, windows_root=None):
     for slot, host in active_platforms.items():
         if host not in ('windows', 'linux') or slot not in platform_slots.get(host, ()):
             raise ValueError(f'ACTIVE_PLATFORM_CONFIG: {slot} 的活动主机须为登记了该席位的 windows 或 linux')
+    # 编号决定席位类型，两端登记都要相符，避免复核席占用开发名额。
+    for slots in platform_slots.values():
+        for slot, seat in slots.items():
+            if seat['kind'] != ('integration' if slot.startswith('INTEGRATION-') else 'development'):
+                raise ValueError(f'POLICY: {slot} 的固定席位类型无效')
     # 每个席位只计活动主机上的登记，两端都有路径的席位仍只计一次。
     counts = dict(development=0, integration=0)
-    windows_development = 0
+    # 第三个 Windows 开发席位仅限试行的 DEV-3，活动主机改回 linux 后上限恢复为 2。
+    windows_development, windows_limit = 0, 2
     for slot, host in active_platforms.items():
         kind = platform_slots[host][slot]['kind']
-        if kind not in counts:
-            raise ValueError(f'POLICY: {slot} 的固定席位类型无效')
         counts[kind] += 1
         if host == 'windows' and kind == 'development':
             windows_development += 1
+            if slot == 'DEV-3':
+                windows_limit = 3
     limits = registry['limits'] if 'limits' in registry else platforms[platform]['limits']
     for kind, count in counts.items():
         limit = limits[f'{kind}_worktrees']
         if count > limit:
             raise ValueError(f'QUOTA: 固定 {kind} 席位登记 {count} 个，四仓上限 {limit} 个')
-    if windows_development > 2:
-        raise ValueError('QUOTA: Windows 最多同时启用 2 个开发席位')
+    if windows_development > windows_limit:
+        raise ValueError(f'QUOTA: Windows 最多同时启用 {windows_limit} 个开发席位')
     validate_seat_ids(all_slots)
     validate_seat_ids(platform_slots.get('linux', ()), LINUX_SEATS)
     validate_windows_paths(platforms.get('windows', {}))
@@ -133,10 +139,10 @@ def load(path, *, platform=None, home=None, windows_root=None):
     linux_slots = linux.get('slots', [])
     if 'linux_runtime' in linux or any('port_range' in slot for slot in linux_slots):
         validate_ports(linux_slots)
-    # 旧 Windows 席位可以尚未分配端口。DEV-4 及已开始登记端口的席位必须完整校验。
+    # 旧 Windows 席位可以尚未分配端口。DEV-3、DEV-4 及已开始登记端口的席位必须完整校验。
     windows_slots = platform_slots.get('windows', {}).values()
     validate_ports((slot for slot in windows_slots
-                    if slot['id'] == 'DEV-4' or {'port_range', 'pg_port', 'proxy_port'}.intersection(slot)),
+                    if slot['id'] in ('DEV-3', 'DEV-4') or {'port_range', 'pg_port', 'proxy_port'}.intersection(slot)),
                    windows=True)
     validate_cross_platform_ports(windows_slots, linux_slots)
 

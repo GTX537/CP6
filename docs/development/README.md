@@ -1,6 +1,6 @@
 # CP6 开发总台账
 
-按[四仓规则](../../AGENTS.md)执行 Main／CRM 双线，每线一次一卡。仅在 CRM 线无可开工卡时，总控才可经 `bind` 将 DEV-2 借给 Main 并记日志。借位后 Main 并行卡数不超过本机开发席位数。一卡只占一个开发席位，并行各卡的互斥资源（`exclusive_resources`）不得重叠。四仓只在本机开发。本机上限 2 开发 + 1 复核，复核席为 INTEGRATION-2。见[本机决定](decisions/DECISION-20261224-local-only.md)。
+按[四仓规则](../../AGENTS.md)执行 Main／CRM 双线，每线一次一卡。试行期 Main 用 DEV-3、DEV-4，每席一次一卡。仅在 CRM 线无可开工卡时，总控才可经 `bind` 将 DEV-2 借给 Main 并记日志。借位后 Main 并行卡数不超过本机开发席位数。一卡只占一个开发席位，并行各卡的互斥资源（`exclusive_resources`）不得重叠。四仓只在本机开发。本机上限 3 开发 + 1 复核（试行期 2026-12-29 至 2027-01-05），复核席为 INTEGRATION-2。见[本机决定](decisions/DECISION-20261224-local-only.md)和[试行决定](decisions/DECISION-20261229-third-seat-trial.md)。
 
 [单卡计划](planning/20261117-card-execution.md)规定阶段、预算、拆合卡、返工与验收。台账登记阶段和任务状态，调度看 `dispatch_policy.card_execution_policy.mode`。任务定义给出原始范围、验收和严格前置。[基础优先决策](planning/20261017-foundation-priority.md)和[项目盘点](planning/20261017-project-inventory.md)保留早期排期依据。
 
