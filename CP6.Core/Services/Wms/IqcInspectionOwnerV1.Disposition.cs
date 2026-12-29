@@ -103,7 +103,7 @@ public sealed partial class IqcInspectionOwnerV1
         IqcObservationProgramV1? program = null;
         IqcProfessionalCutV1? permission = null;
         var admission = held == null ? await HoldCycle(reader, gate, lease, task, action, action == "DECIDE",
-            async t => { permission = await HoldAction(reader, request, t); }, ct)
+                async t => { permission = await HoldAction(reader, request, t); }, ct, participant)
             : await Enlist(reader, held, false, async (policy, t) =>
         {
             if (policy.Mode != "REQUIRED") return;

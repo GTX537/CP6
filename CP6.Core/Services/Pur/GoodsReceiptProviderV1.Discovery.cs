@@ -183,6 +183,11 @@ public sealed partial class GoodsReceiptProviderV1
         var posted = await ReadPostedGrantForAdmission(admission, reader, ct,
             p => p.Receipt.Parts.Any(l => l.Id == part)) ?? throw Hidden();
         var facts = await store.Facts(admission.Receipt, await store.Capture(ct), ct);
+        if (admission is StockLeafAdmission stock)
+        {
+            if (stock.Part != part) throw Hidden();
+            facts = facts.Where(f => f.Kind != "VOID").ToArray();
+        }
         return PostedLeaves(posted, View(posted.Receipt, facts)).Single(l => l.Part.Id == part);
     }
 

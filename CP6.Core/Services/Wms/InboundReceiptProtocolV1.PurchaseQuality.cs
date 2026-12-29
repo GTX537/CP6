@@ -29,7 +29,8 @@ public sealed partial class InboundReceiptProtocolV1
     private const string PurchaseNoticeContract = "WMS_IN/PURCHASE-QUALITY-NOTICE/1";
 
     internal async Task<GoodsReceiptProviderV1.ReassessmentSource> HoldReassessmentAsync(
-        GoodsReceiptProviderV1.ReceiptAdmission held, IqcFrozenTaskV1 task, CancellationToken ct)
+        GoodsReceiptProviderV1.ReceiptAdmission held, IqcFrozenTaskV1 task, CancellationToken ct,
+        StockKernel.StockPostingSourceCutV1? participant = null)
     {
         var reader = held.Reader;
         RequireAccess(reader);
@@ -47,7 +48,8 @@ public sealed partial class InboundReceiptProtocolV1
         }
         else
         {
-            await StockKernel.StockPostingSourceLedgerV1.Precollect(db, [address], ct);
+            await StockKernel.StockPostingSourceLedgerV1.Precollect(db,
+                participant == null ? [address] : [address, participant], ct);
             await store.HoldSources(keys, ct);
             await store.HoldRequest(request.Id, ct);
         }

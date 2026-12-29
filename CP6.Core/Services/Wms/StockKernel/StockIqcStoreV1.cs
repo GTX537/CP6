@@ -35,6 +35,20 @@ internal sealed record StockIqcNoticeV1(IqcFrozenTaskV1 Task, IqcDecisionV1 Deci
             current.HasValue ? Quantity(InboundReceiptContractV1.Quantity(Task.Quantity) - current.Value) : null,
             Quantity(0), Decision.SemanticDigest, Decision.Reference);
 
+    internal StockIqcReceiptV1 Applied(StockIqcSliceV1[] slices)
+    {
+        static decimal Measure(StockIqcSliceV1 slice) =>
+            InboundReceiptContractV1.Quantity(slice.To) - InboundReceiptContractV1.Quantity(slice.From);
+        var current = slices.Where(slice => slice.PoolId.HasValue).Sum(Measure);
+        var holds = slices.Where(slice => slice.Quality == "HOLD").ToArray();
+        return Receipt(slices.Any(slice => slice.PoolId == null) ? "APPLIED_WITH_NONCURRENT_SUBJECTS" : "APPLIED",
+            Delivery.Key, current) with
+        {
+            CurrentHold = Quantity(holds.Where(slice => slice.PoolId.HasValue).Sum(Measure)),
+            NoncurrentHold = Quantity(holds.Where(slice => !slice.PoolId.HasValue).Sum(Measure))
+        };
+    }
+
     internal StockPostingSourceCutV1 Address(CP6Context db, OperationsAccessV1 reader)
     {
         var original = new FulfilmentRefV1(StockIqcStoreV1.Inbox, Delivery.Key.ToString("D"), "1", Digest(Intent));
@@ -97,12 +111,14 @@ internal sealed class StockIqcStoreV1(CP6Context db, Guid environment)
         });
     }
 
-    internal async Task<StockIqcNoticeV1?> Received(Guid key, CancellationToken ct)
+    internal async Task<StockIqcNoticeV1?> Received(Guid key, CancellationToken ct, StockCommittedCutV1? cut = null)
     {
+        var snapshot = cut?.For(db);
         if (!await db.Database.SqlQuery<bool>($"""
             SELECT EXISTS(SELECT FROM cp6_main_owner_v1.operations
                 WHERE tenant_id={db.CurrentTenantId} AND owner={Inbox} AND operation_id={key}
                   AND audit_json->>'writer' IS NOT NULL
+                AND ({snapshot}::text IS NULL OR pg_visible_in_snapshot((audit_json->>'writer')::xid8,{snapshot}::pg_snapshot))
                   AND audit_json->>'writer' IS DISTINCT FROM pg_current_xact_id_if_assigned()::text) AS "Value"
             """).SingleAsync(ct)) return null;
         var saved = await new MainOwnerOperationJournalV1(db).ReadCommitted(Inbox, key, ct);
@@ -117,8 +133,15 @@ internal sealed class StockIqcStoreV1(CP6Context db, Guid environment)
 
     internal async Task<Guid?> ReceivedTask(Guid root, StockCommittedCutV1 cut, CancellationToken ct)
     {
+        var ids = await ReceivedTasks(root, cut, ct);
+        // 旧普通使用入口没有多周期准入合同，保持拒绝。
+        return ids.Length == 1 ? ids[0] : null;
+    }
+
+    internal async Task<Guid[]> ReceivedTasks(Guid root, StockCommittedCutV1 cut, CancellationToken ct)
+    {
         var snapshot = cut.For(db);
-        var ids = await db.Database.SqlQuery<Guid>($"""
+        return await db.Database.SqlQuery<Guid>($"""
             SELECT DISTINCT j.object_ids[1] AS "Value" FROM cp6_main_owner_v1.operations j
             JOIN cp6_wms_iqc_v1.deliveries d ON d.tenant_id=j.tenant_id AND d.message_id=j.operation_id
                 AND d.task_id=j.object_ids[1] AND d.leg='STOCK' AND d.environment_id={environment}
@@ -128,8 +151,6 @@ internal sealed class StockIqcStoreV1(CP6Context db, Guid environment)
                 AND d.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
                 AND pg_visible_in_snapshot(d.writer_xid,{snapshot}::pg_snapshot)
             """).ToArrayAsync(ct);
-        if (ids.Length > 1) throw Invalid();
-        return ids.Length == 0 ? null : ids[0];
     }
 
     internal async Task<StockIqcResultV1?> Result(StockIqcNoticeV1 notice, StockCommittedCutV1? cut, CancellationToken ct)
@@ -142,18 +163,25 @@ internal sealed class StockIqcStoreV1(CP6Context db, Guid environment)
             JOIN cp6_stock_posting_v1.outbox o ON (o.tenant_id,o.owner,o.terminal_id)=(e.tenant_id,e.terminal_owner,e.terminal_id)
             WHERE e.tenant_id={db.CurrentTenantId} AND e.producer={locator.Producer} AND e.execution_key={locator.ExecutionKey}
               AND e.write_kind='SOURCE_APPLICATION' AND e.terminal_owner={Consumer} AND e.terminal_id={notice.Delivery.Key}
-              AND o.event_type='STOCK_CONTINUATION_APPLIED'
+              AND o.event_type='STOCK_CONTINUATION_APPLIED' AND o.xmin=e.xmin
               AND ({snapshot}::text IS NULL OR (e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
                 AND pg_visible_in_snapshot(e.writer_xid,{snapshot}::pg_snapshot)))
             """).SingleOrDefaultAsync(ct);
         if (row == null) return null;
         var saved = JsonSerializer.Deserialize<StockIqcResultV1>(row.Body);
-        if (saved == null || Digest(row.Body) != row.Digest || saved.InputDigest != Digest(notice.Intent) ||
+        if (saved?.Receipt == null || saved.Slices == null || saved.Actor == Guid.Empty ||
+            Digest(row.Body) != row.Digest || saved.InputDigest != Digest(notice.Intent) ||
             saved.Environment != environment || saved.Decision != notice.Decision.Reference ||
-            saved.Receipt.MessageId != notice.Delivery.Key || saved.Receipt.TaskId != notice.Task.Id ||
-            (saved.Receipt.State == "SUPERSEDED" ? saved.Receipt.ApplicationId != null : saved.Receipt.ApplicationId != notice.Delivery.Key) ||
-            saved.Receipt.RootId != notice.Task.StockRoot || saved.Receipt.SemanticDigest != notice.Decision.SemanticDigest)
+            (saved.Receipt.State == "SUPERSEDED" ? saved.Receipt != notice.Receipt("SUPERSEDED") :
+                saved.Slices.Length == 0 || saved.Receipt != notice.Applied(saved.Slices)))
             throw Invalid();
+        if (saved.Receipt.ApplicationId != null)
+        {
+            var occupied = saved.Slices.Where(s => s.PoolId.HasValue).Select(s =>
+                new StockAvailabilityProjectionV1.Located(s.PoolId!.Value, notice.Task.StockRoot,
+                    InboundReceiptContractV1.Quantity(s.From), InboundReceiptContractV1.Quantity(s.To), 1, false)).ToArray();
+            if (!Split(notice, occupied).SequenceEqual(saved.Slices)) throw Invalid();
+        }
         return saved;
     }
 
@@ -205,21 +233,28 @@ internal sealed class StockIqcStoreV1(CP6Context db, Guid environment)
 
     internal static StockIqcSliceV1[] Split(StockIqcNoticeV1 notice, StockAvailabilityProjectionV1.Located[] positions)
     {
-        var quantity = InboundReceiptContractV1.Quantity(notice.Task.Quantity);
+        var domain = QualityPolicyRules.Ranges(notice.Task.Context.LocalRanges);
+        var extent = InboundReceiptContractV1.Quantity(notice.Task.Context.Mapping.LocalExtent);
+        if (domain[0].From < 0 || domain[^1].To > extent ||
+            domain.Sum(r => r.To - r.From) != InboundReceiptContractV1.Quantity(notice.Task.Quantity) ||
+            !QualityEffectCoordinatesV1.Normalize(notice.Decision.Partition.Select(s => s.Range).ToArray())
+                .SequenceEqual(QualityEffectCoordinatesV1.Normalize(notice.Task.Context.CanonicalRanges))) throw Invalid();
         var spans = notice.Decision.Partition.SelectMany(segment =>
             IqcQualityNoticeV1.Local(notice.Task.Context.Mapping, segment).Select(range =>
                 (From: InboundReceiptContractV1.Quantity(range.From), To: InboundReceiptContractV1.Quantity(range.To), segment.Quality)))
             .OrderBy(span => span.From).ToArray();
         var occupied = positions.OrderBy(position => position.Start).ToArray();
         if (occupied.Where((item, index) => item.Root != notice.Task.StockRoot || item.Balance != 1 ||
-            item.Start < 0 || item.End <= item.Start || item.End > quantity ||
+            item.Start < 0 || item.End <= item.Start || item.End > extent ||
             index > 0 && occupied[index - 1].End > item.Start).Any()) throw Invalid();
         var result = new List<StockIqcSliceV1>();
-        decimal cursor = 0;
+        var interval = 0;
+        var cursor = domain[0].From;
         var active = 0;
         foreach (var span in spans)
         {
-            if (cursor != span.From || span.To <= cursor || span.To > quantity) throw Invalid();
+            if (interval >= domain.Length || cursor != span.From || span.To <= cursor || span.To > domain[interval].To)
+                throw Invalid();
             while (cursor < span.To)
             {
                 while (active < occupied.Length && occupied[active].End <= cursor) active++;
@@ -229,8 +264,9 @@ internal sealed class StockIqcStoreV1(CP6Context db, Guid environment)
                 result.Add(new(RmaRangeSetV1.Text(cursor), RmaRangeSetV1.Text(end), span.Quality, current ? location!.Pool : null));
                 cursor = end;
             }
+            if (cursor == domain[interval].To && ++interval < domain.Length) cursor = domain[interval].From;
         }
-        if (cursor != quantity) throw Invalid();
+        if (interval != domain.Length) throw Invalid();
         return result.ToArray();
     }
 }
