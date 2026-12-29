@@ -32,6 +32,12 @@
     <button v-if="!ready && notice" type="button" data-test="retry-scope" @click="restore()">重新查询身份和存档</button>
     <template v-if="editable">
       <form @submit.prevent="create">
+        <label>报表内容
+          <select v-model="definition" data-test="definition">
+            <option value="STOCK_POSITION/1">库存与运营单据</option>
+            <option value="WAREHOUSE_ANALYTICS/2">仓储分析（月报、ABC、库龄与呆滞、桥接健康）</option>
+          </select>
+        </label>
         <label>报表口径
           <select v-model="mode" data-test="mode">
             <option value="CURRENT">当前库存</option>
@@ -73,6 +79,7 @@
       </header>
       <p>业务截止 {{ page.asOf }} · 库存观察 {{ page.source.observedAt }} · 共 {{ page.totalRows }} 行</p>
       <p v-if="page.reasons.length">{{ page.reasons.map(reason).join('，') }}</p>
+      <ReportWarehouseAnalysis v-if="page.analysis" :value="page.analysis" :reason="reason" />
       <div class="grid">
         <table>
           <thead><tr><th>仓库 / 位置</th><th>产品 / 批次</th><th>货主</th><th>单位</th><th>数量</th><th>分配量</th><th>可用量</th><th>金额</th></tr></thead>
@@ -128,8 +135,9 @@
 
 <script setup lang="ts">
 import { useReportAnalytics } from './useReportAnalytics'
+import ReportWarehouseAnalysis from './ReportWarehouseAnalysis.vue'
 const props = defineProps<{ visiblePools: string[] }>()
-const { poolText, mode, when, previous, cut, lookup, context, notice, busy, pending, page, file, recovery,
+const { definition, poolText, mode, when, previous, cut, lookup, context, notice, busy, pending, page, file, recovery,
   allowed, historical, canExport, editable, mayRecover, canResolve, resolveRegistration,
   ready, restore, canDefer, defer, waiting, recheck, canRead,
   selectContext, create, recover, open, turn, generate, download, reason } = useReportAnalytics()
