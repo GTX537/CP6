@@ -1,3 +1,4 @@
+using System.Numerics;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Wms;
 using static CP6.Core.Services.Wms.InboundReceiptContractV1;
@@ -65,10 +66,17 @@ internal static class GoodsReceiptReductionV1
             var scope = receipt.Scope.Single(s => s.PartId == part.Id);
             var amount = receipt.Amounts.Single(a => a.PartId == part.Id);
             var decision = verified.SingleOrDefault(d => d.Source.PartId == part.Id);
-            var segments = decision?.Segments ?? [];
             if (amount.OriginalPhysicalQuantity == null || amount.PhysicalRoot == null ||
                 decision == null && scope.Excluded.Length == 0) throw Invalid();
-            ValidatePartition(scope, segments, amount.OriginalPhysicalQuantity, decision?.Discrete == true);
+            var sameUnit = amount.CoordinateUnit == part.Unit;
+            var segments = decision?.Segments ?? [];
+            if (!sameUnit && decision != null)
+            {
+                // 计件边界属于检验单位。一箱折成的库存量可以是小数，不能拿库存坐标判断整件。
+                if (decision.Discrete && decision.Inspected.Any(s => !Whole(s.From) || !Whole(s.To))) throw Invalid();
+                segments = InStockUnit(segments, part.Quantity, amount.OriginalPhysicalQuantity);
+            }
+            ValidatePartition(scope, segments, amount.OriginalPhysicalQuantity, sameUnit && decision?.Discrete == true);
             string Total(string quality) => Fixed(segments.Where(s => s.Quality == quality)
                 .Sum(s => Quantity(s.To) - Quantity(s.From)));
             lines.Add(new(part.Id, part.PoLineId, part.ScheduleId, part.PortionId, part.ArrivalRange,
@@ -79,6 +87,26 @@ internal static class GoodsReceiptReductionV1
         var id = ApplicationId(receipt, heads);
         return new(id, receipt.Id, receipt.PoId, receipt.PoRevisionId, receipt.StockOperation.Value,
             checked((previous?.Revision ?? 0) + 1), previous?.Id, receipt.ScopeVersion, receipt.ScopeTag, heads, lines.ToArray());
+    }
+
+    private static bool Whole(string position) => Quantity(position) is var n && n == decimal.Truncate(n);
+
+    // 检验按采购单位分区，收货范围、清单和累计按库存基准单位。两边只用本叶实收的同一比例，除不尽就拦住。
+    internal static IqcSegmentV1[] InStockUnit(IqcSegmentV1[] segments, string purchased, string received)
+    {
+        string At(string position) => Fixed(Rescale(Quantity(position), Quantity(purchased), Quantity(received)) ??
+            throw Error("UNIT_NOT_EXACT", 422));
+        return segments.Select(s => s with { From = At(s.From), To = At(s.To) }).ToArray();
+    }
+
+    // 同一叶在两种单位间按整叶数量的比例换位。八位内表示不了时返回空，不舍入。
+    internal static decimal? Rescale(decimal position, decimal from, decimal to)
+    {
+        const decimal scale = 100000000m;
+        static BigInteger Ticks(decimal n) => new(n * scale);
+        if (position < 0 || from <= 0 || to <= 0 || position > from) throw Invalid();
+        var ticks = BigInteger.DivRem(Ticks(position) * Ticks(to), Ticks(from), out var remainder);
+        return remainder.IsZero ? (decimal)ticks / scale : null;
     }
 
     internal static void ValidatePartition(GoodsReceiptLineScopeV1 scope, IqcSegmentV1[] segments, string original, bool discrete)

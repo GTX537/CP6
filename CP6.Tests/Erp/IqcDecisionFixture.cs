@@ -37,14 +37,15 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         private async Task<DecisionFixture[]> SubmitMeasuredBatch(string database, string receiptEnd, bool complete,
             Func<Harness, OperationsOwnerV1, IQualityConsumerResultSourceV1>? stockSource, int? accepted,
             IInterceptor[] probes, string? splitAt = null, bool waivable = false, bool currentMove = false,
-            string policyMinimum = "40")
+            string policyMinimum = "40", int? unitsPerBox = null,
+            Func<GoodsReceiptPolicyLeafV1, DateTimeOffset>? commercialUntil = null)
         {
             var commit = new IqcLostCommitReply();
             QualityFixture professional = null!;
             var purchase = await CreatePurchaseFixture(database, receiptEnd, null, async h =>
             {
                 professional = await fixtures.QualitySetup(h);
-            }, null, false, false, [commit, ..probes], splitAt);
+            }, null, false, false, [commit, ..probes], splitAt, unitsPerBox);
             var h = purchase.H;
             foreach (var action in new[] { "query", "add", "edit", "judge", "cancel" })
                 await EngineeringAction(h, "wms-qc-inspection", action);
@@ -60,6 +61,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             purchase.Professional.IqcEvidence = basis =>
             {
                 var mapped = policy.FreezeLeaf(basis);
+                if (commercialUntil != null)
+                    return mapped with { Commercial = mapped.Commercial with { ValidTo = commercialUntil(mapped) } };
                 // 原夹具只验收货事件时点。移动还须让模拟商业依据覆盖当前数据库切点。
                 return currentMove ? mapped with { Commercial = mapped.Commercial with { ValidTo = policy.Terms.Until } } : mapped;
             };

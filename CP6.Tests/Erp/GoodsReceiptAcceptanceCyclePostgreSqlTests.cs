@@ -24,6 +24,101 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
 
         [CurrentPermissionPostgresFact]
+        public async Task Wp0707_R1Z_only_the_reinspected_leaf_needs_a_current_commercial_window()
+        {
+            var record = new AcceptanceGap.RecordProbe();
+            var clock = new CommercialWindow();
+            var until = DateTimeOffset.UtcNow.AddHours(1);
+            var leaves = await SubmitMeasuredBatch(await server.CreateIsolatedDatabaseAsync(), "100", true,
+                (h, owner) => new StockIqcResultSourceV1(h.Db, owner, ScopeFence(h)), null, [record, clock], "40",
+                commercialUntil: b => InboundReceiptContractV1.Quantity(b.Mapping.LocalExtent) == 60
+                    ? until : b.Commercial.ValidTo);
+            await using var c = leaves.Single(f => f.Task.BaseSlots.Length == 40);
+            var d = leaves.Single(f => f.Task.BaseSlots.Length == 60);
+            await EnableCommercial(c);
+            var gr = Acceptance(c);
+            var id = c.Task.Receipt;
+            await Decide(c, await Approve(c, await Freeze(c)));
+            await Decide(d, await Approve(d, await Freeze(d, split:
+                [new("0","59","ACCEPTED"),new("59","60","REJECTED")])));
+            var original = await GrNotice(c);
+            await gr.IngestAsync(original, default);
+            await gr.IngestAsync(await GrNotice(d), default);
+            await ApplyLeafVoid(d, 1, [new("0","20"),new("30","60")], [new("20","30")]);
+            var next = await SignStockCycle(d,
+                [new("0","20","ACCEPTED"),new("30","59","ACCEPTED"),new("59","60","REJECTED")]);
+            await gr.IngestAsync(await GrNotice(next), default);
+            var ready = await gr.ReadAsync(id, default);
+            var key = Guid.NewGuid();
+            Task<GrAcceptanceResultV1> Apply() => gr.ApplyAsync(id, key, ready.Tag, new(ready.Heads), default);
+
+            // 先让 D 在命令登记后过期，技术政策仍在十二小时有效期内。
+            record.Next = () => clock.TwoHoursLater = true;
+            Assert.Equal("IQC_CYCLE_EXPIRED", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(Apply)).Message);
+            clock.TwoHoursLater = false;
+            Assert.Equal(0, await AcceptanceCommands(c));
+            Assert.Null((await gr.SupplyAsync(id, default)).Fact);
+            await Apply();
+            var fact = (await gr.SupplyAsync(id, default)).Fact!;
+            var unchanged = fact.Lines.Single(l => l.PartId == c.Task.Part);
+            Assert.Equal((original.OriginalId, "39.00000000"), (unchanged.Source!.OriginalId, unchanged.Accepted));
+            Assert.Equal("49.00000000", fact.Lines.Single(l => l.PartId == d.Task.Part).Accepted);
+            Assert.Equal("88.000000", (await gr.ReadAsync(id, default)).PoAccepted);
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp0707_R1Z_boxes_and_base_units_agree_before_and_after_void()
+        {
+            await using var f = Assert.Single(await SubmitMeasuredBatch(await server.CreateIsolatedDatabaseAsync(), "10", true,
+                (h, owner) => new StockIqcResultSourceV1(h.Db, owner, ScopeFence(h)), 9, [],
+                currentMove: true, policyMinimum: "8", unitsPerBox: 10));
+            await EnableCommercial(f);
+            var gr = Acceptance(f);
+            var id = f.Task.Receipt;
+            await Decide(f, await Approve(f, await Freeze(f, split:
+                [new("0","9","ACCEPTED"),new("9","10","REJECTED")])));
+            await gr.IngestAsync(await GrNotice(f), default);
+            var receipt = await f.Purchase.Gr.ReadReceiptAsync(id, default);
+            var amount = Assert.Single(receipt.Amounts);
+            Assert.Equal("BOX", f.Task.Unit.Id);
+            Assert.NotEqual(f.Task.Unit, amount.CoordinateUnit);
+            Assert.Equal(100m, InboundReceiptContractV1.Quantity(amount.OriginalPhysicalQuantity!));
+            var first = await gr.ReadAsync(id, default);
+            await gr.ApplyAsync(id, Guid.NewGuid(), first.Tag, new(first.Heads), default);
+            var before = await gr.ReadAsync(id, default);
+            Assert.Equal(("90.00000000", "9.000000"), (before.Accepted, before.PoAccepted));
+            Assert.Equal(100m, Measure(await gr.ManifestAsync(id, "RECEIPT", 1, default)));
+            Assert.Equal(90m, Measure(await gr.ManifestAsync(id, "ACCEPTANCE", 1, default)));
+
+            await ApplyLeafVoid(f, 1, [new("0","20"),new("40","100")], [new("20","40")]);
+            var next = await SignStockCycle(f,
+                [new("0","2","ACCEPTED"),new("4","9","ACCEPTED"),new("9","10","REJECTED")]);
+            await gr.IngestAsync(await GrNotice(next), default);
+            var after = await gr.ResumeAsync(id, default);
+            Assert.Equal(("70.00000000", "7.000000"), (after.Accepted, after.PoAccepted));
+            var line = Assert.Single(after.Lines);
+            Assert.Equal((amount.CoordinateUnit.Id, "80.00000000", "10.00000000"), (line.Unit, line.Effective, line.Rejected));
+            var received = await gr.ManifestAsync(id, "RECEIPT", 2, default);
+            var accepted = await gr.ManifestAsync(id, "ACCEPTANCE", 2, default);
+            Assert.Equal(80m, Measure(received));
+            Assert.Equal(70m, Measure(accepted));
+            Assert.All(received.Slices.Concat(accepted.Slices), s => Assert.Equal(amount.CoordinateUnit, s.Unit));
+            Assert.Equal(["0.00000000", "40.00000000"], accepted.Slices.Select(s => s.Range.From).ToArray());
+            var fact = await gr.FactAsync(id, 2, default);
+            var po = Assert.Single(PurchaseOrderAcceptanceV1.Project(fact).Lines);
+            Assert.Equal("BOX", po.Unit);
+            Assert.Equal([new FulfilmentRangeV1("0.000000","2.000000"), new("4.000000","9.000000")], po.AcceptedRanges);
+            Assert.Equal(90m, Measure(await gr.ManifestAsync(id, "ACCEPTANCE", 1, default)));
+
+            // 再作废半箱时无法得到整箱检验范围。重检被拦住，旧量只供查阅，不四舍五入。
+            await ApplyLeafVoid(f, 2, [new("0","20"),new("45","100")], [new("20","45")]);
+            Assert.Equal("UNIT_NOT_EXACT", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                next.Author.ReassessmentOptionsAsync(next.Task.Id, default))).Message);
+            Assert.Null((await gr.SupplyAsync(id, default)).Fact);
+            Assert.Equal(70m, Measure(await gr.ManifestAsync(id, "ACCEPTANCE", 2, default)));
+        }
+
+        [CurrentPermissionPostgresFact]
         public async Task Wp0707_Z1_P80_replaces_90_with_70_without_stock_use()
         {
             var batch = await SubmitMeasuredBatch(await server.CreateIsolatedDatabaseAsync(), "100", true,
@@ -360,12 +455,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         private sealed class CommercialWindow : DbCommandInterceptor
         {
             internal bool Expired;
+            internal bool TwoHoursLater;
             public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
                 CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
             {
-                if (Expired && command.CommandText.Contains("SELECT pg_catalog.clock_timestamp() AS \"Value\"", StringComparison.Ordinal))
+                if ((Expired || TwoHoursLater) && command.CommandText.Contains("SELECT pg_catalog.clock_timestamp() AS \"Value\"", StringComparison.Ordinal))
                     command.CommandText = command.CommandText.Replace("pg_catalog.clock_timestamp()",
-                        "(pg_catalog.clock_timestamp() + interval '2 days')", StringComparison.Ordinal);
+                        TwoHoursLater ? "(pg_catalog.clock_timestamp() + interval '2 hours')" :
+                            "(pg_catalog.clock_timestamp() + interval '2 days')", StringComparison.Ordinal);
                 return ValueTask.FromResult(result);
             }
         }

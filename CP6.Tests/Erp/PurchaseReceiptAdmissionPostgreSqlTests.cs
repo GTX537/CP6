@@ -977,7 +977,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
         private async Task<Purchase> CreatePurchaseFixture(string database, string receiptEnd, string? financeKind, Func<Harness, Task>? prepareProfessional,
             Func<Harness, GoodsReceiptProviderV1, InboundReceiptProtocolV1, Task>? beforeReceipt,
-            bool inventory, bool sameLot, IInterceptor[] interceptors, string? splitAt = null)
+            bool inventory, bool sameLot, IInterceptor[] interceptors, string? splitAt = null, int? unitsPerBox = null)
         {
             var h = await fixtures.SeedForDatabase(database, interceptors);
             try
@@ -994,15 +994,17 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 var item = await h.Db.OutboundOrderDetails.AsNoTracking().Where(d => d.Id == Guid.Parse(physical.Case.ShipmentLineId))
                     .Select(d => d.ProductCd).SingleAsync();
                 await using var finance = financeKind == null ? null : await fixtures.RfqFinance(h, financeKind);
-                var order = await SeedGrPurchaseOriginal(h, item, dim.BaseUomRef.Id, finance);
+                var purchaseUnit = unitsPerBox == null ? dim.BaseUomRef : new ReturnStockCodeV1("BOX", "1");
+                var order = await SeedGrPurchaseOriginal(h, item, purchaseUnit.Id, finance);
                 var warehouse = await h.Db.Warehouses.AsNoTracking().SingleAsync(w => w.WarehouseCd == "W01");
                 var location = await h.Db.Locations.AsNoTracking().SingleAsync(l => l.WarehouseCd == "W01" && l.LocationCd == "RMA-Q");
                 var eventRef = GrTestRef("SIMULATED_ARRIVAL_OWNER", Guid.NewGuid().ToString("D"));
                 var proof = GrTestRef("SIMULATED_STOCK_AND_QA_OWNER", Guid.NewGuid().ToString("D"));
                 var professional = new GrProfessionalFixture(new(Guid.Empty, eventRef, eventRef.Owner, "隔离库来货事件", order.Order,
-                    order.Supplier, order.Site, DateTimeOffset.UnixEpoch, [new("1", item, "100", dim.BaseUomRef)]),
+                    order.Supplier, order.Site, DateTimeOffset.UnixEpoch, [new("1", item, "100", purchaseUnit)]),
                     proof, dim, new("LOCATION", warehouse.Id, location.Id))
-                    { HasQuality = true, RequiresInspection = prepareProfessional != null, SameInventoryLot = sameLot };
+                    { HasQuality = true, RequiresInspection = prepareProfessional != null, SameInventoryLot = sameLot,
+                        UnitsPerBox = unitsPerBox };
                 var catalog = new AuthorizationCatalogStoreV1();
                 catalog.RegisterScope("pur-po", "采购订单", [1, 2, 3, 4, 5], 1);
                 catalog.RegisterFields("pur-po", PurchaseOrderCommercialOwner.PermissionFields);

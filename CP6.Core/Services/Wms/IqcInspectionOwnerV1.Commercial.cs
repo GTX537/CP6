@@ -207,8 +207,8 @@ public sealed partial class IqcInspectionOwnerV1
                 !MatchesDisposition(b.Entry, b.Snapshot, head, permissions[i])) throw Invalid("IQC_CURRENT_BLOCKED", 409);
             var local = decision.Partition.SelectMany(s => IqcQualityNoticeV1.Local(b.Task.Context.Mapping, s)
                 .Select(r => new IqcSegmentV1(r.From, r.To, s.Quality))).OrderBy(s => Quantity(s.From)).ToArray();
-            verified.Add(new(source, local, policies[i].Evidence.Population.Population.UnitKind == "DISCRETE", b.Task, b.Trace,
-                b.Held.Basis.Commercial.ValidFrom, b.Held.Basis.Commercial.ValidTo));
+            verified.Add(new(source, local, decision.Partition,
+                policies[i].Evidence.Population.Population.UnitKind == "DISCRETE", b.Task, b.Trace));
             await RecheckAtCommit(reader, gate, b, ct);
         }
         return verified.ToArray();
