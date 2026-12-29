@@ -383,9 +383,9 @@ public sealed partial class FormalQuoteOwnerV1
             await offers.Claim(binding, false, last);
             if (previous != null)
             {
-                var prior = await offers.Control(root, state.VersionNo, false, last);
-                if (prior is not { Status: "DRAFT" } || prior.Digest != previous.Digest)
+                if ((await store.LatestSeal(root, last))?.Receipt.State.Version?.Digest != previous.Digest)
                     throw Invalid("QUOTE_PREDECESSOR_UNPROVEN", 409);
+                await RequireTerminated(session, root, state.VersionNo, last);
             }
             if (session.Validation.Intake is { } source) await source.Recheck(last);
             if (session.Validation.Mapping is { } mapping) await mapping.Verify(last);
@@ -427,7 +427,7 @@ public sealed partial class FormalQuoteOwnerV1
 
     private sealed class OfferCheckRollback : InvalidOperationException;
 
-    private enum CommandEntry { Offer, Preview, Issue, Partner, Acceptance }
+    private enum CommandEntry { Offer, Preview, Issue, Partner, Acceptance, Action }
 
     // 已持共同原号。跨入口的披露可能取得财务锁并登记终检，隐藏时两者均不得带入空号试办。
     private async Task<bool> HiddenCommandCollision(OfferSession session, Guid key, CommandEntry entry, CancellationToken ct,
@@ -461,11 +461,13 @@ public sealed partial class FormalQuoteOwnerV1
                 await Conflict(probe => DiscloseIssue(probe, issued, ct));
             if (entry != CommandEntry.Acceptance && await Acceptances(session).Original(actor, key, ct) is { } decision)
                 await Conflict(probe => DiscloseAcceptance(probe, decision, ct));
+            if (entry != CommandEntry.Action && await Acceptances(session).OriginalAction(actor, key, ct) is { } action)
+                await Conflict(probe => DiscloseAction(probe, action, ct));
             if (hasUse) return false;
             if (entry != CommandEntry.Offer && await session.Offers.Original(actor, key, ct) is { } offer)
                 await Conflict(probe => DiscloseOffer(probe, offer.Result, ct));
             // 签发自身在持伙伴原号的 PartnerSession 中区分独立用途。
-            if (entry is CommandEntry.Offer or CommandEntry.Preview or CommandEntry.Acceptance &&
+            if (entry is CommandEntry.Offer or CommandEntry.Preview or CommandEntry.Acceptance or CommandEntry.Action &&
                 await PartnerOriginal(db, protection, actor, key, ct) is { } prior)
                 await Conflict(probe => DisclosePartner(probe, prior, ct));
         }

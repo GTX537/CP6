@@ -43,6 +43,8 @@ public sealed partial class FormalQuoteOwnerV1
                 return await DiscloseOffer(session, offer.Result, token);
             if (await session.Offers.OriginalIssue(actor, key, token) is { } issue)
                 return await DiscloseIssue(session, issue, token);
+            if (await Acceptances(session).OriginalAction(actor, key, token) is { } action)
+                return await DiscloseAction(session, action, token);
             var result = await Acceptances(session).Original(actor, key, token) ?? throw Missing();
             return await DiscloseAcceptance(session, result, token);
         }, ct);
