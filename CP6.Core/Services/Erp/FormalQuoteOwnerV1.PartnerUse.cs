@@ -388,7 +388,11 @@ public sealed partial class FormalQuoteOwnerV1
         var evidence = await Recheck(ct);
         if (issue != null) await issue.Template(ct);
         await store.Hold("root", state.QuoteId, ct);
-        if ((await store.Head(state.QuoteId, ct))?.Receipt.ETag != seal.Receipt.ETag ||
+        // 仅整版接受及其当前性复核按最新封存版办理。签发和独立伙伴用途仍要求当前工作头。
+        var head = issue != null && command.Action == "ACCEPT"
+            ? await store.LatestSeal(state.QuoteId, ct)
+            : await store.Head(state.QuoteId, ct);
+        if (head?.Receipt.ETag != seal.Receipt.ETag ||
             (await ReadSeal(access, store, command, ct)).Receipt.ETag != seal.Receipt.ETag)
             throw Invalid("QUOTE_STALE", 412);
         if (await Recheck(ct) != evidence) throw BpUseScopeGate.LockUnproven();

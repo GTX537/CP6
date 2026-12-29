@@ -270,6 +270,16 @@ describe('VA41 新组件与正式报价工作区', () => {
     return panel
   }
 
+  it('后继工作稿送审时仍可核对已签发版，不开放签发、封存或复制', async () => {
+    const panel = await load({ ...real('submit'), versionNo: 1 })
+    expect(panel.find('[data-evidence-query]').exists()).toBe(true)
+    expect(panel.find('[data-offer-preview]').exists()).toBe(false)
+    expect(panel.find('[data-offer-seal]').exists()).toBe(false)
+    expect(panel.find('[data-template-query]').exists()).toBe(false)
+    expect(panel.find('[data-issue]').exists()).toBe(false)
+    panel.unmount()
+  })
+
   it('单读保留业务要约号，旧复制原命令仍核对派生号', () => {
     const copy = real('copy')
     const intent = original('copy')

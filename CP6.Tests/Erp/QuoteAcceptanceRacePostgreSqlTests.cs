@@ -192,7 +192,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     [CurrentPermissionPostgresFact]
-    public async Task WP0411A2_Evidence_mismatch_late_expiry_and_revised_head_never_write()
+    public async Task WP0411A2_Evidence_mismatch_and_late_expiry_refused_but_draft_preserves_preview()
     {
         var probe = new QuoteWriteProbe();
         await using var h = await Seed(probe);
@@ -252,11 +252,131 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         probe.Late = null;
         f.Source.Authorized = true;
         await AssertNoDecision(h);
-        await q.Owner.ExecuteAsync(q.Command(f.Fixture.Seal, "REVISE"));
-        AcceptanceRefusal(c, await c.Accept(f.Root, 1, body, default), 412);
-        var terminal = AcceptanceData<QuoteAcceptanceCheckV1>(c, await c.Check(f.Root, 1, body, default));
+        // 后继草稿尚未封存，原版控制和已核实的整版预览仍有效，不能据此结束原编号。
+        var draft = await q.Owner.ExecuteAsync(q.Command(f.Fixture.Seal, "REVISE"));
+        Assert.Equal("NOT_OBSERVED", AcceptanceData<QuoteAcceptanceCheckV1>(c, await c.Check(f.Root, 1, body, default)).Knowledge);
+        await AssertNoDecision(h);
+        var accepted = AcceptanceData<QuoteAcceptanceReceiptV1>(c, await c.Accept(f.Root, 1, body, default));
+        Assert.Equal(body, accepted.Request);
+        Assert.Equal(draft.ETag, (await q.Owner.ReadAsync(f.Root)).ETag);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0411A2_Draft_keeps_issued_version_available_for_evidence_acceptance_and_history()
+    {
+        await using var h = await Seed();
+        var f = await PublishOffer(h, await DirectSeal(h, saveOffer: SaveOffer, sealOffer: SealOffer), new());
+        var q = f.Fixture.Quote;
+        var draft = await q.Owner.ExecuteAsync(q.Command(f.Fixture.Seal, "REVISE"));
+        Assert.Equal(("DRAFT", 1L), (draft.State.Phase, draft.State.VersionNo));
+        // 在整版接受占用同版 SALES_CONFIRM 之前，单独核实独立伙伴用途仍要求当前工作头。
+        var stale = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Consume(q.Owner, DirectCommand(f.Fixture, "ACCEPT")));
+        Assert.Equal("QUOTE_STALE", stale.Message);
+        await AssertNoDecision(h);
+        var owner = DirectOwner(h, f.Fixture, evidence: f.Source);
+        var key = Guid.NewGuid();
+        var c = AcceptanceApi(owner, key, f.Issued.IssuedTag);
+        var plan = await AcceptancePlan(f, c);
+        Assert.Equal(f.Issued.IssuedTag, plan.ControlTag);
+        var accepted = AcceptanceData<QuoteAcceptanceReceiptV1>(c, await c.Accept(f.Root, 1, plan.Request, default));
+        Assert.Equal(1L, accepted.VersionNo);
+        Assert.Equal(draft.ETag, (await q.Owner.ReadAsync(f.Root)).ETag);
+        var recovery = OfferController(q with { Owner = owner }, key, f.Issued.IssuedTag);
+        Assert.Equal(accepted, DocumentData<QuoteAcceptanceReceiptV1>(await recovery.Recover(key, default), recovery));
+        recovery.Request.QueryString = new("?includeDecisions=true");
+        Assert.Equal(accepted, Assert.Single(DocumentData<QuoteAcceptanceReceiptV1[]>(
+            await recovery.History(f.Root, new(1), default), recovery)));
+        var current = AcceptanceData<QuoteCurrentReadV1>(c, await c.Current(f.Root, new(1), default));
+        Assert.Equal(("KNOWN", "ACCEPTED", accepted.Fact), (current.Knowledge, current.Status, current.Fact));
+        // 接受不改变工作稿，但原承诺未终结时，后继即使审批通过也不能封存。
+        var saved = await SaveOffer(q with { Created = draft });
+        var review = await q.Owner.ExecuteAsync(q.Command(saved, "SUBMIT") with { Engineering = q.Technical });
+        var denied = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => f.Fixture.Approve(review));
+        Assert.Equal("QUOTE_PREDECESSOR_UNPROVEN", denied.Message);
+        Assert.Equal(accepted.Fact, AcceptanceData<QuoteCurrentReadV1>(c, await c.Current(f.Root, new(1), default)).Fact);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0411A2_Newer_seal_rejects_old_and_new_previews_even_if_old_control_is_issued()
+    {
+        await using var h = await Seed();
+        var f = await PublishOffer(h, await DirectSeal(h, saveOffer: SaveOffer, sealOffer: SealOffer), new());
+        var q = f.Fixture.Quote;
+        var c = AcceptanceApi(DirectOwner(h, f.Fixture, evidence: f.Source), Guid.NewGuid(), f.Issued.IssuedTag);
+        var read = AcceptanceData<QuoteEvidenceReadV1>(c, await c.Evidence(f.Root, f.Query, default));
+        var plan = AcceptanceData<QuoteAcceptancePlanV1>(c, await c.Preview(f.Root, 1, new(read), default));
+        var draft = await q.Owner.ExecuteAsync(q.Command(f.Fixture.Seal, "REVISE"));
+        var saved = await SaveOffer(q with { Created = draft });
+        var review = await q.Owner.ExecuteAsync(q.Command(saved, "SUBMIT") with { Engineering = q.Technical });
+        Assert.Equal("QUOTE_PREDECESSOR_UNPROVEN",
+            (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => f.Fixture.Approve(review))).Message);
+        // 甲段没有终结旧承诺的入口。仅在隔离库用原件存储模拟已封后继，刻意保留 V1 的 ISSUED 控制。
+        var approved = await q.Owner.ReadAsync(f.Root);
+        Assert.Equal("APPROVED", approved.State.Phase);
+        await q.Authority.ExecuteAsync(FormalQuoteOwnerV1.Resource, "version.seal", true, async (access, ct) =>
+        {
+            var store = new FormalQuoteStoreV1(h.Db, ScopeEnvironment, "REAL", q.Protection);
+            await store.Hold("root", q.Root, ct);
+            var first = f.Fixture.Seal.State.Version!;
+            var content = first.Content with { VersionNo = 2, ParentVersion = 1, Review = approved.State.Review! };
+            var state = approved.State with { Revision = approved.State.Revision + 1, Phase = "SEALED", VersionNo = 2,
+                ParentDigest = Digest(approved.State), Version = first with { Content = content, Digest = Digest(content) } };
+            var seal = await store.Append(access, q.Command(approved, "SEAL"), state, DateTimeOffset.UtcNow, ct);
+            var offers = new QuoteIssueStoreV1(h.Db, ScopeEnvironment, "REAL", q.Protection);
+            return await offers.StoreSeal(QuoteIssueStoreV1.Subject(approved.State, first), seal, ct);
+        });
+        Assert.Equal(2L, (await q.Owner.ReadAsync(f.Root)).State.VersionNo);
+        Assert.Contains("QUOTE_STALE", AcceptanceRefusal(c, await c.Evidence(f.Root, f.Query, default), 412));
+        Assert.Contains("QUOTE_STALE", AcceptanceRefusal(c, await c.Preview(f.Root, 1, new(read), default), 412));
+        Assert.Contains("QUOTE_STALE", AcceptanceRefusal(c, await c.Accept(f.Root, 1, plan.Request, default), 412));
+        var terminal = AcceptanceData<QuoteAcceptanceCheckV1>(c, await c.Check(f.Root, 1, plan.Request, default));
         Assert.Equal(("REJECTED", "ACCEPTANCE_PLAN_SUPERSEDED"), (terminal.Knowledge, terminal.Reason));
         await AssertNoDecision(h);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public Task WP0411A2_Draft_commits_before_waiting_acceptance() => DraftAcceptanceRace(true);
+
+    [CurrentPermissionPostgresFact]
+    public Task WP0411A2_Acceptance_commits_before_waiting_draft() => DraftAcceptanceRace(false);
+
+    private async Task DraftAcceptanceRace(bool draftFirst)
+    {
+        var hold = new HoldUseCommit();
+        await using var h = await Seed(hold);
+        var f = await PublishOffer(h, await DirectSeal(h, saveOffer: SaveOffer, sealOffer: SealOffer), new());
+        var q = f.Fixture.Quote;
+        await using var other = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+        await using var observer = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+        await h.Db.Database.OpenConnectionAsync();
+        await other.Database.OpenConnectionAsync();
+        var first = DirectOwner(h, f.Fixture, evidence: f.Source);
+        var second = DirectOwner(h with { Db = other }, f.Fixture, evidence: f.Source);
+        var c = AcceptanceApi(draftFirst ? second : first, Guid.NewGuid(), f.Issued.IssuedTag);
+        var plan = await AcceptancePlan(f, c);
+        Task<QuoteReceiptV1> Revise() => (draftFirst ? first : second).ExecuteAsync(q.Command(f.Fixture.Seal, "REVISE"));
+        Task<IActionResult> Accept() => c.Accept(f.Root, 1, plan.Request, default);
+        hold.Enabled = true;
+        var draft = draftFirst ? Revise() : null;
+        var acceptance = draftFirst ? null : Accept();
+        Task leading = (Task?)draft ?? acceptance!;
+        try
+        {
+            if (await Task.WhenAny(hold.Staged.Task, leading) == leading) await leading;
+            Assert.True(hold.Staged.Task.IsCompleted);
+            draft ??= Revise();
+            acceptance ??= Accept();
+            await WaitForQuoteWriter(observer, ((NpgsqlConnection)h.Db.Database.GetDbConnection()).ProcessID,
+                ((NpgsqlConnection)other.Database.GetDbConnection()).ProcessID, "transactionid");
+        }
+        finally { hold.Release.TrySetResult(); }
+        var revised = await draft;
+        var accepted = AcceptanceData<QuoteAcceptanceReceiptV1>(c, await acceptance);
+        Assert.Equal(("DRAFT", 1L), (revised.State.Phase, revised.State.VersionNo));
+        Assert.Equal(revised.ETag, (await q.Owner.ReadAsync(f.Root)).ETag);
+        var current = AcceptanceData<QuoteCurrentReadV1>(c, await c.Current(f.Root, new(1), default));
+        Assert.Equal(("KNOWN", "ACCEPTED", accepted.Fact), (current.Knowledge, current.Status, current.Fact));
+        Assert.Equal(2, await UseReceiptCount(h));
     }
 
     [CurrentPermissionPostgresFact]

@@ -8,6 +8,9 @@
         <button type="button" data-accept-history :disabled="busy" @click="history">{{ t('查看接受历史') }}</button>
       </div>
     </header>
+    <p v-if="head.phase !== 'SEALED'">
+      {{ t('仅办理当前已签发版本') }} {{ head.versionNo }}{{ t('，后继工作稿不在本次接受范围内。') }}
+    </p>
     <p v-if="currentRead?.knowledge === 'KNOWN'" data-accept-known>
       {{ t('当前接受有效') }} · {{ t('事实修订') }} {{ currentRead.fact?.revision }} · {{ currentRead.observedAt }}
     </p>
@@ -33,7 +36,7 @@
         </button>
       </div>
     </template>
-    <template v-else-if="head.phase === 'SEALED' && !result && currentRead?.knowledge !== 'KNOWN'">
+    <template v-else-if="head.versionNo > 0 && !result && currentRead?.knowledge !== 'KNOWN'">
       <p>{{ t('仅登记客户对已签发整版报价的答复，不创建订单，不占用数量。') }}</p>
       <div class="actions">
         <label>{{ t('客户证据编号') }}
@@ -74,7 +77,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AUTH_EVENT } from '@/auth/identity'
 import http from '@/api/http'
-import { id, same } from './formalQuoteChecks'
+import { historyFor, id, same, validReceipt } from './formalQuoteChecks'
 import type { QuoteReceipt, QuoteReply } from './formalQuoteContract'
 import { quoteOwner, useQuoteIdentity, validPublic, type PublicDocument } from './quoteDocument'
 import { noStore, transformResponse } from './quoteDownload'
@@ -228,13 +231,23 @@ async function fetchEvidence(seq: number) {
   const selected = id(evidenceId.value)
   if (!selected) return
   const n = props.head.versionNo
+  let seal = props.head
+  if (seal.phase !== 'SEALED') {
+    // 工作稿沿用上一封存版号，客户、币种和合计必须取该版原件。
+    const { data } = await http.get<never, QuoteReply<QuoteReceipt>>(
+      '/quotations/formal/' + root() + '?version=' + n, { transformResponse })
+    if (!active(seq) || !unchanged()) return
+    if (!validReceipt(data, root()) || data.request != null || quoteOwner(data) !== owner.value ||
+        !historyFor(seal, data, n) || data.revision >= seal.revision) throw Error()
+    seal = data
+  }
   const doc = (await http.get<never, QuoteReply<PublicDocument>>(version() + '/document', { transformResponse })).data
   if (!active(seq) || !unchanged()) return
   if (!validPublic(doc, root(), n)) throw Error()
   const v = (await http.post<never, QuoteReply<EvidenceRead>>(base() + '/customer-evidence/query',
     { versionNo: n, evidenceId: selected }, { transformResponse })).data
   if (!active(seq) || !unchanged()) return
-  if (!validRead(v, props.head, doc, selected)) throw Error()
+  if (!validRead(v, seal, doc, selected)) throw Error()
   return v
 }
 function lookup() {
@@ -324,7 +337,7 @@ async function check(i: PendingAcceptance, seq: number, mode: 'read' | 'retry' |
       !matchesAttempt(i, v.attempt, props.head)) { message.value = verifyError; return }
   if (v.knowledge === 'NOT_OBSERVED' && v.reason == null) {
     retryable.value = true
-    if (mode === 'retry' && props.head.phase === 'SEALED' && props.head.versionNo === i.version) {
+    if (mode === 'retry' && props.head.versionNo === i.version) {
       await send(i, seq, false)
       return
     }

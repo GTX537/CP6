@@ -10,11 +10,15 @@
 
 - 本地提交 `3239aa716de1d5954e6737df8f26018d914b1743`。原号按租户、主体与 Guid 值在来源、预览、签发和独立用途间互斥。沿用两种原物理地址。签发回读直接核同事务原用途，预览在绘制前后均核占号。异入口先核原件披露，保存点回滚释放临时读锁，隐藏时走空号试办且不能覆盖。过期提示保留原号，只有服务端确认宽限期结束或后继已替代才允许结束。
 - red-pg 三例原来均失败，occ-pg 7/7 通过。覆盖前后顺序、第二连接在预览两次事务间占号、隐藏、空号、签发查回及到期 0/59/60 秒。occ-related 3/3 通过，覆盖真实签发丢回包、两用途和原关系续证。red-ui 1 例失败，green-ui 选中 17 例通过，未选中的 366 例不计。首次提交后的触发检查见 occ-workflows.json。
-- 直接报价正一、反一和反二见 accept-pg 4/4。普通组成员从真实封存、签发后的 Q32 开始，办理 Q19、核对、Q20、Q25、Q28、Q29，撤组验证失权。关键行用 PostgreSQL 的 xmin 核同事务。原号同体只返回同一决定和首事实，异体及异标签冲突，另号同版不能再次接受。双连接只一次成功，注入 40001 后整笔重试，再丢失提交确认，查回原事实。校验拒绝不同客户、法人、版本、文件标识、摘要、长度、商业内容、部分接受、附条件、无代表权、仅改时间和来源失效，复核到期边界、暂写后到期和撤权、旧预览遇后继草稿。失败查无新增决定、事实、指针、控制、用途或接受命令。直报零消息。
+- 直接报价正一、反一和反二见 accept-pg 4/4。普通组成员从真实封存、签发后的 Q32 开始，办理 Q19、核对、Q20、Q25、Q28、Q29，撤组验证失权。关键行用 PostgreSQL 的 xmin 核同事务。原号同体只返回同一决定和首事实，异体及异标签冲突，另号同版不能再次接受。双连接只一次成功，注入 40001 后整笔重试，再丢失提交确认，查回原事实。校验拒绝不同客户、法人、版本、文件标识、摘要、长度、商业内容、部分接受、附条件、无代表权、仅改时间和来源失效，复核到期边界、暂写后到期和撤权。失败查无新增决定、事实、指针、控制、用途或接受命令。直报零消息。
 - accept-red-route 无对应控制器，accept-red-migration 无对应迁移。accept-perm 8/8 通过，按 HTTP 动词和模板核动作，不增豁免。accept-migration 1/1 通过，迁移前后逐份比较十类原件，核直接读写组、读组、部分权限组、纯成员、PUBLIC 和撤组。新动作 customer.evidence.read 只加入目录，角色由部署方配置。
 - I08 在隔离夹具按明确的查找坐标返回预置原件、持锁状态、权限代次和期限。模拟答复不注册到生产。真实使用 PostgreSQL 事务、身份与租约、审批、工程、估算、伙伴、PDF、原结果和审计路径。商业、组织、模板、账户与受理权威采用上游隔离来源，未实联外部服务。客户接受不登记订单、占量、信用、赢单或 F09。
 
 ## 原件、事务与锁序
+
+按报价合同 Q20、Q22，登记接受以同一租户、环境、报价根下版号最大的已提交 SEAL 原件为准。REVISE、保存、送审和批准只推进工作稿修订。原版仍为 ISSUED 且其余条件有效时，旧预览和重新查证、预览都可用。接受不修改工作稿，建稿也不改变原版控制或当前指针。签发、独立伙伴用途、复制、撤回送审和封存保持原工作头要求。
+
+查证、预览、登记、当前状态在原锁序的报价根内核最新封存原件和该版控制。登记提交前再核原件、ACCEPTED 控制、决定及指针。原号核对预读到已封后继、已有接受或计划到期时，持根重读后才能给出终局，直接退出，不再取前序锁。其余请求按完整顺序试办。先建稿再接受和先接受再建稿都保留原接受与后继稿。已签发或已接受的原承诺未终结时，后继封存仍由 QUOTE_PREDECESSOR_UNPROVEN 拒绝。
 
 Q32 按本人当前范围查封版、ISSUED 控制、签发原命令、用途、清单与文件，核实际字节和长度。对客摘要按整版客户、法人、币种、有效期、行数量和单位、单价、净税含税、条款、舍入与工程条件独立投影。内部备注、成本、定价理由和私有版本摘要不参与。证据查询回执绑定主体、租户、环境、目标和观察，Q19 持门复验后保存受保护的精确计划。Q20 复读原计划和原件。控制由 2 追加为 3，每版单一首次接受，每根单一活跃指针。原头及旧文件保留。无法证明对客内容时不登记。
 
@@ -28,20 +32,34 @@ Q32 按本人当前范围查封版、ISSUED 控制、签发原命令、用途、
 
 ## 普通角色权限
 
-下表按入口列出所需集合。集合内每个模式均需 USAGE，表读为 SELECT，追加为 INSERT。SHARE、SHARE ROW EXCLUSIVE 另需满足取得相应表锁的权限，行锁除读权外至少需一列 UPDATE。表锁不表示会修改业务数据。下述条目合并了 [WP04-41 普通角色清单](../WP04-41/DELIVERY.md#丙段普通角色权限清单) 和 [WP04-42 续证清单](../WP04-42/DELIVERY.md) 的适用部分。未核生产实授。
+下表每个入口都需要下节“身份与范围”的全部适用权限，再逐行叠加对应业务集合。每个模式均需 USAGE，表读为 SELECT，追加为 INSERT。SHARE、SHARE ROW EXCLUSIVE 另需表级锁权限，行锁除读权外至少需一列 UPDATE。表锁不表示会修改业务数据。签发原入口见 [WP04-41 普通角色清单](../WP04-41/DELIVERY.md#丙段普通角色权限清单)，独立续证见 [WP04-42 部署前权限核对](../WP04-42/DELIVERY.md#部署前权限核对)。未核生产实授。
 
 |入口|所需集合和操作|
 |---|---|
-|Q32|公共读、签发原件、I08 披露与持门，报价根咨询锁。不增用途和消息。|
-|Q19|Q32 加完整准入、现有事实查空以及 acceptance_plans 读增。|
-|Q20 与原号试办|Q19 加提交集合。试办成功走到实际写入并整笔回滚。已登记命中只走查回集合。|
-|Q25、Q29|公共读、签发原件、证据披露、历史用途、接受四表读。Q29 另需 audit.read。|
-|Q28|公共读、签发原件、I08、接受四表读及当前依赖联合复核，不写新用途。|
+|Q32 查客户证据|公共读、签发原件、I08 披露与持门，报价根咨询锁。需 customer.evidence.read 和 document.read。不增用途和消息。|
+|Q19 预览|Q32 加 customer.decide、金额和价格写权、完整准入、现有事实查空以及 acceptance_plans 读增。|
+|Q20 登记、原号核对|新登记需 Q19 的业务准入、已存计划读和提交集合。核对需 command.read，可办时试写后整笔回滚。已登记命中走查回集合。|
+|Q25 原号查回、Q29 历史|公共读、签发原件、证据披露、历史用途、接受四表读。查回需 command.read，历史需 audit.read。两者均核 customer.evidence.read 和 document.read。|
+|Q28 当前状态|公共读、签发原件、I08、接受四表读、历史用途及完整准入中的当前依赖复核，不写新用途。需 query、customer.evidence.read、document.read，选用续证的限制见下文。|
 |伙伴、来源、预览和签发的交叉检查|原入口权限加 operations 读。命中另一入口时按该入口的历史披露集合核读权，只有可读才披露冲突。|
+
+Q32、Q19、Q20、原号核对、Q25、Q28、Q29 均经 ExecuteOfferAsync 和 RequireDisclosure。共同核 query、command.read、price.read、source.read、报价范围和 UnitPrice、Amount 可读。有估算行还需 costbasis.read、估算来源范围和金额读权。按版读取签发文件和报价时同样核当前读权。
+
+### 身份与范围
+
+与 [WP04-42 身份与范围](../WP04-42/DELIVERY.md#身份与范围) 同步。每个入口进入时和提交前由 OperationsOwnerV1 核权，业务动作不代替数据库授权。
+
+|对象|直接权限与使用条件|
+|---|---|
+|public."Sys_Users"、"Sys_Tenants"、"Sys_Roles"、"Sys_UserRole"、"Sys_Dept"|逐表 SELECT，核主体、租户、启用状态、角色和递归部门树。审批复核还查实际处理人和委托人。|
+|public."Sys_RoleMenus"、"Sys_Menus"、"Sys_MenuAction"、"Sys_RoleAction"、"Sys_RoleFieldPerm"、"Sys_RoleDataScope"|逐表 SELECT，核菜单、动作、字段、数据范围，最终授权时重读。|
+|cp6_authentication_v1.identity_admission_revisions|SELECT，核身份、组织和角色版本。|
+|cp6_operations_owner_v1.department_mappings|SELECT，部门及部门树范围按业务对象映射，再核健康部门树。|
+|cp6_platform_admin_guard_v1.root|报价路径 SELECT、UPDATE(revision)，acquire() 递增修订。BP 路径 SELECT 和行锁列权限，HoldIamAsync 取 FOR SHARE。|
 
 ### 公共读和签发原件
 
-- cp6_authentication_v1.identity_admission_revisions、cp6_scope_authorization_v1.environment 和 fences 读，WF_AUTH 行 FOR UPDATE。cp6_platform_admin_guard_v1.root 读、UPDATE(revision) 和 FOR SHARE。函数 EXECUTE 依次为 cp6_authentication_v1.acquire()、cp6_platform_admin_guard_v1.acquire()、cp6_scope_authorization_v1.writers_ready()。
+- cp6_scope_authorization_v1.environment 和 fences 读，WF_AUTH 行 FOR UPDATE。函数 EXECUTE 依次为 cp6_authentication_v1.acquire()、cp6_platform_admin_guard_v1.acquire()、cp6_scope_authorization_v1.writers_ready()。
 - cp6_main_owner_v1.operations、cp6_quote_v1.bindings、claims、controls、document_plans、issued_documents 和 main_bp.use_receipts 读。核签发原件不修改暂存计划。接受四表为 cp6_quote_v1.acceptance_plans、customer_decisions、acceptance_facts、active_acceptances。I08 外部提供方未注册时拒绝，无本地假证据表。
 - pg_catalog 下 pg_locks、pg_stat_xact_all_tables、pg_database、pg_trigger 读。调用 pg_current_snapshot、pg_current_xact_id_if_assigned、pg_backend_pid、current_setting、set_config、hashtextextended、pg_advisory_xact_lock、pg_advisory_xact_lock_shared、clock_timestamp、current_database、unnest、format、to_regclass、to_regprocedure、to_jsonb、jsonb_build_object、rtrim、count。
 
@@ -54,7 +72,7 @@ Q32 按本人当前范围查封版、ISSUED 控制、签发原命令、用途、
 
 ### 提交和间接调用
 
-- cp6_main_owner_v1.operations、main_bp.use_receipts、cp6_quote_v1.controls、customer_decisions、acceptance_facts、active_acceptances 读增。用途表 ROW EXCLUSIVE。没有对旧决定、旧事实、旧文件的更新或删除授权。新表授权取 operations、controls、issued_documents、use_receipts 及其模式的直接读权交集，写者另需除 issued_documents 外三表的直接追加权。
+- cp6_main_owner_v1.operations、main_bp.use_receipts、cp6_quote_v1.controls、customer_decisions、acceptance_facts、active_acceptances 读增。用途表 ROW EXCLUSIVE。没有对旧决定、旧事实、旧文件的更新或删除授权。接受四表先撤销 PUBLIC 和所有非属主角色的默认表权限，再按 operations、controls、issued_documents、use_receipts 的直接 SELECT 和对应模式的直接 USAGE 取角色交集。写者另需除 issued_documents 外三表的直接 INSERT。不向仅继承组权限的成员直接授权。
 - operations 触发 cp6_authentication_v1.before_change 及两层 acquire。延迟检查 cp6_location_rule_review_control_v1.command_complete、cp6_controlled_document_v1.availability_complete、cp6_requirement_impact_v1.complete。已安装触发器由数据库调用。外键检查 RI_FKey_check_ins、RI_FKey_check_upd，另用 convert_from、convert_to、sha256、encode、octet_length、jsonb_typeof、jsonb_build_array。新迁移不添加函数或触发器。
 - 只核登记的守卫包括 main_bp.guard_use_business_partner、guard_use_scope_catalogue、guard_existing_root、protect_history，cp6_business_partner_identity_v1.record_change、immutable，cp6_bp_finance_ref_v1.record_legacy、immutable。检索了 pg_trigger、pg_proc、prosrc、FULL JOIN、CATALOG_UNPROVEN。未放宽未知对象拒绝规则。
 
@@ -64,6 +82,7 @@ Q32 按本人当前范围查封版、ISSUED 控制、签发原命令、用途、
 
 |条件|原件和读写|锁与复验|
 |---|---|---|
+|BP 读门和独立续证写门|main_bp.use_writer_scopes、scopes、bases、base_grants、public."M_Base" 各 SELECT|读门取法人共享锁和 scopes FOR SHARE。独立续证写门取法人排他锁和命令咨询锁，再取 public."T_WebBusinessPartner" 的 SHARE ROW EXCLUSIVE 表锁和 scopes FOR UPDATE。两者均对 bases、base_grants、M_Base 取 FOR SHARE。|
 |本人原号|main_bp.mapping_renewal_commands、mapping_renewal_audit SELECT，命中后 main_bp.mapping_renewals、mapping_slots SELECT|按租户、主体、命令核对完整关联，命中另需下行档案。ReadMappingSlot 的历史分支只读|
 |伙伴档案|public."T_WebBusinessPartner"、main_bp.heads、profile_revisions、scopes、bases、base_grants、public."M_Base" 各 SELECT|QuoteProfile → VisibleAsync → ReadHead 联查 heads 和 profile_revisions，按当前可读据点核验，bases、base_grants、M_Base FOR SHARE。覆盖原号、取证前置、写入及两条报价路径|
 |当前映射|main_bp.mapping_slots、mapping_reverse_claims、mapping_use_guards、mapping_authorities 各 SELECT 和 FOR SHARE。main_bp.mapping_revisions、mapping_account_observations、mapping_account_identities、mapping_owner_decisions、mapping_events 各 SELECT|取证前置、写入和选证按槽、认领、守卫、两权威核验。写入和选证还查同权威的较新观察，终检仍只读|
@@ -118,20 +137,26 @@ Q32 按本人当前范围查封版、ISSUED 控制、签发原命令、用途、
 |F08 和原号终局|fd199bc5f|fx-red 发现受保护计划未显式保存原选率。fx-pg 3/3，含业务日命中后继真实版本拒绝、原选率保持、旧汇率暂停及普通成员。check-red 暴露测试时间截断。decide-pg 5/5，含精确端点、最早可表示的到期库时、终检失败、客户冻结、错版和撤权同体、受理、原号与回包丢失。|
 |页面|fa9e479ad|accept-ui-red 缺证据入口。accept-ui 逐字段检查通过，组件初次取输入早于挂载更新，等挂载后 accept-ui-mounted 15/15。ui-ends-red 复现未提供独立核对和接受历史。最终 ui-complete 18/18，ui-linked 选中 17/17，ui-type 退出 0。未选中的 366 例不计通过。仅去除测试文件末尾多余空行后复用。|
 
-最后一次十项目 Release 构建 0 错误、316 条警告。后端按 TRX 的 testName 去重取末次结果，coverage.json 共 30 项通过，包含门禁。前端最终两组 35 项通过，Vitest 的筛选排除不计。每组独立排队，未跑全量。red-build、occ-build、accept-red-build、accept-build、intake-red-build、intake-build、intake-fix-build、fx-build、decide-build 各对应新的测试或产品输入，全部编译成功。无编译错误重试。测试夹具捕获构造参数产生的 CS9124 已修正。时间探针一次修正并与产品终局核对一同构建。没有将重编次数计为新派工或重置返工轮次。
+甲段初交最后一次十项目 Release 构建 0 错误、316 条警告。后端按 TRX 的 testName 去重取末次结果，coverage.json 共 30 项通过，包含门禁。前端最终两组 35 项通过，Vitest 的筛选排除不计。每组独立排队，未跑全量。red-build、occ-build、accept-red-build、accept-build、intake-red-build、intake-build、intake-fix-build、fx-build、decide-build 各对应新的测试或产品输入，全部编译成功。无编译错误重试。测试夹具捕获构造参数产生的 CS9124 已修正。时间探针一次修正并与产品终局核对一同构建。没有将重编次数计为新派工或重置返工轮次。
 
 ### 验收覆盖与未测
 
 |原验收|实际路径|边界|
 |---|---|---|
-|正一|QuoteAcceptanceRacePostgreSqlTests.cs 112、283、385。首次接受、同号重放、异号双连接、按原号恢复。只追加一次 SALES_CONFIRM 和一次事实。|代码没有订单、配额和赢单写入，未联验后续 H07。|
-|反一|同文件 195、263、350，QuoteAcceptancePostgreSqlTests.cs 152。上界前一刻允许，到达上界拒绝。后继草稿、冻结、换率、证明失效和失权不能用旧许可。|以真实 REVISE 验旧预览失效。未生成乙段撤回和替代新版。ISSUED 之外拒绝新接受，SealOffer 保留原先驱限制。|
+|正一|QuoteAcceptanceRacePostgreSqlTests.cs 的 Ordinary_member、Draft_keeps、Draft_commits、Acceptance_commits、Concurrent_acceptance、Commit_loss。首次接受、同号重放、异号双连接、按原号恢复。只追加一次 SALES_CONFIRM 和一次事实。|代码没有订单、配额和赢单写入，未联验后续 H07。|
+|反一|同文件的 Evidence_mismatch、Newer_seal、Frozen_customer、Acceptance_pins 和 QuoteAcceptancePostgreSqlTests.cs 的 Intake_requires。上界前一刻允许，到达上界拒绝。已封后继、冻结、换率、证明失效和失权不能用旧许可。|真实 REVISE 不改变原签发版。甲段的 SealOffer 仍拒绝替代已签发或已接受的前版。仅在隔离库模拟已封后继，未实现乙段撤回。|
 |反二|同文件 195，逐项变更或移除客户、法人、文件、版本、代表、证据引用、范围、时间、附加条件与摘要。|I08 由隔离来源提供。无生产 I08 时新办理拒绝，Q28 不给已确认结论。|
 |正二|原接受和历史接口保留。|拒绝、停止、再协商、更正、既有订单责任等后续场景按出口表续接。|
 
 受理来源取同一冻结路由，只对该版 ISSUED 发 ACCEPTED。按原单价格、币种、有效期和前驱摘要登记第三序。净额固定四位，税和含税额为 null，核 I13 全链、回放、重投和原号。普通组成员从续证到提交及查回，撤组后失权。隔离用例将验时时钟推进至初始观察的十分钟右端点，再用真实独立续证和指定证明办理。单做 CONFIRM、只续未选、等待后到期都不放行。未把该时间探针计为真实连续数日或全部其他来源同时跨日的成功联验。未在生产注册模拟源，未连接生产证据、真实客户机构或 CRM 接收端。F08 经过 FIN-FX 版本、适用日期、用途、币对、账套、控制和时间线核对，未调用 F09 冻结。过期与已接受报价不能借本次登记自动撤回或替代。
 
+### 当前状态的已知限制
+
+受理报价的 Q28 依赖十分钟有效期内的客户关系证明。证明过期后页面显示“当前接受状态未确认”，已登记的接受和历史仍然保留，不能据此判定接受失效。WP04-12 下单前须重新续证并复核当前关系、报价和接受事实，不能仅凭本页状态放行。核对使用续证登记的接受时，缺少 customer.decide 权限的人员会收到 404，不能据此认定没有登记。
+
 ## 页面核对与原号去留
+
+工作稿沿用最近封存版号。页面单列当前已签发版本和版号，送审、待撤回及待应用决定期间也可办理。查证和提交前均按版读取封存原件，核对当前主体、报价根、修订先后与签发文件，客户、币种和金额取自封存版。原号重试仍须在页面锁内核实原请求可办且版号一致。
 
 普通成员用例按服务端真实类型序列化接受回执，隔离样本 acceptance.json 已固化进 QuoteAcceptancePanel.spec.ts。界面按 head 的 recoveryScope 和报价根存最小可重发原件，身份戳只用于在途检查。身份切换撤下界面并按主体隔离保留记录。存档包含原号、原正文、版本、强标签、状态及已发送标志，不持久化查询证明、文件或下载票据。
 
@@ -141,18 +166,18 @@ Q32 按本人当前范围查封版、ISSUED 控制、签发原命令、用途、
 |直接回执、按原号查回、核对|quoteAcceptance.ts 81–104。先比完整请求和强标签，再核登记人、决定、首事实、作用编号和摘要。UUID 按值比较。|缺原文或回执字段均不显示成功，不清号。逐个去除必填字段，并测双方同缺与单侧缺。|
 |历史与当前|quoteAcceptance.ts 105–122。历史逐项核实文件和当前目标。已知接受时与原事实比较，未确认不带证明和观察时间。|只接受合法且一致的回执，撤权清视图。|
 
-QuoteAcceptancePanel.vue 150–183 统一处理改证、改续证、身份变化、换单、换版、换头和多标签页事件。240–312 重取证据、预览、提交前再取证和同步保存。撤权、查询失败、清空旧预览、成功或确认回滚均不将旧许可带入新请求。提交、重试及结束取浏览器锁，查回和核对不等待写锁才发查询。查回后仅在取得锁且本地原件仍相同时清除。断线、存储不可用、页面锁不可用、查询失败各有提示。
+QuoteAcceptancePanel.vue 153–186 统一处理改证、改续证、身份变化、换单、换版、换头和多标签页事件。230–325 重取证据、预览、提交前再取证和同步保存。撤权、查询失败、清空旧预览、成功或确认回滚均不将旧许可带入新请求。提交、重试及结束取浏览器锁，查回和核对不等待写锁才发查询。查回后仅在取得锁且本地原件仍相同时清除。断线、存储不可用、页面锁不可用、查询失败各有提示。
 
 |服务端或传输结果|首次发送|曾经未明后的重试|用例|
 |---|---|---|---|
-|登记成功|完整匹配后清号|核对命中或重放同一事实后清号|QuoteAcceptancePanel.spec.ts 192、336|
-|登记前 400、422|原号和回滚证据一致才清，重新核对|保留原号，继续查回或核对|同文件 309|
-|登记后异体冲突|保号，单独核对|保号，复核冲突后本人结束|309、359|
-|确认回滚 503、暂时失败|保号，核实可办后原文重试|保号，仍须核对|309、359|
-|断线、回包错误、缺禁止缓存头|保号，不自动发送|保号，按原文查回|169、192、309|
-|404、权限变化|保号，撤下敏感视图，恢复权限后查|相同，查空不证明没有登记|223、280、309、336|
-|来源或预览变化、过期|明确本次回滚且原号相符才清|保留。只有固定预览到期、不可逆后继或真实原号异义，经本人再次核对才能结束|247、280、309、359|
-|另一页换号、身份变化、迟到|作废在途显示，不覆盖另一页|同样按主体和请求序号再核|192、223|
+|登记成功|完整匹配后清号|核对命中或重放同一事实后清号|QuoteAcceptancePanel.spec.ts 139、240、384|
+|登记前 400、422|原号和回滚证据一致才清，重新核对|保留原号，继续查回或核对|同文件 357|
+|登记后异体冲突|保号，单独核对|保号，复核冲突后本人结束|357、407|
+|确认回滚 503、暂时失败|保号，核实可办后原文重试|保号，仍须核对|357、407|
+|断线、回包错误、缺禁止缓存头|保号，不自动发送|保号，按原文查回|217、240、357|
+|404、权限变化|保号，撤下敏感视图，恢复权限后查|相同，查空不证明没有登记|271、328、357、384|
+|来源或预览变化、过期|明确本次回滚且原号相符才清|保留。只有固定预览到期、不可逆后继或真实原号异义，经本人再次核对才能结束。后继草稿不终结原号。|139、295、328、357、407|
+|另一页换号、身份变化、迟到|作废在途显示，不覆盖另一页|同样按主体和请求序号再核|240、271|
 
 未用浏览器直连生产页面。前端通过 Vue 组件、真实服务端样本和模拟网络响应验证。未以模拟自相矛盾的响应放宽后端合同。本段不提供更正、撤销或下单按钮。
 
@@ -160,6 +185,19 @@ QuoteAcceptancePanel.vue 150–183 统一处理改证、改续证、身份变化
 
 本地任务只改报价、对应测试与证据。未推送、未操作 PR、台账、席位、其他工作树或远端自动化。未更新生产、发包或执行真实库迁移。主线 95b602379 已合入 WP10-10，随后 63ffc2e6a 更新台账和任务定义，迁移登记已是 20270106110000。git merge-tree 预演只报 IdentityDirectoryCoreCatalogV1.json 尾部迁移列表重叠。证据根 IdentityDirectoryCoreCatalogV1.joined.json 由两个方向分别构造并逐字比较，join-check.txt 核对候选目录 396 个迁移名与主线加本卡的迁移源码集合零差异，末尾顺序为 20270106100000_TransferManagedMoveV1、20270106110000_QuoteAcceptanceFactV1。此文件只供接合核查。未在本分支合入主线，未将两条并列迁移一起安装的验证计为通过。总控接合后应按新输入复核目录、迁移和受影响的共同 Owner 路径。
 接合更新（2026-12-29）：已在本地合入主线 `63ffc2e6a`，原生成器确认调拨后紧接报价接受迁移，十项目 Release 构建及身份目录与依赖、权限目录与种子、普通成员、受理续证、报价迁移和调拨目录共 25 项定向检查通过，证据见 `D:/CP6-test-artifacts/WP04-11/join-20261229T070133Z/`。
+
+## 甲段第一轮返工
+
+本轮基线为接合头 `30aafdc1f`，证据根为 `D:/CP6-test-artifacts/WP04-11/r1-20261229T075104Z/`。以下结果更新初交中关于后继草稿的结论。
+
+|检查|本轮证据|
+|---|---|
+|封存版与工作稿|red-draft 4 条分别复现查证失败、旧预览误判终局、建稿先提交时拒绝接受、接受先提交时当前状态未确认。accept 首次 8/9，含已封后继拒绝旧预览、重新预览及查证。双连接均经 pg_blocking_pids 核实第二个写方实际等待，提交后草稿保留、指针指向原事实。|
+|独立伙伴用途与后继封存|accept 中 Draft_keeps 已完成查证、预览、登记、查回、历史和当前状态。额外的独立用途检查排在登记之后，先命中同版 SALES_CONFIRM 去重。将检查前移至登记前，保持 QUOTE_STALE 断言并核零写入。仅重编测试变更，probe 1/1，含批准后的后继封存拒绝及原事实复核。|
+|共用检查与迁移|shared 3/3，覆盖受理续证、独立伙伴用途和手工签发。red-migration 复现非属主默认授权残留，migration 1/1，覆盖四表默认授权、直接持权交集、撤组和旧原件摘要。|
+|页面|red-ui 2 条及 red-workbench 1 条复现查证入口缺失。ui-accept 20/20、ui-workbench 选中 6/6、ui-type 退出 0。模拟后继草稿变更币种、无合计、错版读取、原号重试及送审中的操作边界。未选中的 378 条不计入结果。|
+
+catalog 的身份目录和依赖检查 2/2。按 TRX 用例名取末次结果，后端 15/15，无跳过，详见 results.txt 和 coverage.json。三次十项目 Release 构建均为 0 错误，前两次各 316 条警告，修正测试次序后增量构建 239 条警告。第三次只改一条用例，复用其余相同输入的成功结果。
 
 ## 其余验收出口
 

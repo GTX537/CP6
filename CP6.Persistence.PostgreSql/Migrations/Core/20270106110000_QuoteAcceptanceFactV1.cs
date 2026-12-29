@@ -46,10 +46,18 @@ public sealed class QuoteAcceptanceFactV1 : Migration
             FOREIGN KEY(tenant_id,quote_id,version_no,decision_id,fact_revision) REFERENCES cp6_quote_v1.acceptance_facts
         );
         DO $acl$
-        DECLARE recipient record; target text;
+        DECLARE recipient record; target text; role_name text;
         BEGIN
           FOREACH target IN ARRAY ARRAY['acceptance_plans','customer_decisions','acceptance_facts','active_acceptances'] LOOP
             EXECUTE format('REVOKE ALL ON cp6_quote_v1.%I FROM PUBLIC',target);
+            -- 先清除默认表权限，再按原件的直接持有角色重新授权。
+            FOR role_name IN
+              SELECT DISTINCT r.rolname FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
+              JOIN pg_roles r ON r.oid=a.grantee
+              WHERE c.relnamespace='cp6_quote_v1'::regnamespace AND c.relname=target AND a.grantee<>c.relowner
+            LOOP
+              EXECUTE format('REVOKE ALL ON cp6_quote_v1.%I FROM %I',target,role_name);
+            END LOOP;
             FOR recipient IN
               SELECT r.rolname, count(DISTINCT c.oid) FILTER (WHERE a.privilege_type='INSERT'
                   AND c.oid<>'cp6_quote_v1.issued_documents'::regclass)=3 AS writer

@@ -40,6 +40,7 @@ public sealed class QuoteAcceptanceMigrationPostgreSqlTests(TenantManagementPost
             GRANT SELECT ON cp6_quote_v1.issued_documents TO {writer};
             GRANT SELECT ON cp6_main_owner_v1.operations,cp6_quote_v1.controls,cp6_quote_v1.issued_documents,main_bp.use_receipts TO {reader};
             GRANT SELECT,INSERT ON cp6_quote_v1.controls,cp6_main_owner_v1.operations TO {partial};
+            ALTER DEFAULT PRIVILEGES IN SCHEMA cp6_quote_v1 GRANT SELECT,UPDATE ON TABLES TO {partial};
 
             INSERT INTO cp6_quote_v1.bindings SELECT gen_random_uuid(),gen_random_uuid(),'L',gen_random_uuid(),
                 n::text,'INTAKE',gen_random_uuid(),convert_to(n::text,'UTF8') FROM generate_series(1,3) n;
@@ -87,6 +88,7 @@ public sealed class QuoteAcceptanceMigrationPostgreSqlTests(TenantManagementPost
         foreach (var name in new[] { "acceptance_plans", "customer_decisions", "acceptance_facts", "active_acceptances" })
         {
             var table = "cp6_quote_v1." + name;
+            Assert.False((bool)(await Query($"SELECT has_table_privilege('{partial}','{table}','SELECT,UPDATE')"))!);
             Assert.Equal(0L, await Query($"""
                 SELECT count(*) FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
                 WHERE c.oid='{table}'::regclass AND a.grantee IN (0,'{member}'::regrole,'{partial}'::regrole)

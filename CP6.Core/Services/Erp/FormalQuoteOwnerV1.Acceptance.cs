@@ -106,7 +106,7 @@ public sealed partial class FormalQuoteOwnerV1
             var tag = target.Control.ETag;
             var now = await session.Validation.DatabaseTime(token);
             Issued(target, tag, now);
-            if ((await session.Store.Head(root, token))?.Receipt.ETag != target.Seal.ETag ||
+            if ((await session.Store.LatestSeal(root, token))?.Receipt.ETag != target.Seal.ETag ||
                 await session.Offers.Control(root, query.VersionNo, false, token) != target.Control)
                 throw Invalid("QUOTE_STALE", 412);
             var until = new[] { now.AddMinutes(10), observed.ExpiresAt, target.Seal.State.Body.ValidUntilUtc!.Value }.Min();
@@ -215,8 +215,8 @@ public sealed partial class FormalQuoteOwnerV1
         }
         async Task Root(CancellationToken last)
         {
-            if (await session.Offers.Control(id, number, false, last) != target.Control ||
-                (await session.Store.Head(id, last))?.Receipt.ETag != target.Seal.ETag) throw Invalid("QUOTE_STALE", 412);
+            // PartnerSession 已在同一根锁内核对最新封存原件，此处再核该版控制和签发清单。
+            if (await session.Offers.Control(id, number, false, last) != target.Control) throw Invalid("QUOTE_STALE", 412);
             await session.Offers.VerifyIssue(target.Manifest, last);
             if (predecessor != null && (await publisher.Head(id, last))?.BodyHash != predecessor.BodyHash)
                 throw Invalid("INCOMPLETE", 409);
@@ -326,12 +326,19 @@ public sealed partial class FormalQuoteOwnerV1
             if (plan.Response.Request != body || tag != plan.Response.ControlTag) throw Invalid("ACCEPTANCE_PLAN_CHANGED", 412);
             if (inspect)
             {
-                // 仅不可回退的后继或固定计划到期能排除旧报文迟到生效。暂时撤权、来源变化均不作终局。
-                var head = await Visible(session.Access, await session.Store.Head(root, token), token);
-                var superseded = head.State.Revision > target.Seal.State.Revision ||
-                    target.Control.Revision > 2 && target.Control.Status == "ACCEPTED";
-                if (superseded || await session.Validation.DatabaseTime(token) >= plan.Response.ExpiresAt)
+                // 预读仅用于分流。终局分支持根复核后直接退出，仍可试办时沿用完整准入的锁序。
+                bool Superseded(QuoteReceiptV1 seal, QuoteControlV1 current) =>
+                    seal.State.VersionNo > number || current is { Revision: > 2, Status: "ACCEPTED" };
+                var latest = await Visible(session.Access, await session.Store.LatestSeal(root, token), token);
+                if (Superseded(latest, target.Control) ||
+                    await session.Validation.DatabaseTime(token) >= plan.Response.ExpiresAt)
                 {
+                    await session.Store.Hold("root", root, token);
+                    latest = await Visible(session.Access, await session.Store.LatestSeal(root, token), token);
+                    var currentControl = await session.Offers.Control(root, number, false, token) ?? throw Missing();
+                    var superseded = Superseded(latest, currentControl);
+                    if (!superseded && await session.Validation.DatabaseTime(token) < plan.Response.ExpiresAt)
+                        throw Invalid("QUOTE_STALE", 412);
                     await authority.ValidateFinalAuthorityAsync(session.Access, actor, token);
                     throw Invalid(superseded ? "ACCEPTANCE_PLAN_SUPERSEDED" : "ACCEPTANCE_PLAN_EXPIRED", 409);
                 }
@@ -352,7 +359,7 @@ public sealed partial class FormalQuoteOwnerV1
                 if (await store.Original(actor, key, last, ownWrite: true) != result ||
                     await store.Decision(root, number, last) != result ||
                     await session.Offers.Control(root, number, false, last) != control ||
-                    (await session.Store.Head(root, last))?.Receipt.ETag != target.Seal.ETag ||
+                    (await session.Store.LatestSeal(root, last))?.Receipt.ETag != target.Seal.ETag ||
                     await store.ReadPlan(actor, root, number, body.PlanId, last) != plan ||
                     cut.Publication != null && (await publisher.Head(root, last))?.BodyHash != cut.Publication.Wire.BodyHash)
                     throw OriginalUnavailable();

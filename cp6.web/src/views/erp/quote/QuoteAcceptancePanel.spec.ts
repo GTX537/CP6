@@ -5,6 +5,7 @@ import QuoteIssuePanel from './QuoteIssuePanel.vue'
 import type { QuoteReceipt } from './formalQuoteContract'
 import { matchesReceipt, type Acceptance, type PendingAcceptance } from './quoteAcceptance'
 import { quoteOwner } from './quoteDocument'
+import { read as formalReceipt } from './formalQuoteSamples'
 
 const api = vi.hoisted(() => ({ stamp: '报价甲', get: vi.fn(), post: vi.fn() }))
 vi.mock('@/api/http', () => ({ default: api }))
@@ -88,7 +89,7 @@ const head = { quoteId: root, versionNo: 1, phase: 'SEALED', evidenceMode: 'REAL
 const expiresAt = '2099-01-02T03:04:05Z'
 const read = { evidence, controlTag: sample.ifMatch, proof: '模拟客户原件的查证回执', expiresAt }
 const plan = { quoteId: root, versionNo: 1, controlTag: sample.ifMatch, request: input, expiresAt }
-const mountOffer = () => mount(QuoteIssuePanel, { props: { head, draft: head.body },
+const mountOffer = (current = head) => mount(QuoteIssuePanel, { props: { head: current, draft: current.body },
   global: { plugins: [createI18n({ legacy: false, locale: 'zh-CN', missingWarn: false, fallbackWarn: false })] } })
 const failure = (status: number, code: string, confirmed = false, cache = 'no-store') => ({
   response: { status, headers: { 'cache-control': cache },
@@ -116,8 +117,8 @@ beforeEach(() => {
     throw Error('模拟回包丢失')
   })
 })
-async function preview() {
-  const panel = mountOffer()
+async function preview(current = head) {
+  const panel = mountOffer(current)
   await flushPromises()
   await panel.get('[data-evidence-id]').setValue(evidence.reference.id.toUpperCase())
   await panel.get('[data-evidence-query]').trigger('click')
@@ -135,6 +136,53 @@ async function unknown() {
   return panel
 }
 describe('整版接受', () => {
+  it('后继草稿改了币种且没有合计，按当前已签发版本查证、登记并按原编号重试', async () => {
+    const wire = formalReceipt('seal') as QuoteReceipt
+    const seal = JSON.parse(JSON.stringify(wire).replaceAll(wire.quoteId, root)
+      .replaceAll(wire.body.customer!.id, evidence.basis.customer)
+      .replaceAll(wire.body.legalEntityKey, evidence.basis.legal)
+      .replaceAll(wire.body.currency!, document.currency)) as QuoteReceipt
+    seal.evidenceMode = 'REAL'
+    seal.recoveryScope = head.recoveryScope
+    const draft = { ...seal, phase: 'DRAFT', revision: 7, eTag: seal.eTag.replace(':6:', ':7:'),
+      body: { ...seal.body, currency: 'EUR' }, totals: null, sources: null, versionDigest: null }
+    api.get.mockImplementation(async (url: string) => ({ data: url.endsWith('?version=1') ? seal : document }))
+    const panel = await preview(draft)
+    expect(panel.text()).toContain('当前已签发版本 1')
+    expect(panel.text()).toContain('10000 USD')
+    expect(panel.find('[data-offer-preview]').exists()).toBe(false)
+    await panel.get('[data-accept-submit]').trigger('click')
+    await flushPromises()
+    const original = saved()
+    expect(original.input).toEqual(input)
+    expect(original.tag).toBe(sample.ifMatch)
+    expect(writes()[0]![0]).toBe('/main/v1/quotations/' + root + '/versions/1/customer-decisions')
+    const check = { data: { knowledge: 'NOT_OBSERVED', attempt: attempt() } }
+    api.post.mockResolvedValueOnce(check)
+    await panel.get('[data-accept-check]').trigger('click')
+    await flushPromises()
+    api.post.mockResolvedValueOnce(check).mockImplementationOnce(async () => ({ data: reply() }))
+    await panel.get('[data-accept-retry]').trigger('click')
+    await flushPromises()
+    expect(writes()[1]![2].headers['Idempotency-Key']).toBe(original.key)
+    expect(writes()[1]![1]).toEqual(input)
+    expect(panel.text()).toContain('已登记整版接受')
+    expect(localStorage.length).toBe(0)
+    panel.unmount()
+  })
+  it('后继草稿查证遇到错版封存原件时不能预览或提交', async () => {
+    const panel = mountOffer({ ...head, phase: 'DRAFT', totals: null })
+    await flushPromises()
+    api.get.mockImplementation(async (url: string) => ({
+      data: url.endsWith('?version=1') ? { ...head, versionNo: 2 } : document,
+    }))
+    await panel.get('[data-evidence-id]').setValue(evidence.reference.id)
+    await panel.get('[data-evidence-query]').trigger('click')
+    await flushPromises()
+    expect(panel.find('[data-accept-preview]').exists()).toBe(false)
+    expect(writes()).toHaveLength(0)
+    panel.unmount()
+  })
   it('真实回执逐个去掉必填字段，原文和结果两边同时缺失也不匹配', () => {
     const i: PendingAcceptance = { root, version: 1, key: sample.commandKey, stamp: quoteOwner(head),
       tag: sample.ifMatch, input: structuredClone(input) as PendingAcceptance['input'], sent: true, status: 'UNKNOWN' }
