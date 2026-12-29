@@ -42,6 +42,14 @@ export interface IqcSlotEntry {
   head: IqcMeasurement | null
   history: IqcMeasurement[]
   currentReview: { disposition: string } | null
+  retestFailures?: {
+    taskId: string
+    episodeId: string
+    slotId: string
+    measurement: IqcRef
+    review: string | null
+    reviewDisposition: 'UNREVIEWED' | 'RETURN' | 'VERIFIED'
+  }[]
 }
 
 interface IqcMeasurement {

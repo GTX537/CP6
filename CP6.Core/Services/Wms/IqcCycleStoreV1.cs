@@ -39,9 +39,13 @@ internal static class IqcCycleStoreV1
             context.FamilyId != task.Context.FamilyId || basis.Range.Part != task.Part || basis.Range.Receipt != task.Receipt)
             throw new OrderPriceCorrectionException("IQC_REASSESSMENT_CHANGED", 409);
         var old = basis.Snapshot.SlotEntries.ToDictionary(s => s.Slot.Id);
+        var selected = selection.Old.Where(s => s.NewSlot != null).ToDictionary(s => s.NewSlot!.Value);
         var slots = basis.Slots.ToDictionary(s => s.Id);
         IqcSlotEntryV1[] Selected(string action) => selection.New.Where(n => n.Action == action)
-            .Select(n => old[n.OldSlot!.Value] with { Slot = slots[n.Slot] }).ToArray();
+            .Select(n => old[n.OldSlot!.Value] with
+            {
+                Slot = slots[n.Slot], RetestFailures = selected[n.Slot].RetestFailures
+            }).ToArray();
         var pending = Selected("CARRY_PENDING");
         var scope = context.Binding.Scope;
         var cycle = new IqcCycleV1(checked((task.Cycle?.Number ?? 1) + 1), task.Cycle?.Root ?? task.Id,

@@ -17,11 +17,13 @@ public sealed record IqcPriorFailureV1(EngineeringSourceRefV1 Measurement, Guid?
 public sealed record IqcOldSlotChoiceV1(Guid OldSlot, Guid Sample, EngineeringSourceRefV1 Measurement,
     Guid? Review, string Evaluation, string Action, Guid? NewSlot, string Reason,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReuseEvaluation = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IqcPriorFailureV1[]? PriorFailures = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IqcPriorFailureV1[]? PriorFailures = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IqcRetestFailureV1[]? RetestFailures = null);
 public sealed record IqcNewSlotChoiceV1(Guid Slot, string Action, Guid? OldSlot);
 // 未测的复测槽没有测量行，仍按组列出全部槽号。完整观察、复核和裁决留在同一清单的依据快照。
 public sealed record IqcExcludedRetestV1(Guid EpisodeId, Guid BaseSlotId, EngineeringSourceRefV1 OriginalHead,
-    EngineeringSourceRefV1 Approval, Guid[] SlotIds, string Reason);
+    EngineeringSourceRefV1 Approval, Guid[] SlotIds, string Reason,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] EngineeringSourceRefV1[]? RulingApprovals = null);
 public sealed record IqcReassessmentLinesV1(IqcOldSlotChoiceV1[] Old, IqcNewSlotChoiceV1[] New,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IqcExcludedRetestV1[]? ExcludedRetests = null)
 {

@@ -130,11 +130,19 @@ internal sealed class IqcObservationStateV1(IqcFrozenTaskV1 task, IReadOnlyList<
         var revision = entry.HeadRevision + 1;
         var basisDigest = IqcEvidenceV1.Digest(new { task.Id, slot = entry.Slot, sample = entry.Sample, input.Method,
             input.Equipment, input.Scan, input.Conditions, input.Conversion, input.ObservedAt, cut.Authority, cut.InputDigest });
-        var reference = new EngineeringSourceRefV1(IqcInspectionOwnerV1.Protocol, id, revision.ToString(CultureInfo.InvariantCulture),
-            IqcEvidenceV1.Digest(new { id, revision, actor, input, status, normalized, unit, basisDigest }));
+        var reference = MeasurementReference(id, revision, actor, input, status, normalized, unit, basisDigest);
         return new(Measurement: new(reference, entry.Slot.Id, revision, actor, input, status, normalized, unit,
             existing?.Reference, cut.Authority, basisDigest));
     }
+
+    private static EngineeringSourceRefV1 MeasurementReference(Guid id, long revision, Guid actor,
+        IqcMeasurementInputV1 input, string status, string? normalized, UomProfileRefV1? unit, string basisDigest) =>
+        new(IqcInspectionOwnerV1.Protocol, id, revision.ToString(CultureInfo.InvariantCulture),
+            IqcEvidenceV1.Digest(new { id, revision, actor, input, status, normalized, unit, basisDigest }));
+
+    internal static bool MatchesReference(IqcMeasurementV1 item) => Evidence(item.Reference) &&
+        item.Reference == MeasurementReference(item.Reference.Id, item.Revision, item.Author, item.Original,
+            item.Evaluation, item.NormalizedValue, item.NormalizedUnit, item.BasisDigest);
 
     private static (string State, string? Normalized, UomProfileRefV1? Unit) Evaluate(IqcRequirementProgramV1 rule,
         IqcMeasurementInputV1 input, IqcProfessionalCutV1 cut)
@@ -209,7 +217,8 @@ internal sealed class IqcObservationStateV1(IqcFrozenTaskV1 task, IReadOnlyList<
             throw Invalid("IQC_RETEST_INCOMPLETE", 409);
         if (group.Any(s => s.Head!.Author == actor || s.Sample?.Collector == actor))
             throw Invalid("SEGREGATION_VIOLATION");
-        var passes = group.Where(s => s.Slot.EpisodeId != null).All(s => s.Head!.Evaluation == "PASS");
+        var passes = !HasRetestFailure(original) &&
+            group.Where(s => s.Slot.EpisodeId != null).All(s => s.Head!.Evaluation == "PASS");
         var accepted = episode.Rule.Kind switch
         {
             "ALL_OBSERVATIONS_PASS" => passes && group.All(s => s.History.All(m => m.Evaluation == "PASS")),
@@ -246,7 +255,7 @@ internal sealed class IqcObservationStateV1(IqcFrozenTaskV1 task, IReadOnlyList<
             RulingCovers(e, r, slots)))).ToArray();
         var verified = slots.Count(s => s.CurrentReview?.Disposition == "VERIFIED" && s.Head?.Evaluation != "UNKNOWN");
         var state = verified != slots.Length ? "INCOMPLETE" : current.Any(x => x.Ruling == null) ? "INCONCLUSIVE"
-            : current.Any(x => x.Ruling?.Outcome == "UNACCEPTABLE") || slots.Any(s => HasFailure(s) &&
+            : current.Any(x => x.Ruling?.Outcome == "UNACCEPTABLE") || slots.Any(s => HasRetestFailure(s) || HasFailure(s) &&
                 !current.Any(x => x.Ruling?.Outcome == "ACCEPTABLE" &&
                     (x.Episode.BaseSlotId == s.Slot.Id || x.Episode.Id == s.Slot.EpisodeId))) ? "FAIL" : "REVIEWED";
         var snapshot = new IqcObservationSnapshotV1(task.Id, ObservationRevision, slots.Length, verified, state,
@@ -259,7 +268,9 @@ internal sealed class IqcObservationStateV1(IqcFrozenTaskV1 task, IReadOnlyList<
         }) };
     }
 
-    internal static bool HasFailure(IqcSlotEntryV1 entry) => entry.History.Any(m => m.Evaluation == "FAIL");
+    internal static bool HasRetestFailure(IqcSlotEntryV1 entry) => entry.RetestFailures is { Length: > 0 };
+    internal static bool HasFailure(IqcSlotEntryV1 entry) =>
+        HasRetestFailure(entry) || entry.History.Any(m => m.Evaluation == "FAIL");
 
     internal static bool RulingCovers(IqcEpisodeV1 episode, IqcRulingV1 ruling, IqcSlotEntryV1[] slots)
     {
@@ -311,7 +322,8 @@ internal sealed class IqcObservationStateV1(IqcFrozenTaskV1 task, IReadOnlyList<
                 if (reused != null && sample != null && sample.MemberEvidence != slot.MemberEvidence)
                     throw Invalid("IQC_MEMBER_UNPROVEN");
                 return new IqcSlotEntryV1(slot, sample, head?.Revision ?? 0,
-                    head, history, recorded, recorded.LastOrDefault(r => r.Measurement == head?.Reference));
+                    head, history, recorded, recorded.LastOrDefault(r => r.Measurement == head?.Reference),
+                    carried?.RetestFailures);
             }).ToArray();
     }
 

@@ -112,6 +112,7 @@ internal static class IqcPartitionV1
             if (group.Any(s => s.Slot.MemberRange != range)) throw Error("IQC_MEMBER_UNPROVEN");
             var fail = group.Any(entry =>
             {
+                if (IqcObservationStateV1.HasRetestFailure(entry)) return true;
                 var episodes = snapshot.Episodes.Where(e => e.BaseSlotId == entry.Slot.Id).ToArray();
                 if (episodes.Length == 0) return entry.History.Any(m => m.Evaluation == "FAIL");
                 return episodes.Any(e => snapshot.Rulings.LastOrDefault(r => r.EpisodeId == e.Id &&

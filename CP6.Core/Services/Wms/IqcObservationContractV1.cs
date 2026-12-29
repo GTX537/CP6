@@ -84,8 +84,13 @@ public sealed record IqcEpisodeV1(Guid Id, Guid BaseSlotId, Guid Author, string 
 public sealed record IqcRulingV1(Guid EpisodeId, Guid Reviewer, string InputDigest, EngineeringSourceRefV1 Approval,
     string Outcome, EngineeringSourceRefV1[] ConsideredMeasurements, Guid[] Reviews, EngineeringSourceRefV1? InvalidityProof);
 
+// 复测失败不混入基础槽的版本链。按原任务、组和子槽追溯，后继周期不能改写其复核状态。
+public sealed record IqcRetestFailureV1(Guid TaskId, Guid EpisodeId, Guid SlotId, EngineeringSourceRefV1 Measurement,
+    Guid? Review, string ReviewDisposition);
+
 public sealed record IqcSlotEntryV1(IqcSlotV1 Slot, IqcSampleV1? Sample, long HeadRevision, IqcMeasurementV1? Head,
-    IqcMeasurementV1[] History, IqcMeasurementReviewV1[] Reviews, IqcMeasurementReviewV1? CurrentReview);
+    IqcMeasurementV1[] History, IqcMeasurementReviewV1[] Reviews, IqcMeasurementReviewV1? CurrentReview,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IqcRetestFailureV1[]? RetestFailures = null);
 
 public sealed record IqcObservationSnapshotV1(Guid TaskId, long Revision, int TotalSlots, int VerifiedSlots,
     string State, IqcSlotEntryV1[] SlotEntries, IqcEpisodeV1[] Episodes, IqcRulingV1[] Rulings,

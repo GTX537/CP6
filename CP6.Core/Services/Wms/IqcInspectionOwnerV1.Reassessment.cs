@@ -435,7 +435,8 @@ public sealed partial class IqcInspectionOwnerV1
             throw Invalid("IQC_REASSESSMENT_INCOMPLETE");
         var interrupted = task.Cycle != null && basis.IssuedTask != null;
         var inherited = task.Cycle?.Inherited().ToDictionary(e => e.Slot.Id);
-        var excluded = ExcludedRetests(task, basis, interrupted, inherited);
+        var failuresByBase = new Dictionary<Guid, List<IqcRetestFailureV1>>();
+        var excluded = ExcludedRetests(task, basis, interrupted, inherited, failuresByBase);
         if (!interrupted) IqcPartitionV1.RequireComplete(snapshot);
         var targets = basis.Slots.ToDictionary(s => (s.MemberId, s.RequirementId, s.Point, s.Replicate));
         var assigned = new Dictionary<Guid, IqcNewSlotChoiceV1>();
@@ -468,7 +469,10 @@ public sealed partial class IqcInspectionOwnerV1
                 continue;
             }
             var pending = review?.Disposition != "VERIFIED" || measured.Evaluation is not ("PASS" or "FAIL");
-            var failed = IqcObservationStateV1.HasFailure(entry);
+            // 整组测量不作为新周期的复测，但已出现的失败必须随基础槽跨周期保留。
+            var effective = failuresByBase.TryGetValue(slot.Id, out var additional)
+                ? entry with { RetestFailures = [..entry.RetestFailures ?? [], ..additional] } : entry;
+            var failed = IqcObservationStateV1.HasFailure(effective);
             if (pending && !interrupted) throw Invalid("IQC_RESULT_INCOMPLETE");
             if (pending && (!retained || !failed))
             {
@@ -499,8 +503,8 @@ public sealed partial class IqcInspectionOwnerV1
                 throw Invalid("IQC_FAILED_OBSERVATION_REQUIRED");
             old.Add(new(slot.Id, sample.Id, measured.Reference, review?.Id, measured.Evaluation,
                 accepted == null ? "EXCLUDE" : action, accepted, reason,
-                accepted == null || pending ? null : SlotResult(task, entry),
-                retained && failed ? PriorFailures(entry, interrupted) : null));
+                accepted == null || pending ? null : SlotResult(task, effective),
+                retained && failed ? PriorFailures(entry) : null, retained ? effective.RetestFailures : null));
         }
         var nextLines = basis.Slots.Select(s => assigned.GetValueOrDefault(s.Id)
             ?? new IqcNewSlotChoiceV1(s.Id, "NEW_MEASUREMENT", null)).ToArray();
@@ -513,20 +517,25 @@ public sealed partial class IqcInspectionOwnerV1
         var prefix = inherited?.History ?? [];
         if (entry.History.Length != entry.HeadRevision || entry.History.Length < prefix.Length ||
             inherited != null && (inherited.Slot != entry.Slot || inherited.Sample != entry.Sample) ||
+            !(entry.RetestFailures ?? []).SequenceEqual(inherited?.RetestFailures ?? []) ||
+            entry.Reviews.Any(r => !entry.History.Any(m => m.Reference == r.Measurement)) ||
             entry.Head?.SlotId != entry.History.LastOrDefault()?.SlotId) return false;
         for (var index = 0; index < entry.History.Length; index++)
         {
             var item = entry.History[index];
             var original = index < prefix.Length ? prefix[index] : null;
             if (item.SlotId != (original?.SlotId ?? entry.Slot.Id) || item.Original.SlotId != item.SlotId ||
-                item.Original.SampleId != entry.Sample?.Id || original != null && item.Reference != original.Reference)
+                item.Original.SampleId != entry.Sample?.Id || original != null && item.Reference != original.Reference ||
+                item.Revision != index + 1 || item.Previous != (index == 0 ? null : entry.History[index - 1].Reference) ||
+                item.Evaluation == "FAIL" && !IqcObservationStateV1.MatchesReference(item))
                 return false;
         }
         return true;
     }
 
     private static IqcExcludedRetestV1[]? ExcludedRetests(IqcFrozenTaskV1 task, IqcReassessmentBasisV1 basis,
-        bool interrupted, Dictionary<Guid, IqcSlotEntryV1>? inherited)
+        bool interrupted, Dictionary<Guid, IqcSlotEntryV1>? inherited,
+        Dictionary<Guid, List<IqcRetestFailureV1>> failuresByBase)
     {
         var snapshot = basis.Snapshot;
         var entries = snapshot.SlotEntries;
@@ -548,7 +557,8 @@ public sealed partial class IqcInspectionOwnerV1
                 slot is not { EpisodeId: null, MemberRange: { } range } || !task.BaseSlots.Contains(slot) ||
                 !QualityEffectCoordinatesV1.Covers(task.Context.CanonicalRanges, [range]) ||
                 task.Program.Requirements.SingleOrDefault(r => r.RequirementId == slot.RequirementId)?.Retest != episode.Rule ||
-                parent.Head?.Reference != episode.OriginalHead || !Evidence(episode.Approval) ||
+                !Evidence(episode.Approval) || !Evidence(episode.OriginalHead) ||
+                !parent.History.Any(m => m.Reference == episode.OriginalHead) ||
                 group.Length != episode.Rule.Observations || !group.Select(e => e.Slot.Id).SequenceEqual(episode.SlotIds))
                 throw Incomplete(slot ?? group.FirstOrDefault()?.Slot);
             counts[slot.Id] = counts.GetValueOrDefault(slot.Id) + 1;
@@ -557,9 +567,19 @@ public sealed partial class IqcInspectionOwnerV1
             for (var index = 0; index < group.Length; index++)
             {
                 var expected = slot with { Id = episode.SlotIds[index], EpisodeId = episode.Id, Replicate = index + 1 };
-                if (expected.Id == Guid.Empty || group[index].Slot != expected || group[index].Sample != parent.Sample)
+                if (expected.Id == Guid.Empty || group[index].Slot != expected ||
+                    group[index].Sample != null && group[index].Sample != parent.Sample)
                     throw Incomplete(slot);
             }
+            var intersects = QualityEffectCoordinatesV1.Intersects(basis.Context.CanonicalRanges, [range]);
+            if (interrupted)
+            {
+                var approvals = rulings[episode.Id].Select(r => r.Approval).ToArray();
+                excluded.Add(new(episode.Id, slot.Id, episode.OriginalHead, episode.Approval, episode.SlotIds,
+                    intersects ? "INCOMPLETE_RETEST" : "VOID", approvals.Length == 0 ? null : approvals));
+            }
+            // 归属已经核实。整件作废无需补测、复核或重做裁决，裁决仍留在原快照中。
+            if (!intersects) continue;
             var verified = true;
             foreach (var entry in group.Append(parent))
             {
@@ -571,17 +591,24 @@ public sealed partial class IqcInspectionOwnerV1
                     throw Incomplete(slot);
                 verified &= entry.Head != null && review?.Disposition == "VERIFIED";
             }
-            var ruling = rulings[episode.Id].LastOrDefault(r => IqcObservationStateV1.RulingCovers(episode, r, entries));
-            // 只允许中断未裁决的组。已有裁决却无法核对时，不能当作未做完跳过。
-            if (ruling == null && (!interrupted || rulings[episode.Id].Any()) ||
+            var ruling = parent.Head?.Reference == episode.OriginalHead
+                ? rulings[episode.Id].LastOrDefault(r => IqcObservationStateV1.RulingCovers(episode, r, entries)) : null;
+            if (ruling == null && !interrupted ||
                 ruling != null && (!verified || ruling.Outcome is not ("ACCEPTABLE" or "UNACCEPTABLE") || !Evidence(ruling.Approval)))
                 throw Incomplete(slot);
-            var intersects = QualityEffectCoordinatesV1.Intersects(basis.Context.CanonicalRanges, [range]);
-            if (intersects && (ruling != null || !QualityEffectCoordinatesV1.Covers(basis.Context.CanonicalRanges, [range])))
+            if (ruling != null || !QualityEffectCoordinatesV1.Covers(basis.Context.CanonicalRanges, [range]))
+            {
                 retained ??= slot;
-            if (interrupted)
-                excluded.Add(new(episode.Id, slot.Id, episode.OriginalHead, episode.Approval, episode.SlotIds,
-                    intersects ? "INCOMPLETE_RETEST" : "VOID"));
+                continue;
+            }
+            foreach (var child in group)
+            foreach (var measurement in child.History.Where(m => m.Evaluation == "FAIL"))
+            {
+                var failure = Failure(child, measurement);
+                if (!failuresByBase.TryGetValue(slot.Id, out var list)) failuresByBase.Add(slot.Id, list = []);
+                list.Add(new(task.Id, episode.Id, child.Slot.Id, measurement.Reference, failure.Review,
+                    failure.ReviewDisposition ?? "VERIFIED"));
+            }
         }
         foreach (var group in children)
             if (!episodes.Contains(group.Key)) throw Incomplete(group.First().Slot);
@@ -589,18 +616,19 @@ public sealed partial class IqcInspectionOwnerV1
             if (!episodes.Contains(ruling.EpisodeId)) throw Incomplete(null);
         if (retained != null)
             throw new IqcRetestIssueV1(retained.MemberId,
-                $"成员 {retained.MemberId} 的复测组仍在有效范围内，清单无法沿用整组裁决。请在原检验任务查看复测记录和裁决，联系质量负责人处理。")
+                $"成员 {retained.MemberId} 的复测组仍在有效范围内，清单无法沿用整组裁决。请联系质量负责人隔离该批次，并提交复测裁决和范围更正记录申请专项处理。")
                 .Reject("IQC_RETEST_REUSE_UNSUPPORTED");
         return excluded.Count == 0 ? null : excluded.ToArray();
 
         static OrderPriceCorrectionException Incomplete(IqcSlotV1? slot) =>
             new IqcRetestIssueV1(slot?.MemberId, (slot == null ? "无法定位成员，" : $"成员 {slot.MemberId} 的") +
-                "复测组归属、原坐标或裁决证据不完整。请在原检验任务核对测量、复核和裁决记录，联系质量负责人处理。")
+                "复测组归属、原坐标或裁决证据不完整。请联系质量负责人隔离该批次，并将任务号和复测组凭据交给数据管理员核查。")
                 .Reject("IQC_RETEST_INCOMPLETE");
     }
 
     private static string SlotResult(IqcFrozenTaskV1 task, IqcSlotEntryV1 entry)
     {
+        if (IqcObservationStateV1.HasRetestFailure(entry)) return "FAIL";
         if (entry.History.Length == 1) return entry.Head!.Evaluation;
         if (task.Cycle?.Inherited().Any(s => s.Slot.Id == entry.Slot.Id) == true)
             return IqcObservationStateV1.HasFailure(entry) ? "FAIL" : entry.Head!.Evaluation;
@@ -616,18 +644,18 @@ public sealed partial class IqcInspectionOwnerV1
         };
     }
 
-    private static IqcPriorFailureV1[]? PriorFailures(IqcSlotEntryV1 entry, bool interrupted)
+    private static IqcPriorFailureV1[]? PriorFailures(IqcSlotEntryV1 entry)
     {
         // 当前头已在行上。每个旧 FAIL 另列准确版本及其最后一次复核，不得借用当前头的复核。
-        var failures = new List<IqcPriorFailureV1>();
-        foreach (var prior in entry.History.SkipLast(1).Where(m => m.Evaluation == "FAIL"))
-        {
-            var review = entry.Reviews.LastOrDefault(r => r.Measurement == prior.Reference);
-            if (prior.Reference.Owner != Protocol || !Evidence(prior.Reference) || review?.Id == Guid.Empty ||
-                review?.Disposition != "VERIFIED" && (!interrupted || review != null && review.Disposition != "RETURN"))
-                throw Invalid("IQC_FAILED_REVIEW_REQUIRED");
-            failures.Add(new(prior.Reference, review?.Id, review?.Disposition == "VERIFIED" ? null : review?.Disposition ?? "UNREVIEWED"));
-        }
-        return failures.Count == 0 ? null : failures.ToArray();
+        var failures = entry.History.SkipLast(1).Where(m => m.Evaluation == "FAIL").Select(m => Failure(entry, m)).ToArray();
+        return failures.Length == 0 ? null : failures;
+    }
+
+    private static IqcPriorFailureV1 Failure(IqcSlotEntryV1 entry, IqcMeasurementV1 prior)
+    {
+        var review = entry.Reviews.LastOrDefault(r => r.Measurement == prior.Reference);
+        if (review?.Id == Guid.Empty || review != null && review.Disposition is not ("VERIFIED" or "RETURN"))
+            throw Invalid("IQC_FAILED_REVIEW_REQUIRED");
+        return new(prior.Reference, review?.Id, review?.Disposition == "VERIFIED" ? null : review?.Disposition ?? "UNREVIEWED");
     }
 }
