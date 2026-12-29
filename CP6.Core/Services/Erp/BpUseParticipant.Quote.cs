@@ -82,6 +82,22 @@ internal sealed partial class BpUseParticipant
             """).SingleOrDefaultAsync(ct)) throw BpUseScopeGate.Unproven();
 
         var id = identity.Id;
+        if (command.MappingRenewalId is { } renewal && (renewal == Guid.Empty || source == null || command.Action != "ACCEPT"))
+            throw BpUseScopeGate.Unproven();
+        BusinessPartnerWorkspaceV1.UsePartner? preparedPartner = null;
+        BpUseSourceRef[]? dependencies = null;
+        async Task HoldPartner()
+        {
+            var profile = await workspace.QuoteProfile(access, id, legal, state.Body.BaseCd, null, ct);
+            try
+            {
+                preparedPartner = await BusinessPartnerWorkspaceV1.ReadUsePartnerAsync(db, protection, id, legal, "Customer", profile.Revision, ct);
+            }
+            catch (Exception error) when (error is CryptographicException or JsonException) { throw BpUseScopeGate.Unproven(); }
+            if (preparedPartner.Hash != profile.Digest || preparedPartner.Code != state.Sources?.CustomerKey)
+                throw BpUseScopeGate.Unproven();
+            dependencies = await workspace.QuoteDependencies(access, tx, preparedPartner, id, state.EnvironmentId, contexts, validation, ct);
+        }
         BusinessPartnerWorkspaceV1.QuoteMapping? mapping = null;
         if (source != null)
         {
@@ -89,17 +105,11 @@ internal sealed partial class BpUseParticipant
             if (origin.Quote != state.QuoteId || origin.Tenant != tenant || origin.Environment != state.EnvironmentId ||
                 origin.Legal != legal || origin.Customer != id || origin.Offer != state.Body.OfferKey ||
                 state.Sources?.CustomerKey is not { Length: > 0 } code) throw BpUseScopeGate.Unproven();
-            mapping = await workspace.HoldQuoteMapping(access, tx, source, code, validation, ct);
+            mapping = await workspace.HoldQuoteMapping(access, tx, source, code, validation, ct, command.MappingRenewalId, HoldPartner);
         }
-        var profile = await workspace.QuoteProfile(access, id, legal, state.Body.BaseCd, null, ct);
-        BusinessPartnerWorkspaceV1.UsePartner partner;
-        try
-        {
-            partner = await BusinessPartnerWorkspaceV1.ReadUsePartnerAsync(db, protection, id, legal, "Customer", profile.Revision, ct);
-        }
-        catch (Exception error) when (error is CryptographicException or JsonException) { throw BpUseScopeGate.Unproven(); }
-        if (partner.Hash != profile.Digest || partner.Code != state.Sources?.CustomerKey) throw BpUseScopeGate.Unproven();
-        var sources = await workspace.QuoteDependencies(access, tx, partner, id, state.EnvironmentId, contexts, validation, ct);
+        if (preparedPartner == null) await HoldPartner();
+        var partner = preparedPartner!;
+        var sources = dependencies!;
         if (mapping != null) sources = [.. sources, .. mapping.References];
         if (!sources.Any(r => r.Purpose == "BP_IDENTITY" && r.Owner == BusinessPartnerIdentityOwnerV1.Owner &&
             r.Id == id.ToString("D") && r.Version == identity.Version && r.Digest == identity.Digest))
@@ -113,7 +123,7 @@ internal sealed partial class BpUseParticipant
             """).SingleAsync(ct)) throw Conflict();
 
         // 先固定参与者及来源，报价取得全部门后才用共同数据库时点形成回执。
-        var basis = new BpUseReceipt(command.UseKey, new(id, partner.Code, legal, Text(profile.Revision), partner.Hash),
+        var basis = new BpUseReceipt(command.UseKey, new(id, partner.Code, legal, Text(partner.Revision), partner.Hash),
             source?.Origin.AccountId, mapping?.Proof.Current, command.Purpose, consumer, partner.Roles, partner.Currency,
             sources, "", command.EffectId.ToString("D"), "");
         var basisDigest = ReceiptDigest(basis);
