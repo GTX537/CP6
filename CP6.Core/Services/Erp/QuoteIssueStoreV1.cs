@@ -198,6 +198,8 @@ internal sealed partial class QuoteIssueStoreV1(CP6Context db, Guid environment,
             throw Invalid("QUOTE_STALE", 412);
         var status = (action, current.Status) switch
         {
+            ("CORRECT", "ACCEPTED") => "WITHDRAWN",
+            ("RESTORE", "WITHDRAWN") => "ACCEPTED",
             ("REJECT", "ISSUED") => "REJECTED",
             ("REVOKE_ACCEPTANCE", "ACCEPTED" or "WITHDRAWN") => "WITHDRAWN",
             ("WITHDRAW", "DRAFT" or "ISSUED") => "WITHDRAWN",

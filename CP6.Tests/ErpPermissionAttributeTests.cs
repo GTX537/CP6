@@ -69,6 +69,10 @@ public class ErpPermissionAttributeTests
 
     private static readonly Dictionary<(string Verb, string Template), string> QuoteAcceptance = new()
     {
+        [("POST", "{id:guid}/acceptance-fact-corrections/query")] = "acceptance-fact.correct",
+        [("POST", "{id:guid}/acceptance-fact-corrections/preview")] = "acceptance-fact.correct",
+        [("POST", "{id:guid}/acceptance-fact-corrections")] = "acceptance-fact.correct",
+        [("POST", "{id:guid}/acceptance-fact-corrections/check")] = "command.read",
         [("POST", "{id:guid}/customer-evidence/query")] = "customer.evidence.read",
         [("POST", "{id:guid}/versions/{versionNo:long}/customer-decision-preview")] = "customer.decide",
         [("POST", "{id:guid}/versions/{versionNo:long}/customer-decisions")] = "customer.decide",
@@ -201,6 +205,22 @@ public class ErpPermissionAttributeTests
             Assert.Equal(service, endpoint.AllowsAnonymous);
             Assert.False(endpoint.InApiExplorer);
             Assert.Contains(endpoint.Method, owners);
+        });
+    }
+
+    [Fact]
+    public void WP0411R1C_Mapping_renewals_use_authenticated_owner_routes()
+    {
+        var routes = HttpEndpoints(typeof(BusinessPartnerWorkspaceController))
+            .Where(x => x.Identity.Template.Contains("/mapping-renewals", StringComparison.Ordinal)).ToArray();
+        AssertHttpEndpoints([
+            ("POST", "/api/main/v1/bp/mapping-renewals"),
+            ("GET", "/api/main/v1/bp/mapping-renewals/{commandId}")
+        ], routes.Select(x => x.Identity));
+        Assert.All(routes, x =>
+        {
+            Assert.True(x.RequiresAuthorization && !x.AllowsAnonymous);
+            Assert.Contains(x.Identity, OwnerPermissionRoutes.Erp);
         });
     }
 

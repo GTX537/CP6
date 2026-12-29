@@ -154,8 +154,8 @@ internal sealed class QuoteAcceptanceStoreV1(CP6Context db, Guid environment, Qu
             LEFT JOIN cp6_quote_v1.acceptance_facts f ON
                 (f.tenant_id,f.quote_id,f.version_no,f.decision_id)=(d.tenant_id,d.quote_id,d.version_no,d.decision_id)
                 AND f.fact_revision=1 AND f.status='PROVEN'
-            LEFT JOIN cp6_quote_v1.active_acceptances a ON (a.tenant_id,a.quote_id,a.version_no,a.decision_id,a.fact_revision)=
-                (f.tenant_id,f.quote_id,f.version_no,f.decision_id,f.fact_revision)
+            LEFT JOIN cp6_quote_v1.active_acceptances a ON (a.tenant_id,a.quote_id,a.version_no,a.decision_id)=
+                (f.tenant_id,f.quote_id,f.version_no,f.decision_id)
             WHERE d.tenant_id={Tenant} AND d.quote_id={root} AND d.version_no={number} AND d.action='ACCEPT'
             """).SingleOrDefaultAsync(ct);
         if (row == null) return null;
@@ -198,9 +198,164 @@ internal sealed class QuoteAcceptanceStoreV1(CP6Context db, Guid environment, Qu
     {
         var count = await db.Database.ExecuteSqlInterpolatedAsync($"""
             DELETE FROM cp6_quote_v1.active_acceptances WHERE tenant_id={Tenant} AND quote_id={first.QuoteId}
-                AND version_no={first.VersionNo} AND decision_id={first.DecisionId} AND fact_revision={first.Fact.Revision}
+                AND version_no={first.VersionNo} AND decision_id={first.DecisionId}
             """, ct);
         if (count != 1) throw Corrupt();
+    }
+
+    private const string CorrectionOwner = "Main.Erp.QuoteCorrection.v1";
+    private const string CorrectionContract = "QTN-CORRECTION/1";
+    internal sealed record Cut(Guid Tenant, Guid Environment, Guid Actor, Guid Coordinator, DateTimeOffset At,
+        string Vector, string Authority, QuoteCorrectionReadV1 Read, QuoteFactCorrectionInputV1? Plan);
+    private sealed record CutRow(Guid Decision, long Number, Guid Coordinator, DateTimeOffset At, string Vector,
+        string Proof, byte[] Original);
+
+    internal async Task SaveCut(Cut cut, CancellationToken ct)
+    {
+        var read = cut.Read;
+        var target = read.Assessment;
+        var id = cut.Plan?.PlanId ?? read.ReadId;
+        var kind = cut.Plan == null ? "CORRECTION_READ" : "CORRECTION";
+        var bytes = vault.Seal($"correction-plan/{id:D}", cut);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_quote_v1.correction_plans
+                (tenant_id,quote_id,version_no,decision_id,actor_id,plan_id,kind,knowledge,held,coordinator,vector,proof,captured_at,original)
+            VALUES({Tenant},{target.QuoteId},{target.VersionNo},{target.DecisionId},{cut.Actor},{id},{kind},'PROVEN',true,
+                {cut.Coordinator},{cut.Vector},{Digest(cut)},{cut.At},{bytes})
+            """, ct);
+        if (Digest(await ReadCut(cut.Actor, target.QuoteId, id, cut.Plan != null, ct, true)) != Digest(cut)) throw Corrupt();
+    }
+
+    internal async Task<Cut> ReadCut(Guid actor, Guid root, Guid id, bool plan, CancellationToken ct, bool own = false)
+    {
+        var kind = plan ? "CORRECTION" : "CORRECTION_READ";
+        var row = await db.Database.SqlQuery<CutRow>($"""
+            SELECT decision_id AS "Decision",version_no AS "Number",coordinator AS "Coordinator",captured_at AS "At",
+                vector AS "Vector",proof AS "Proof",original AS "Original"
+            FROM cp6_quote_v1.correction_plans WHERE tenant_id={Tenant} AND quote_id={root} AND actor_id={actor}
+                AND plan_id={id} AND kind={kind} AND knowledge='PROVEN' AND held
+                AND ({own} OR xmin IS DISTINCT FROM pg_catalog.pg_current_xact_id_if_assigned()::xid)
+            """).SingleOrDefaultAsync(ct) ?? throw Missing();
+        var cut = vault.Open<Cut>($"correction-plan/{id:D}", row.Original);
+        var a = cut.Read.Assessment;
+        if (cut.Tenant != Tenant || cut.Environment != environment || cut.Actor != actor || cut.Coordinator != row.Coordinator ||
+            cut.At != row.At || cut.Vector != row.Vector || Digest(cut) != row.Proof || a.QuoteId != root ||
+            a.VersionNo != row.Number || a.DecisionId != row.Decision || (cut.Plan != null) != plan ||
+            (cut.Plan?.PlanId ?? cut.Read.ReadId) != id || cut.Plan != null && cut.Plan.Read != cut.Read) throw Corrupt();
+        return cut;
+    }
+
+    internal sealed record Pointer(Guid Decision, long Revision);
+    internal Task<Pointer?> Active(Guid root, CancellationToken ct) => db.Database.SqlQuery<Pointer>($"""
+        SELECT decision_id AS "Decision", fact_revision AS "Revision" FROM cp6_quote_v1.active_acceptances
+        WHERE tenant_id={Tenant} AND quote_id={root}
+        """).SingleOrDefaultAsync(ct);
+
+    // 工作稿的标签和审批链保持不变。根修订同时计入各版已经追加的事实更正。
+    internal async Task<long> RootRevision(QuoteStateV1 head, CancellationToken ct) => checked(head.Revision +
+        await db.Database.SqlQuery<long>($"""
+            SELECT count(*) AS "Value" FROM cp6_quote_v1.acceptance_facts
+            WHERE tenant_id={Tenant} AND quote_id={head.QuoteId} AND fact_revision>1
+            """).SingleAsync(ct));
+
+    internal async Task<bool> Disputed(Guid root, long latest, CancellationToken ct) =>
+        await db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS(SELECT FROM cp6_quote_v1.customer_decisions d
+                WHERE d.tenant_id={Tenant} AND d.quote_id={root} AND d.version_no<{latest} AND d.action='ACCEPT'
+                  AND NOT EXISTS(SELECT FROM cp6_quote_v1.customer_decisions s
+                    WHERE (s.tenant_id,s.quote_id,s.version_no)=(d.tenant_id,d.quote_id,d.version_no)
+                      AND s.action='REVOKE_ACCEPTANCE' AND s.revision>d.revision)) AS "Value"
+            """).SingleAsync(ct);
+
+    internal async Task<QuoteAcceptanceFactV1> HeadFact(QuoteAcceptanceReceiptV1 first, CancellationToken ct)
+    {
+        var row = await db.Database.SqlQuery<FactRow>($"""
+            SELECT fact_revision AS "Revision",status AS "Status",original AS "Original" FROM cp6_quote_v1.acceptance_facts
+            WHERE tenant_id={Tenant} AND quote_id={first.QuoteId} AND version_no={first.VersionNo} AND decision_id={first.DecisionId}
+            ORDER BY fact_revision DESC LIMIT 1
+            """).SingleOrDefaultAsync(ct) ?? throw Corrupt();
+        var fact = vault.Open<QuoteAcceptanceFactV1>($"accept-fact/{first.DecisionId:D}/{row.Revision}", row.Original);
+        if (fact.DecisionId != first.DecisionId || fact.Revision != row.Revision || fact.Status != row.Status ||
+            !Hash(fact.Digest) || fact.Revision == 1 && fact != first.Fact) throw Corrupt();
+        return fact;
+    }
+
+    private sealed record CorrectionCommand(Guid Tenant, Guid Environment, Guid Actor, string Method, string Route,
+        Guid Key, string Control, string Fact, string? Intent, QuoteFactCorrectionInputV1 Body);
+    private sealed record CorrectionEnvelope(Guid Version, byte[] Material, CorrectionCommand Command,
+        QuoteOfferHeadersV1 Headers, byte[] Mac);
+    private CorrectionCommand CommandFor(QuoteFactCorrectionReceiptV1 r) => new(Tenant, environment, r.RecordedBy, "POST",
+        $"/api/main/v1/quotations/{r.QuoteId:D}/acceptance-fact-corrections", r.CommandKey, r.IfMatch, r.FactIfMatch, null, r.Request);
+    private static byte[] CorrectionMac(Guid version, byte[] material, CorrectionCommand command) =>
+        HMACSHA256.HashData(material, Journal.Encode(new { CorrectionContract, version, command }));
+
+    internal async Task<QuoteFactCorrectionReceiptV1?> OriginalCorrection(Guid actor, Guid key, CancellationToken ct, bool own = false)
+    {
+        var address = QuoteIssueStoreV1.Address(actor, key);
+        var journal = new Journal(db);
+        var row = own ? await journal.Read(CorrectionOwner, address, ct) : await journal.ReadCommitted(CorrectionOwner, address, ct);
+        if (row == null) return null;
+        if (row.Actor != actor || row.Objects.Length != 4 || row.Objects[1] != environment) throw Missing();
+        if (row.State != "COMMITTED" || row.Contract != CorrectionContract || row.Input == null ||
+            Journal.Digest(row.Input) != row.Digest) throw Corrupt();
+        var envelope = vault.Open<CorrectionEnvelope>($"correction-command/{address:D}", row.Input);
+        try
+        {
+            var payload = JsonSerializer.Deserialize<Protected>(row.Result) ?? throw Corrupt();
+            var r = vault.Open<QuoteFactCorrectionReceiptV1>($"correction-result/{address:D}", payload.Bytes);
+            var received = FormalQuoteOwnerV1.CorrectionHeaders(envelope.Headers);
+            if (received != (key, r.IfMatch, r.FactIfMatch) || r.CommandKey != key || r.RecordedBy != actor ||
+                r.Request.CorrectionKey != key || r.QuoteId != row.Objects[0] || r.Fact.DecisionId != row.Objects[2] ||
+                r.EventId != row.Objects[3] || r.Digest != Digest(r with { Digest = "" }) || r.CustomerRevocationAsserted ||
+                envelope.Version == Guid.Empty || envelope.Material.Length != 32 || Digest(CommandFor(r)) != Digest(envelope.Command) ||
+                !CryptographicOperations.FixedTimeEquals(envelope.Mac, CorrectionMac(envelope.Version, envelope.Material, envelope.Command)) ||
+                !await db.Database.SqlQuery<bool>($"""
+                    SELECT EXISTS(SELECT FROM cp6_main_owner_v1.operations WHERE tenant_id={Tenant} AND owner={CorrectionOwner}
+                      AND operation_id={address} AND audit_json->>'digest'={Digest(payload)}
+                      AND audit_json->>'correctionDigest'={r.Digest} AND audit_json->>'action'='CORRECT') AS "Value"
+                    """).SingleAsync(ct)) throw Corrupt();
+            return r;
+        }
+        catch (JsonException) { throw Corrupt(); }
+        finally { CryptographicOperations.ZeroMemory(envelope.Material); }
+    }
+
+    internal async Task AppendCorrection(QuoteFactCorrectionReceiptV1 r, QuoteOfferHeadersV1 headers, CancellationToken ct)
+    {
+        var f = r.Fact;
+        var original = vault.Seal($"accept-fact/{f.DecisionId:D}/{f.Revision}", f);
+        if (await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_quote_v1.acceptance_facts(tenant_id,quote_id,version_no,decision_id,fact_revision,status,original)
+            SELECT {Tenant},{r.QuoteId},{r.VersionNo},{f.DecisionId},{f.Revision},{f.Status},{original}
+            FROM cp6_quote_v1.acceptance_facts WHERE tenant_id={Tenant} AND quote_id={r.QuoteId} AND version_no={r.VersionNo}
+                AND decision_id={f.DecisionId} AND fact_revision={f.Revision - 1}
+            """, ct) != 1) throw Corrupt();
+        if (r.CommercialEffect is "CURRENT_EVIDENCE_ONLY" or "CURRENT_EFFECT_WITHDRAWN")
+        {
+            if (await db.Database.ExecuteSqlInterpolatedAsync($"""
+                DELETE FROM cp6_quote_v1.active_acceptances WHERE tenant_id={Tenant} AND quote_id={r.QuoteId}
+                  AND version_no={r.VersionNo} AND decision_id={f.DecisionId} AND fact_revision={f.Revision - 1}
+                """, ct) != 1) throw Corrupt();
+        }
+        if (r.CommercialEffect is "CURRENT_EVIDENCE_ONLY" or "RESTORED_CURRENT")
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO cp6_quote_v1.active_acceptances(tenant_id,quote_id,version_no,decision_id,fact_revision)
+                VALUES({Tenant},{r.QuoteId},{r.VersionNo},{f.DecisionId},{f.Revision})
+                """, ct);
+        var address = QuoteIssueStoreV1.Address(r.RecordedBy, r.CommandKey);
+        var command = CommandFor(r);
+        var generation = Guid.NewGuid();
+        var material = RandomNumberGenerator.GetBytes(32);
+        try
+        {
+            var envelope = new CorrectionEnvelope(generation, material, command, headers, CorrectionMac(generation, material, command));
+            var payload = new Protected(vault.Seal($"correction-result/{address:D}", r));
+            await new Journal(db).Store(CorrectionOwner, CorrectionContract, address, r.RecordedBy,
+                vault.Seal($"correction-command/{address:D}", envelope), payload, [r.QuoteId, environment, f.DecisionId, r.EventId],
+                new { action = "CORRECT", r.CommandKey, r.VersionNo, f.DecisionId, f.Revision, r.CommercialEffect,
+                    r.RootRevision, r.RecordedAt, correctionDigest = r.Digest, digest = Digest(payload) }, ct);
+        }
+        finally { CryptographicOperations.ZeroMemory(material); }
     }
 
     private const string ActionOwner = "Main.Erp.QuoteAction.v1";
