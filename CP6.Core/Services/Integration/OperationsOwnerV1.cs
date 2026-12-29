@@ -207,10 +207,10 @@ public sealed partial class OperationsOwnerV1
         bool partnerExportSnapshot=false, bool retrySerialization=true, bool serializableFinanceWrite=false,
         bool serializablePurchaseReceipt=false, bool resourceFactSnapshot=false,
         Func<CancellationToken, Task<MesCompletionSessionV1>>? resourceFactSession=null, bool stockQualitySnapshot=false,
-        bool confirmReportAbort=false) =>
+        bool confirmReportAbort=false, bool managedTransfer=false) =>
         ExecuteCoreAsync(resource, action, write, body, ct, delegation, actionAtFence, readOnlyAuthorityFence,
             scopedActionAtFence, partnerExportSnapshot, retrySerialization, serializableFinanceWrite, serializablePurchaseReceipt,
-            resourceFactSnapshot, resourceFactSession, stockQualitySnapshot, confirmReportAbort);
+            resourceFactSnapshot, resourceFactSession, stockQualitySnapshot, confirmReportAbort, managedTransfer: managedTransfer);
 
     private async Task<T> ExecuteCoreAsync<T>(string resource,string action,bool write,
         Func<OperationsAccessV1,CancellationToken,Task<T>> body,CancellationToken ct=default, OperationsDelegationV1? delegation=null,
@@ -219,10 +219,11 @@ public sealed partial class OperationsOwnerV1
         bool partnerExportSnapshot=false, bool retrySerialization=true, bool serializableFinanceWrite=false,
         bool serializablePurchaseReceipt=false, bool resourceFactSnapshot=false,
         Func<CancellationToken, Task<MesCompletionSessionV1>>? resourceFactSession=null, bool stockQualitySnapshot=false,
-        bool confirmReportAbort=false, FormalQuoteOwnerV1.PartnerValidation? quotePartner=null)
+        bool confirmReportAbort=false, FormalQuoteOwnerV1.PartnerValidation? quotePartner=null, bool managedTransfer=false)
     {
         // 旧重试递归只传既有参数，在分派之前拒绝非法的事实入口组合。
-        if (stockQualitySnapshot && (resource != Stock || action != "query" || write || delegation != null)
+        if (managedTransfer && (resource != TransferRequest || action != "query" || !write || delegation != null)
+            || stockQualitySnapshot && (resource != Stock || action != "query" || write || delegation != null)
             || (resourceFactSnapshot && resource != Machine)
             || (resourceFactSession is not null && (!resourceFactSnapshot || !write || delegation is not null)))
             throw new OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE", 503);
@@ -322,6 +323,7 @@ public sealed partial class OperationsOwnerV1
             if (quotePartner != null) await quotePartner.Validate(subject, ct);
             // 专业事实的有效期必须覆盖最后一次授权等待。
             if (access.IpqcFinalCheck is { } check) await check(ct);
+            if (access.TransferFinalCheck is { } transferCheck) await transferCheck(ct);
             ct.ThrowIfCancellationRequested();
             committing = true;
             if (write && resource == BusinessPartner && tx.GetDbTransaction() is Npgsql.NpgsqlTransaction native)
@@ -342,7 +344,7 @@ public sealed partial class OperationsOwnerV1
                 throw new CP6.Core.Services.Wms.StockKernel.StockProfileExecutorV1.PostingConflict(error);
             if ((rollback==null || committing) &&
                 (CP6.Core.Services.Wms.StockKernel.StockProfileExecutorV1.ConfirmedPostingAbort(tx,error) ||
-                 (serializablePurchaseReceipt || resource == Replenish && action == "generate" && actionAtFence != null) && write && tx!=null &&
+                (serializablePurchaseReceipt || managedTransfer || resource == Replenish && action == "generate" && actionAtFence != null) && write && tx!=null &&
                  error.GetBaseException() is Npgsql.PostgresException { SqlState: "40001" or "40P01" }))
             {
                 if (retained!=null)

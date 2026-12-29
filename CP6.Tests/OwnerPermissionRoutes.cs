@@ -420,6 +420,9 @@ internal static class OwnerPermissionRoutes
         // TransferEnvironmentController
         ("POST", "/api/wms/transfer/environment-v1/commands"),
         ("POST", "/api/wms/transfer/environment-v1/operations/{id:guid}/close"),
+        // TransferManagedRequestController
+        ("POST", "/api/wms/transfer/v1/requests"),
+        ("POST", "/api/wms/transfer/v1/requests/{id:guid}/decisions/{actionCode}"),
         // TransferRequestController
         ("POST", "/api/wms/transfer/native-requests-v1"),
         ("POST", "/api/wms/transfer/native-requests-v1/operations/{id:guid}/close"),

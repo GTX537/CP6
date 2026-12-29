@@ -20,7 +20,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     public sealed partial class PurchaseReceiptAdmissionPostgreSqlTests
     {
-        // 记录 SQL 原文。可在第 Nth 条匹配语句发出前，用同一连接、同一事务先执行一条无关写入。
+        // 记录 SQL 原文，并可在第 Nth 条匹配语句发出前在同一事务内撤回继承映射。
         private sealed class TransferCostWatch : DbCommandInterceptor
         {
             internal bool Active;
@@ -76,6 +76,26 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var row = await h.Db.Stocks.AsNoTracking().SingleOrDefaultAsync(s =>
                 s.LocationCd == location && s.LotNo == lot && !s.IsDeleted);
             return (row?.PhysicalQty ?? 0, row?.AllocatedQty ?? 0);
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task WP1010_inheritance_revoked_at_the_last_check_rolls_back_both_legs()
+        {
+            var watch = new TransferCostWatch();
+            await using var f = await MovePurchases("NONE", true, "100", [watch]);
+            var (c, _, _) = await PrepareRoleMoveAsync(f);
+            // 此单只有来源行已绑定。第一次读取是写入，第二次必须是外层提交前的终检。
+            watch.Match = "SELECT revision AS \"Value\" FROM cp6_operations_owner_v1.department_mappings";
+            watch.Nth = 2;
+            watch.Extra = $"""
+                UPDATE cp6_operations_owner_v1.department_mappings SET enabled=false
+                WHERE tenant_id='{f.H.Tenant:D}' AND object_kind='stock-transaction' AND enabled
+                """;
+            watch.Active = true;
+            var refusal = await NoChangeAsync(c);
+            Assert.True(watch.Fired > 0);
+            // 实际过账入口将内部撤权统一隐藏，不能把底层原因透传给调用方。
+            Assert.Equal((404, "NOT_FOUND_OR_NOT_VISIBLE"), (refusal.Status, refusal.Message));
         }
 
         [TenantManagementPostgresTheory]

@@ -109,7 +109,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         internal RsvUseStage? Stage;
         internal Func<CP6Context,string,Guid,Task>? Inspecting;
         internal Guid? RestrictedReader;
-        internal readonly Dictionary<Guid,SimulatedDisposition> Sources=new(){{a.Claim,a.Source},{b.Claim,b.Source}};
+        // 单占用移动的两个位置指向同一份原件。不同原件使用同一 Claim 仍须报错。
+        internal readonly Dictionary<Guid,SimulatedDisposition> Sources=ReferenceEquals(a,b)
+            ? new(){{a.Claim,a.Source}} : new(){{a.Claim,a.Source},{b.Claim,b.Source}};
         internal SimulatedDisposition For(Guid claim)=>Sources[claim];
         public async Task<RsvEvidence?> ResolveAsync(CP6Context db,OperationsAccessV1 actor,FulfilmentRefV1 source,
             string operation,FulfilmentRefV1? approval,bool forUpdate,CancellationToken ct)

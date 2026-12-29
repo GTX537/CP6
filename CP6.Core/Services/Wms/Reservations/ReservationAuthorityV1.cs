@@ -124,12 +124,15 @@ namespace CP6.Core.Services.Integration
         internal Task<bool> RosterCurrent(RsvRosterRecord record,CancellationToken ct)=>
             owner.ReservationSignerCurrent(record,ct,this);
 
-        // 只在本次受管移动终检使用。逐笔复核原库存与新增流水的部门继承，其他组织变化仍会拒绝。
+        // 每份占用仍核本事务和当前组织版本。StockInheritance 创建时已向同一根登记
+        // ValidateFinalAsync，提交前由它逐笔核原库存和新增流水，不能在每份名册中重扫整组。
         internal async Task<OperationsAccessV1> MoveRosterFinalAsync(CancellationToken ct)
         {
             if(stockInheritance==null || stockInheritance.Checkpoint().FinalCount==0)return this;
-            await stockInheritance.ValidateFinalAsync(ct);
+            stockInheritance.RequireStockInheritanceContext(db);
             var after=stockInheritance.Checkpoint().Version;
+            if(after!=await StandaloneDepartmentScopeV1.Version(db,ct))
+                throw new OrderPriceCorrectionException("AUTHORITY_CHANGED",403);
             if(!HoldsWriteFence || Authorities.Any(a=>a.OrganizationVersion!=after))
                 throw Error("SOURCE_CURRENT_UNKNOWN",409);
             var reader=ForStockRead(db);

@@ -1938,6 +1938,7 @@
     {"name":"immutable","type":58,"table":"evidence_ids","schema":"cp6_transfer_local_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_transfer_local_v1","definitionSha256":"efdf430dfbb6168987bc01a6e2d0f2bfa50931a748d4699e660a5291efe99d9b","functionArguments":""},
     {"name":"immutable","type":58,"table":"events","schema":"cp6_transfer_request_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_rma_formal_v1","definitionSha256":"d7454b9a6e182bd65afba8b899e54b5e486095a075dfab20b033d95732a1f9cf","functionArguments":""},
     {"name":"transition","type":19,"table":"heads","schema":"cp6_transfer_request_v1","enabled":"O","argumentsHex":"","functionName":"transition","argumentCount":0,"functionSchema":"cp6_transfer_request_v1","definitionSha256":"94c8b3be165de873025444a104decc13859e3804c4e16de7fb0db9f5593cbb8d","functionArguments":""},
+    {"name":"immutable","type":58,"table":"managed_versions","schema":"cp6_transfer_request_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_rma_formal_v1","definitionSha256":"d32296521792779e840c62f49bef27163be6a6d81eb03512a1e63dcfe1567547","functionArguments":""},
     {"name":"immutable","type":58,"table":"stage_occurrences","schema":"cp6_transfer_request_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_rma_formal_v1","definitionSha256":"df1ac69067647e40e220dbacf4bbc33fdb9eba52f56ac459df00bf1d051198df","functionArguments":""},
     {"name":"immutable","type":58,"table":"versions","schema":"cp6_transfer_request_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_rma_formal_v1","definitionSha256":"ffb4bc0297f695eda80957f5e58be98640c35c28cf0b64810b82a42e491ac8a5","functionArguments":""},
     {"name":"immutable","type":58,"table":"events","schema":"cp6_transfer_root_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_rma_formal_v1","definitionSha256":"29b949ad24e5f1ede206a4e69f0ccb3c45877b7551fedd12afdde0c465c9bed7","functionArguments":""},
@@ -3796,6 +3797,7 @@
     "20261229100000_IpqcObservationV1",
     "20270102100000_IpqcResultSetV1",
     "20270102110000_QuoteDocumentStagingV1",
-    "20270102120000_QuoteDocumentIssueV1"
+    "20270102120000_QuoteDocumentIssueV1",
+    "20270105100000_TransferManagedRequestV1"
   ]
 }
