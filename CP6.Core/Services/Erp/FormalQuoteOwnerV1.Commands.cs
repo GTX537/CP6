@@ -224,7 +224,7 @@ public sealed partial class FormalQuoteOwnerV1
         var submit = command.Action == "SUBMIT" && state.Phase == "DRAFT";
         if (!submit && !apply && !(command.Action == "SEAL" && state.Phase == "APPROVED")) throw Invalid("QUOTE_PHASE_CONFLICT", 409);
         if (state.Sources == null || state.Watermark == null) throw Invalid("QUOTE_SOURCES_REQUIRED");
-        RequireLiveSelection(access, state.SelectionExpiresAt);
+        // 选源票只授权保存。保存后保留原截止时间用于追溯，按本稿逐项重取并复核来源。
         var checkedSources = await Prepare(access, state, state.Body, ct, offer?.Validation);
         if (Digest(checkedSources.Observation.Sources) != Digest(state.Sources) ||
             checkedSources.Observation.Watermark != state.Watermark) throw Invalid("QUOTE_SOURCE_STALE", 412);

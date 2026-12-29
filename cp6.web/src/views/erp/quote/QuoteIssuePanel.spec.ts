@@ -801,6 +801,18 @@ describe('按原编号重发', () => {
 })
 
 describe('原编号去留', () => {
+  it.each([
+    [422, 'QUOTE_SOURCES_REQUIRED'], [422, 'QUOTE_OWNER_PRICE_MISMATCH'],
+    [412, 'QUOTE_RATE_CHANGED'], [412, 'QUOTE_SOURCE_STALE'],
+  ] as const)('隔日封存 来源失效时提示重新选源 %s %s', async (status, code) => {
+    api.post.mockImplementationOnce(rolledBack(status, code))
+    const page = open()
+    await page.get('[data-offer-seal]').trigger('click')
+    await flushPromises()
+    expect(page.text()).toContain('重新选择来源')
+    expect(localStorage.length).toBe(0)
+    page.unmount()
+  })
   const outcomes: [number, string, '重试'?][] = [
     [400, 'QUOTE_COMMAND_INVALID'], [400, 'PRECONDITION_BODY_MISMATCH'], [403, 'FORBIDDEN', '重试'],
     [404, 'RESOURCE_NOT_FOUND', '重试'], [409, 'SOURCE_OFFER_CONFLICT'],

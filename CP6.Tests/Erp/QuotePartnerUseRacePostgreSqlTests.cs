@@ -524,6 +524,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         internal Guid? DisableVoter;
         internal Action? Late;
         internal DateTimeOffset? FinalClock;
+        internal bool BeforeFirstUse;
         internal int ClockReads;
         internal List<string> Order { get; } = [];
 
@@ -531,7 +532,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             CommandEventData data, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
         {
             // 只替换两侧暂写后的最后一次取时，保留真实授权、原件查回和提交边界。
-            if (Inserts > 0 && FinalClock is { } at && cmd.CommandText.Contains("SELECT pg_catalog.clock_timestamp() AS \"Value\""))
+            if ((Inserts > 0 || BeforeFirstUse) && FinalClock is { } at && cmd.CommandText.Contains("SELECT pg_catalog.clock_timestamp() AS \"Value\""))
             {
                 ClockReads++;
                 var parameter = cmd.CreateParameter();

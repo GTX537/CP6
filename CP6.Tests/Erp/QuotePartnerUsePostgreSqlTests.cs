@@ -116,7 +116,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         private readonly CommercialProtectionScenario.OwnerDirectory originals = new();
         internal string IntakeNumber = "INTAKE-QTN-40";
         internal DateTimeOffset? RegistrationUntil;
-        private readonly DateTimeOffset until = DateTimeOffset.UtcNow.AddHours(1);
+        internal DateTimeOffset Until { get; init; } = DateTimeOffset.UtcNow.AddHours(1);
         private CommercialOriginalV1 request = null!;
         private string result = "";
         internal string Reason = "";
@@ -157,7 +157,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             {
                 Owner = "MAIN_INTAKE", Kind = "INTAKE", Id = Handoff, Version = Supplement ? 2 : 1,
                 Digest = QuotePartnerOriginV1.IntakeDigest(creation.Digest, request.BodyHash, result),
-                IntakeId = IntakeNumber, AccountId = Account, ValidUntil = until
+                IntakeId = IntakeNumber, AccountId = Account, ValidUntil = Until
             };
             return ChangeCreation?.Invoke(bound) ?? bound;
         }
@@ -168,7 +168,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var protection = estimate.SourceFixture.Protection;
             originals.Owner = new(queue, protection, this, originals);
             Service = new(queue, protection, this);
-            var caller = new EngineeringIntakeCallerV1(h.Tenant, "fixture", "crm", Guid.NewGuid(), until);
+            var caller = new EngineeringIntakeCallerV1(h.Tenant, "fixture", "crm", Guid.NewGuid(), Until);
             Caller = caller;
             await StageMenuActions(h, "commercial-intake", "query", "result", "decide");
             h.Db.Sys_RoleDataScopes.Add(new() { RoleId = 72, ResourceKey = "commercial-intake", ScopeType = 5 });
@@ -310,7 +310,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         {
             Assert.Same(db, tx.Connection);
             Assert.Equal(request.Route.TenantId, tenant);
-            return Task.FromResult(new IcRegistrationV1([DirectLegal], "scope-1", "field-1", Sections, RegistrationUntil ?? until,
+            return Task.FromResult(new IcRegistrationV1([DirectLegal], "scope-1", "field-1", Sections, RegistrationUntil ?? Until,
                 new("MAIN_INTAKE", "registration", "1", "fixture-registration"), true, "fixture-writers-v1", ["FIXTURE_OWNER"]));
         }
         public Task<IcTransportV1> VerifyAsync(NpgsqlConnection db, NpgsqlTransaction tx, EngineeringIntakeCallerV1 caller,
@@ -323,7 +323,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             return Task.FromResult(new IcQualificationV1(new(subject.Locator, "KNOWN_ALLOW", subject.Source, "subject-1",
                 "COMMERCIAL_HANDOFF", false, true, DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()),
                 new("CRM_HO", "source", "1", "fixture"), []),
-                Supplement && subject.Source.RequestVersion == "1" ? ["DECISION_PATH_DETAIL"] : [], ["REFUSED"], until));
+                Supplement && subject.Source.RequestVersion == "1" ? ["DECISION_PATH_DETAIL"] : [], ["REFUSED"], Until));
         }
         public Task<IcProtectionReadV1> PrepareAsync(IcProtectionPrepareV1 input, CancellationToken ct) =>
             originals.Owner.PrepareAsync(input, ct);
@@ -350,7 +350,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         {
             Assert.Same(db, tx.Connection);
             Assert.Equal(request.Route.TenantId, r.TenantId);
-            Assert.True(DateTimeOffset.UtcNow < until);
+            Assert.True(DateTimeOffset.UtcNow < Until);
             if (!PublicationAllowed && r.Action == IcAuthorityActionV1.PublishSource)
                 throw new CommercialProtocolException("FORBIDDEN");
             return Task.CompletedTask;
@@ -859,7 +859,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         DirectFx? fx = null, DirectPath path = DirectPath.Standard, CP6Context? restricted = null,
         QuoteIntake? intake = null, Func<DemoQuote, Task<QuoteReceiptV1>>? saveOffer = null,
         Func<DemoQuote, QuoteReceiptV1, Task<QuoteReceiptV1>>? sealOffer = null,
-        EngineeringQuoteConditionV1[]? conditions = null)
+        EngineeringQuoteConditionV1[]? conditions = null, Action<DemoQuote>? afterSubmit = null)
     {
         var (binding, flows, initial) = await PrepareBinding(h);
         var estimate = await PrepareEstimateSheetPrices(h, materialCount: 1);
@@ -870,10 +870,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await EnablePartnerUse(h.Db, h.Tenant, DirectLegal);
             await intake.Prepare(h, estimate);
         }
-        var policy = await QuoteWithEstimatePolicy(h, realWithRegisteredScope: true, allowsNoEstimate: customer != null);
+        var policy = await QuoteWithEstimatePolicy(h, realWithRegisteredScope: true, allowsNoEstimate: customer != null,
+            overnight: afterSubmit != null);
         if (intake == null) await EnablePartnerUse(h.Db, h.Tenant, DirectLegal);
         var q = await FormalService(h, estimate, policy, real: true, direct: selected, fx: fx, path: path, intake: intake,
-            conditions: conditions);
+            conditions: conditions, overnight: afterSubmit != null);
         if (saveOffer != null || sealOffer != null)
             foreach (var action in new[] { "version.seal", "create", "copy" })
                 await EngineeringAction(h, FormalQuoteOwnerV1.Resource, action);
@@ -977,8 +978,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             return await Approve(await q.Owner.ExecuteAsync(q.Command(saved, "SUBMIT") with { Engineering = q.Technical }));
         }
 
-        var seal = await Approve(saveOffer == null ? await q.Submit() :
-            await q.Owner.ExecuteAsync(q.Command(await saveOffer(q), "SUBMIT") with { Engineering = q.Technical }));
+        var submitted = saveOffer == null ? await q.Submit() :
+            await q.Owner.ExecuteAsync(q.Command(await saveOffer(q), "SUBMIT") with { Engineering = q.Technical });
+        afterSubmit?.Invoke(q);
+        var seal = await Approve(submitted);
         if (path == DirectPath.Copy)
         {
             var copy = await q.Owner.ExecuteAsync(new(Guid.NewGuid(), Guid.NewGuid(), "COPY", seal.ETag,

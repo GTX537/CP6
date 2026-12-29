@@ -397,7 +397,6 @@ public sealed partial class FormalQuoteOwnerV1
             await EngineeringQuoteStoreV1.RequireCommitted(db, last);
             session.Validation.CheckTerms = at =>
             {
-                if (state.SelectionExpiresAt == null || state.SelectionExpiresAt <= at) throw Invalid("QUOTE_CONTEXT_STALE", 412);
                 if (technical.Basis == null || at < technical.ObservedAt || at >= technical.Basis.ValidUntil)
                     throw Invalid("QUOTE_ENGINEERING_CHANGED", 412);
                 Calculate(state.Body, state.Sources!, at);
