@@ -60,3 +60,37 @@ public sealed record QuoteActionReceiptV1(Guid QuoteId, long VersionNo, Guid Com
     Guid DecisionId, string DecisionDigest, DateTimeOffset RecordedAt, Guid RecordedBy, string? DraftTag);
 public sealed record QuoteActionCheckV1(string Knowledge, QuoteActionReceiptV1? Result, string? Reason = null,
     QuoteActionAttemptV1? Attempt = null);
+
+// I18 由专业事实提供方独立签认。持锁读取与复读必须使用传入的本地事务。
+public interface IQuoteAcceptanceAssessmentV1
+{
+    Task<QuoteAssessmentObservationV1?> ReadAsync(CP6Context context, NpgsqlTransaction transaction,
+        QuoteAssessmentLookupV1 lookup, bool hold, CancellationToken ct);
+}
+public sealed record QuoteAssessmentLookupV1(Guid Tenant, Guid EnvironmentId, Guid Actor, Guid QuoteId, QuoteAssessmentQueryV1 Query);
+public sealed record QuoteAssessmentObservationV1(QuoteAssessmentV1 Assessment, string AuthorityVersion, bool HeldUntilCommit,
+    DateTimeOffset ExpiresAt);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record QuoteAssessmentQueryV1(long VersionNo, Guid DecisionId, Guid AssessmentId);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record QuoteAssessmentV1(QuoteRefV1 Reference, Guid QuoteId, long VersionNo, Guid DecisionId, string DecisionDigest,
+    long FactRevision, string FactDigest, string Finding, QuoteCustomerEvidenceV1? Evidence,
+    [property: JsonRequired] bool CustomerRevocationAsserted, string Reason);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record QuoteCorrectionReadV1(Guid ReadId, QuoteAssessmentV1 Assessment, QuoteAcceptanceFactV1 Fact,
+    string ControlTag, string FactTag, string Status, long RootRevision, long LatestSealed,
+    [property: JsonRequired] bool Stopped, [property: JsonRequired] bool Disputed, DateTimeOffset ExpiresAt);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record QuoteCorrectionPreviewV1(Guid ReadId, Guid CorrectionKey);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record QuoteOrderImpactV1(Guid OrderId, Guid ReceiptId, Guid AllocationId, string SourceDigest);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record QuoteFactCorrectionInputV1(Guid CorrectionKey, Guid PlanId, QuoteCorrectionReadV1 Read,
+    string CommercialEffect, [property: JsonRequired] bool CanApply, [property: JsonRequired] bool CanRestoreCurrent,
+    QuoteOrderImpactV1[] Orders, DateTimeOffset ExpiresAt);
+public sealed record QuoteFactCorrectionReceiptV1(Guid QuoteId, long VersionNo, Guid CommandKey, string IfMatch, string FactIfMatch,
+    QuoteFactCorrectionInputV1 Request, QuoteAcceptanceFactV1 Fact, long RootRevision, string CommercialEffect, string ControlTag,
+    string Status, bool CustomerRevocationAsserted, Guid EventId, DateTimeOffset RecordedAt, Guid RecordedBy, string Digest);
+public sealed record QuoteFactCorrectionCheckV1(string Knowledge, QuoteFactCorrectionReceiptV1? Result,
+    Guid QuoteId, Guid CommandKey, string IfMatch, string FactIfMatch, QuoteFactCorrectionInputV1 Request, string? Reason = null);

@@ -9,6 +9,285 @@ namespace CP6.Core.Services.Erp;
 
 public sealed partial class FormalQuoteOwnerV1
 {
+    private const string CorrectAction = "acceptance-fact.correct";
+    private static OrderPriceCorrectionException StaleCorrection() => Invalid("CORRECTION_PLAN_STALE", 412);
+    private static string FactTag(QuoteAcceptanceFactV1 f) => $"\"QTN-ACCEPTANCE-FACT:{f.DecisionId:D}:{f.Revision}\"";
+
+    internal static (Guid Key, string Control, string Fact) CorrectionHeaders(QuoteOfferHeadersV1 received)
+    {
+        if (received.IfMatch.Length == 0 || received.Fact.Length == 0) throw Invalid("PRECONDITION_REQUIRED", 428);
+        var (key, control) = DocumentHeaders(received with { Fact = [] });
+        if (received.Fact.Length != 1) throw Invalid("QUOTE_COMMAND_INVALID", 400);
+        var fact = received.Fact[0].Trim(' ', '\t');
+        if (fact.Length is < 2 or > 128 || fact[1..^1].Split(':') is not ["QTN-ACCEPTANCE-FACT", var raw, var revision] ||
+            !Guid.TryParseExact(raw, "D", out var decision) || decision == Guid.Empty || !long.TryParse(revision, out var n) ||
+            n <= 0 || fact != $"\"QTN-ACCEPTANCE-FACT:{decision:D}:{n}\"") throw Invalid("QUOTE_COMMAND_INVALID", 400);
+        return (key, control, fact);
+    }
+
+    private sealed record CorrectionState(QuoteAcceptanceReceiptV1 First, QuoteControlV1 Control,
+        QuoteFactImpactV1.Inventory Inventory, QuoteAcceptanceStoreV1.Cut Cut, string Effect,
+        CommercialIntakeService.PreparedQuote? Publication);
+
+    private async Task<QuoteAcceptanceReceiptV1> CorrectionOriginal(OfferSession s, Guid root,
+        QuoteAssessmentQueryV1 query, CancellationToken ct)
+    {
+        var seal = await Visible(s.Access, await s.Store.Version(root, query.VersionNo, ct), ct);
+        await RequireDisclosure(s.Access, seal.State, ct);
+        foreach (var action in new[] { "audit.read", "customer.evidence.read", "document.read" })
+            await ScopedAction(s, seal.State, action, ct);
+        var first = await Acceptances(s).Decision(root, query.VersionNo, ct, history: true);
+        if (first == null || first.DecisionId != query.DecisionId) throw Missing();
+        return first;
+    }
+
+    private static QuoteAssessmentQueryV1 QueryOf(QuoteAssessmentV1 a) => new(a.VersionNo, a.DecisionId, a.Reference.Id);
+
+    private async Task<QuoteAssessmentObservationV1> AssessmentSource(OfferSession s, Guid root,
+        QuoteAssessmentQueryV1 query, bool hold, CancellationToken ct)
+    {
+        var provider = assessments ?? throw Invalid("ASSESSMENT_UNAVAILABLE", 503);
+        var lookup = new QuoteAssessmentLookupV1(db.CurrentTenantId, scope.EnvironmentId, s.Access.ActorId, root, query);
+        var observed = await provider.ReadAsync(db, Native, lookup, hold, ct) ?? throw Missing();
+        var a = observed.Assessment;
+        if (a?.Reference == null || a.QuoteId != root || QueryOf(a) != query) throw Missing();
+        if (hold)
+        {
+            if (!observed.HeldUntilCommit || !Code(observed.AuthorityVersion) || a.Reference.Owner != "AcceptanceFactOwner" ||
+                a.Reference.Purpose != "CORRECTION" || a.Reference.Id == Guid.Empty || !Code(a.Reference.Version) ||
+                !Hash(a.Reference.Digest) || !Code(a.Reason, 500) || a.CustomerRevocationAsserted ||
+                a.Finding is not ("ACCEPTANCE_UNPROVEN" or "EVIDENCE_REPLACED") ||
+                (a.Finding == "EVIDENCE_REPLACED") != (a.Evidence != null)) throw Invalid("ASSESSMENT_UNPROVEN", 409);
+            s.Validation.SourceTerms += at => { if (at >= observed.ExpiresAt) throw StaleCorrection(); };
+        }
+        s.Access.AtCommit(async last =>
+        {
+            var current = await provider.ReadAsync(db, Native, lookup, false, last) ?? throw Missing();
+            if (current.Assessment != a || hold && current != observed) throw StaleCorrection();
+        });
+        return observed;
+    }
+
+    private async Task<QuoteFactCorrectionReceiptV1> DiscloseCorrection(OfferSession s, QuoteFactCorrectionReceiptV1 r,
+        CancellationToken ct)
+    {
+        if (r.RecordedBy != s.Access.ActorId) throw Missing();
+        var a = r.Request.Read.Assessment;
+        var first = await CorrectionOriginal(s, r.QuoteId, QueryOf(a), ct);
+        await DiscloseAcceptance(s, first, ct, audit: true);
+        if ((await AssessmentSource(s, r.QuoteId, QueryOf(a), false, ct)).Assessment != a) throw Missing();
+        if (a.Evidence is { } evidence)
+        {
+            var lookup = new QuoteEvidenceLookupV1(db.CurrentTenantId, scope.EnvironmentId, s.Access.ActorId,
+                r.QuoteId, r.VersionNo, evidence.Reference.Id);
+            async Task Read(CancellationToken last)
+            {
+                if (customerEvidence == null || (await customerEvidence.ReadAsync(db, Native, lookup, false, last))?.Evidence != evidence)
+                    throw Missing();
+            }
+            await Read(ct);
+            s.Access.AtCommit(Read);
+        }
+        if (!(await Impacts(s).Chain(first, ct)).Any(x => x.EventId == r.EventId && x.Fact == r.Fact))
+            throw OriginalUnavailable();
+        return r;
+    }
+
+    private static string CorrectionEffect(bool current, bool stopped, bool disputed, bool own, bool withdrawn,
+        string status, string finding)
+    {
+        if (!current || stopped || disputed) return "HISTORICAL_ONLY";
+        if (own && status == "ACCEPTED")
+            return finding == "EVIDENCE_REPLACED" ? "CURRENT_EVIDENCE_ONLY" : "CURRENT_EFFECT_WITHDRAWN";
+        return withdrawn && finding == "EVIDENCE_REPLACED" ? "RESTORED_CURRENT" : "HISTORICAL_ONLY";
+    }
+
+    // 锁序为共同原号、业务、受理和消息流、历史披露、I18 与 I08、报价根、事实与采用集。
+    // 预定位只决定是否准备发布。根内重算完整后果，变化时整笔回滚，不反向补取受理锁。
+    private async Task<CorrectionState> ProtectCorrection(OfferSession s, Guid root, QuoteAssessmentQueryV1 query,
+        QuoteAcceptanceStoreV1.Cut? prior, bool writing, CancellationToken ct)
+    {
+        var store = Acceptances(s);
+        var first = await CorrectionOriginal(s, root, query, ct);
+        var number = first.VersionNo;
+        var (seal, before, binding) = await ActionTarget(s, root, number, ct);
+        var grant = await ScopedAction(s, seal.State, CorrectAction, ct);
+        var expected = prior?.Plan?.CommercialEffect;
+        CommercialIntakeService.PreparedQuote? publication = null;
+        if (writing && expected is "RESTORED_CURRENT" or "CURRENT_EFFECT_WITHDRAWN")
+            publication = await PrepareStop(s, grant, seal, before, binding, true,
+                expected == "RESTORED_CURRENT" ? "RESTORE" : "CORRECT", ct);
+        await DiscloseAcceptance(s, first, ct, audit: true);
+        var observed = await AssessmentSource(s, root, query, true, ct);
+        var a = observed.Assessment;
+        if (a.DecisionDigest != first.DecisionDigest || prior != null && a != prior.Read.Assessment) throw StaleCorrection();
+        if (a.Evidence is { } replacement)
+        {
+            var original = first.Request.Evidence;
+            if (replacement.Reference == null || replacement.Action != "ACCEPT" || replacement.Basis != original.Basis ||
+                replacement.CustomerActor != original.CustomerActor || replacement.OccurredAt != original.OccurredAt ||
+                replacement.ReceivedAt != original.ReceivedAt) throw Invalid("ACCEPTANCE_EVIDENCE_MISMATCH", 409);
+            var target = await AcceptanceVersion(s, root, number, ct);
+            var proof = await HoldEvidence(s, target, EvidenceLookup(s, target, replacement.Reference.Id), ct);
+            if (proof.Evidence != replacement) throw EvidenceChanged();
+        }
+        await s.Store.Hold("root", root, ct);
+        await EngineeringQuoteStoreV1.RequireCommitted(db, ct);
+        var head = (await s.Store.Head(root, ct))?.Receipt ?? throw Missing();
+        var latest = (await s.Store.LatestSeal(root, ct))?.Receipt ?? throw Missing();
+        if (await s.Offers.Control(root, number, false, ct) != before ||
+            await store.Decision(root, number, ct, history: true) != first) throw StaleCorrection();
+        var impacts = Impacts(s);
+        var chain = await impacts.Chain(first, ct);
+        var fact = chain.LastOrDefault()?.Fact ?? first.Fact;
+        if (a.FactRevision != fact.Revision || a.FactDigest != fact.Digest) throw StaleCorrection();
+        var inventory = await impacts.Read(first, ct);
+        var active = await store.Active(root, ct);
+        var own = active?.Decision == first.DecisionId;
+        var stop = await store.Stop(root, number, ct);
+        var current = latest.State.VersionNo == number;
+        var disputed = await store.Disputed(root, latest.State.VersionNo, ct) ||
+            current && (active != null && !own || own && (active!.Revision != fact.Revision || fact.Status != "PROVEN") ||
+                (before.Status == "ACCEPTED") != own);
+        var withdrawn = before.Status == "WITHDRAWN" && active == null && fact.Status == "UNPROVEN" &&
+            chain.Length != 0 && await store.OnlyUnproven(first, before, ct);
+        var effect = CorrectionEffect(current, stop != null, disputed, own, withdrawn, before.Status, a.Finding);
+        var at = await s.Validation.DatabaseTime(ct);
+        var until = prior?.Read.ExpiresAt ?? new[] { at.AddMinutes(10), observed.ExpiresAt }.Min();
+        if (at >= until) throw Invalid("CORRECTION_PLAN_EXPIRED", 409);
+        s.Validation.SourceTerms += last => { if (last >= until) throw Invalid("CORRECTION_PLAN_EXPIRED", 409); };
+        var revision = await store.RootRevision(head.State, ct);
+        var read = new QuoteCorrectionReadV1(prior?.Read.ReadId ?? Guid.NewGuid(), a, fact, before.ETag, FactTag(fact),
+            before.Status, revision, latest.State.VersionNo, stop != null, disputed, until);
+        var vector = Digest(new { head.ETag, latest = latest.ETag, first.DecisionDigest, before, observed, active, stop,
+            fact, inventory, effect, grant.ReadScopeVersion, read });
+        if (prior != null && (prior.Read != read || vector != prior.Vector || prior.Authority != observed.AuthorityVersion ||
+            writing && (expected != effect || !prior.Plan!.Orders.SequenceEqual(QuoteFactImpactV1.Orders(inventory)))))
+            throw StaleCorrection();
+        return new(first, before, inventory, new(db.CurrentTenantId, scope.EnvironmentId, s.Access.ActorId, Guid.NewGuid(),
+            at, vector, observed.AuthorityVersion, read, null), effect, publication);
+    }
+
+    internal Task<QuoteCorrectionReadV1> Assessment(Guid root, QuoteAssessmentQueryV1 query, CancellationToken ct) =>
+        OfferRun(async (s, token) =>
+        {
+            if (query == null || query.AssessmentId == Guid.Empty || query.DecisionId == Guid.Empty || query.VersionNo < 1)
+                throw Missing();
+            await s.Store.Hold("offer-business", root, token);
+            var state = await ProtectCorrection(s, root, query, null, false, token);
+            await Acceptances(s).SaveCut(state.Cut, token);
+            return state.Cut.Read;
+        }, ct);
+
+    internal Task<QuoteFactCorrectionInputV1> PreviewCorrection(Guid root, QuoteCorrectionPreviewV1 input, CancellationToken ct) =>
+        OfferRun(async (s, token) =>
+        {
+            if (input == null || input.CorrectionKey == Guid.Empty || input.ReadId == Guid.Empty) throw Missing();
+            var store = Acceptances(s);
+            var prior = await store.ReadCut(s.Access.ActorId, root, input.ReadId, false, token);
+            await s.Store.Hold("offer-business", root, token);
+            var state = await ProtectCorrection(s, root, QueryOf(prior.Read.Assessment), prior, false, token);
+            var plan = new QuoteFactCorrectionInputV1(input.CorrectionKey, Guid.NewGuid(), prior.Read, state.Effect, true,
+                state.Effect == "RESTORED_CURRENT", QuoteFactImpactV1.Orders(state.Inventory), prior.Read.ExpiresAt);
+            await store.SaveCut(state.Cut with { Plan = plan }, token);
+            return plan;
+        }, ct);
+
+    internal Task<QuoteFactCorrectionReceiptV1> Correct(Guid root, QuoteFactCorrectionInputV1 input,
+        QuoteOfferHeadersV1 headers, bool inspect, CancellationToken ct)
+    {
+        var (key, control, factTag) = CorrectionHeaders(headers);
+        var body = OperationsOwnerV1.Freeze(input);
+        return OfferRun(async (s, token) =>
+        {
+            var actor = s.Access.ActorId;
+            var store = Acceptances(s);
+            await s.Store.Hold("offer-command", QuoteIssueStoreV1.Address(actor, key), token);
+            await EngineeringQuoteStoreV1.RequireCommitted(db, token);
+            if (await store.OriginalCorrection(actor, key, token) is { } prior)
+            {
+                await DiscloseCorrection(s, prior, token);
+                if (prior.QuoteId != root || prior.IfMatch != control || prior.FactIfMatch != factTag ||
+                    Digest(prior.Request) != Digest(body)) throw Invalid("COMMAND_KEY_REUSED", 409);
+                return prior;
+            }
+            var hidden = await HiddenCommandCollision(s, key, CommandEntry.Correction, token);
+            s.LockedNewCommand = key;
+            if (body?.Read?.Assessment?.Reference == null || body.Read.Fact == null || body.Orders == null ||
+                body.PlanId == Guid.Empty || !body.CanApply) throw Invalid("QUOTE_COMMAND_INVALID", 400);
+            var read = body.Read;
+            var a = read.Assessment;
+            if (body.CorrectionKey != key || a.QuoteId != root || read.ControlTag != control || read.FactTag != factTag ||
+                read.Fact.DecisionId != a.DecisionId || read.Fact.Revision != a.FactRevision || FactTag(read.Fact) != factTag ||
+                !control.StartsWith($"\"QTN-CONTROL:{root:D}:{a.VersionNo}:", StringComparison.Ordinal))
+                throw Invalid("PRECONDITION_BODY_MISMATCH", 412);
+            var cut = await store.ReadCut(actor, root, body.PlanId, true, token);
+            if (Digest(cut.Plan) != Digest(body)) throw StaleCorrection();
+            await s.Store.Hold("offer-business", root, token);
+            var state = await ProtectCorrection(s, root, QueryOf(a), cut, true, token);
+            var after = state.Control;
+            if (state.Effect == "CURRENT_EFFECT_WITHDRAWN")
+                after = await s.Offers.AppendStop(after, "CORRECT", token);
+            else if (state.Effect == "RESTORED_CURRENT")
+                after = await s.Offers.AppendStop(after, "RESTORE", token);
+            var revision = checked(read.Fact.Revision + 1);
+            var status = a.Evidence == null ? "UNPROVEN" : "PROVEN";
+            var reference = a.Evidence?.Reference ?? read.Fact.Evidence;
+            var fact = new QuoteAcceptanceFactV1(a.DecisionId, revision, status, reference,
+                Digest(new { a.DecisionId, a.DecisionDigest, a.FactDigest, revision, status, evidence = reference, assessment = a.Reference, key }));
+            var r = new QuoteFactCorrectionReceiptV1(root, a.VersionNo, key, control, factTag, body, fact,
+                checked(read.RootRevision + 1), state.Effect, after.ETag, after.Status, false, Guid.NewGuid(), state.Cut.At, actor, "");
+            r = r with { Digest = Digest(r) };
+            await store.AppendCorrection(r, headers, token);
+            var impacts = Impacts(s);
+            await impacts.PublishCorrection(r, token);
+            var publisher = new QuoteResultPublisherV1(db, s.Offers);
+            if (state.Publication != null) await publisher.Publish(state.Publication, after, token);
+            async Task Verify(CancellationToken last)
+            {
+                var head = (await s.Store.Head(root, last))?.Receipt.State ?? throw Missing();
+                if (await store.RootRevision(head, last) != r.RootRevision ||
+                    await s.Offers.Control(root, a.VersionNo, false, last) != after ||
+                    await store.HeadFact(state.First, last) != fact ||
+                    Digest(await store.OriginalCorrection(actor, key, last, own: true)) != Digest(r) ||
+                    Digest(await store.ReadCut(actor, root, body.PlanId, true, last)) != Digest(cut) ||
+                    Digest(await impacts.Read(state.First, last)) != Digest(state.Inventory) ||
+                    state.Publication != null && (await publisher.Head(root, last))?.BodyHash != state.Publication.Wire.BodyHash)
+                    throw OriginalUnavailable();
+                var active = await store.Active(root, last);
+                if (state.Effect == "CURRENT_EFFECT_WITHDRAWN" && active != null ||
+                    state.Effect is "CURRENT_EVIDENCE_ONLY" or "RESTORED_CURRENT" &&
+                    active != new QuoteAcceptanceStoreV1.Pointer(a.DecisionId, fact.Revision)) throw OriginalUnavailable();
+                await impacts.PublishCorrection(r, last, verify: true);
+            }
+            s.Access.AtCommit(Verify);
+            if (hidden) throw Missing();
+            if (inspect)
+            {
+                await authority.ValidateFinalAuthorityAsync(s.Access, actor, token);
+                await s.Access.ValidateLocationKindWindowAsync(token);
+                await s.Validation.Validate(actor, token);
+                throw new OfferCheckRollback();
+            }
+            return r;
+        }, ct);
+    }
+
+    internal async Task<QuoteFactCorrectionCheckV1> CheckCorrection(Guid root, QuoteFactCorrectionInputV1 input,
+        QuoteOfferHeadersV1 headers, CancellationToken ct)
+    {
+        var (key, control, fact) = CorrectionHeaders(headers);
+        QuoteFactCorrectionCheckV1 Reply(string state, QuoteFactCorrectionReceiptV1? r = null, string? reason = null) =>
+            new(state, r, root, key, control, fact, input, reason);
+        try { return Reply("REGISTERED", await Correct(root, input, headers, true, ct)); }
+        catch (OfferCheckRollback) { return Reply("NOT_OBSERVED"); }
+        catch (OfferRolledBack rollback) when (rollback.Refusal.Status is 400 or 409 or 412 or 422)
+        { return Reply("REJECTED", reason: rollback.Refusal.Message); }
+        catch (OfferRolledBack rollback) { throw rollback.Refusal; }
+        catch (OrderPriceCorrectionException e) when (e.Message == "COMMAND_KEY_REUSED")
+        { return Reply("CONFLICT", reason: e.Message); }
+    }
+
     private sealed record AcceptanceTarget(QuoteReceiptV1 Seal, QuoteControlV1 Control, QuoteIssueManifestV1 Manifest,
         QuoteEvidenceBasisV1 Basis);
     private sealed record EvidenceTicket(QuoteEvidenceLookupV1 Lookup, string Observation, string Control, DateTimeOffset Until);
@@ -163,7 +442,8 @@ public sealed partial class FormalQuoteOwnerV1
     // Q19、Q20 和 Q28 在同一锁序中核源。每次重试重新构造参加者，持根后只读已保护的原件。
     private async Task<AcceptanceCut> ProtectAcceptance(OfferSession session, AcceptanceTarget target,
         QuoteAcceptanceAttemptV1 attempt, string voters, EvidenceTicket? ticket, QuoteAcceptanceStoreV1.Plan? plan,
-        QuotePartnerResultV1? current, bool hidden, bool checking, CancellationToken ct)
+        QuotePartnerResultV1? current, bool hidden, bool checking, CancellationToken ct,
+        QuoteFactCorrectionReceiptV1? amendment = null)
     {
         var body = attempt.Request;
         var state = target.Seal.State;
@@ -210,6 +490,11 @@ public sealed partial class FormalQuoteOwnerV1
         }
         async Task Evidence(CancellationToken last)
         {
+            if (amendment != null)
+            {
+                var a = amendment.Request.Read.Assessment;
+                if ((await AssessmentSource(session, id, QueryOf(a), true, last)).Assessment != a) throw StaleCorrection();
+            }
             observed = await HoldEvidence(session, target, lookup, last);
             if (observed.Evidence != body.Evidence || ticket != null && ticket.Observation != Digest(observed))
                 throw EvidenceChanged();
@@ -232,8 +517,15 @@ public sealed partial class FormalQuoteOwnerV1
                 await Acceptances(session).RequireVacant(id, last);
                 if (number > 1) await RequireTerminated(session, id, number - 1, last);
             }
-            else if ((await Acceptances(session).Decision(id, number, last))?.DecisionId != current.Command.EffectId)
-                throw OriginalUnavailable();
+            else
+            {
+                var decisions = Acceptances(session);
+                var first = await decisions.Decision(id, number, last) ?? throw OriginalUnavailable();
+                var fact = amendment?.Fact ?? first.Fact;
+                if (first.DecisionId != current.Command.EffectId || await decisions.HeadFact(first, last) != fact ||
+                    await decisions.Active(id, last) != new QuoteAcceptanceStoreV1.Pointer(first.DecisionId, fact.Revision) ||
+                    await decisions.Disputed(id, number, last)) throw OriginalUnavailable();
+            }
         }
         void Capture(string evidence, BpUseReceipt receipt)
         {
@@ -567,7 +859,7 @@ public sealed partial class FormalQuoteOwnerV1
             await service.QuoteRoute(db, Native, grant, held, ct) != binding.Route) throw QuoteIssueStoreV1.Required();
         var predecessor = await new QuoteResultPublisherV1(db, s.Offers).Head(before.QuoteId, ct) ?? throw Invalid("INCOMPLETE", 409);
         var next = await service.HoldQuotePublication(db, Native, grant, held, binding.Route, seal.State, predecessor, ct,
-            stopFrom: before.Status, stopTo: action == "REJECT" ? "REJECTED" : "WITHDRAWN");
+            stopFrom: before.Status, stopTo: action switch { "REJECT" => "REJECTED", "RESTORE" => "ACCEPTED", _ => "WITHDRAWN" });
         s.Access.AtCommit(next.Verify);
         s.Validation.SourceTerms += at => { if (at >= next.ValidUntil) throw Missing(); };
         return next;
@@ -599,6 +891,8 @@ public sealed partial class FormalQuoteOwnerV1
             {
                 "WITHDRAW" => "control", "NEGOTIATE" => "negotiate", _ => "customer.decide"
             }, token);
+            if (action == "REVOKE_ACCEPTANCE" && attempt.Request?.Evidence?.Reference?.Owner == "AcceptanceFactOwner")
+                throw Invalid("EVIDENCE_ACTION_MISMATCH", 409);
             var negotiating = action == "NEGOTIATE";
             if (negotiating || action == "WITHDRAW")
             {
@@ -807,15 +1101,29 @@ public sealed partial class FormalQuoteOwnerV1
                     var result = await store.Decision(root, number, token);
                     if (result == null || await store.Original(result.RecordedBy, result.CommandKey, token) != result) return null;
                     var use = await PartnerOriginal(db, protection, result.RecordedBy, result.CommandKey, token);
-                    if (use == null || !MatchesAcceptance(result, use, target)) return null;
+                    var accepted = await session.Offers.Control(root, number, false, token, 3) ?? throw OriginalUnavailable();
+                    if (use == null || !MatchesAcceptance(result, use, target with { Control = accepted })) return null;
+                    var chain = await Impacts(session).Chain(result, token);
+                    var current = result.Request;
+                    QuoteFactCorrectionReceiptV1? amendment = null;
+                    if (chain.LastOrDefault() is { } last)
+                    {
+                        amendment = await store.OriginalCorrection(last.RecordedBy, last.CommandKey, token);
+                        if (assessments == null || amendment == null || amendment.ControlTag != target.Control.ETag ||
+                            amendment.Fact.Status != "PROVEN" || amendment.Request.Read.Assessment.Evidence is not { } evidence ||
+                            evidence.Reference != amendment.Fact.Evidence) return null;
+                        current = current with { Evidence = evidence };
+                    }
+                    else if (result.ControlTag != target.Control.ETag) return null;
                     var plan = await store.ReadPlan(result.RecordedBy, root, number, result.Request.PlanId, token);
                     if (plan.Response.Request != result.Request || plan.Response.ControlTag != result.IfMatch) return null;
                     var voters = await approval.CheckQuoteVoters(target.Seal.State, token);
                     var key = Guid.NewGuid();
                     await session.Store.Hold("offer-command", QuoteIssueStoreV1.Address(session.Access.ActorId, key), token);
-                    var proof = await ProtectAcceptance(session, target, new(root, number, key, result.IfMatch, result.Request),
-                        voters, null, plan, use, false, false, token);
-                    return (session.Validation, result, proof.Vector);
+                    var proof = await ProtectAcceptance(session, target, new(root, number, key, result.IfMatch, current),
+                        voters, null, plan, use, false, false, token, amendment);
+                    return (session.Validation, result with { Fact = amendment?.Fact ?? result.Fact, ControlTag = target.Control.ETag },
+                        proof.Vector);
                 }, ct);
             if (cut == null || cut.Value.Validation.ValidatedAt is not { } at) return unknown;
             var decision = cut.Value.Decision;

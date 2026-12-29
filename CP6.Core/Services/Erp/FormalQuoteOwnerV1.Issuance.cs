@@ -46,6 +46,8 @@ public sealed partial class FormalQuoteOwnerV1
                 return await DiscloseIssue(session, issue, token);
             if (await Acceptances(session).OriginalAction(actor, key, token) is { } action)
                 return await DiscloseAction(session, action, token);
+            if (await Acceptances(session).OriginalCorrection(actor, key, token) is { } correction)
+                return await DiscloseCorrection(session, correction, token);
             var result = await Acceptances(session).Original(actor, key, token) ?? throw Missing();
             return await DiscloseAcceptance(session, result, token);
         }, ct);

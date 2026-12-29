@@ -3,7 +3,7 @@ import { createI18n } from 'vue-i18n'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import QuoteIssuePanel from './QuoteIssuePanel.vue'
 import type { QuoteReceipt } from './formalQuoteContract'
-import { matchesOutcome, matchesReceipt, type Acceptance, type ActionReceipt, type PendingAcceptance, type PendingCommand } from './quoteAcceptance'
+import { correctionResult, type CorrectionReceipt, matchesOutcome, matchesReceipt, type Acceptance, type ActionReceipt, type PendingAcceptance, type PendingCommand } from './quoteAcceptance'
 import { quoteOwner } from './quoteDocument'
 import { read as formalReceipt } from './formalQuoteSamples'
 
@@ -270,6 +270,277 @@ async function unknown() {
   expect(saved().status).toBe('UNKNOWN')
   return panel
 }
+describe('丙更正', () => {
+  const assessmentId = crypto.randomUUID()
+  const factTag = '"QTN-ACCEPTANCE-FACT:' + sample.decisionId + ':1"'
+  const assessment = { reference: { owner: 'AcceptanceFactOwner', id: assessmentId, version: '1',
+    digest: 'a'.repeat(64), purpose: 'CORRECTION' }, quoteId: root, versionNo: 1, decisionId: sample.decisionId,
+    decisionDigest: sample.decisionDigest, factRevision: 1, factDigest: sample.fact.digest, finding: 'ACCEPTANCE_UNPROVEN',
+    evidence: null, customerRevocationAsserted: false, reason: '关联文件不足以证明原答复' }
+  const original = { readId: crypto.randomUUID(), assessment, fact: sample.fact, controlTag: sample.controlTag,
+    factTag, status: 'ACCEPTED', rootRevision: 7, latestSealed: 1, stopped: false, disputed: false, expiresAt }
+  const orders = [0, 1].map(() => ({ orderId: crypto.randomUUID(), receiptId: crypto.randomUUID(),
+    allocationId: crypto.randomUUID(), sourceDigest: 'd'.repeat(64) }))
+  const receipt = (): CorrectionReceipt => ({ quoteId: root, versionNo: 1, commandKey: saved().key, ifMatch: sample.controlTag, factIfMatch: factTag,
+    request: saved().input, fact: { ...sample.fact, status: 'UNPROVEN', revision: 2, digest: 'c'.repeat(64) },
+    rootRevision: 8, commercialEffect: 'CURRENT_EFFECT_WITHDRAWN', status: 'WITHDRAWN',
+    controlTag: sample.controlTag.replace(':3"', ':4"'), customerRevocationAsserted: false, eventId: crypto.randomUUID(),
+    recordedAt: sample.recordedAt, recordedBy: sample.recordedBy, digest: 'a'.repeat(64) })
+  async function prepared() {
+    const panel = mountOffer()
+    await flushPromises()
+    api.post.mockImplementation(async (url: string, input) => {
+      if (url.endsWith('/query')) return { data: original }
+      if (url.endsWith('/preview')) return { data: { read: original, planId: crypto.randomUUID(),
+        correctionKey: input.correctionKey, commercialEffect: 'CURRENT_EFFECT_WITHDRAWN', canApply: true,
+        canRestoreCurrent: false, orders, expiresAt } }
+      if (url.endsWith('/check')) return { data: { knowledge: 'NOT_OBSERVED', quoteId: root,
+        commandKey: input.correctionKey, ifMatch: sample.controlTag, factIfMatch: factTag, request: input } }
+      throw Error('模拟提交确认丢失')
+    })
+    await panel.get('[data-correction-decision]').setValue(sample.decisionId.toUpperCase())
+    await panel.get('[data-assessment-id]').setValue(assessmentId)
+    await panel.get('[data-assessment-query]').trigger('click')
+    await flushPromises()
+    expect(panel.text()).toContain(assessment.reason)
+    await panel.get('[data-correction-preview]').trigger('click')
+    await flushPromises()
+    for (const order of orders) expect(panel.text()).toContain(order.orderId)
+    return panel
+  }
+  it('按双标签发送，刷新不重发，内容不全保号，原文核实才清号', async () => {
+    const first = await prepared()
+    await first.get('[data-correction-submit]').trigger('click')
+    await flushPromises()
+    const record = saved()
+    expect(api.post.mock.calls.at(-1)![2].headers).toMatchObject({ 'If-Match': sample.controlTag,
+      'Idempotency-Key': record.key, 'X-Acceptance-Fact-If-Match': factTag })
+    first.unmount()
+    const page = mountOffer()
+    await flushPromises()
+    expect(page.text()).toContain(record.key)
+    for (const result of [{ ...receipt(), fact: null }, { ...receipt(), request: { ...record.input, orders: orders.slice(1) } },
+      { ...receipt(), customerRevocationAsserted: true }, { ...receipt(), factIfMatch: sample.controlTag }]) {
+      api.get.mockResolvedValueOnce({ data: result })
+      await page.get('[data-correction-recover]').trigger('click')
+      await flushPromises()
+      expect(saved().key).toBe(record.key)
+    }
+    api.get.mockResolvedValueOnce({ data: receipt() })
+    await page.get('[data-correction-recover]').trigger('click')
+    await flushPromises()
+    expect(page.get('[data-correction-result]').text()).toContain('未证')
+    expect(localStorage.length).toBe(0)
+    expect(api.post.mock.calls.filter(([url]) => url.endsWith('/acceptance-fact-corrections'))).toHaveLength(1)
+    page.unmount()
+  })
+  it('改评估使预览失效，身份变更不应用迟到结果', async () => {
+    const page = await prepared()
+    await page.get('[data-assessment-id]').setValue(crypto.randomUUID())
+    expect(page.find('[data-correction-submit]').exists()).toBe(false)
+    let done!: (v: unknown) => void
+    api.post.mockImplementationOnce(() => new Promise(resolve => { done = resolve }))
+    await page.get('[data-assessment-query]').trigger('click')
+    api.stamp = '报价乙'
+    window.dispatchEvent(new Event('cp6-auth-changed'))
+    done({ data: original })
+    await flushPromises()
+    expect(page.text()).not.toContain(assessment.reason)
+    page.unmount()
+  })
+  it('丙原件 隔离库实际更正回执的每个必需字段都参与校验', () => {
+    // WP0411C2_Check_rolls_back 的 Web 序列化原件，包含未证状态和原控制前提。
+    const actual: CorrectionReceipt = {
+      "quoteId": "f9ea432f-344f-468c-a369-013865e2287b",
+      "versionNo": 1,
+      "commandKey": "59b9ab90-fe23-4b20-9c3d-e660f15297e5",
+      "ifMatch": "\"QTN-CONTROL:f9ea432f-344f-468c-a369-013865e2287b:1:3\"",
+      "factIfMatch": "\"QTN-ACCEPTANCE-FACT:e192737c-544b-4c7f-a7ca-58322d40101a:1\"",
+      "request": {
+        "correctionKey": "59b9ab90-fe23-4b20-9c3d-e660f15297e5",
+        "planId": "d856340e-3584-4cc1-be31-b0f488deb5d8",
+        "read": {
+          "readId": "fcf54661-aa9d-4d51-abd2-db1db8d4e95b",
+          "assessment": {
+            "reference": {
+              "owner": "AcceptanceFactOwner",
+              "id": "0fd8cc22-2767-477e-a07d-9659ea3e32bb",
+              "version": "1",
+              "digest": "762865c9e46fa8efc7c846a776103bf465f2a43f69097fd6d6d31cf5f3db883e",
+              "purpose": "CORRECTION"
+            },
+            "quoteId": "f9ea432f-344f-468c-a369-013865e2287b",
+            "versionNo": 1,
+            "decisionId": "e192737c-544b-4c7f-a7ca-58322d40101a",
+            "decisionDigest": "b94bcb2bf5cdf10ef4b0a6c499a07d80f1246c8cbaf52a7c927d19166b820fde",
+            "factRevision": 1,
+            "factDigest": "7e8eb2c2a99d94093683bf2832dd8fef952d12be34c80f4baf6ea71c7acab97a",
+            "finding": "ACCEPTANCE_UNPROVEN",
+            "evidence": null,
+            "customerRevocationAsserted": false,
+            "reason": "核对原版客户整版答复"
+          },
+          "fact": {
+            "decisionId": "e192737c-544b-4c7f-a7ca-58322d40101a",
+            "revision": 1,
+            "status": "PROVEN",
+            "evidence": {
+              "owner": "CustomerEvidenceOwner",
+              "id": "dde3329b-786f-4c39-818c-7f6265c52627",
+              "version": "1",
+              "digest": "a16b15a69b95ada47bb2b3d1762b80b98384724b40af58eb2394ec8235dcca3c",
+              "purpose": "ACCEPT"
+            },
+            "digest": "7e8eb2c2a99d94093683bf2832dd8fef952d12be34c80f4baf6ea71c7acab97a"
+          },
+          "controlTag": "\"QTN-CONTROL:f9ea432f-344f-468c-a369-013865e2287b:1:3\"",
+          "factTag": "\"QTN-ACCEPTANCE-FACT:e192737c-544b-4c7f-a7ca-58322d40101a:1\"",
+          "status": "ACCEPTED",
+          "rootRevision": 6,
+          "latestSealed": 1,
+          "stopped": false,
+          "disputed": false,
+          "expiresAt": "2026-12-29T17:52:03.654961+00:00"
+        },
+        "commercialEffect": "CURRENT_EFFECT_WITHDRAWN",
+        "canApply": true,
+        "canRestoreCurrent": false,
+        "orders": [],
+        "expiresAt": "2026-12-29T17:52:03.654961+00:00"
+      },
+      "fact": {
+        "decisionId": "e192737c-544b-4c7f-a7ca-58322d40101a",
+        "revision": 2,
+        "status": "UNPROVEN",
+        "evidence": {
+          "owner": "CustomerEvidenceOwner",
+          "id": "dde3329b-786f-4c39-818c-7f6265c52627",
+          "version": "1",
+          "digest": "a16b15a69b95ada47bb2b3d1762b80b98384724b40af58eb2394ec8235dcca3c",
+          "purpose": "ACCEPT"
+        },
+        "digest": "d2e0dfc33545b351f99a059bb1d088bf4caa5ba4bf48fb21861d058ca7e90f91"
+      },
+      "rootRevision": 7,
+      "commercialEffect": "CURRENT_EFFECT_WITHDRAWN",
+      "controlTag": "\"QTN-CONTROL:f9ea432f-344f-468c-a369-013865e2287b:1:4\"",
+      "status": "WITHDRAWN",
+      "customerRevocationAsserted": false,
+      "eventId": "fc88300c-1915-42cf-bf4b-61baa33be364",
+      "recordedAt": "2026-12-29T17:42:05.529073+00:00",
+      "recordedBy": "a7ab357a-8ace-45e1-bf06-38837a42bddf",
+      "digest": "0366236458be75fe25679b0568fe13f76fd4e4e29af94cd84dfea90e84dfabd0"
+    }
+    const current: QuoteReceipt = { ...head, quoteId: actual.quoteId,
+      recoveryScope: { ...head.recoveryScope!, actorId: actual.recordedBy } }
+    const intent = { stamp: quoteOwner(current), root: current.quoteId, key: actual.commandKey,
+      sent: true as const, input: structuredClone(actual.request) }
+    expect(correctionResult(intent, actual, current)).toBe(true)
+    const walk = (value: object, path: string[]) => {
+      for (const [field, child] of Object.entries(value)) {
+        if (child == null) continue
+        if (typeof child === 'object' && !Array.isArray(child)) walk(child, [...path, field])
+        const changed = structuredClone(actual)
+        const parent = path.reduce<object>((root, name) => Reflect.get(root, name), changed)
+        Reflect.deleteProperty(parent, field)
+        expect(correctionResult(intent, changed, current), [...path, field].join('.')).toBe(false)
+      }
+    }
+    walk(actual, [])
+  })
+  it('丙核查 逐项缺字段和双方同缺均保号，完整回执才能清除', async () => {
+    const page = await prepared()
+    await page.get('[data-correction-submit]').trigger('click')
+    await flushPromises()
+    const original = saved()
+    const result = receipt()
+    expect(correctionResult(original, result, head)).toBe(true)
+    for (const name of ['commandKey', 'fact', 'controlTag', 'recordedAt', 'rootRevision', 'factIfMatch', 'eventId', 'request']) {
+      const r = structuredClone(result)
+      Reflect.deleteProperty(r, name)
+      expect(correctionResult(original, r, head), name).toBe(false)
+    }
+    for (const select of [
+      (p: typeof original.input) => p, (p: typeof original.input) => p.read, (p: typeof original.input) => p.read.assessment,
+      (p: typeof original.input) => p.read.assessment.reference, (p: typeof original.input) => p.read.fact,
+      (p: typeof original.input) => p.orders[1],
+    ]) {
+      for (const name of Object.keys(select(original.input))) {
+        if (name === 'evidence' && select(original.input).evidence === null) continue
+        const i = structuredClone(original)
+        const r = structuredClone(result)
+        Reflect.deleteProperty(select(r.request), name)
+        expect(correctionResult(i, r, head), name).toBe(false)
+        Reflect.deleteProperty(select(i.input), name)
+        expect(correctionResult(i, r, head), name).toBe(false)
+      }
+    }
+    page.unmount()
+  })
+  it.each([
+    [400, 'QUOTE_COMMAND_INVALID', true], [404, 'RESOURCE_NOT_FOUND', false], [409, 'COMMAND_KEY_REUSED', false],
+    [409, 'CORRECTION_PLAN_EXPIRED', true], [412, 'CORRECTION_PLAN_STALE', true], [422, 'ACCEPTANCE_EVIDENCE_REQUIRED', true],
+    [503, 'TECHNICAL_RETRY', false], [503, 'OPERATIONS_OUTCOME_UNKNOWN', false],
+  ] as const)('丙核查 首发和重试 %s %s 的去留', async (status, code, clear) => {
+    for (const retry of [false, true]) {
+      localStorage.clear()
+      const page = await prepared()
+      const check = async (_url: string, input: { correctionKey: string }) => ({ data: { knowledge: 'NOT_OBSERVED',
+        quoteId: root, commandKey: input.correctionKey, ifMatch: sample.controlTag, factIfMatch: factTag, request: input } })
+      const reject = () => Promise.reject(failure(status, code, clear || code === 'TECHNICAL_RETRY'))
+      api.post.mockImplementationOnce(check).mockImplementationOnce(retry ? () => Promise.reject(Error()) : reject)
+      await page.get('[data-correction-submit]').trigger('click')
+      await flushPromises()
+      if (retry) {
+        const i = saved()
+        api.post.mockImplementationOnce(check)
+        await page.get('[data-correction-check]').trigger('click')
+        await flushPromises()
+        api.post.mockImplementationOnce(check).mockImplementationOnce(reject)
+        await page.get('[data-correction-retry]').trigger('click')
+        await flushPromises()
+        expect(saved()).toEqual(i)
+        expect(api.post.mock.calls.at(-1)![2].headers['Idempotency-Key']).toBe(i.key)
+      }
+      expect(localStorage.length).toBe(!retry && clear ? 0 : 1)
+      page.unmount()
+    }
+  })
+  it('丙核查 过期再次确认后本人结束，旧预览不能沿用', async () => {
+    const page = await prepared()
+    await page.get('[data-correction-submit]').trigger('click')
+    await flushPromises()
+    const check = { data: { commandKey: saved().key, quoteId: root, ifMatch: sample.controlTag, factIfMatch: factTag,
+      request: saved().input, knowledge: 'REJECTED', reason: 'CORRECTION_PLAN_EXPIRED' } }
+    api.post.mockResolvedValueOnce(check).mockResolvedValueOnce(check)
+    await page.get('[data-correction-check]').trigger('click')
+    await flushPromises()
+    expect(localStorage.length).toBe(1)
+    await page.get('[data-correction-end]').trigger('click')
+    await flushPromises()
+    expect(localStorage.length).toBe(0)
+    expect(page.find('[data-correction-submit]').exists()).toBe(false)
+    page.unmount()
+  })
+  it('重试前核对原文，重试撤权保留未决编号', async () => {
+    const page = await prepared()
+    await page.get('[data-correction-submit]').trigger('click')
+    await flushPromises()
+    const record = saved()
+    await page.get('[data-correction-check]').trigger('click')
+    await flushPromises()
+    api.post.mockImplementationOnce(async (_url, input) => ({ data: { knowledge: 'NOT_OBSERVED', quoteId: root,
+      commandKey: input.correctionKey, ifMatch: sample.controlTag, factIfMatch: factTag, request: input } }))
+      .mockRejectedValueOnce(failure(404, 'RESOURCE_NOT_FOUND'))
+    await page.get('[data-correction-retry]').trigger('click')
+    await flushPromises()
+    expect(api.post.mock.calls.at(-1)![1]).toEqual(record.input)
+    expect(saved().key).toBe(record.key)
+    expect(page.text()).not.toContain(assessment.reason)
+    page.unmount()
+  })
+})
+
 describe('整版接受', () => {
   it('停止与再谈真实回执逐叶核对，两侧同缺和单侧缺均拒绝', () => {
     for (const r of actions) {

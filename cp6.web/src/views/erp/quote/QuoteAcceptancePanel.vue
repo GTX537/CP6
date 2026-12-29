@@ -44,7 +44,7 @@
         </button>
       </div>
     </template>
-    <template v-else-if="head.versionNo > 0 && !company && !stopped && !currentChange">
+    <template v-else-if="!pendingFix && head.versionNo > 0 && !company && !stopped && !currentChange">
       <p>{{ t('仅登记客户对已签发整版报价的答复，不创建订单，不占用数量。') }}</p>
       <div class="actions">
         <label>{{ t('客户证据编号') }}
@@ -79,7 +79,7 @@
         </button>
       </div>
     </template>
-    <template v-if="!pending && currentChange?.action !== 'NEGOTIATE'">
+    <template v-if="!pending && !pendingFix && currentChange?.action !== 'NEGOTIATE'">
       <div class="actions">
         <button v-if="!currentResult && !currentChange && !stopped && currentRead?.knowledge !== 'KNOWN'" type="button"
           data-quote-withdraw :disabled="busy" @click="choose('WITHDRAW')">{{ t('公司撤回') }}</button>
@@ -98,6 +98,46 @@
         </div>
       </div>
     </template>
+    <fieldset v-if="!pending" class="confirmation">
+      <legend>{{ t('更正接受证据') }}</legend>
+      <p>{{ t('只更正证据，保留客户原决定及已办订单。') }}</p>
+      <div v-if="pendingFix" class="actions">
+        <span>{{ t('原操作编号') }} <code>{{ pendingFix.key }}</code></span>
+        <button type="button" data-correction-recover :disabled="busy" @click="recoverFix">{{ t('查回更正结果') }}</button>
+        <button type="button" data-correction-check :disabled="busy" @click="checkFix('read')">{{ t('核对更正请求') }}</button>
+        <button v-if="retryable" type="button" data-correction-retry :disabled="busy" @click="checkFix('retry')">{{ t('按原编号重试更正') }}</button>
+        <button v-if="terminal" type="button" data-correction-end :disabled="busy" @click="checkFix('end')">{{ t('再次核对并结束更正') }}</button>
+      </div>
+      <template v-else>
+        <div class="actions">
+          <label>{{ t('原版号') }}<input v-model.number="fixVersion" data-correction-version type="number" min="1" :max="head.versionNo" :disabled="busy"></label>
+          <label>{{ t('原接受决定编号') }}<input v-model.trim="fixDecision" data-correction-decision maxlength="36" :disabled="busy"></label>
+          <label>{{ t('专业评估编号') }}<input v-model.trim="assessmentId" data-assessment-id maxlength="36" :disabled="busy"></label>
+          <button type="button" data-assessment-query :disabled="busy || !canQueryFix" @click="lookupFix">{{ t('查询原评估') }}</button>
+        </div>
+        <template v-if="assessment">
+          <p>{{ t('客户决定') }} · {{ t('整版接受') }} · {{ assessment.assessment.decisionId }}</p>
+          <p>{{ t('原事实修订') }} {{ assessment.fact.revision }} · {{ t(assessment.fact.status === 'PROVEN' ? '已证' : '未证') }}
+            · {{ t('当前封存版') }} {{ assessment.latestSealed }} · {{ t('独立停止') }} {{ t(assessment.stopped ? '有' : '无') }}</p>
+          <p>{{ t(assessment.assessment.finding === 'ACCEPTANCE_UNPROVEN' ? '原证据无法证明接受' : '替换历史佐证') }}
+            · {{ assessment.assessment.reason }} <code>{{ assessment.assessment.evidence?.reference.id }}</code></p>
+          <p v-if="assessment.disputed">{{ t('存在未解争议，当前效力未确认') }}</p>
+          <button type="button" data-correction-preview :disabled="busy" @click="previewFix">{{ t('预览全部订单影响') }}</button>
+        </template>
+        <template v-if="fixPlan">
+          <p>{{ t(effects[fixPlan.commercialEffect]) }} · {{ t('可恢复当前接受') }} {{ t(fixPlan.canRestoreCurrent ? '是' : '否') }}
+            · {{ t('涉及订单数') }} {{ fixPlan.orders.length }}</p>
+          <ul><li v-for="o in fixPlan.orders" :key="o.orderId">
+            {{ t('订单') }} {{ o.orderId }} · {{ t('采用回执') }} {{ o.receiptId }} · {{ t('分配') }} {{ o.allocationId }}
+            · {{ t(fixPlan.read.assessment.evidence ? '须由订单方重新核实' : '阻断依赖此证据的新操作') }}
+          </li></ul>
+          <button type="button" data-correction-submit :disabled="busy || !fixPlan.canApply" @click="submitFix">{{ t('确认更正证据') }}</button>
+        </template>
+      </template>
+      <p v-if="fixResult" data-correction-result>{{ t('已更正证据') }} · {{ t('原决定') }} {{ fixResult.fact.decisionId }}
+        · {{ t(fixResult.fact.status === 'PROVEN' ? '已证' : '未证') }} · {{ t('事实修订') }} {{ fixResult.fact.revision }}
+        · {{ t(effects[fixResult.commercialEffect]) }}</p>
+    </fieldset>
     <p v-if="message" role="status">{{ t(message) }}</p>
   </section>
 </template>
@@ -112,6 +152,8 @@ import type { QuoteReceipt, QuoteReply } from './formalQuoteContract'
 import { quoteOwner, useQuoteIdentity, validPublic, type PublicDocument } from './quoteDocument'
 import { noStore, transformResponse } from './quoteDownload'
 import {
+  validAssessment, validCorrection, validPendingCorrection, correctionMatches, correctionResult, effects,
+  type CorrectionRead, type CorrectionPlan, type PendingCorrection, type CorrectionReceipt, type CorrectionCheck,
   matchesCommand, matchesOutcome, validCommand, validControl, validCurrent, validHistory, validPlan, validRead, validStopHistory,
   type Acceptance, type AcceptanceCheck, type AcceptanceCurrent, type AcceptancePlan, type EvidenceRead, type PendingAcceptance,
   type ActionReceipt, type CompanyAction, type Outcome, type PendingCommand, type PendingCompany, type QuoteControl,
@@ -157,6 +199,11 @@ const lockError = '无法取得页面锁，请在支持页面锁的安全浏览�
 const verifyError = '核对失败，请保留原编号并稍后查回'
 const uncertain = '接受结果未确认，请按原编号查回'
 const reasons: Record<string, string> = {
+  ASSESSMENT_UNAVAILABLE: '专业评估来源暂不可用，请稍后核对',
+  ASSESSMENT_UNPROVEN: '无法核实专业评估，请核对评估原件和客户证据',
+  CORRECTION_PLAN_STALE: '报价、证据或订单影响已改变，请重新查询评估',
+  CORRECTION_PLAN_EXPIRED: '更正预览已过期，请重新查询评估',
+  PRECONDITION_BODY_MISMATCH: '控制和证据版本不匹配，请重新核对评估',
   QUOTE_NOT_REJECTABLE: '只能登记客户对已签发且未接受报价的拒绝，请核对版本',
   QUOTE_NOT_ACCEPTED: '本版没有可撤销的客户接受，请核对答复和决定历史',
   CUSTOMER_REVOCATION_REQUIRED: '客户已接受，公司不能撤回。请凭客户的真实撤销答复办理',
@@ -188,6 +235,141 @@ const reasons: Record<string, string> = {
 let sequence = 0
 let alive = true
 const active = (seq: number) => alive && visible.value && !!login && login === identityStamp() && seq === sequence
+const fixSlot = () => 'cp6.quote.correction.v1/' + owner.value + '/' + root()
+const fixPath = () => base() + '/acceptance-fact-corrections'
+const fixVersion = ref(props.head.versionNo)
+const fixDecision = ref('')
+const assessmentId = ref('')
+const assessment = ref<CorrectionRead>()
+const fixPlan = ref<CorrectionPlan>()
+const fixResult = ref<CorrectionReceipt>()
+const pendingFix = ref<PendingCorrection>()
+const canQueryFix = computed(() => Number.isSafeInteger(fixVersion.value) && fixVersion.value > 0 &&
+  fixVersion.value <= props.head.versionNo && !!id(fixDecision.value) && !!id(assessmentId.value))
+const fixConfig = (i: PendingCorrection) => ({ headers: { 'Idempotency-Key': i.key, 'If-Match': i.input.read.controlTag,
+  'X-Acceptance-Fact-If-Match': i.input.read.factTag }, transformResponse })
+function loadFix() {
+  const raw = localStorage.getItem(fixSlot())
+  if (raw == null) return
+  const i = JSON.parse(raw) as PendingCorrection
+  if (!validPendingCorrection(i, props.head)) throw Error(storageError)
+  return i
+}
+function sameFix(i?: PendingCorrection) {
+  const stored = loadFix()
+  if (!i && !stored || i && stored && validPendingCorrection(i, props.head) && same(i, stored)) return true
+  sync()
+  return false
+}
+function lookupFix() {
+  if (!canQueryFix.value) return
+  const query = { versionNo: fixVersion.value, decisionId: id(fixDecision.value)!, assessmentId: id(assessmentId.value)! }
+  assessment.value = fixPlan.value = fixResult.value = undefined
+  return run(async seq => {
+    const r = (await http.post<never, QuoteReply<CorrectionRead>>(fixPath() + '/query', query, { transformResponse })).data
+    if (!active(seq)) return
+    if (!validAssessment(r, props.head, query.versionNo, query.decisionId, query.assessmentId)) { message.value = verifyError; return }
+    assessment.value = r
+  })
+}
+function previewFix() {
+  const original = assessment.value
+  if (!original) return
+  fixPlan.value = undefined
+  return run(async seq => {
+    const key = crypto.randomUUID()
+    const p = (await http.post<never, QuoteReply<CorrectionPlan>>(fixPath() + '/preview',
+      { readId: original.readId, correctionKey: key }, { transformResponse })).data
+    if (!active(seq) || assessment.value !== original) return
+    if (!validCorrection(p, props.head, original, key)) { message.value = verifyError; return }
+    fixPlan.value = p
+  })
+}
+function clearFix(i: PendingCorrection) {
+  if (!sameFix(i)) return
+  localStorage.removeItem(fixSlot())
+  pendingFix.value = assessment.value = fixPlan.value = undefined
+  retryable.value = terminal.value = false
+}
+function showFix(i: PendingCorrection, r: CorrectionReceipt) {
+  if (!correctionResult(i, r, props.head)) { message.value = verifyError; return false }
+  fixResult.value = r
+  currentRead.value = plan.value = read.value = undefined
+  return true
+}
+async function sendFix(i: PendingCorrection, seq: number, first: boolean) {
+  retryable.value = terminal.value = false
+  let reply: QuoteReply<CorrectionReceipt>
+  try { reply = await http.post<never, QuoteReply<CorrectionReceipt>>(fixPath(), i.input, fixConfig(i)) }
+  catch (error) {
+    if (!active(seq) || !sameFix(i)) return
+    const f = failure(error)
+    explain(error, '更正结果未确认，请保留原编号并查回')
+    if (first && f && [400, 409, 412, 422, 428].includes(f.status) && f.code !== 'COMMAND_KEY_REUSED' &&
+        f.data.noEffectProven === true && Object.hasOwn(f.data, 'commandKey') && id(f.data.commandKey) === i.key) {
+      clearFix(i)
+      if (!Object.hasOwn(reasons, f.code)) message.value = '未登记更正，请重新核对原评估'
+    }
+    return
+  }
+  if (active(seq) && sameFix(i) && showFix(i, reply.data)) clearFix(i)
+}
+async function verifyFix(i: PendingCorrection) {
+  const r = (await http.post<never, QuoteReply<CorrectionCheck>>(fixPath() + '/check', i.input, fixConfig(i))).data
+  return correctionMatches(i, r, props.head) ? r : undefined
+}
+function submitFix() {
+  const p = fixPlan.value
+  if (!p || pendingFix.value || !assessment.value || !validCorrection(p, props.head, assessment.value, p.correctionKey)) return
+  const i: PendingCorrection = { stamp: owner.value, key: p.correctionKey, root: root(), input: clone(p), sent: true }
+  return run(seq => locked(seq, async () => {
+    if (!sameFix() || !unchanged()) return
+    const r = await verifyFix(i)
+    if (!active(seq) || !sameFix() || !unchanged() || fixPlan.value !== p) return
+    if (r?.knowledge === 'REGISTERED' && r.result) { if (showFix(i, r.result)) fixPlan.value = undefined; return }
+    if (r?.knowledge !== 'NOT_OBSERVED' || r.result != null || r.reason != null) {
+      fixPlan.value = undefined
+      message.value = reasons[r?.reason ?? ''] ?? '当前条件已变化，请重新查询评估'
+      return
+    }
+    localStorage.setItem(fixSlot(), JSON.stringify(i))
+    pendingFix.value = i
+    await sendFix(i, seq, true)
+  }))
+}
+function recoverFix() {
+  const i = pendingFix.value
+  if (!i) return
+  return run(async seq => {
+    const r = (await http.get<never, QuoteReply<CorrectionReceipt>>('/main/v1/quotations/commands/' + i.key, { transformResponse })).data
+    if (active(seq) && sameFix(i) && showFix(i, r)) await locked(seq, async () => clearFix(i))
+  })
+}
+function checkFix(mode: 'read' | 'retry' | 'end') {
+  const i = pendingFix.value
+  if (!i) return
+  const verify = async (seq: number) => {
+    retryable.value = terminal.value = false
+    const r = await verifyFix(i)
+    if (!active(seq) || !sameFix(i)) return
+    if (r?.knowledge === 'REGISTERED' && r.result && !r.reason && showFix(i, r.result)) {
+      if (mode === 'read') await locked(seq, async () => clearFix(i))
+      else clearFix(i)
+      return
+    }
+    if (r?.knowledge === 'NOT_OBSERVED' && r.result == null && r.reason == null) {
+      if (mode === 'retry') await sendFix(i, seq, false)
+      else { retryable.value = true; message.value = '尚未查到更正，可以按原编号重试' }
+      return
+    }
+    if (r?.knowledge === 'REJECTED' && !r.result && (r.reason === 'CORRECTION_PLAN_EXPIRED' || r.reason === 'CORRECTION_PLAN_STALE')) {
+      if (mode === 'end') { clearFix(i); message.value = '已核实未登记，请重新查询评估'; return }
+      terminal.value = true
+    }
+    message.value = reasons[r?.reason ?? ''] ?? verifyError
+  }
+  return run(seq => mode === 'read' ? verify(seq) : locked(seq, () => verify(seq)))
+}
 function invalidate() {
   sequence++
   busy.value = retryable.value = terminal.value = false
@@ -195,6 +377,7 @@ function invalidate() {
   plan.value = undefined
 }
 function conceal() {
+  assessment.value = fixPlan.value = fixResult.value = undefined
   historical.value = result.value = currentRead.value = read.value = plan.value = undefined
   stopped.value = change.value = company.value = undefined
   reason.value = ''
@@ -211,10 +394,12 @@ function sync() {
   invalidate()
   conceal()
   evidenceId.value = renewal.value = ''
-  pending.value = undefined
+  pending.value = pendingFix.value = undefined
+  fixVersion.value = props.head.versionNo
+  fixDecision.value = assessmentId.value = ''
   visible.value = !!owner.value && !!root() && !!login && login === identityStamp()
   if (visible.value) {
-    try { pending.value = load() } catch { blocked.value = true; visible.value = false }
+    try { pending.value = load(); pendingFix.value = loadFix() } catch { blocked.value = true; visible.value = false }
   }
 }
 function unchanged(i?: PendingCommand) {
@@ -224,8 +409,12 @@ function unchanged(i?: PendingCommand) {
   return false
 }
 function storageChanged(event: StorageEvent) {
-  if (!event.key || event.key === slot() || login !== identityStamp()) sync()
+  if (!event.key || event.key === slot() || event.key === fixSlot() || login !== identityStamp()) sync()
 }
+watch([fixDecision, assessmentId, fixVersion], () => {
+  invalidate()
+  assessment.value = fixPlan.value = fixResult.value = undefined
+}, { flush: 'sync' })
 watch(evidenceId, () => { invalidate(); read.value = undefined; renewal.value = '' }, { flush: 'sync' })
 watch(reason, invalidate, { flush: 'sync' })
 watch(renewal, invalidate, { flush: 'sync' })
@@ -261,7 +450,7 @@ async function run(work: (seq: number) => Promise<void>) {
     if (error instanceof DOMException || error instanceof SyntaxError || error instanceof Error && error.message === storageError) {
       blocked.value = true
       conceal()
-    } else explain(error, pending.value ? verifyError : '查询失败，请稍后重新核对')
+    } else explain(error, pending.value || pendingFix.value ? verifyError : '查询失败，请稍后重新核对')
   } finally { if (active(seq)) busy.value = false }
 }
 async function locked(seq: number, work: () => Promise<void>) {
@@ -518,7 +707,8 @@ function history() {
         stop && (!validStopHistory(stop, props.head, doc) || (stop.action === 'REVOKE_ACCEPTANCE') !== !!accepted) ||
         currentResult.value && !same(currentResult.value, accepted) ||
         currentChange.value && currentChange.value.action !== 'NEGOTIATE' && !same(currentChange.value, stop) ||
-        currentRead.value?.knowledge === 'KNOWN' && !same(currentRead.value.fact, accepted?.fact)) {
+        currentRead.value?.knowledge === 'KNOWN' && (currentRead.value.fact?.revision === 1
+          ? !same(currentRead.value.fact, accepted?.fact) : id(currentRead.value.fact?.decisionId) !== id(accepted?.decisionId))) {
       message.value = '历史原件未确认，请重新核对'
       return
     }

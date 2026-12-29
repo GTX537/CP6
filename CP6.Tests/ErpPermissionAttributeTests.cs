@@ -69,6 +69,10 @@ public class ErpPermissionAttributeTests
 
     private static readonly Dictionary<(string Verb, string Template), string> QuoteAcceptance = new()
     {
+        [("POST", "{id:guid}/acceptance-fact-corrections/query")] = "acceptance-fact.correct",
+        [("POST", "{id:guid}/acceptance-fact-corrections/preview")] = "acceptance-fact.correct",
+        [("POST", "{id:guid}/acceptance-fact-corrections")] = "acceptance-fact.correct",
+        [("POST", "{id:guid}/acceptance-fact-corrections/check")] = "command.read",
         [("POST", "{id:guid}/customer-evidence/query")] = "customer.evidence.read",
         [("POST", "{id:guid}/versions/{versionNo:long}/customer-decision-preview")] = "customer.decide",
         [("POST", "{id:guid}/versions/{versionNo:long}/customer-decisions")] = "customer.decide",

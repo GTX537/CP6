@@ -63,6 +63,26 @@ public sealed class QuoteAcceptanceController(FormalQuoteOwnerV1 owner) : Contro
     public Task<IActionResult> Current(Guid id, [FromBody] QuoteCurrentQueryV1 input, CancellationToken ct) =>
         Reply(() => owner.CurrentAcceptance(id, input.VersionNo, ct));
 
+    [HttpPost("{id:guid}/acceptance-fact-corrections/query")]
+    [RequirePermission(FormalQuoteOwnerV1.Resource, "acceptance-fact.correct", HideDeniedResource = true)]
+    public Task<IActionResult> Assessment(Guid id, [FromBody] QuoteAssessmentQueryV1 input, CancellationToken ct) =>
+        Reply(() => owner.Assessment(id, input, ct));
+
+    [HttpPost("{id:guid}/acceptance-fact-corrections/preview")]
+    [RequirePermission(FormalQuoteOwnerV1.Resource, "acceptance-fact.correct", HideDeniedResource = true)]
+    public Task<IActionResult> PreviewCorrection(Guid id, [FromBody] QuoteCorrectionPreviewV1 input, CancellationToken ct) =>
+        Reply(() => owner.PreviewCorrection(id, input, ct));
+
+    [HttpPost("{id:guid}/acceptance-fact-corrections")]
+    [RequirePermission(FormalQuoteOwnerV1.Resource, "acceptance-fact.correct", HideDeniedResource = true, AllowQuoteRecovery = true)]
+    public Task<IActionResult> Correct(Guid id, [FromBody] QuoteFactCorrectionInputV1 input, CancellationToken ct) =>
+        Reply(() => owner.Correct(id, input, Headers(), false, ct));
+
+    [HttpPost("{id:guid}/acceptance-fact-corrections/check")]
+    [RequirePermission(FormalQuoteOwnerV1.Resource, "command.read", HideDeniedResource = true)]
+    public Task<IActionResult> CheckCorrection(Guid id, [FromBody] QuoteFactCorrectionInputV1 input, CancellationToken ct) =>
+        Reply(() => owner.CheckCorrection(id, input, Headers(), ct));
+
     private string[] Values(string name) => Request.Headers[name].Select(v => v ?? "").ToArray();
     private QuoteOfferHeadersV1 Headers() => new(Values("If-Match"), Values("X-Intent-If-Match"),
         Values("X-Acceptance-Fact-If-Match"), Values("Idempotency-Key"));

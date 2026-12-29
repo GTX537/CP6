@@ -271,7 +271,7 @@ catalog 的身份目录和依赖检查 2/2。按 TRX 用例名取末次结果，
 |---|---|
 |正二、反一，AC077–081|red 缺迁移，拒绝及撤销证据不被甲段接受。actions-pg 首次 9/12。checks-pg 对变化和新增输入 9/9。Reject_requires 核动作错、缺证、仅改时间、旧接受许可、同号异体、40001 和确认丢失。Revoke_preserves 核原号、首个事实和历史原件。Expired_and_frozen 核过期、伙伴冻结及旧价格失效仍能停止，漏写决定后全笔回滚。|
 |AC149–151|Two_orders_before_stop 与 Stop_before_second_adoption 两个先后，核两份在用来源、逐单影响、不新办、在用不替代。Acceptance_wins 和 Withdrawal_wins 证明接受和公司撤回只有一个成功。Seal_first 和 Withdrawal_first 验证未撤回不能封存，先明确撤回才可封存，后继稿须重新审批。Negotiate_after_rejection 按新价重取工程结论后重新送审并封存，前版摘要不变。|
-|AC198、204|Unproven_alone 在单独的临时库放开首事实的两条检查，仅用于模拟丙段未证修订和撤下控制。原版仅失效力不能替代，真实客户撤销后仍需完整采用清单，缺清单拒绝，复原后封存成功。产品未放开首事实约束，未交付丙段更正。|
+|AC198、204|Unproven_alone 在单独的临时库放开首事实的两条检查，仅用于模拟丙段未证修订和撤下控制。原版仅失效力不能替代，真实客户撤销后仍需完整采用清单，缺清单拒绝，复原后封存成功。当时产品未放开首事实约束。丙段实测见下文。|
 |原链和回归|Intake_rejection 验证 DRAFT、ISSUED、REJECTED、新版 DRAFT 连续四条，原三条不变。related-pg 6/6，含甲段普通组成员、证据和旧预览、后继工作稿、模拟已封后继后停止历史版、受理续证、签发和原件下载。|
 |迁移与目录|migration-pg 1/1，14 类旧原件摘要、直接权限、纯成员及撤组。catalog-pg 2/2，身份目录与依赖逐项一致。|
 |动作和路由|perms 18/18，控制器按 HTTP 动词和模板逐一核对，菜单动作精确匹配，既有角色授权集合不变。|
@@ -314,11 +314,82 @@ catalog 的身份目录和依赖检查 2/2。按 TRX 用例名取末次结果，
 
 证据根 D:/CP6-test-artifacts/WP04-11/c-20261229T153142Z。red-pg 两条新例在读取旧封闭合同处失败，red-ui 两条缺输入框。renew-build 十项目 Release，316 条警告，零错误。renew-pg/results/p001.trx 6/6、无跳过。WP0411C1_Intake_renegotiation_pins_renewal_until_acceptance 先把验时时钟推进一天验证拒绝，再置于原证明右端与续证有效窗口交集。实跑拒绝后协商、错号、未选、次份续证替换、到期、显式保存、审批、封存查回、签发与接受、解除映射后的保存拒绝。WP0411C1_Manual_and_independent_issue_cannot_select_a_renewal 验直报和独立用途。另验 WP0411B_Intake_rejection、WP0411A3_Intake、WP0441C_Manual_issue、WP0442_Expired_LINKED。未实测外部机构或所有来源同时跨日。renew-ui 7 项通过，379 项不在筛选范围。renew-type 退出 0。测试按本段逐步取锁，见 steps.log。
 
+## 丙段二　接受证据更正
+
+第一块独立提交 `769cfa2b01adddca807a86f7f38c6b17183b7823`。本段沿用原接受决定、正式文件、量价、订单和分配。更正新增的是证据修订，不替客户作撤销决定，不创建交易用途，不发赢单。I18 由独立提供方按租户、环境、经办人、根、原版、决定和评估编号返回有权读取的评估。无注册时拒绝，隔离库中的 I18 和 I08 使用预置材料及同一原生事务，未注册到生产。更正为已证时还要按 I08 核实同一客户、文件、代表、时间和整版内容，不能仅改答复时间。
+
+### 原件与并发
+
+- Q42 写 CORRECTION_READ，Q43 在同一报价根上重核原评估和原始接受，展示全部采用回执和分配，写 CORRECTION。两类计划都绑定经办人、当前事实、控制标签、工作稿、最新封版、独立停止、活跃接受、采用集合、授权及评估版本。提交前使用共同数据库时点复读。只有持锁且证据完整的计划可以执行。数据库允许无协调方的 UNPROVEN 读记录，禁止附带伪证明，也不允许派生可执行计划。
+- Q44 在共同原号锁内先核已提交终态和读权。同号异体或不同有效前提头返回 COMMAND_KEY_REUSED。保留实际收到的控制、事实、空意图头以及原号，受保护原件另绑定规范化头、方法、路由和完整正文。Fact 标签准确绑定原决定和正整数修订。缺少前提返回 428，弱标签、列表、重复、星号或控制字符返回 400。新号目标不符返回 PRECONDITION_BODY_MISMATCH。
+- 新提交按身份与租约 → offer-command → offer-business → 适用的受理根、目录、消息流 → 历史披露、I18、适用的 I08 → 报价根 → 控制、事实、活跃指针和采用集 → 原件、逐单影响及适用 H06。预定位只确定是否准备 H06，根内重新核对全部前提，变化则回滚。试办重用同一路径，明确回滚。40001 由外层整笔重试，提交结果未知仅核原号。采用方先核已提交视图，持同一根，确认事实全链、指针和准确证据，再判断能否使用来源。接收影响只按决定串行，不反向拿报价根。
+- 根修订由工作稿修订与各版追加的更正数量组成，每次更正递增一。事实保留原决定，追加前驱摘要和准确修订。已证换证只推进事实与指针。未证撤下时仅移除本决定的指针，控制追加 WITHDRAWN。有据恢复仅限当前头、仅因本链撤效、无独立停止、其他活跃接受和祖先争议。后继工作稿不妨碍恢复。已封后继和独立停止仅可更正历史，争议时当前读取不返回已确认。只有受理来源当前控制实际转换才沿用原版净额发布 H06。
+- I19 由 operations 存完整事件、逐单责任和接收记录。租户、报价、决定与 FactRevision 唯一，业务地址由决定和修订生成。接收时核已提交事件和原文，缺前驱记 WAITING_PREDECESSOR，异体记 CONFLICT。补齐前驱后允许重投，重放不覆盖新结果。未证只产生 BLOCKED，重新证明只产生 OWNER_REVALIDATION_REQUIRED。缺第二单时与事实、控制、原号和首单一起回滚。未实现 WP04-12 的真实转单、配额、释放或销售端调度。
+
+### 普通角色与前滚迁移
+
+每行均需上文“身份与范围”“公共读和签发原件”“历史用途和完整准入”及有受理来源时的“受理、续证和有条件的工程来源”对应的读门、表锁、行锁和函数。每个入口均查 public 下 Sys_Users、Sys_Tenants、Sys_Roles、Sys_UserRole、Sys_Dept、Sys_RoleMenus、Sys_Menus、Sys_MenuAction、Sys_RoleAction、Sys_RoleFieldPerm、Sys_RoleDataScope。另读 identity_admission_revisions、department_mappings、environment、fences 和 root，租约与组织映射按甲段复核。逐模式 USAGE，各链函数 EXECUTE，适用的行锁至少一列 UPDATE，平台 root 的 revision 实际递增。均须 query、command.read、price.read、source.read、金额单价读权、组织范围及适用的估算披露。审批历史、伙伴历史、财务上下文和受理原件逐表见前文，不重办交易用途。
+
+|入口|动作及补充权限|
+|---|---|
+|Q42|acceptance-fact.correct、customer.evidence.read、audit.read、document.read。读 cp6_main_owner_v1.operations、cp6_quote_v1.bindings、claims、seals、controls、issued_documents、document_plans、acceptance_plans、customer_decisions、acceptance_facts、active_acceptances 和 main_bp.use_receipts，correction_plans 读增。I18 原件和适用的 I08 须在同库事务内可保护。|
+|Q43|同 Q42，复读 CORRECTION_READ，核完整采用清单，再追加 CORRECTION。|
+|Q44、未登记原号核对|同 Q42 业务读门和更正动作，correction_plans 只读。operations、acceptance_facts 读增，active_acceptances 读增删，controls 仅撤效与恢复时追加。受理当前控制变化另需乙段发布控制、代次、结果、outbox 和 deliveries 的全部相应权限。|
+|Q25、同号重放与已登记核对|command.read 及同一历史披露权，含 audit.read、customer.evidence.read、document.read、I18 和替换证据可读。未要求现有更正写权。|
+|Q28、同步采用门和 I19|Q28 沿用甲段逐入口权限并复读准确更正链、I18 和当前证据。采用门重核原控制、原件、活跃指针、祖先和更正事件。I19 接收需 operations 读增、事务咨询锁和已提交视图检查。|
+
+前滚迁移 `20270108100000_QuoteAcceptanceCorrectionV1` 保持首事实只能 PROVEN。仅新增 correction_plans，撤销 PUBLIC 和其他默认直接授权后，按 operations、customer_decisions、acceptance_facts、active_acceptances、controls 五表及模式直接 ACL 交集授予。未扩展纯继承成员、主数据读者或应用角色。无新函数和触发器。未核生产实授。
+
+### 页面恢复和回执核对
+
+正式报价页分别展示原接受与证据状态。更正输入包括原版号、原决定、评估编号。换号、换版、切报价、切身份、关闭页面会作废在途结果和预览。身份和根各自保存原请求，未核实不会因换稿清除。实际发送前持页面锁重读存档，再调用同一路径试办、核实双标签和全部影响。只读查回不依赖页面锁，清号、重试和结束才取锁。
+
+|比较对象|核对方式|缺字段处理|
+|---|---|---|
+|评估与计划|核原版和决定、评估身份、事实摘要、两个标签、根修订、承诺与停止状态、影响清单及原评估完整内容|每侧先检必填项、有限数、准确标识和日期。仅未证时可无替换证据。|
+|原号与直接返回、查回、试办|比身份、根、原号、规范化标识、完整请求及两标签，再核新事实、控制、效果、事件和经办人|一侧或双方同缺都拒绝，不清除原号。|
+|草稿与切换|更正的版号、决定和评估各自变化均撤下上次预览。选源、封存和签发入口见丙段一|未决请求与编辑区分离，改另一项操作不清号。|
+
+|服务端结果|首次发送|此前未明后的重试|
+|---|---|---|
+|已登记且回执匹配|显示事实与本次效果，持锁清号|同左|
+|带 no-store、同号回滚证明的 400、409 业务拒绝、412、422 或计划过期|清号并提示重新查询|保号，重新核对。确证原计划已失效时本人再次核实后结束|
+|同号异义、正文不符、无回滚证明|保号，查回原件|保号，查回原件|
+|404、撤权|撤下受限内容，保号，恢复权限后查回|同左|
+|503 回滚、暂时失败、断线、确认丢失|保号，先核实，查空再按原文重试|同左，不将未命中当作未提交证明|
+
+### 丙段验收对照
+
+以下用例在 CP6.Tests/Erp 下。R 为 QuoteAcceptanceRacePostgreSqlTests.cs，I 为 QuoteAcceptancePostgreSqlTests.cs，M 为 QuoteAcceptanceMigrationPostgreSqlTests.cs。甲乙段证据复用上文同名表及原目录，丙段证据均在第一块列出的 c-20261229T153142Z 下。新增用例前缀为 WP0411C1 或 WP0411C2。
+
+|原验收或编号|实现和证据|
+|---|---|
+|正一|甲段 Ordinary_member、Commit_loss、Concurrent_acceptance 确认原接受同号重放返回同一事实。丙段 fact-related 重验普通成员和查回，fact-pg 证实更正后原接受仍返回首事实，用途数量不变。不扣订单配额。|
+|正二|乙段 Revoke_preserves 及协商、两单责任，丙段 I 的 Intake_renegotiation 与 R 的 Impact_rollback、Unproven_alone。原接受、原签发、已办订单、回执和分配保持原义，后继不得回退。真实转单未联验。|
+|反一|甲段过期边界、冻结和已封后继，乙段真实停止及旧许可拒绝。丙段续证原证到期、错号、解链拒绝和恢复与封存双序。|
+|反二|甲乙段同号异体、部分接受、仅改时间、缺客户证据和拒绝证据错用。丙段 Dual_tags、Check_rolls_back：缺 I18、缺证、异客户、仅改时间、伪撤销、评估变化和双标签不符均不得改写原决定。|
+|174、176、198、204|R 的 Unproven_alone 现走真实 Q42–44，替代乙段直接插入模拟事实。未证无虚假撤销，拒封后继，真实撤销后才可能替代。Intake_publishes 验换证、未证、恢复和再换证的 H06 序列。|
+|175、180、181、217|Impact_rollback 验两单漏写、同控制连续换证、通知前同步阻断、后版先到、补链、重放、同修订异体、原订单摘要和重核责任。|
+|177、201–203|Unproven_alone 验真实停止后补证、已封后继后再补证、新版已接受，隔离读取中遮去旧停止模拟历史缺陷。旧版只修历史，保留新版指针，当前未确认，拒新采用。未把旧缺陷算成合法替代。|
+|178、179、212–216、218|Dual_tags 验伪撤销、同号异头、双标签语法、对象错配、OWS、40001 与丢回包、撤写后重放、撤读及不存在同体。Check_rolls_back 验两个连接同号等待，原号锁内查回已提交事实。撤权与等待分别注入。|
+|199、200|Restore_before_successor_seal 与 Refused_successor_seal_before_restore 以两个连接及阻塞观察核相反先后，封存均被拒，旧版仅恢复一次。|
+|205–208|Impact_rollback 仅验证报价侧。旧 Fact1、修订后错配原 A 均拒绝，新事实与准确证据可取得同根采用集合。未创建真实销售单、扣量或替代销售方的重新核验。|
+|209–211|Q42/Q43 验证类型化计划、原读与完整计划向量。M 的 Correction_migration 逐份比较旧原件，允许缺协调方且无证明的未证读，拒绝缺证明的已证读，核普通组、纯继承、默认权限和撤组。|
+
+专业评估、客户证据、商业目录、组织输入、模板、部分时点、受理权威和客户账户原响应按隔离合同模拟。逐单样本通过受保护命令账落盘，采用、原件、控制、权限、审批、报价、用途、文档、影响和消息登记走产品路径。未跑全量、真实 CRM、外部机构、生产环境、Actions、部署、发包或真实库迁移。
+
+### 结果与复用
+
+- 后端和门禁按 TRX 用例名去重，共 38 项通过。renew-pg 6 项，fact-smoke 的 p001 是迁移 1 项，perms-pg 18 项，catalog-only 2 项，fact-pg 6 项，fact-related 4 项，replay-pg 1 项。上述最终结果无跳过。旧路径在装完本段迁移的隔离库实跑。各步使用本席 55471–55475，测试 --no-build、--jobs 1，十项目 Release /m:2，均按步骤经 heavy-guard。
+- 页面共 22 项通过，包括 renew-ui 7 项、correction-ui 中未受夹具问题影响的 1 项、correction-ui2 的 3 项、correction-fields 的 10 项及 correction-sample 的 1 项。Vitest 按名筛除项不计。最后 sample-type 退出 0。未重复相同输入的成功验证，后续只改测试类型或新增用例时复用原结果。
+- red-pg 和 red-ui 见第一块。fact-red-pg 在缺少迁移及空评估实现处失败，fact-red-ui 缺更正输入。correction-ui 的三个新例在组件完成挂载前取控件，补等待后通过。fields-type 的测试样本状态类型推宽，改用 CorrectionReceipt，fields-final-type 通过。catalog-pg 与另一组同时取到测试锁后端口重叠，未开库，不计通过。按原输入单跑 catalog-only。fact-smoke 的 p002 在序列化同名不同大小写的引用字段时失败。事实摘要和审计摘要改用不同业务名，fact-refs-build 后由 fact-pg 复验。replay-build 只增加双连接与评估反例及实际回执样本，239 条警告、零错误。未增加返工轮次。
+- 上文甲乙段未交付丙段的描述为当时记录。现在整卡四条原验收已有本地证据，具备交独立复核的条件。尚未核丙段远端采用，不在此登记 DONE。主总控在独立复核和远端采用后核定台账。
+
 ## 其余验收出口
 
 |责任方|范围|
 |---|---|
-|WP04-11 丙段|正二及反二的接受更正、证据修订、影响事件、争议和历史补证。选证路径证据见丙段一。|
+|WP04-11|丙段本地证据见上文，独立复核、远端采用和台账归主总控。|
 |WP04-12（任务定义 6006）|还需 WP04-14 和本卡余项完成，接 Q23、Q24、Q33–35、I10、I11、H07，订单草稿、配额、尾差和不重复扣量。以真实销售原件联验报价采用登记、完整性和整单释放。|
 |WP14-02（35554）|CRM 入站、转化、商业交接和原链恢复。|
 |WP14-03（35666）|报价订单、需求释放与计划转单联验。|
