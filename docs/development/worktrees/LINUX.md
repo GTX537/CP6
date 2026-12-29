@@ -1,8 +1,18 @@
 # Linux 席位迁移
 
+## 当前状态
+
+四仓目前只在本机开发，由本机主总控独立核对卡号、占用和互斥资源。服务器开发和副总控暂停，恢复须由用户另行决定。[本机开发决定](../decisions/DECISION-20261224-local-only.md)
+
+本机上限 3 开发 + 1 复核（试行期 2026-12-29 至 2027-01-05，退回后为 2 开发 + 1 复核），复核席为 INTEGRATION-2。DEV-2、DEV-3 由 Windows 派发，Linux 只保留登记。DEV-1 和 INTEGRATION-1 仅在 Linux 登记，暂停派工。DEV-4 和 INTEGRATION-2 仅在 Windows 登记。[试行决定](../decisions/DECISION-20261229-third-seat-trial.md)、[活动主机登记](REGISTRY.md#活动主机与跨主机配额)、[统一工作区政策](POLICY.md)
+
+本页其余内容是服务器的登记资料和操作步骤，用户决定恢复服务器开发后才用于派工。
+
+## 历史安排
+
 以下为首次迁入服务器的历史顺序。按《DEVOPS-LINUX-03 搬迁检查单》第 2 节逐席切换，顺序为 DEV-2 → DEV-1 → INTEGRATION-1 → 总控。DEV-2 在 WP12-18 合并且 Windows 侧席位收尾后切换。DEV-1 须等用户决定 WP08-04 的处置方式，且总控确认 Windows 侧 DEV-1 已按政策收尾并释放后，才能切换：若决定合并，先核实远端已采用；若决定暂缓，先保存并回读精确的远端提交，处置好开放的 PR，再按暂缓流程释放席位。用户决定前，DEV-1 留在 Windows。两卡复核完成后迁 INTEGRATION-1。每个席位通过全部 S1–S7 冒烟检查后，才迁下一席。三席均通过冒烟且迁移准备卡第 6、7、8 项已有结论后，最后迁总控。
 
-本机 Windows 与服务器 `cp6dev` 按[两机决定](../decisions/DECISION-20261216-two-host.md#两机长期联合开发)长期联合开发。四仓跨主机合计最多 4 个开发席位和 2 个集成席位。本机上限 2 开发 + 1 复核，复核席为 INTEGRATION-2。服务器负责 DEV-1、DEV-3 和 INTEGRATION-1。DEV-4 和 INTEGRATION-2 仅在 Windows 登记。DEV-2 按[活动主机登记](REGISTRY.md#活动主机与跨主机配额)派发，切换主机须单独提 PR、两端同步并完成冒烟。主副总控按 `DUAL_LANE_SERIAL` 共同核对卡号、占用和互斥资源。[统一工作区政策](POLICY.md)
+服务器暂停前，本机 Windows 与 `cp6dev` 按[两机决定](../decisions/DECISION-20261216-two-host.md#两机长期联合开发)联合开发，服务器负责 DEV-1、DEV-3 和 INTEGRATION-1，主副总控按 `DUAL_LANE_SERIAL` 共同核对卡号、占用和互斥资源。恢复服务器开发时，四仓跨主机合计仍最多 4 个开发席位和 2 个集成席位，切换席位主机须单独提 PR、两端同步并完成冒烟。
 
 ## 登记和端口
 
@@ -31,6 +41,8 @@ Linux 宿主的系统服务例外仅适用于 systemd 分配的同一有效 UID 
 - `build_outputs` 列出受跟踪项目的 `bin/Release/`、`obj/`。仅开发席成功 `finish` 后登记到 `retained_build`，供同主机、同仓、同席、同路径下一次领取复用。下一卡仍须按当前源码还原、编译并验证，不得拿旧目录执行 `--no-build`。时间戳或 SDK 可疑时，使用 `dotnet build -c Release --no-incremental` 强制重建受影响项目。复核席独立构建，复核、跨仓替换和换主机接收不得留下编译输出。未确认归属或仍需保留的文件先报告总控，不批量删除。
 
 ## 跨主机续接暂缓任务
+
+服务器暂停期间不使用本节步骤。
 
 下面以 Linux 开发席已按 `deferred` 释放的示例任务 BUG-999 交给 Windows DEV-4 为例。两端按[统一政策](POLICY.md#暂缓任务跨主机交接)先核对 `status`。将示例任务、仓库、Owner、席位和路径换成派工值，`head` 与 `$head` 均使用从原机回执独立核实的完整 `finished_head`。
 

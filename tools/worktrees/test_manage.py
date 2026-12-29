@@ -138,7 +138,7 @@ class LifecycleTests(unittest.TestCase):
     def test_real_registry_routes_remote_and_unknown_slots_before_local_access(self):
         registry = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
         for host, remote, slots in (('linux', 'windows', ('DEV-4', 'INTEGRATION-2')),
-                                    ('windows', 'linux', ('DEV-1', 'DEV-3', 'INTEGRATION-1'))):
+                                    ('windows', 'linux', ('DEV-1', 'INTEGRATION-1'))):
             policy = manage.registry_config.load(registry, platform=host, home=self.state.parent,
                                                  windows_root=self.state.parent)
             backend = Mock(wraps=self.git)
@@ -167,6 +167,28 @@ class LifecycleTests(unittest.TestCase):
                         self.assertIn(slot, str(exc.exception))
                         self.assertEqual(self.state.read_bytes(), before)
                         self.assertEqual(backend.mock_calls, [])
+
+    def test_real_registry_dispatches_dev3_only_on_windows(self):
+        registry = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
+        for host in ('linux', 'windows'):
+            with self.subTest(host=host):
+                policy = manage.registry_config.load(registry, platform=host, home=self.state.parent,
+                                                     windows_root=self.state.parent)
+                manager = manage.Manager(policy, self.state.with_name(f'{host}.json'), FakeGit())
+                old = manager.read()
+                old['slots'].pop('DEV-3')
+                old['slots']['DEV-2']['repository'] = 'CP6.CRM'
+                manager.write(old)
+                args = ('CP6', 'DEV-3', 'TASK-3', 'OWNER', None, 'main', None, [])
+                if host == 'linux':
+                    with self.assertRaisesRegex(manage.Refusal, '^ACTIVE_PLATFORM:'):
+                        manager.start(*args)
+                else:
+                    self.assertEqual(manager.start(*args)['slot'], 'DEV-3')
+                    slots = manager.read()['slots']
+                    self.assertEqual({slot: slots[slot] for slot in old['slots']}, old['slots'])
+                    with self.assertRaisesRegex(manage.Refusal, '^OCCUPIED:'):
+                        manager.start('CP6', 'DEV-3', 'OTHER', 'OWNER', None, 'main', None, [])
 
     def test_active_task_can_still_record_verified_pr(self):
         task = self.start()
@@ -266,12 +288,14 @@ class LifecycleTests(unittest.TestCase):
 
     def windows_with_old_slots(self):
         path = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
-        # 还原复核目录仅保留、尚未启用 INTEGRATION-2 时的登记。
+        # 还原复核目录仅保留、尚未启用 INTEGRATION-2，且 DEV-3 仅在 Linux 登记时的配置。
         registry = json.loads(path.read_text(encoding='utf-8'))
         windows = registry['platforms']['windows']
         review = next(s for s in windows['slots'] if s['id'] == 'INTEGRATION-2')
         windows['slots'].remove(review)
         del registry['active_platforms']['INTEGRATION-2']
+        windows['slots'] = [s for s in windows['slots'] if s['id'] != 'DEV-3']
+        registry['active_platforms']['DEV-3'] = 'linux'
         windows['retained_worktrees'] = [dict(path=review['path'], repository=review['repository'],
                                               previous_slot=review['previous_slot'], status='retained')]
         fixture = self.state.with_name('registry.json')
