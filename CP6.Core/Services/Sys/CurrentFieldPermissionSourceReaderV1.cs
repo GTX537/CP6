@@ -19,7 +19,9 @@ internal sealed class CurrentFieldPermissionSourceReaderV1(
     /// snapshot; a later effect still needs the Owner's current authorization/fence.
     /// </summary>
     public Task<FieldPermissionSourceV1> ReadAsync(string resource, CancellationToken ct = default)
-        => ReadCoreAsync(resource, null, ct);
+        => http is Pur.GrResumeIdentityV1 worker
+            ? ReadTrustedSubjectAsync(resource, worker.Subject(db), ct)
+            : ReadCoreAsync(resource, null, ct);
 
     // Internal source-only entry for the Main OIDC producer after its actual current Bearer
     // callback and authentication root. No fabricated HttpContext/claims or public actor input.

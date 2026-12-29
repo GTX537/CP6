@@ -98,8 +98,18 @@ public sealed partial class IqcInspectionOwnerV1
         if (history.Latest?.Cause == "SOURCE_CORRECTION") throw Invalid("IQC_CYCLE_CHANGED", 409);
         var ready = await PrepareReassessment(reader, gate, lease, approval.TaskId, "VERIFY", null, ct, qualify,
             writer, history.DirectoryRevision ?? task.Context.DirectoryRevision, participant);
-        var approved = await RequireApproved(ready, approval.TaskId, approval.Revision, approval.ContentDigest, ct,
-            deciding: action == "DECIDE");
+        await VerifyCycle(task, history, ready, action == "DECIDE", ct);
+        await IqcCycleStoreV1.CheckTime(db, cycle, ct);
+        reader.AtCommit(t => IqcCycleStoreV1.CheckTime(db, cycle, t));
+        return ready.Admission;
+    }
+
+    private async Task VerifyCycle(IqcFrozenTaskV1 task, IqcDispositionHistoryV1 history,
+        PreparedReassessment ready, bool deciding, CancellationToken ct)
+    {
+        var cycle = task.Cycle ?? throw Hidden();
+        var approval = cycle.Approval;
+        var approved = await RequireApproved(ready, approval.TaskId, approval.Revision, approval.ContentDigest, ct, deciding);
         var expected = IqcCycleStoreV1.Successor(ready.Task, approved, ready.Admission.Evidence.Commercial, task.Id, task.Actor);
         var latest = await Store.LeafAsync(task.Receipt, task.Part, ct) ?? throw Hidden();
         if (IqcEvidenceV1.Digest(expected) != latest.Digest || latest.Digest != IqcEvidenceV1.Digest(task) ||
@@ -114,8 +124,5 @@ public sealed partial class IqcInspectionOwnerV1
                 : head.Disposition != history.Current?.Decision?.Reference ||
                   !QualityEffectCoordinatesV1.Normalize(head.Ranges).SequenceEqual(task.Context.CanonicalRanges)))
             throw Invalid("STALE_FAMILY_PROOF", 409);
-        await IqcCycleStoreV1.CheckTime(db, cycle, ct);
-        reader.AtCommit(t => IqcCycleStoreV1.CheckTime(db, cycle, t));
-        return ready.Admission;
     }
 }

@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Numerics;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Wms;
@@ -48,13 +47,12 @@ internal sealed class PurchaseOrderAcceptanceV1(CP6Context db)
 
     private static string? ConvertExact(string position, GrAcceptancePartV1 line)
     {
-        static BigInteger Ticks(string n) => new(Quantity(n) * 100000000m);
-        var original = Ticks(line.OriginalQuantity);
-        var order = Ticks(line.OrderQuantity);
-        if (original <= 0 || order <= 0 || Ticks(position) > original ||
+        var original = Quantity(line.OriginalQuantity);
+        var order = Quantity(line.OrderQuantity);
+        if (original <= 0 || order <= 0 || Quantity(position) > original ||
             (line.Unit == line.OrderUnit && original != order)) throw Conflict();
-        var ticks = BigInteger.DivRem(Ticks(position) * order, original * 100, out var remainder);
-        return remainder.IsZero ? Six((decimal)ticks / 1000000m) : null;
+        return GoodsReceiptReductionV1.Rescale(Quantity(position), original, order) is { } value &&
+            decimal.Round(value, 6) == value ? Six(value) : null;
     }
 
     internal async Task<PoAcceptanceSnapshotV1?> ReadHead(Guid receipt, string cut, CancellationToken ct)
