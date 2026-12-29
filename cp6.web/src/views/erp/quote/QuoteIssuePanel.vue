@@ -7,6 +7,10 @@
       {{ t('关系续证编号（仅受理来源，原证明过期时请先续证再填写）') }}
       <input v-model.trim="renewal" data-offer-renewal :disabled="busy">
     </label>
+    <QuoteMappingRenewal v-if="!pending && !legacyBlocked && (editable && kind === 'INTAKE' || head.phase === 'APPROVED')"
+      :head="head" :body="editable ? draft : head.body" :disabled="busy" :selected="renewal"
+      :stage="editable ? 'SAVE' : 'SEAL'" :target="(editable ? id(handoff) : id(head.applicationId)) ?? ''"
+      @select="renewal = $event" />
     <template v-if="pending">
       <p>{{ t('原操作编号') }} <code>{{ pending.key }}</code></p>
       <button type="button" data-offer-recover :disabled="busy" @click="recover">{{ t('查回原操作') }}</button>
@@ -75,6 +79,7 @@ import http from '@/api/http'
 import QuoteDocumentPreview from './QuoteDocumentPreview.vue'
 import QuoteVersionDocument from './QuoteVersionDocument.vue'
 import QuoteAcceptancePanel from './QuoteAcceptancePanel.vue'
+import QuoteMappingRenewal from './QuoteMappingRenewal.vue'
 import type { QuoteBody, QuoteReceipt, QuoteReply } from './formalQuoteContract'
 import { id, revisionOf, same, validBody } from './formalQuoteChecks'
 

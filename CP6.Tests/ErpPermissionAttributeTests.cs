@@ -209,6 +209,22 @@ public class ErpPermissionAttributeTests
     }
 
     [Fact]
+    public void WP0411R1C_Mapping_renewals_use_authenticated_owner_routes()
+    {
+        var routes = HttpEndpoints(typeof(BusinessPartnerWorkspaceController))
+            .Where(x => x.Identity.Template.Contains("/mapping-renewals", StringComparison.Ordinal)).ToArray();
+        AssertHttpEndpoints([
+            ("POST", "/api/main/v1/bp/mapping-renewals"),
+            ("GET", "/api/main/v1/bp/mapping-renewals/{commandId}")
+        ], routes.Select(x => x.Identity));
+        Assert.All(routes, x =>
+        {
+            Assert.True(x.RequiresAuthorization && !x.AllowsAnonymous);
+            Assert.Contains(x.Identity, OwnerPermissionRoutes.Erp);
+        });
+    }
+
+    [Fact]
     public void EveryMutatingAction_IsGuarded_WithConventionalKeyOrExemption()
     {
         var offenders = new List<string>();

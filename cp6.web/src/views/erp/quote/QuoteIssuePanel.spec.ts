@@ -7,6 +7,7 @@ import { matchesQuote } from './formalQuote'
 import { historyFor, validReceipt } from './formalQuoteChecks'
 import { accepts, acceptsIssue, validCatalog, type Pending, type IssuePending, type Issued } from './quoteDocument'
 import { original, read } from './formalQuoteSamples'
+import { matchesRenewal, type PendingRenewal } from './quoteMappingRenewal'
 import type { QuoteIntent, QuoteReceipt } from './formalQuoteContract'
 
 const api = vi.hoisted(() => ({ stamp: '业务甲', blocked: false, post: vi.fn(), get: vi.fn(), put: vi.fn() }))
@@ -179,6 +180,264 @@ describe('办理要约', () => {
     await flushPromises()
     expect(panel.find('[data-offer-save]').exists()).toBe(true)
     panel.unmount()
+  })
+  const account = '3d00cf33-8cda-43e4-b02f-59c4cb5d2a96'
+  const proofId = 'b47f7cf5-44a2-4c30-b70f-84525e86ec58'
+  const relation = { legalEntityKey: draft.legalEntityKey, accountId: account, bpId: approval,
+    mappingRevision: '1', semanticHash: 'a'.repeat(64) }
+  const renewalReply = (commandId: string) => ({ ...relation, commandId, proofId,
+    expiresAt: new Date(Date.now() + 600000).toISOString() })
+  it('返工续证 原请求或回执单缺和双缺都拒绝', () => {
+    // 取自隔离库续证查回的实际 Web 序列化结果，原件过期不影响核对其身份。
+    const recorded = {
+      commandId: '24a7b630-ff8b-4457-9aa1-5dc16fa65c4a', legalEntityKey: 'PRICE-L',
+      accountId: 'b1111111-1111-4111-8111-111111111111', bpId: 'f44b9faf-3785-434d-bb3e-63ac82bb4c5e',
+      mappingRevision: '1', semanticHash: '36451c8ebaef862a7e57dedbc8ef6cf783c1f4a3f7be54a8600a19a0de6983a3',
+      proofId: '7d801931-3a5a-4bec-a9bc-4a2b57315b15', expiresAt: '2026-12-29T18:54:48.367947+00:00',
+    }
+    const { commandId, proofId: recordedId, expiresAt: until, ...input } = recorded
+    const intent: PendingRenewal = { owner: '甲', root, tag: label, target: approval,
+      commandId, input, status: 'UNKNOWN' }
+    const result = { ...input, commandId, proofId: recordedId, expiresAt: until }
+    expect(matchesRenewal(intent, result)).toBe(true)
+    for (const field of Object.keys(input)) {
+      for (const value of [null, undefined, '', Number.NaN]) {
+        const left = { ...intent, input: { ...input, [field]: value } }
+        const right = { ...result, [field]: value }
+        expect(matchesRenewal(left, result), field).toBe(false)
+        expect(matchesRenewal(intent, right), field).toBe(false)
+        expect(matchesRenewal(left, right), field).toBe(false)
+      }
+    }
+    for (const field of Object.keys(result)) {
+      const missing = { ...result }
+      Reflect.deleteProperty(missing, field)
+      expect(matchesRenewal(intent, missing), field).toBe(false)
+    }
+    expect(matchesRenewal(intent, { ...result, commandId: root })).toBe(false)
+    expect(matchesRenewal(intent, { ...result, semanticHash: 'c'.repeat(64) })).toBe(false)
+    expect(matchesRenewal(intent, { ...result, mappingRevision: '2' })).toBe(false)
+    expect(matchesRenewal(intent, { ...result, expiresAt: '昨天' })).toBe(false)
+  })
+  async function intakePanel() {
+    const panel = open()
+    const current = { ...head, phase: 'DRAFT', body: draft }
+    await panel.setProps({ head: current, draft })
+    api.get.mockImplementation((url: string) => url.startsWith('/main/v1/bp/mapping?')
+      ? { head: { ...relation, state: 'LINKED', bp: { bpId: approval.toUpperCase(), legalEntityKey: draft.legalEntityKey } } }
+      : { data: current })
+    await panel.get('[data-offer-kind]').setValue('INTAKE')
+    await panel.get('[data-offer-id]').setValue(approval)
+    await panel.get('[data-renewal-account]').setValue(account.toUpperCase())
+    return panel
+  }
+  it('返工续证 过期后明确办理、选源并保存，不自动提交', async () => {
+    const panel = await intakePanel()
+    api.post.mockRejectedValueOnce({ response: { status: 503, headers: { 'cache-control': 'no-store' },
+      data: { code: 'OWNER_PARTICIPANT_UNPROVEN' } } })
+    await panel.get('[data-offer-lookup]').trigger('click')
+    await flushPromises()
+    expect(panel.text()).toContain('续证')
+    api.post.mockImplementationOnce((url, body, config) => {
+      expect(url).toBe('/main/v1/bp/mapping-renewals')
+      expect(body).toEqual(relation)
+      expect(localStorage.length).toBe(1)
+      return renewalReply(config.headers['Idempotency-Key'])
+    })
+    await panel.get('[data-renewal-start]').trigger('click')
+    await flushPromises()
+    expect((panel.get('[data-offer-renewal]').element as HTMLInputElement).value).toBe(proofId)
+    expect(api.post).toHaveBeenCalledTimes(2)
+    expect(localStorage.length).toBe(0)
+    api.post.mockResolvedValueOnce({ data: { quoteId: root, kind: 'INTAKE', handoffId: approval,
+      intakeId: '受理单', ifMatch: label, customer: approval, offerKey: draft.offerKey, context: '核对客户',
+      mappingRenewalId: proofId, expiresAt: new Date(Date.now() + 600000).toISOString() } })
+    await panel.get('[data-offer-lookup]').trigger('click')
+    await flushPromises()
+    expect(api.post.mock.calls.at(-1)![1].mappingRenewalId).toBe(proofId)
+    expect(api.put).not.toHaveBeenCalled()
+    api.put.mockImplementationOnce((_url, input, options) => ({ data: {
+      commandKey: options.headers['Idempotency-Key'], ifMatch: label, request: input, outcome: 'COMMITTED',
+      revision: 6, versionNo: 0, eTag: '"QTN1:' + root + ':6:' + 'e'.repeat(64) + '"',
+    } }))
+    await panel.get('[data-offer-save]').trigger('click')
+    await flushPromises()
+    expect(api.put.mock.calls[0]![1].mappingRenewalId).toBe(proofId)
+    expect(panel.emitted('applied')).toEqual([[root, draft.offerKey]])
+    panel.unmount()
+  })
+  it('返工续证 未知时刷新只查原号，撤权或回执缺字段保号', async () => {
+    const first = await intakePanel()
+    api.post.mockImplementationOnce(() => new Promise(() => {}))
+    await first.get('[data-renewal-start]').trigger('click')
+    await flushPromises()
+    const key = api.post.mock.calls[0]![2].headers['Idempotency-Key']
+    first.unmount()
+    const page = open()
+    await page.setProps({ head: { ...head, phase: 'DRAFT', body: draft }, draft })
+    await page.get('[data-offer-kind]').setValue('INTAKE')
+    await page.get('[data-offer-id]').setValue(approval)
+    expect(page.find('[data-renewal-start]').exists()).toBe(false)
+    const result = renewalReply(key)
+    api.get.mockRejectedValueOnce({ response: { status: 404, headers: { 'cache-control': 'no-store' },
+      data: { code: 'BUSINESS_PARTNER_NOT_FOUND' } } })
+    await page.get('[data-renewal-recover]').trigger('click')
+    await flushPromises()
+    expect(page.text()).toContain('伙伴映射')
+    expect(localStorage.length).toBe(1)
+    for (const field of Object.keys(result)) {
+      api.get.mockResolvedValueOnce({ ...result, [field]: null })
+      await page.get('[data-renewal-recover]').trigger('click')
+      await flushPromises()
+      expect(localStorage.length, field).toBe(1)
+    }
+    api.get.mockResolvedValueOnce({ ...result, accountId: account.toUpperCase() })
+    await page.get('[data-renewal-recover]').trigger('click')
+    await flushPromises()
+    expect(api.get.mock.calls.at(-1)![0]).toContain('/mapping-renewals/' + key)
+    expect(api.post).toHaveBeenCalledOnce()
+    expect((page.get('[data-offer-renewal]').element as HTMLInputElement).value).toBe(proofId)
+    expect(localStorage.length).toBe(0)
+    page.unmount()
+  })
+  it('返工续证 封存步骤只带入新编号，过期原件不带入', async () => {
+    const panel = open()
+    const current = { ...head, body: draft }
+    await panel.setProps({ head: current, draft })
+    api.get.mockImplementation((url: string) => url.startsWith('/main/v1/bp/mapping?')
+      ? { head: { ...relation, state: 'LINKED', bp: { bpId: approval, legalEntityKey: draft.legalEntityKey } } }
+      : { data: current })
+    api.post.mockImplementationOnce((_url, _body, config) =>
+      ({ ...renewalReply(config.headers['Idempotency-Key']), expiresAt: new Date(0).toISOString() }))
+    await panel.get('[data-renewal-account]').setValue(account)
+    await panel.get('[data-renewal-start]').trigger('click')
+    await flushPromises()
+    expect(panel.text()).toContain('查回的证明已过期')
+    expect((panel.get('[data-offer-renewal]').element as HTMLInputElement).value).toBe('')
+    api.post.mockImplementationOnce((_url, _body, config) => renewalReply(config.headers['Idempotency-Key']))
+    await panel.get('[data-renewal-start]').trigger('click')
+    await flushPromises()
+    expect((panel.get('[data-offer-renewal]').element as HTMLInputElement).value).toBe(proofId)
+    expect(api.post.mock.calls.every(([url]) => url.endsWith('/mapping-renewals'))).toBe(true)
+    panel.unmount()
+  })
+  it('返工续证 查回不等写锁，核实后待锁释放再清号', async () => {
+    const page = await intakePanel()
+    api.post.mockRejectedValueOnce(Error('未收到回包'))
+    await page.get('[data-renewal-start]').trigger('click')
+    await flushPromises()
+    const key = api.post.mock.calls[0]![2].headers['Idempotency-Key']
+    let release!: () => void
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: {
+      request: (_: string, fn: () => Promise<void>) => new Promise<void>(resolve => { release = () => { void fn().then(resolve) } }),
+    } })
+    api.get.mockResolvedValueOnce(renewalReply(key))
+    await page.get('[data-renewal-recover]').trigger('click')
+    await flushPromises()
+    expect(page.text()).toContain(proofId)
+    expect(localStorage.length).toBe(1)
+    release()
+    await flushPromises()
+    expect(localStorage.length).toBe(0)
+    expect((page.get('[data-offer-renewal]').element as HTMLInputElement).value).toBe(proofId)
+    page.unmount()
+  })
+  it.each(['页面锁', '核对失败', '报价已变化'])('返工续证 %s时不发出新编号', async cause => {
+    const panel = await intakePanel()
+    if (cause === '页面锁') Object.defineProperty(navigator, 'locks', { configurable: true, value: undefined })
+    if (cause === '核对失败') api.get.mockRejectedValueOnce(Error('离线'))
+    if (cause === '报价已变化') api.get.mockResolvedValueOnce({ data: { ...head, phase: 'DRAFT', body: draft, eTag: '旧' } })
+    await panel.get('[data-renewal-start]').trigger('click')
+    await flushPromises()
+    expect(api.post).not.toHaveBeenCalled()
+    expect(panel.text()).toContain(cause === '核对失败' ? '未能读取报价' : cause)
+    expect(localStorage.length).toBe(0)
+    panel.unmount()
+  })
+  it.each(['身份', '报价', '交接'])('返工续证 换%s后迟到回包不带入', async change => {
+    const panel = await intakePanel()
+    let finish!: (value: unknown) => void
+    api.post.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    await panel.get('[data-renewal-start]').trigger('click')
+    await flushPromises()
+    const key = api.post.mock.calls[0]![2].headers['Idempotency-Key']
+    if (change === '身份') {
+      api.stamp = '业务乙'
+      window.dispatchEvent(new Event('cp6-auth-changed'))
+    } else if (change === '报价') {
+      await panel.setProps({ head: { ...head, quoteId: account, body: draft, phase: 'DRAFT' } })
+    } else await panel.get('[data-offer-id]').setValue(account)
+    finish(renewalReply(key))
+    await flushPromises()
+    expect(localStorage.length).toBe(1)
+    expect(panel.html()).not.toContain(proofId)
+    panel.unmount()
+  })
+  const refusedRenewal = (status: number, code: string, cache = 'no-store') => ({
+    response: { status, headers: { 'cache-control': cache }, data: { code } },
+  })
+  it.each([
+    [404, 'BUSINESS_PARTNER_NOT_FOUND', '伙伴映射'],
+    [409, 'ACCOUNT_ORIGINAL_REPLAYED', '新的账户证明'],
+    [503, 'OWNER_PARTICIPANT_UNPROVEN', '核对客户关系'],
+    [400, 'FIELD_INVALID', '核对账户'],
+  ] as const)('返工续证 首次明确拒绝 %s %s 后可改正，曾未决的原号始终保留', async (status, code, message) => {
+    for (const retry of [false, true]) {
+      localStorage.clear()
+      const page = await intakePanel()
+      if (retry) api.post.mockRejectedValueOnce(Error('断线'))
+      api.post.mockRejectedValueOnce(refusedRenewal(status, code))
+      await page.get('[data-renewal-start]').trigger('click')
+      await flushPromises()
+      if (retry) {
+        api.get.mockRejectedValueOnce(refusedRenewal(404, 'BUSINESS_PARTNER_NOT_FOUND'))
+        await page.get('[data-renewal-retry]').trigger('click')
+        await flushPromises()
+        const calls = api.post.mock.calls.slice(-2)
+        expect(calls[1]).toEqual(calls[0])
+      }
+      expect(page.text()).toContain(message)
+      expect(localStorage.length).toBe(retry ? 1 : 0)
+      page.unmount()
+    }
+  })
+  it.each(['客户', '法人', '修订', '摘要', '关系', '读权'])('返工续证 %s不符不发办理命令', async bad => {
+    const page = await intakePanel()
+    const mapped = { ...relation, state: 'LINKED', bp: { bpId: approval, legalEntityKey: draft.legalEntityKey } }
+    if (bad === '客户') mapped.bp.bpId = root
+    if (bad === '法人') mapped.legalEntityKey += 'B'
+    if (bad === '修订') mapped.mappingRevision = '01'
+    if (bad === '摘要') mapped.semanticHash = ''
+    if (bad === '关系') mapped.state = 'UNLINKED'
+    const get = api.get.getMockImplementation()!
+    api.get.mockImplementation((url: string) => {
+      if (!url.startsWith('/main/v1/bp/mapping?')) return get(url)
+      if (bad === '读权') throw refusedRenewal(404, 'BUSINESS_PARTNER_NOT_FOUND')
+      return { head: mapped }
+    })
+    await page.get('[data-renewal-start]').trigger('click')
+    await flushPromises()
+    expect(api.post).not.toHaveBeenCalled()
+    expect(localStorage.length).toBe(0)
+    if (bad === '读权') expect(page.text()).toContain('伙伴映射')
+    page.unmount()
+  })
+  it.each(['回滚', '缺缓存头', '未知', '异体'])('返工续证 %s后保留原编号，查到原结果才清除', async variant => {
+    const page = await intakePanel()
+    api.post.mockRejectedValueOnce(variant === '回滚' ? refusedRenewal(503, 'TECHNICAL_RETRY')
+      : variant === '缺缓存头' ? refusedRenewal(400, 'FIELD_INVALID', 'x-no-store')
+        : variant === '异体' ? refusedRenewal(409, 'COMMAND_IDEMPOTENCY_CONFLICT')
+          : refusedRenewal(503, 'OPERATIONS_OUTCOME_UNKNOWN'))
+    await page.get('[data-renewal-start]').trigger('click')
+    await flushPromises()
+    expect(localStorage.length).toBe(1)
+    const key = api.post.mock.calls[0]![2].headers['Idempotency-Key']
+    api.get.mockResolvedValueOnce(renewalReply(key))
+    await page.get('[data-renewal-recover]').trigger('click')
+    await flushPromises()
+    expect(localStorage.length).toBe(0)
+    expect(api.post).toHaveBeenCalledOnce()
+    page.unmount()
   })
   it('丙续证 选证后换号必须重选，保存及封存都绑定本次编号', async () => {
     const panel = open()
@@ -768,6 +1027,28 @@ describe('报价预览原编号与内容核对', () => {
     await flushPromises()
     return panel
   }
+  it('返工续证 签发在预览中办理续证，不自动签发', async () => {
+    const accountId = crypto.randomUUID()
+    const proofId = crypto.randomUUID()
+    const current = { ...sealed, body: { ...sealed.body, legalEntityKey: 'L', customer: {
+      id: approval, owner: 'Main.BP', purpose: 'QUOTE_READ', version: '1', digest: 'd'.repeat(64) } } }
+    const panel = mountPreview(current)
+    const latest = plan(crypto.randomUUID())
+    api.post.mockResolvedValueOnce({ data: { ...options, previousPlanId: latest.planId, latest } })
+    await panel.get('[data-template-query]').trigger('click')
+    await flushPromises()
+    const relation = { accountId, bpId: approval, mappingRevision: '1', legalEntityKey: 'L', semanticHash: 'a'.repeat(64) }
+    api.get.mockResolvedValueOnce({ data: current }).mockResolvedValueOnce({ head: { ...relation,
+      state: 'LINKED', bp: { bpId: approval, legalEntityKey: 'L' } } })
+    api.post.mockImplementationOnce((_url, _body, config) => ({ ...relation, proofId,
+      commandId: config.headers['Idempotency-Key'], expiresAt: new Date(Date.now() + 600000).toISOString() }))
+    await panel.get('[data-renewal-account]').setValue(accountId)
+    await panel.get('[data-renewal-start]').trigger('click')
+    await flushPromises()
+    expect((panel.get('[data-issue-renewal]').element as HTMLInputElement).value).toBe(proofId)
+    expect(api.post.mock.calls.some(([url]) => url.endsWith('/issues'))).toBe(false)
+    panel.unmount()
+  })
   it('丙续证 签发只认所选证明，回执少编号保留原号', async () => {
     const panel = await issuePage()
     const proof = crypto.randomUUID()

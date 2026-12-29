@@ -4,6 +4,8 @@ using CP6.Core.Services.Common;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.ErpIntegration;
 using CP6.Tests.Platform;
+using CP6.WebApi.Controllers.Erp;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -157,6 +159,63 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     [CurrentPermissionPostgresFact]
+    public async Task WP0411R1C_Renewal_api_hides_unreadable_and_refuses_changed_or_missing_source()
+    {
+        await using var h = await Seed();
+        await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+        using var http = new HttpClient();
+        var source = new QuoteIntake(bridge, http);
+        var f = await DirectSeal(h, intake: source, saveOffer: SaveOffer, sealOffer: SealOffer);
+        var remote = new RenewalSource(h.Db, source.Mapping) { Alter = _ => null };
+        var workspace = MappingService(h, h.Db, f.Quote.Protection, remote);
+        var api = RenewalController(workspace);
+        var request = RenewalFor(f, source);
+        async Task<JsonElement> Write(BpMappingRenewalCommandV1 command, int status, bool upper = false)
+        {
+            api.Request.Headers["Idempotency-Key"] = command.CommandId.ToString("D");
+            return RenewalResponse(api, await api.MappingRenewal(RenewalBody(command, upper), default), status);
+        }
+        async Task<string> Hidden(Guid key) =>
+            RenewalResponse(api, await api.MappingRenewalResult(key.ToString("D"), DirectLegal, default), 404).GetRawText();
+        var hidden = await Hidden(request.CommandId);
+        await Write(request, 400, upper: true);
+        await Write(request, 503);
+        Assert.Equal(new[] { 0, 0, 0 }, await RenewalCounts(h.Db));
+        remote.Alter = null;
+        var saved = await Write(request, 200);
+        Assert.Equal(saved.GetRawText(), (await Write(request, 200)).GetRawText());
+        Assert.Equal(2, remote.Reads);
+        await Write(request with { SemanticHash = new string('b', 64) }, 409);
+        await QuoteIntake.Apply(workspace, await source.Preview(h, workspace, "UNLINK", null, null));
+        await Write(request with { CommandId = Guid.NewGuid() }, 503);
+        Assert.Equal(new[] { 1, 1, 1 }, await RenewalCounts(h.Db));
+        Assert.True(await h.Db.Sys_RoleActions.Where(x => x.RoleId == 72 && x.MenuId == 212 && x.ActionCode == "mapping")
+            .ExecuteUpdateAsync(set => set.SetProperty(x => x.ActionCode, "inactive-mapping")) > 0);
+        Assert.Equal(hidden, (await Write(request with { CommandId = Guid.NewGuid() }, 404)).GetRawText());
+        Assert.True(await h.Db.Sys_RoleActions.Where(x => x.RoleId == 72 && x.MenuId == 212 && x.ActionCode == "mapping.read")
+            .ExecuteUpdateAsync(set => set.SetProperty(x => x.ActionCode, "inactive-mapping-read")) > 0);
+        Assert.Equal(hidden, await Hidden(request.CommandId));
+        Assert.Equal(hidden, await Hidden(Guid.NewGuid()));
+        Assert.Equal(new[] { 1, 1, 1 }, await RenewalCounts(h.Db));
+    }
+
+    private static BusinessPartnerWorkspaceController RenewalController(BusinessPartnerWorkspaceV1 workspace) =>
+        new(workspace) { ControllerContext = new() { HttpContext = new DefaultHttpContext() } };
+
+    private static JsonElement RenewalBody(BpMappingRenewalCommandV1 request, bool upper = false) =>
+        UseElement(new { request.LegalEntityKey, accountId = upper ? request.AccountId.ToString("D").ToUpperInvariant() :
+            request.AccountId.ToString("D"), request.BpId, mappingRevision = request.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            request.SemanticHash });
+
+    private static JsonElement RenewalResponse(BusinessPartnerWorkspaceController api, IActionResult response, int status = 200)
+    {
+        var result = Assert.IsType<JsonResult>(response);
+        Assert.Equal("no-store", api.Response.Headers.CacheControl.ToString());
+        Assert.Equal(status, result.StatusCode ?? 200);
+        return JsonSerializer.SerializeToElement(result.Value, JsonSerializerOptions.Web);
+    }
+
+    [CurrentPermissionPostgresFact]
     public async Task WP0411C1_Intake_renegotiation_pins_renewal_until_acceptance()
     {
         var clock = new QuoteWriteProbe();
@@ -198,8 +257,27 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => owner.LookupOfferAsync(q.Root, draft.ETag, lookup));
         clock.FinalClock = old;
         var ws = MappingService(h, h.Db, q.Protection, new RenewalSource(h.Db, source.Mapping));
-        var proof = await ws.RenewMappingAsync(RenewalFor(f, source));
-        selected = proof.ProofId;
+        var api = RenewalController(ws);
+        var command = RenewalFor(f, source);
+        var key = command.CommandId.ToString("D");
+        var mapping = RenewalResponse(api, await api.Mapping(DirectLegal, source.Account.ToString("D"), default)).GetProperty("head");
+        Assert.Equal("LINKED", mapping.GetProperty("state").GetString());
+        Assert.Equal(command.BpId, mapping.GetProperty("bp").GetProperty("bpId").GetGuid());
+        Assert.Equal(command.SemanticHash, mapping.GetProperty("semanticHash").GetString());
+        Assert.Equal("1", mapping.GetProperty("mappingRevision").GetString());
+        api.Request.Headers["Idempotency-Key"] = key;
+        var issuedProof = RenewalResponse(api, await api.MappingRenewal(RenewalBody(command), default));
+        var recovered = RenewalResponse(api, await api.MappingRenewalResult(key, DirectLegal, default));
+        Assert.Equal(issuedProof.GetRawText(), recovered.GetRawText());
+        var proof = await ws.RecoverMappingRenewalAsync(DirectLegal, command.CommandId);
+        selected = recovered.GetProperty("proofId").GetGuid();
+        Assert.Equal(proof.ProofId, selected);
+        Assert.Equal(proof.ExpiresAt, recovered.GetProperty("expiresAt").GetDateTimeOffset());
+        Assert.Equal(command.CommandId, recovered.GetProperty("commandId").GetGuid());
+        foreach (var field in RenewalBody(command).EnumerateObject())
+            Assert.Equal(field.Value.GetRawText(), recovered.GetProperty(field.Name).GetRawText());
+        Assert.Equal(8, recovered.EnumerateObject().Count());
+        await SampleAction("renewal", recovered);
         var later = await ws.RenewMappingAsync(RenewalFor(f, source));
         await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => owner.LookupOfferAsync(q.Root, draft.ETag, lookup));
         await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => owner.LookupOfferAsync(q.Root, draft.ETag, WithProof(lookup, Guid.NewGuid())));

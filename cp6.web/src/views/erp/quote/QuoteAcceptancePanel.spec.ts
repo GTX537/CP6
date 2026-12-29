@@ -1017,6 +1017,23 @@ describe('整版接受', () => {
     expect(localStorage.length).toBe(0)
     other.unmount()
   })
+  it('办理续证后只撤下旧接受预览，不替本人提交', async () => {
+    const panel = await preview()
+    const accountId = crypto.randomUUID()
+    const proofId = crypto.randomUUID()
+    const bpId = evidence.basis.customer
+    const legalEntityKey = head.body.legalEntityKey
+    const relation = { legalEntityKey, accountId, bpId, mappingRevision: '1', semanticHash: 'a'.repeat(64) }
+    api.get.mockResolvedValueOnce({ data: head }).mockResolvedValueOnce({ head: { ...relation, state: 'LINKED', bp: { bpId, legalEntityKey } } })
+    api.post.mockImplementationOnce((_url, _body, config) => ({ ...relation, proofId, expiresAt, commandId: config.headers['Idempotency-Key'] }))
+    await panel.get('[data-renewal-account]').setValue(accountId)
+    await panel.get('[data-renewal-start]').trigger('click')
+    await flushPromises()
+    expect((panel.get('[data-renewal-id]').element as HTMLInputElement).value).toBe(proofId)
+    expect(panel.find('[data-accept-submit]').exists()).toBe(false)
+    expect(writes()).toHaveLength(0)
+    panel.unmount()
+  })
   it('续证编号由经办人明确选择，预览回包不可替换选证', async () => {
     const panel = mountOffer()
     await flushPromises()

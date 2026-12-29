@@ -66,6 +66,8 @@
           <label v-if="read.evidence.action === 'ACCEPT'">{{ t('关系续证编号（有受理来源且原证明已过期时填写）') }}
             <input v-model.trim="renewal" data-renewal-id maxlength="36" :disabled="busy" autocomplete="off">
           </label>
+        <QuoteMappingRenewal v-if="read.evidence.action === 'ACCEPT'" :head="head" :body="head.body" :disabled="busy"
+          :selected="renewal" stage="ACCEPT" :target="id(read.evidence.reference.id) ?? ''" @select="renewal = $event" />
           <button type="button" data-accept-preview :disabled="busy || (!!renewal && !id(renewal))" @click="preview">
             {{ t('预览') }}{{ t(votes[read.evidence.action]) }}
           </button>
@@ -154,6 +156,7 @@ import { useI18n } from 'vue-i18n'
 import { AUTH_EVENT } from '@/auth/identity'
 import http from '@/api/http'
 import { historyFor, id, same, validReceipt } from './formalQuoteChecks'
+import QuoteMappingRenewal from './QuoteMappingRenewal.vue'
 import type { QuoteReceipt, QuoteReply } from './formalQuoteContract'
 import { quoteOwner, useQuoteIdentity, validPublic, type PublicDocument } from './quoteDocument'
 import { noStore, transformResponse } from './quoteDownload'

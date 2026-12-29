@@ -12,6 +12,8 @@
       <label>{{ t('关系续证编号（仅受理来源，原证明过期时请先续证再填写）') }}
         <input v-model.trim="renewal" data-issue-renewal :disabled="busy">
       </label>
+      <QuoteMappingRenewal :head="head" :body="head.body" :disabled="busy" :selected="renewal"
+        stage="ISSUE" :target="id(plan.planId) ?? ''" @select="renewal = $event" />
       <button type="button" data-issue :disabled="busy" @click="issue">{{ t('签发报价单') }}</button>
     </template>
     <button type="button" data-issue-history :disabled="busy" @click="history">{{ t('查询签发历史') }}</button>
@@ -30,6 +32,7 @@ import { AUTH_EVENT } from '@/auth/identity'
 import http from '@/api/http'
 import type { QuoteReceipt, QuoteReply } from './formalQuoteContract'
 import { id } from './formalQuoteChecks'
+import QuoteMappingRenewal from './QuoteMappingRenewal.vue'
 import { acceptsIssue, issueMatches, issuePrefix, quoteOwner, sameIssue, samePrevious, useQuoteIdentity,
   validCatalog, validIssuePending, validPlan, validPublic } from './quoteDocument'
 import type { Catalog, IssueCheck, Issued, IssueInput, IssuePending, Preview, PublicDocument } from './quoteDocument'

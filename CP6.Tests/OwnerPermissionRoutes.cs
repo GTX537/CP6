@@ -68,6 +68,8 @@ internal static class OwnerPermissionRoutes
         ("POST", "/api/main/v1/bp/mapping-decision-bindings"),
         ("POST", "/api/main/v1/bp/mapping-previews"),
         ("POST", "/api/main/v1/bp/mapping-reconcile"),
+        ("POST", "/api/main/v1/bp/mapping-renewals"),
+        ("GET", "/api/main/v1/bp/mapping-renewals/{commandId}"),
         ("POST", "/api/main/v1/bp/profile-apply"),
         ("POST", "/api/main/v1/bp/profile-previews"),
         ("POST", "/api/main/v1/bp/query"),
