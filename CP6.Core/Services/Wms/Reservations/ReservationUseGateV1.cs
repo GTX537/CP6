@@ -257,7 +257,7 @@ internal static class ReservationUseGateV1
         .Select(x=>new {x.BindingId,x.Span.RootId,From=Qty(x.Span.From),To=Qty(x.Span.To)})
         .OrderBy(x=>x.BindingId).ThenBy(x=>x.RootId).ThenBy(x=>x.From).ToArray());
 
-    private static bool Matches(RsvUseInput input,IEnumerable<StockPostingClaimV1> claims)
+    internal static bool Matches(RsvUseInput input,IEnumerable<StockPostingClaimV1> claims)
     {
         var actual=claims.SelectMany(c=>c.Spans.Select(s=>(c.BindingId,Span:s)));
         var expected=input.Legs.SelectMany(l=>l.Spans.Select(s=>(l.BindingId,Span:s)));

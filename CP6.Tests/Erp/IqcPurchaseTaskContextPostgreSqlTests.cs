@@ -154,10 +154,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.Equal((404, "NOT_FOUND_OR_NOT_VISIBLE"), (hidden.Status, hidden.Message));
         }
 
-        private static OperationsOwnerV1 IqcAuthority(Harness h)
+        private static OperationsOwnerV1 IqcAuthority(Harness h, bool transfer = false)
         {
             var catalog = new AuthorizationCatalogStoreV1();
             RegisterQualityPolicyCatalog(catalog);
+            if (transfer)
+                foreach (var resource in new[] { OperationsOwnerV1.TransferRequest, OperationsOwnerV1.InventoryIdentity })
+                {
+                    catalog.RegisterScope(resource, resource, [1, 2, 3, 4, 5], 5);
+                    catalog.RegisterFields(resource, []);
+                }
             foreach (var resource in new[] { OperationsOwnerV1.Receipt, OperationsOwnerV1.Stock, OperationsOwnerV1.InboundQc })
             {
                 catalog.RegisterScope(resource, resource, [1, 2, 3, 4, 5], 5);

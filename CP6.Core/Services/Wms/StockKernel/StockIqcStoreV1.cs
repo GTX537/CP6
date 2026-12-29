@@ -172,6 +172,25 @@ internal sealed class StockIqcStoreV1(CP6Context db, Guid environment)
             """).ToArrayAsync(ct);
     }
 
+    // 只要本批有一处历史库存行不可读，整批隐藏。跟随已提交库存腿，不采信选段方列出的池集合。
+    internal static async Task RequireReadableHistory(CP6Context db, OperationsAccessV1 reader, Guid[] roots,
+        StockCommittedCutV1 cut, CancellationToken ct)
+    {
+        var rows = await db.Database.SqlQuery<HistoryPool>($"""
+            SELECT DISTINCT r.root_id AS "Root",w.pool_id AS "Pool" FROM cp6_stock_posting_v1.pool_writes w
+            JOIN cp6_stock_posting_v1.legs l USING(tenant_id,movement_id)
+            JOIN cp6_stock_posting_v1.root_legs r USING(tenant_id,terminal_owner,terminal_id,line_key,ordinal)
+            JOIN cp6_stock_posting_v1.executions e USING(tenant_id,terminal_owner,terminal_id)
+            WHERE w.tenant_id={db.CurrentTenantId} AND r.root_id=ANY({roots})
+              AND e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+              AND pg_visible_in_snapshot(e.writer_xid,{cut.For(db)}::pg_snapshot)
+            """).ToArrayAsync(ct);
+        if (!roots.ToHashSet().SetEquals(rows.Select(r => r.Root))) throw StockBirthDisclosureV1.Hidden();
+        await StockQuantityControlV1.RequireReadablePools(reader, rows.Select(r => r.Pool).Distinct().ToArray(), ct);
+    }
+
+    private sealed record HistoryPool(Guid Root, Guid Pool);
+
     internal async Task<StockIqcSliceV1[]> Partition(StockIqcNoticeV1 notice, StockCommittedCutV1 cut,
         OperationsAccessV1 reader, CancellationToken ct)
     {

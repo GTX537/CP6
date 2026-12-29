@@ -132,6 +132,18 @@ internal sealed class StockCapacityGroupV1
         if(locationStamp!=Stamp(await Locations(ct))) throw Changed();
     }
 
+    // 只冻结原准备的两端、目录和转换。域头和实际额度仍在执行时由 Apply 按整组净变化裁决。
+    internal async Task PrepareLocalMove(StockPostingLineEffectV1[] effects, CancellationToken ct)
+    {
+        if (plan.Manifest.PostingKind != "MOVE") throw Missing();
+        await CheckSource(StockCapacityPhaseV1.Hold, ct);
+        await db.Database.ExecuteSqlRawAsync("LOCK TABLE cp6_capacity_v1.domains IN SHARE MODE", ct);
+        CheckBindings(await CheckLocations(effects, ct), effects);
+        CheckConversions();
+        await CheckDirectory(ct);
+        access.AtCommit(Final);
+    }
+
     internal async Task CheckMoveAsync(StockPostingLineEffectV1[] effects, StockCommittedCutV1 committed,
         Guid posting, CancellationToken ct)
     {

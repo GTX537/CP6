@@ -15,15 +15,41 @@ internal sealed class TransferManagedStoreV1(CP6Context db, TransferDeploymentV1
     private Guid Sandbox => space.SandboxScopeId ?? Guid.Empty;
     private Guid Tenant => db.CurrentTenantId;
 
-    internal async Task LockCommand(Guid operation, Guid actor, string? draft, CancellationToken ct)
+    internal async Task LockCommand(Guid operation, Guid actor, string? draft, CancellationToken ct,
+        Guid[]? future = null)
     {
-        await db.Database.ExecuteSqlInterpolatedAsync($"""
-            SELECT pg_advisory_xact_lock(hashtextextended({$"TF/command/{Tenant:D}/{operation:D}"},0))
-            """, ct);
+        // 签发一次取齐三个号。所有写者先按同一顺序锁命令，之后才可锁草稿、请求和预算。
+        Guid[] numbers = [operation, .. future ?? []];
+        if (numbers.Contains(Guid.Empty) || numbers.Distinct().Count() != numbers.Length)
+            throw TransferEnvironmentStoreV1.Error("TRANSFER_OPERATION_RESERVED", 409);
+        foreach (var number in numbers.Order())
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                SELECT pg_advisory_xact_lock(hashtextextended({$"TF/command/{Tenant:D}/{number:D}"},0))
+                """, ct);
+        // 等锁之后另起语句，读取刚提交的别名、普通命令和此前签发的未来号。
+        if (future is { Length: > 0 } && (await db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS(SELECT FROM cp6_main_owner_v1.operations
+                WHERE tenant_id={Tenant} AND owner={JournalOwner} AND operation_id=ANY({future})) AS "Value"
+            """).SingleAsync(ct) || await ReservedBy(future, ct) != null))
+            throw TransferEnvironmentStoreV1.Error("TRANSFER_OPERATION_RESERVED", 409);
         if (draft != null)
             await db.Database.ExecuteSqlInterpolatedAsync($"""
                 SELECT pg_advisory_xact_lock(hashtextextended({$"TF/create/{Tenant:D}/{space.EnvironmentId:D}/{Sandbox:D}/{actor:D}/{draft}"},0))
                 """, ct);
+    }
+
+    // 日志键跨环境共用。首签审计随受管版本原子追加，别名没有 Move，停止后也不回收旧号。
+    internal Task<Guid?> ReservedBy(Guid[] numbers, CancellationToken ct)
+    {
+        var ids = numbers.Select(n => n.ToString("D")).ToArray();
+        return db.Database.SqlQuery<Guid?>($"""
+            SELECT object_ids[1] AS "Value" FROM cp6_main_owner_v1.operations
+            WHERE tenant_id={Tenant} AND owner={JournalOwner} AND contract={JournalContract}
+              AND audit_json->>'permission'='managed-issue'
+              AND (audit_json->'Move'->>'PrepareOperationId'=ANY({ids})
+                OR audit_json->'Move'->>'ExecuteOperationId'=ANY({ids}))
+            LIMIT 1
+            """).SingleOrDefaultAsync(ct);
     }
 
     internal Task<Guid?> Creation(Guid actor, string draft, CancellationToken ct) =>
@@ -67,10 +93,46 @@ internal sealed class TransferManagedStoreV1(CP6Context db, TransferDeploymentV1
             ) AS current_request WHERE state IN ('APPROVED','STOPPING')
             """).ToArrayAsync(ct);
         return rows.SelectMany(b => JsonSerializer.Deserialize<TransferManagedViewV1>(b, Store.Json)!.Stages)
-            .Where(Counts).SelectMany(s => s.Lines).ToArray();
+            .Where(s => Counts(s) && s.State != "COMPLETED").SelectMany(s => s.Lines).ToArray();
     }
 
-    internal static bool Counts(TransferManagedStageV1 s) => s.State is "ALLOCATED" or "UNKNOWN" or "COMPLETED";
+    internal static bool Counts(TransferManagedStageV1 s) => s.State is "ALLOCATED" or "ISSUED" or "PREPARED" or "UNKNOWN" or "COMPLETED";
+
+    internal Task<Guid[]> StockRoots(Guid[] roots, CancellationToken ct) =>
+        db.Database.SqlQuery<Guid>($"""
+            SELECT root_id AS "Value" FROM cp6_stock_posting_v1.root_identities
+              WHERE tenant_id={Tenant} AND root_id=ANY({roots})
+            """).ToArrayAsync(ct);
+
+    // 下游只披露与当前过账事件精确对应的收件原件。收件不推进调拨版本，也不能证明已经应用。
+    internal async Task<TransferPlanningReceiptV1[]?> PlanningReceived(TransferManagedViewV1 view, CancellationToken ct)
+    {
+        var posted = view.Stages.Where(s => s.State == "COMPLETED" && s.Move?.Receipt != null)
+            .ToDictionary(s => Guid.Parse(s.Move!.Receipt!.Id));
+        if (posted.Count == 0) return null;
+        var events = await db.Database.SqlQuery<PlanningEvent>($"""
+            SELECT o.event_id AS "Event",o.terminal_id AS "Terminal",j.result_bytes AS "Result"
+            FROM cp6_stock_posting_v1.outbox o JOIN cp6_main_owner_v1.operations j
+              ON j.tenant_id=o.tenant_id AND j.operation_id=o.event_id
+            WHERE o.tenant_id={Tenant} AND o.owner='WMS-STOCK-01' AND o.terminal_id=ANY({posted.Keys.ToArray()})
+              AND o.event_type='STOCK_QUANTITY_POSTED' AND j.owner='Main.Plan.Transfer.v1'
+              AND j.contract='Main.Plan.Transfer.received.v1' AND j.state='COMMITTED'
+              AND j.xmin IS DISTINCT FROM pg_current_xact_id_if_assigned()::xid
+            ORDER BY o.event_id
+            """).ToArrayAsync(ct);
+        if (events.Length == 0) return null;
+        return events.Select(e =>
+        {
+            var stage = posted[e.Terminal];
+            var expected = new TransferPlanningReceiptV1(Tenant, space, view.Id, stage.Id, e.Event,
+                stage.Move!.Receipt!, stage.Move.ReceiptDigest!, "RECEIVED");
+            if (!MainOwnerOperationJournalV1.Encode(expected).AsSpan().SequenceEqual(e.Result))
+                throw TransferEnvironmentStoreV1.Error("TRANSFER_RECEIPT_UNPROVEN");
+            return expected;
+        }).ToArray();
+    }
+
+    private sealed record PlanningEvent(Guid Event, Guid Terminal, byte[] Result);
 
     internal Task Append(TransferManagedResultV1 result, CancellationToken ct)
     {
