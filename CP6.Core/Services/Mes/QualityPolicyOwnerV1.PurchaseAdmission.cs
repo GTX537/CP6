@@ -149,8 +149,9 @@ public sealed partial class QualityPolicyOwnerV1
     }
 
     // 快照只解析已有族。没有任务或写入租约，不能从这里取得 FinalGuard。
-    internal async Task<(Mapped Selection, QualityFamilyCutV1 Family)?> CurrentIqcStockBasisAsync(
-        OperationsAccessV1 caller, GoodsReceiptProviderV1 purchase, IqcFrozenTaskV1 task, CancellationToken ct)
+    internal async Task<(Mapped Selection, QualityFamilyCutV1 Family, PurchaseQualityBasisV1 Commercial, string SourceDigest)?> CurrentIqcStockBasisAsync(
+        OperationsAccessV1 caller, GoodsReceiptProviderV1 purchase, IqcFrozenTaskV1 root, IqcFrozenTaskV1 task,
+        GoodsReceiptProviderV1.StockScope proof, CancellationToken ct)
     {
         RequireParticipant(db, caller);
         if (runtime.EvidenceMode != "REAL" || task.Environment != fence.EnvironmentId ||
@@ -160,7 +161,9 @@ public sealed partial class QualityPolicyOwnerV1
 
         async Task<PurchaseAdmissionEvidence?> ReadBasis(CancellationToken t)
         {
-            var leaf = await purchase.HoldActualQualityBasisWithinOwnerAsync(caller, task.Environment, task.Receipt, task.Part, t);
+            var leaf = proof.Revision == 1
+                ? await purchase.HoldActualQualityBasisWithinOwnerAsync(caller, task.Environment, task.Receipt, task.Part, t)
+                : await purchase.ReadStockBasisAsync(caller, root, proof, t);
             if (leaf == null || leaf.Part != task.Part) return null;
             var commercial = RequireCommercial(leaf.Commercial, origin.Source, origin.Control);
             return PurchaseEvidence(commercial, new(leaf.Population, leaf.Mapping, commercial.Transaction),
@@ -173,15 +176,34 @@ public sealed partial class QualityPolicyOwnerV1
         var reader = await snapshot.SourceAsync(OperationsOwnerV1.Quality, ct);
         var (_, plan) = await PlanPurchase(snapshot, reader, basis, origin.Source, origin.Control, task.Part, false, ct);
         var selected = await ApplyMapping(reader, plan, null, false, ct);
-        if (selected.Context == null || Digest(selected.Context) != Digest(task.Context with
+        if (selected.Context == null || Digest(selected.Context) != Digest(root.Context with
             { DirectoryDigest = Digest(plan.Cut), DirectoryRevision = plan.Cut.Revision })) return null;
 
         var digest = AdmissionDigest(basis);
+        if (task.Cycle is { } cycle)
+        {
+            // 原任务决定族和全集。只在同一映射上按最后一次改变本叶的 GR 原件重算新周期总体。
+            if (proof.Last is not { } changed || Digest(changed) != Digest(cycle.Range) ||
+                plan.Population.UnitKind != "DISCRETE" || plan.Mapping.LocalUnit != plan.Mapping.CanonicalUnit ||
+                Digest(selected.Resolution.Sampling) != Digest(root.Policy.Sampling)) return null;
+            var local = LocalEffective(changed, root);
+            var canonical = QualityEffectCoordinatesV1.Image(plan.Mapping, local, value => value, true);
+            var quantity = QualityEffectCoordinatesV1.Text(Ranges(canonical).Sum(r => r.To - r.From));
+            var live = plan.Population with { Ranges = canonical, PopulationQuantity = quantity };
+            var policy = await ResolveCurrent(reader, Store(), live, ct, planned: true);
+            var context = selected.Context with { LocalRanges = local, CanonicalRanges = canonical,
+                PopulationRanges = canonical, PopulationQuantity = quantity };
+            if (Digest(context) != Digest(task.Context with
+                { DirectoryDigest = context.DirectoryDigest, DirectoryRevision = context.DirectoryRevision }) ||
+                Digest(policy) != Digest(task.Policy)) return null;
+            selected = new(policy, context);
+        }
+        else if (proof.Last != null) return null;
         caller.AtCommit(async t =>
         {
             if (await ReadBasis(t) is not { } final || AdmissionDigest(final) != digest) throw Hidden();
         });
-        return (selected, plan.Cut);
+        return (selected, plan.Cut, basis.Commercial, digest);
     }
 
     internal async Task<FinalGuard> BeginPurchaseTaskBindingAsync(OperationsAccessV1 caller, EnlistedPurchaseAdmission admission,

@@ -508,6 +508,53 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var message = (await fixture.Author.DispositionAsync(task.Id, default)).Stock.Key!.Value;
             await consumer.IngestAsync(task.Id, message, default);
             await consumer.ResumeAsync(task.Id, message, default);
+            async Task<StockControlReceiptV1> Reserve(string left, string right) =>
+                (await ReserveBeforeCorrection(fixture, restrictions, pool, left, right)).Grant;
+
+            var original = fixture.Purchase.Professional.IqcEvidence!;
+            fixture.Purchase.Professional.IqcEvidence = input =>
+            {
+                var leaf = original(input);
+                return leaf with { Population = leaf.Population with
+                    { Population = leaf.Population.Population with { RequiresReleaseUse = true } } };
+            };
+            var denied = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Reserve("30", "40"));
+            Assert.Equal(409, denied.Status);
+            Assert.Equal("IQC_TASK_BASIS_CHANGED", denied.Message);
+            fixture.Purchase.Professional.IqcEvidence = original;
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Reserve("59", "61"));
+            restrictions.Change("10", "12");
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Reserve("0", "20"));
+            restrictions.ChangeBeforeCommit = true;
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Reserve("30", "40"));
+            restrictions.Change("45", "50");
+            var (grant, guard, identity) = await ReserveBeforeCorrection(fixture, restrictions, pool, "30", "40");
+            Assert.Equal(2, (await fixture.Author.DispositionAsync(task.Id, default)).Uses);
+            var decision = (await fixture.Author.DispositionAsync(task.Id, default)).LastDecision!;
+            var issued = await ConsumeApprovedSegment(fixture, guard, identity, grant, decision);
+            Assert.Equal("SUCCEEDED", issued.Status);
+            Assert.Equal(3, (await fixture.Author.DispositionAsync(task.Id, default)).Uses);
+            await Decide(fixture, await Approve(fixture, await Freeze(fixture, split:
+                [new("0", "25", "HOLD"), new("25", "60", "ACCEPTED"), new("60", "100", "PENDING")])));
+            var changed = (await fixture.Author.DispositionAsync(task.Id, default)).LastDecision!;
+            await consumer.IngestAsync(task.Id, changed.StockKey, default);
+            var afterIssue = await consumer.ResumeAsync(task.Id, changed.StockKey, default);
+            Assert.Equal("APPLIED_WITH_NONCURRENT_SUBJECTS", afterIssue.State);
+            Assert.Equal(("80.00000000", "20.00000000"), (afterIssue.CurrentQuantity, afterIssue.NoncurrentQuantity));
+            Assert.Equal(("5.00000000", "20.00000000"), (afterIssue.CurrentHold, afterIssue.NoncurrentHold));
+            Assert.Equal(80m, await db.Stocks.AsNoTracking().Where(item => item.Id == pool).Select(item => item.PhysicalQty).SingleAsync());
+            await Decide(fixture, await Approve(fixture, await Freeze(fixture, "WITHDRAW", [new("0", "100", "PENDING")])));
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Reserve("25", "30"));
+            Assert.Equal(10m, await db.Stocks.AsNoTracking().Where(item => item.Id == pool).Select(item => item.AllocatedQty).SingleAsync());
+        }
+
+        private static async Task<(StockControlReceiptV1 Grant, StockIqcUseV1 Guard, ReturnStockDimensionsV1 Identity)>
+            ReserveBeforeCorrection(DecisionFixture fixture, SimulatedOtherRestrictions restrictions, Guid pool,
+                string from, string to)
+        {
+            var host = fixture.Purchase.H;
+            var db = host.Db;
+            var task = fixture.Task;
             var owner = fixture.Authority;
             var stock = new StockMovementService(db, new WmsSequenceService(db), owner: owner);
             var guard = new StockIqcUseV1(db, ScopeFence(host), fixture.Author, restrictions);
@@ -521,6 +568,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var revision = await db.Database.SqlQuery<long>($"""
                 SELECT max(sequence) AS "Value" FROM cp6_stock_return_v1.movement_sequences WHERE tenant_id={host.Tenant} AND pool_id={pool}
                 """).SingleAsync();
+            return (await Reserve(from, to), guard, identity);
             async Task<StockControlReceiptV1> Reserve(string left, string right)
             {
                 var command = Guid.NewGuid();
@@ -547,43 +595,6 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 return await owner.ExecuteAsync(OperationsOwnerV1.Stock, "query", true, (access, token) =>
                     stock.ApplySourceActionWithinOwnerAsync(access, provider, locator, request, command, token, guard), default);
             }
-            var original = fixture.Purchase.Professional.IqcEvidence!;
-            fixture.Purchase.Professional.IqcEvidence = input =>
-            {
-                var leaf = original(input);
-                return leaf with { Population = leaf.Population with
-                    { Population = leaf.Population.Population with { RequiresReleaseUse = true } } };
-            };
-            var denied = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Reserve("30", "40"));
-            Assert.Equal(409, denied.Status);
-            Assert.Equal("IQC_TASK_BASIS_CHANGED", denied.Message);
-            fixture.Purchase.Professional.IqcEvidence = original;
-            await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Reserve("59", "61"));
-            restrictions.Change("10", "12");
-            await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Reserve("0", "20"));
-            restrictions.ChangeBeforeCommit = true;
-            await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Reserve("30", "40"));
-            restrictions.Change("45", "50");
-            var grant = await Reserve("30", "40");
-            revision = long.Parse(Assert.Single(grant.Pools).Revision, System.Globalization.CultureInfo.InvariantCulture);
-            Assert.Equal(2, (await fixture.Author.DispositionAsync(task.Id, default)).Uses);
-            var decision = (await fixture.Author.DispositionAsync(task.Id, default)).LastDecision!;
-            var issued = await ConsumeApprovedSegment(fixture, guard, identity, grant, decision);
-            Assert.Equal("SUCCEEDED", issued.Status);
-            Assert.Equal(3, (await fixture.Author.DispositionAsync(task.Id, default)).Uses);
-            revision = long.Parse(Assert.Single(issued.Result!.PoolVersions).Revision, System.Globalization.CultureInfo.InvariantCulture);
-            await Decide(fixture, await Approve(fixture, await Freeze(fixture, split:
-                [new("0", "25", "HOLD"), new("25", "60", "ACCEPTED"), new("60", "100", "PENDING")])));
-            var changed = (await fixture.Author.DispositionAsync(task.Id, default)).LastDecision!;
-            await consumer.IngestAsync(task.Id, changed.StockKey, default);
-            var afterIssue = await consumer.ResumeAsync(task.Id, changed.StockKey, default);
-            Assert.Equal("APPLIED_WITH_NONCURRENT_SUBJECTS", afterIssue.State);
-            Assert.Equal(("80.00000000", "20.00000000"), (afterIssue.CurrentQuantity, afterIssue.NoncurrentQuantity));
-            Assert.Equal(("5.00000000", "20.00000000"), (afterIssue.CurrentHold, afterIssue.NoncurrentHold));
-            Assert.Equal(80m, await db.Stocks.AsNoTracking().Where(item => item.Id == pool).Select(item => item.PhysicalQty).SingleAsync());
-            await Decide(fixture, await Approve(fixture, await Freeze(fixture, "WITHDRAW", [new("0", "100", "PENDING")])));
-            await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Reserve("25", "30"));
-            Assert.Equal(10m, await db.Stocks.AsNoTracking().Where(item => item.Id == pool).Select(item => item.AllocatedQty).SingleAsync());
         }
 
         private static async Task<ReturnStockResponseV1> ConsumeApprovedSegment(DecisionFixture fixture, StockIqcUseV1 guard,

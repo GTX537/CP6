@@ -50,7 +50,6 @@ internal sealed class StockIqcRestrictionsV1(IqcInspectionOwnerV1 iqc, IStockRes
         if (!await controls.CanUseAsync(db, reader, use, [pool], ct)) throw StockBirthDisclosureV1.Hidden();
         var others = await controls.ReadAsync(db, reader, question, cut, ct);
         if (!Complete(others, question, cut)) return [];
-        var store = new StockIqcStoreV1(db, iqc.StockEnvironment);
         var physical = await StockAvailabilityProjectionV1.Physical(db, pool, cut, ct);
         var groups = physical.Where(item => item.Pool == pool).GroupBy(item => item.Root).OrderBy(group => group.Key).ToArray();
         var roots = groups.Select(group => group.Key).ToArray();
@@ -60,42 +59,53 @@ internal sealed class StockIqcRestrictionsV1(IqcInspectionOwnerV1 iqc, IStockRes
         var blocked = new List<ReturnStockSpanV1>();
         var tasks = new List<Guid>();
         var heads = new List<object>();
+        var corrected = false;
         foreach (var group in groups)
         {
             var root = group.Key;
-            var id = await store.ReceivedTask(root, cut, ct);
-            if (id != null)
+            var proof = await StockIqcChainV1.Resolve(db, reader, iqc, root, cut, ct);
+            if (proof.State == StockIqcStateV1.Unreadable) throw StockBirthDisclosureV1.Hidden();
+            if (proof.State == StockIqcStateV1.Missing) return [];
+            if (proof.Chain is { } chain)
             {
-                var (task, history) = await iqc.StockHistoryAsync(db, reader, id.Value, ct);
-                if (task.StockRoot != root) return [];
-                tasks.Add(task.Id);
-                var current = history.Current;
-                heads.Add(new { root, task.Id, history.Revision, decision = current?.Decision?.Reference });
-                if (current?.Decision is { } decision && await store.Received(decision.StockKey, ct) is { } notice &&
-                    notice.Task.Id == task.Id && notice.Decision.Reference == decision.Reference &&
-                    await store.Result(notice, cut, ct) is { Receipt.State: "APPLIED" or "APPLIED_WITH_NONCURRENT_SUBJECTS" } result)
+                tasks.AddRange(chain.Tasks.Select(t => t.Id));
+                var task = chain.Latest;
+                var history = chain.History;
+                heads.Add(new { root, task.Id, history.Revision, decision = history.Current?.Decision?.Reference });
+                if (proof.Scope is { Revision: > 1 } scope)
                 {
-                    var usable = await iqc.StockDecisionCurrentAsync(reader, task, current, ct);
-                    if (usable == null) return [];
-                    if (usable.Value)
+                    corrected = true;
+                    heads.Add(new { scope.Revision, scope.Digest, proof.OriginalExtent, proof.Effective, proof.Canonical,
+                        excluded = proof.Excluded(), state = proof.State.ToString(),
+                        chain = chain.Notices.Select(n => new { n.Task.Id, n.Decision.Reference, n.Delivery.Digest }),
+                        result = proof.Application == null ? null : StockIqcChainV1.Terminal(proof.Application).Digest });
+                }
+                if (proof is { State: StockIqcStateV1.Current, Application: { } result } && chain.Head is { } notice)
+                {
+                    heads.Add(new { result.Receipt.ApplicationId, result.InputDigest });
+                    foreach (var span in StockIqcStoreV1.Split(notice, group.ToArray()))
+                        if (span.PoolId == pool && span.Quality != "ACCEPTED")
+                            blocked.Add(new(root, span.From, span.To));
+                    // 被排除但仍在库的实物不属于决定分区，须单独阻断，不能计作已发数量。
+                    foreach (var gap in proof.Excluded())
+                    foreach (var item in group)
                     {
-                        heads.Add(new { result.Receipt.ApplicationId, result.InputDigest });
-                        foreach (var span in StockIqcStoreV1.Split(notice, group.ToArray()))
-                            if (span.PoolId == pool && span.Quality != "ACCEPTED")
-                                blocked.Add(new(root, span.From, span.To));
-                        continue;
+                        var start = Math.Max(item.Start, InboundReceiptContractV1.Quantity(gap.From));
+                        var end = Math.Min(item.End, InboundReceiptContractV1.Quantity(gap.To));
+                        if (start < end) blocked.Add(new(root, RmaRangeSetV1.Text(start), RmaRangeSetV1.Text(end)));
                     }
+                    continue;
                 }
             }
             else heads.Add(new { root, state = "PENDING" });
             blocked.AddRange(group.Select(item => new ReturnStockSpanV1(root, RmaRangeSetV1.Text(item.Start), RmaRangeSetV1.Text(item.End))));
         }
         var identity = tasks.Count == 0 ? "PENDING" : string.Join("/", tasks.Select(task => task.ToString("D")));
-        var version = IqcEvidenceV1.Digest(heads);
-        var proof = new FulfilmentRefV1(StockIqcStoreV1.Consumer, identity, version,
+        var version = corrected ? IqcEvidenceV1.Digest(new { heads, blocked }) : IqcEvidenceV1.Digest(heads);
+        var reference = new FulfilmentRefV1(StockIqcStoreV1.Consumer, identity, version,
             IqcEvidenceV1.Digest(new { db.CurrentTenantId, iqc.StockEnvironment, question, version, blocked }));
-        var quality = new StockRestrictionCoverageV1(StockRestrictionKindV1.Quality, question, cut, proof, blocked.ToArray(),
-            new(proof, Schema, Schema, pool.ToString("D"), version));
+        var quality = new StockRestrictionCoverageV1(StockRestrictionKindV1.Quality, question, cut, reference, blocked.ToArray(),
+            new(reference, Schema, Schema, pool.ToString("D"), version));
         async Task Check(CancellationToken token)
         {
             if (!await controls.CanUseAsync(db, reader, use, [pool], token)) throw StockBirthDisclosureV1.Hidden();

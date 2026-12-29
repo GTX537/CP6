@@ -158,6 +158,7 @@ public sealed partial class GoodsReceiptProviderV1 : IQualityPurchaseSourceV1
     internal async Task<GoodsReceiptPolicyLeafV1?> HoldActualQualityBasisForAdmissionAsync(ReceiptAdmission held, OperationsAccessV1 reader,
         Guid part, CancellationToken ct)
     {
+        if (held is StockLeafAdmission stock && stock.Part != part) return null;
         var entry = await ReadPostedGrantForAdmission(held, reader, ct, candidate => candidate.Receipt.Parts.Any(p => p.Id == part));
         var leaf = entry?.Receipt.Parts.SingleOrDefault(p => p.Id == part);
         if (entry == null || leaf == null || professional is not IGoodsReceiptAdmissionProfessionalSourceV1 source) return null;

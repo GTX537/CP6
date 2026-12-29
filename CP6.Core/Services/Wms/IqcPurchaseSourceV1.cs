@@ -19,6 +19,8 @@ internal static class IqcPurchaseSourceV1
         try
         {
             var admission = await purchase.HoldReceiptForAdmissionAsync(reader, fence, lease, receipt, ct);
+            if (participant is { WriteKind: "SOURCE_APPLICATION", RootIds: [var root] } && root != Guid.Empty)
+                admission = new GoodsReceiptProviderV1.StockLeafAdmission(admission, part);
             var result = await inbound.HoldPostedPurchaseForAdmissionAsync(reader, purchase, admission, ct, participant);
             var posted = Posted(result, part) ?? throw Hidden();
             var leaf = await purchase.ReadPostedLeafForAdmissionAsync(admission, reader, part, ct);

@@ -495,12 +495,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         private sealed class CycleRace : DbCommandInterceptor
         {
             internal int Contender;
+            internal string WaitAt = "INSERT INTO cp6_wms_iqc_v1.dispositions";
             internal readonly TaskCompletionSource Held = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
             public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command,
                 CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
             {
-                if (Contender == 0 || !command.CommandText.Contains("INSERT INTO cp6_wms_iqc_v1.dispositions",
+                if (Contender == 0 || !command.CommandText.Contains(WaitAt,
                     StringComparison.Ordinal)) return result;
                 var pid = Contender;
                 Contender = 0;
