@@ -165,6 +165,7 @@ public sealed partial class FormalQuoteOwnerV1
         internal Func<CancellationToken, Task>? CheckStaff { get; set; }
         internal Action<DateTimeOffset>? CheckTerms { get; set; }
         internal Action<DateTimeOffset>? SourceTerms { get; set; }
+        internal DateTimeOffset? ValidatedAt { get; private set; }
         // 每次外层尝试独有。保存点回退后，终检仍须看到旧证明失效，直至同根重取成功。
         internal CommercialIntakeService.QuoteSource? Intake { get; set; }
         internal BusinessPartnerWorkspaceV1.QuoteMapping? Mapping { get; set; }
@@ -191,15 +192,16 @@ public sealed partial class FormalQuoteOwnerV1
             if (expiries.Any(end => end <= at)) throw Missing();
             SourceTerms?.Invoke(at);
             CheckTerms?.Invoke(at);
+            ValidatedAt = at;
             return at;
         }
     }
 
     // 只披露已定位的原件。签发内嵌用途和独立用途共用读门，不在历史读取中递入命令会话。
-    private async Task DisclosePartner(OfferSession session, QuotePartnerResultV1 prior, CancellationToken ct)
+    private async Task DisclosePartner(OfferSession session, QuotePartnerResultV1 prior, CancellationToken ct, bool audit = false)
     {
         var access = session.Access;
-        if (prior.Actor != access.ActorId || prior.Environment != scope.EnvironmentId || prior.Mode != Mode || partners == null)
+        if (!audit && prior.Actor != access.ActorId || prior.Environment != scope.EnvironmentId || prior.Mode != Mode || partners == null)
             throw Missing();
         var historical = await ReadSeal(access, session.Store, prior.Command, ct);
         if (historical.Receipt.State.Version!.Digest != prior.Command.SealDigest ||
@@ -226,7 +228,9 @@ public sealed partial class FormalQuoteOwnerV1
     // 报价外层只在既有锁序的三个位置参加。伙伴独立入口不提供这些步骤。
     internal sealed record IssueGates(string Voters,
         Func<OperationsAccessV1, QuoteOfferBindingV1, CommercialIntakeService.QuoteSource?, CancellationToken, Task> Publication,
-        Func<CancellationToken, Task> Template, Func<CancellationToken, Task> Document);
+        Func<CancellationToken, Task> Template, Func<CancellationToken, Task> Document,
+        Action<string, BpUseReceipt>? Capture = null, QuotePartnerResultV1? Current = null,
+        bool HiddenCollision = false, bool Checking = false);
 
     internal async Task<QuotePartnerCheckV1> PartnerSession(OperationsOwnerV1 outer, CP6Context context,
         OperationsAccessV1 access, Guid key, QuotePartnerCommandV1? command, QuotePartnerContinuationV1? continuation,
@@ -265,10 +269,11 @@ public sealed partial class FormalQuoteOwnerV1
         await store.Hold("partner-command", operation, ct);
         await EngineeringQuoteStoreV1.RequireCommitted(db, ct);
         var prior = await PartnerOriginal(db, protection, actor, key, ct);
-        if (command == null && (prior == null || await offerStore.OriginalIssue(actor, key, ct) != null)) throw Missing();
+        if (command == null && (prior == null || await offerStore.OriginalIssue(actor, key, ct) != null ||
+            await Acceptances(session).Original(actor, key, ct) != null)) throw Missing();
         var hidden = issue == null && command != null &&
             await HiddenCommandCollision(session, key, CommandEntry.Partner, ct, hasUse: prior != null);
-        if (prior != null && !hidden)
+        if (prior != null && !hidden && issue?.HiddenCollision != true)
         {
             await DisclosePartner(session, prior, ct);
             // 独立伙伴原号也必须先核原件读权，不能按新签发目标推断旧原件可见。
@@ -288,9 +293,15 @@ public sealed partial class FormalQuoteOwnerV1
         if (!access.HoldsWriteFence || command.CommandKey != key || command.UseKey == Guid.Empty ||
             command.EffectId == Guid.Empty || command.VersionNo <= 0 || !Hash(command.SealDigest) ||
             command.Action is not ("ISSUE" or "ACCEPT")) throw Invalid("QUOTE_COMMAND_INVALID", 400);
-        var write = await access.ActionAsync(Resource, command.Action == "ISSUE" ? "issue" : "customer.decide", ct);
-        write.RequireAmountWrite();
-        write.RequirePriceWrite();
+        var currentUse = issue?.Current;
+        if (currentUse != null && (!inspect || command.Action != "ACCEPT")) throw BpUseScopeGate.Unproven();
+        var write = currentUse == null
+            ? await access.ActionAsync(Resource, command.Action == "ISSUE" ? "issue" : "customer.decide", ct) : access;
+        if (currentUse == null)
+        {
+            write.RequireAmountWrite();
+            write.RequirePriceWrite();
+        }
         if (!CanReadPrices(write) || !await write.CanAccessEstimateDraft(state.Creator, state.Department, ct)) throw Missing();
         if (partners == null || commercial is not IQuotePartnerOriginV1 origins || Mode != "REAL") throw Unavailable();
         if (continuation != ExpectedEffect(command)) throw BpUseScopeGate.Unproven();
@@ -332,7 +343,9 @@ public sealed partial class FormalQuoteOwnerV1
                 throw QuoteIssueStoreV1.Required();
         }
         if (issue != null) await issue.Publication(write, binding ?? throw QuoteIssueStoreV1.Required(), source, ct);
-        var prepared = await participant.PrepareQuote(Native, write, partners, seal, command, financeContext, validation, ct, source);
+        var prepared = currentUse == null
+            ? await participant.PrepareQuote(Native, write, partners, seal, command, financeContext, validation, ct, source)
+            : await participant.HoldAcceptedQuote(Native, write, partners, seal, currentUse, financeContext, validation, ct, source);
         await authority.LockQuotePartnerGraphAsync(ct);
         // 员工不在 BP 法人门内。普通报价角色只有读权，按同一员工主键和行版本做乐观复核。
         var staff = MasterDataService.ActiveStaffs(db).Where(s => s.StaffCd == state.Body.StaffCd &&
@@ -395,6 +408,12 @@ public sealed partial class FormalQuoteOwnerV1
             if (await origins.HoldOriginAsync(db, Native, trusted.Quote, trusted.Creation, last) != trusted ||
                 await approval.CheckQuoteVoters(state, last) != voters) throw BpUseScopeGate.Unproven();
         });
+        issue?.Capture?.Invoke(evidence, prepared.At(at));
+        if (issue?.HiddenCollision == true && prior != null)
+        {
+            if (issue.Checking) throw new OfferCheckRollback();
+            throw Missing();
+        }
         if (inspect) return new("NOT_OBSERVED", null, null);
         if (hidden) throw Missing();
         var receipt = prepared.At(at);

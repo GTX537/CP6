@@ -94,7 +94,9 @@ public sealed class QuoteIssueController(FormalQuoteOwnerV1 owner, IQuoteTemplat
     [DocumentNoStore]
     [HttpPost("{id:guid}/history/query"), RequirePermission(FormalQuoteOwnerV1.Resource, "audit.read", HideDeniedResource = true)]
     public Task<IActionResult> History(Guid id, [FromBody] QuoteTemplateQueryV1 input, CancellationToken ct) =>
-        Reply(() => owner.IssueHistory(id, input.VersionNo, ct));
+        Request.Query["includeDecisions"] == "true"
+            ? Reply(() => owner.AcceptanceHistory(id, input.VersionNo, ct))
+            : Reply(() => owner.IssueHistory(id, input.VersionNo, ct));
 
     [DocumentNoStore]
     [HttpGet("{id:guid}/versions/{versionNo:long}/document"), RequirePermission(FormalQuoteOwnerV1.Resource, "document.read", HideDeniedResource = true)]

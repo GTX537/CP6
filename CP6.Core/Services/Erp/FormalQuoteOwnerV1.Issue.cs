@@ -427,7 +427,7 @@ public sealed partial class FormalQuoteOwnerV1
 
     private sealed class OfferCheckRollback : InvalidOperationException;
 
-    private enum CommandEntry { Offer, Preview, Issue, Partner }
+    private enum CommandEntry { Offer, Preview, Issue, Partner, Acceptance }
 
     // 已持共同原号。跨入口的披露可能取得财务锁并登记终检，隐藏时两者均不得带入空号试办。
     private async Task<bool> HiddenCommandCollision(OfferSession session, Guid key, CommandEntry entry, CancellationToken ct,
@@ -459,11 +459,13 @@ public sealed partial class FormalQuoteOwnerV1
             // 签发和其用途共用原号，必须先查外层。已命中独立用途时保留历史重放优先级。
             if (entry != CommandEntry.Issue && await session.Offers.OriginalIssue(actor, key, ct) is { } issued)
                 await Conflict(probe => DiscloseIssue(probe, issued, ct));
+            if (entry != CommandEntry.Acceptance && await Acceptances(session).Original(actor, key, ct) is { } decision)
+                await Conflict(probe => DiscloseAcceptance(probe, decision, ct));
             if (hasUse) return false;
             if (entry != CommandEntry.Offer && await session.Offers.Original(actor, key, ct) is { } offer)
                 await Conflict(probe => DiscloseOffer(probe, offer.Result, ct));
             // 签发自身在持伙伴原号的 PartnerSession 中区分独立用途。
-            if (entry is CommandEntry.Offer or CommandEntry.Preview &&
+            if (entry is CommandEntry.Offer or CommandEntry.Preview or CommandEntry.Acceptance &&
                 await PartnerOriginal(db, protection, actor, key, ct) is { } prior)
                 await Conflict(probe => DisclosePartner(probe, prior, ct));
         }
