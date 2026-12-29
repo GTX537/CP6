@@ -111,7 +111,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     // 只模拟隔离部署的 CRM 传输、资格及发号机构。入站、保护准备、决定、原件与投票均由产品写入。
-    private sealed class QuoteIntake(MappingOwnerFixture bridge, HttpClient transport) : ICommercialIntakeAuthorityV1, IQuoteRouteAuthorityV1
+    private sealed class QuoteIntake(MappingOwnerFixture bridge, HttpClient transport, Guid? mappingAccount = null) : ICommercialIntakeAuthorityV1, IQuoteRouteAuthorityV1
     {
         private readonly CommercialProtectionScenario.OwnerDirectory originals = new();
         internal string IntakeNumber = "INTAKE-QTN-40";
@@ -120,7 +120,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         private CommercialOriginalV1 request = null!;
         private string result = "";
         internal string Reason = "";
-        internal Guid Account => request.Coordinates.Source.AccountId;
+        internal Guid Account => mappingAccount ?? request.Coordinates.Source.AccountId;
         internal Guid Handoff => request.Coordinates.Source.HandoffId;
         internal string[] Sections = ["requirement", "forecast", "stakeholders", "evidenceRefs", "requestedBy", "requestReason"];
         internal CommercialIntakeService Service = null!;
@@ -146,6 +146,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         internal bool Supplement;
         internal bool DelayLink;
         internal bool NeedReplacement;
+        internal Func<BusinessPartnerWorkspaceV1, Task>? AfterLink;
         internal (Guid Id, string Code) Replacement;
         internal string AccountStatus = "ACTIVE";
         internal Func<QuotePartnerOriginV1, QuotePartnerOriginV1>? ChangeCreation;
@@ -242,6 +243,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             if (DelayLink) return;
             await Link(h, workspace, estimate);
             await Guard(h, true);
+            if (AfterLink != null) await AfterLink(workspace);
         }
 
         internal async Task Link(Harness h, BusinessPartnerWorkspaceV1 workspace, EstimateSheetPriceFixture estimate)

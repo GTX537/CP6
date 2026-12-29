@@ -323,6 +323,8 @@ public sealed partial class OperationsOwnerV1
             if (quotePartner != null) await quotePartner.Validate(subject, ct);
             // 专业事实的有效期必须覆盖最后一次授权等待。
             if (access.IpqcFinalCheck is { } check) await check(ct);
+            // 续证写入与报价消费一样，最后一次权限等待之后才判定全部期限。
+            if (resource == BusinessPartner && access.MappingRenewalFinalCheck is { } renewal) await renewal(ct);
             if (access.TransferFinalCheck is { } transferCheck) await transferCheck(ct);
             ct.ThrowIfCancellationRequested();
             committing = true;
