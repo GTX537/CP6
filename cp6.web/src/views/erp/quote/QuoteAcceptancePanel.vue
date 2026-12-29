@@ -2,14 +2,14 @@
   <p v-if="blocked" role="alert">{{ t(storageError) }}</p>
   <section v-else-if="visible" class="acceptance" :aria-label="t('客户整版接受')">
     <header>
-      <h4>{{ t('客户整版接受') }} · {{ t('版本') }} {{ head.versionNo }}</h4>
+      <h4>{{ t('客户决定与重新谈价') }} · {{ t('版本') }} {{ head.versionNo }}</h4>
       <div class="actions">
         <button type="button" data-accept-current :disabled="busy" @click="refresh">{{ t('核对当前状态') }}</button>
-        <button type="button" data-accept-history :disabled="busy" @click="history">{{ t('查看接受历史') }}</button>
+        <button type="button" data-accept-history :disabled="busy" @click="history">{{ t('查看决定历史') }}</button>
       </div>
     </header>
     <p v-if="head.phase !== 'SEALED'">
-      {{ t('仅办理当前已签发版本') }} {{ head.versionNo }}{{ t('，后继工作稿不在本次接受范围内。') }}
+      {{ t(read || plan ? '当前已签发版本' : '最近封存版本') }} {{ head.versionNo }}{{ t('，后继工作稿不在本次办理范围内。') }}
     </p>
     <p v-if="currentRead?.knowledge === 'KNOWN'" data-accept-known>
       {{ t('当前接受有效') }} · {{ t('事实修订') }} {{ currentRead.fact?.revision }} · {{ currentRead.observedAt }}
@@ -23,10 +23,18 @@
       {{ t('已登记整版接受') }} · {{ t('版本') }} {{ result.versionNo }} · {{ t('决定编号') }}
       <code>{{ result.decisionId }}</code> · {{ t('登记时间') }} {{ result.recordedAt }}
     </p>
+    <p v-if="change" data-action-result>
+      {{ t(outcomes[change.action]) }} · {{ t('版本') }} {{ change.versionNo }} · {{ change.recordedAt }}
+      <code>{{ change.decisionId }}</code>
+    </p>
+    <p v-if="stopped" data-stop-history>
+      {{ t('历史决定') }} · {{ t(outcomes[stopped.action]) }} · {{ stopped.recordedAt }}
+      <code>{{ stopped.decisionId }}</code>
+    </p>
     <template v-if="pending">
       <p>{{ t('原操作编号') }} <code>{{ pending.key }}</code> · {{ t('版本') }} {{ pending.version }}</p>
       <div class="actions">
-        <button type="button" data-accept-recover :disabled="busy" @click="recover">{{ t('查回接受结果') }}</button>
+        <button type="button" data-accept-recover :disabled="busy" @click="recover">{{ t('按原编号查回结果') }}</button>
         <button type="button" data-accept-check :disabled="busy" @click="inspect">{{ t('核对原请求') }}</button>
         <button v-if="retryable" type="button" data-accept-retry :disabled="busy" @click="resolve('retry')">
           {{ t('按原编号重试') }}
@@ -36,7 +44,7 @@
         </button>
       </div>
     </template>
-    <template v-else-if="head.versionNo > 0 && !result && currentRead?.knowledge !== 'KNOWN'">
+    <template v-else-if="head.versionNo > 0 && !company && !stopped && !change">
       <p>{{ t('仅登记客户对已签发整版报价的答复，不创建订单，不占用数量。') }}</p>
       <div class="actions">
         <label>{{ t('客户证据编号') }}
@@ -48,24 +56,46 @@
       </div>
       <template v-if="read">
         <dl>
+          <dt>{{ t('客户答复') }}</dt><dd>{{ t(votes[read.evidence.action]) }}</dd>
           <dt>{{ t('签发文件') }}</dt><dd>{{ read.evidence.basis.document.offerKey }} · {{ read.evidence.basis.document.documentId }}</dd>
           <dt>{{ t('客户代表') }}</dt><dd>{{ read.evidence.customerActor }}</dd>
           <dt>{{ t('答复时间') }}</dt><dd>{{ read.evidence.occurredAt }}</dd>
           <dt>{{ t('整版净额') }}</dt><dd>{{ read.evidence.basis.document.net }} {{ read.evidence.basis.document.currency }}</dd>
         </dl>
         <div class="actions">
-          <label>{{ t('关系续证编号（有受理来源且原证明已过期时填写）') }}
+          <label v-if="read.evidence.action === 'ACCEPT'">{{ t('关系续证编号（有受理来源且原证明已过期时填写）') }}
             <input v-model.trim="renewal" data-renewal-id maxlength="36" :disabled="busy" autocomplete="off">
           </label>
           <button type="button" data-accept-preview :disabled="busy || (!!renewal && !id(renewal))" @click="preview">
-            {{ t('预览整版接受') }}
+            {{ t('预览') }}{{ t(votes[read.evidence.action]) }}
           </button>
         </div>
       </template>
       <div v-if="plan" class="confirmation">
         <p>{{ t('请核对客户答复与整版文件，部分接受或修改条件需重新协商。') }}</p>
         <p>{{ t('预览有效至') }} {{ plan.expiresAt }}</p>
-        <button type="button" data-accept-submit :disabled="busy" @click="submit">{{ t('确认登记整版接受') }}</button>
+        <button type="button" data-accept-submit :disabled="busy" @click="submit">
+          {{ t('确认登记') }}{{ t(votes[plan.request.evidence.action]) }}
+        </button>
+      </div>
+    </template>
+    <template v-if="!pending && change?.action !== 'NEGOTIATE'">
+      <div class="actions">
+        <button v-if="!result && !change && !stopped && currentRead?.knowledge !== 'KNOWN'" type="button"
+          data-quote-withdraw :disabled="busy" @click="choose('WITHDRAW')">{{ t('公司撤回') }}</button>
+        <button v-if="head.phase === 'SEALED'" type="button" data-quote-negotiate :disabled="busy"
+          @click="choose('NEGOTIATE')">{{ t('重新谈价') }}</button>
+      </div>
+      <div v-if="company" class="confirmation">
+        <p>{{ t(company === 'NEGOTIATE' ? '将从本版建立同一报价的后继草稿。重新送审后，须先终结旧承诺并核实没有在用来源才能封存。'
+          : '公司只能撤回尚未获客户接受的报价。已接受的报价须由客户提供撤销依据。') }}</p>
+        <label>{{ t('办理原因') }}<input v-model.trim="reason" maxlength="500" data-action-reason :disabled="busy"></label>
+        <div class="actions">
+          <button type="button" data-action-submit :disabled="busy || !reason" @click="submitCompany">
+            {{ t(company === 'NEGOTIATE' ? '确认建立后继草稿' : '确认公司撤回') }}
+          </button>
+          <button type="button" :disabled="busy" @click="choose()">{{ t('取消') }}</button>
+        </div>
       </div>
     </template>
     <p v-if="message" role="status">{{ t(message) }}</p>
@@ -82,11 +112,13 @@ import type { QuoteReceipt, QuoteReply } from './formalQuoteContract'
 import { quoteOwner, useQuoteIdentity, validPublic, type PublicDocument } from './quoteDocument'
 import { noStore, transformResponse } from './quoteDownload'
 import {
-  matchesAttempt, matchesReceipt, validCurrent, validHistory, validPending, validPlan, validRead,
+  matchesCommand, matchesOutcome, validCommand, validControl, validCurrent, validHistory, validPlan, validRead, validStopHistory,
   type Acceptance, type AcceptanceCheck, type AcceptanceCurrent, type AcceptancePlan, type EvidenceRead, type PendingAcceptance,
+  type ActionReceipt, type CompanyAction, type Outcome, type PendingCommand, type PendingCompany, type QuoteControl,
 } from './quoteAcceptance'
 
 const props = defineProps<{ head: QuoteReceipt }>()
+const emit = defineEmits<{ negotiated: [] }>()
 const { t } = useI18n()
 const { identityStamp, blocked } = useQuoteIdentity()
 const login = identityStamp()
@@ -95,8 +127,9 @@ const root = () => id(props.head.quoteId) ?? ''
 const slot = () => 'cp6.quote.acceptance.v1/' + owner.value + '/' + root()
 const base = () => '/main/v1/quotations/' + root()
 const version = (n = props.head.versionNo) => base() + '/versions/' + n
-const submitPath = (i: PendingAcceptance) => version(i.version) + '/customer-decisions'
-const config = (i: PendingAcceptance) => ({ headers: { 'If-Match': i.tag, 'Idempotency-Key': i.key }, transformResponse })
+const submitPath = (i: PendingCommand) => version(i.version) + (!('action' in i) ? '/customer-decisions'
+  : i.action === 'WITHDRAW' ? '/control' : '/negotiations')
+const config = (i: PendingCommand) => ({ headers: { 'If-Match': i.tag, 'Idempotency-Key': i.key }, transformResponse })
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v))
 const visible = ref(false)
 const busy = ref(false)
@@ -104,7 +137,13 @@ const evidenceId = ref('')
 const renewal = ref('')
 const read = ref<EvidenceRead>()
 const plan = ref<AcceptancePlan>()
-const pending = ref<PendingAcceptance>()
+const pending = ref<PendingCommand>()
+const company = ref<CompanyAction>()
+const reason = ref('')
+const change = ref<ActionReceipt>()
+const stopped = ref<ActionReceipt>()
+const votes = { ACCEPT: '整版接受', REJECT: '客户拒绝', REVOKE_ACCEPTANCE: '客户撤销' }
+const outcomes = { REJECT: '已登记客户拒绝', REVOKE_ACCEPTANCE: '已登记客户撤销', WITHDRAW: '公司已撤回', NEGOTIATE: '已建立后继草稿' }
 const result = ref<Acceptance>()
 const historical = ref<Acceptance>()
 const currentRead = ref<AcceptanceCurrent>()
@@ -116,6 +155,13 @@ const lockError = '无法取得页面锁，请在支持页面锁的安全浏览�
 const verifyError = '核对失败，请保留原编号并稍后查回'
 const uncertain = '接受结果未确认，请按原编号查回'
 const reasons: Record<string, string> = {
+  QUOTE_NOT_REJECTABLE: '只能登记客户对已签发且未接受报价的拒绝，请核对版本',
+  QUOTE_NOT_ACCEPTED: '本版没有可撤销的客户接受，请核对答复和决定历史',
+  CUSTOMER_REVOCATION_REQUIRED: '客户已接受，公司不能撤回。请凭客户的真实撤销答复办理',
+  QUOTE_NOT_WITHDRAWABLE: '本版不能由公司撤回，请核对决定历史',
+  QUOTE_STOPPED: '本版已停止，请核对决定历史',
+  DRAFT_ALREADY_IN_PROGRESS: '已有后继工作稿，请重新读取报价后继续编辑',
+  QUOTE_ADOPTIONS_UNPROVEN: '无法确认完整的订单来源清单，请联系经办人核实后重试',
   QUOTE_EXPIRED: '报价已过期，不能再登记接受',
   QUOTE_NOT_ISSUED: '请先核对该版报价的正式签发情况',
   QUOTE_REISSUE_REQUIRED: '无法证明原签发内容，请重新签发',
@@ -148,13 +194,15 @@ function invalidate() {
 }
 function conceal() {
   historical.value = result.value = currentRead.value = read.value = plan.value = undefined
+  stopped.value = change.value = company.value = undefined
+  reason.value = ''
   retryable.value = terminal.value = false
 }
 function load() {
   const value = localStorage.getItem(slot())
   if (value == null) return
-  const i = JSON.parse(value) as PendingAcceptance
-  if (!validPending(i, props.head)) throw Error(storageError)
+  const i = JSON.parse(value) as PendingCommand
+  if (!validCommand(i, props.head)) throw Error(storageError)
   return i
 }
 function sync() {
@@ -167,16 +215,17 @@ function sync() {
     try { pending.value = load() } catch { blocked.value = true; visible.value = false }
   }
 }
-function unchanged(i?: PendingAcceptance) {
+function unchanged(i?: PendingCommand) {
   const saved = load()
-  if (!saved && !i || saved && i && validPending(i, props.head) && same(i, saved)) return true
+  if (!saved && !i || saved && i && validCommand(i, props.head) && same(i, saved)) return true
   sync()
   return false
 }
 function storageChanged(event: StorageEvent) {
   if (!event.key || event.key === slot() || login !== identityStamp()) sync()
 }
-watch(evidenceId, () => { invalidate(); read.value = undefined }, { flush: 'sync' })
+watch(evidenceId, () => { invalidate(); read.value = undefined; renewal.value = '' }, { flush: 'sync' })
+watch(reason, invalidate, { flush: 'sync' })
 watch(renewal, invalidate, { flush: 'sync' })
 watch([root, owner, () => props.head.versionNo, () => props.head.eTag, () => props.head.phase], sync, { flush: 'sync' })
 onMounted(() => { sync(); window.addEventListener(AUTH_EVENT, sync); window.addEventListener('storage', storageChanged) })
@@ -269,27 +318,29 @@ function preview() {
     else message.value = '预览与已选证据不符，请重新核对'
   })
 }
-function clear(i: PendingAcceptance) {
+function clear(i: PendingCommand) {
   if (!unchanged(i)) return
   localStorage.removeItem(slot())
   pending.value = undefined
   retryable.value = terminal.value = false
+  if (change.value?.action === 'NEGOTIATE' && id(change.value.commandKey) === id(i.key)) emit('negotiated')
 }
-function receive(i: PendingAcceptance, r: Acceptance) {
-  if (!matchesReceipt(i, r, props.head)) { message.value = uncertain; return false }
-  result.value = r
+function receive(i: PendingCommand, r: Outcome) {
+  if (!matchesOutcome(i, r, props.head)) { message.value = verifyError; return false }
+  if ('action' in r) change.value = r
+  else result.value = r
   read.value = plan.value = currentRead.value = undefined
   retryable.value = terminal.value = false
   return true
 }
-async function send(i: PendingAcceptance, seq: number, first: boolean) {
+async function send(i: PendingCommand, seq: number, first: boolean) {
   retryable.value = terminal.value = false
-  let reply: QuoteReply<Acceptance>
-  try { reply = await http.post<never, QuoteReply<Acceptance>>(submitPath(i), i.input, config(i)) }
+  let reply: QuoteReply<Outcome>
+  try { reply = await http.post<never, QuoteReply<Outcome>>(submitPath(i), i.input, config(i)) }
   catch (error) {
     if (!active(seq) || !unchanged(i)) return
     const f = failure(error)
-    explain(error, uncertain)
+    explain(error, 'action' in i || i.input.evidence.action !== 'ACCEPT' ? verifyError : uncertain)
     if (first && f && [400, 409, 412, 422].includes(f.status) && f.code !== 'COMMAND_KEY_REUSED' &&
         f.data.noEffectProven === true && Object.hasOwn(f.data, 'commandKey') && id(f.data.commandKey) === id(i.key)) {
       clear(i)
@@ -316,14 +367,66 @@ function submit() {
     }
     const i: PendingAcceptance = { root: root(), version: p.versionNo, key: crypto.randomUUID(), tag: p.controlTag,
       input: clone(p.request), sent: true, status: 'UNKNOWN', stamp: owner.value }
-    if (!validPending(i, props.head)) throw Error()
+    if (!validCommand(i, props.head)) throw Error()
     localStorage.setItem(slot(), JSON.stringify(i))
     pending.value = i
     read.value = plan.value = undefined
     await send(i, seq, true)
   }))
 }
-async function check(i: PendingAcceptance, seq: number, mode: 'read' | 'retry' | 'end') {
+function choose(action?: CompanyAction) {
+  if (busy.value || pending.value) return
+  invalidate()
+  company.value = action
+  reason.value = evidenceId.value = ''
+  read.value = undefined
+}
+function submitCompany() {
+  const action = company.value
+  const why = reason.value
+  if (!action || !why || pending.value) return
+  return run(seq => locked(seq, async () => {
+    if (!unchanged()) return
+    const n = props.head.versionNo
+    const url = '/quotations/formal/' + root()
+    const fresh = (await http.get<never, QuoteReply<QuoteReceipt>>(url, { transformResponse })).data
+    if (!active(seq) || !unchanged()) return
+    if (!validReceipt(fresh, root()) || fresh.request != null || quoteOwner(fresh) !== owner.value ||
+        fresh.eTag !== props.head.eTag || fresh.versionNo !== n || fresh.phase !== props.head.phase ||
+        // 身份已经由 quoteOwner 按值核对。本人办理时 impersonatorId 的合同值为 SELF。
+        !same({ ...fresh, recoveryScope: null }, { ...props.head, recoveryScope: null, request: null })) {
+      message.value = reasons.QUOTE_STALE!
+      return
+    }
+    let tag = fresh.eTag
+    if (action === 'WITHDRAW') {
+      let seal = fresh
+      if (fresh.phase !== 'SEALED') {
+        seal = (await http.get<never, QuoteReply<QuoteReceipt>>(url + '?version=' + n, { transformResponse })).data
+        if (!active(seq) || !unchanged()) return
+        if (!validReceipt(seal, root()) || seal.request != null || quoteOwner(seal) !== owner.value ||
+            !historyFor(fresh, seal, n) || seal.revision >= fresh.revision) throw Error()
+      }
+      const v = (await http.post<never, QuoteReply<QuoteControl>>(base() + '/history/query?includeControl=true',
+        { versionNo: n }, { transformResponse })).data
+      if (!active(seq) || !unchanged()) return
+      if (!validControl(v, seal)) throw Error()
+      if (!['DRAFT', 'ISSUED'].includes(v.status)) {
+        message.value = v.status === 'ACCEPTED' ? reasons.CUSTOMER_REVOCATION_REQUIRED! : reasons.QUOTE_NOT_WITHDRAWABLE!
+        return
+      }
+      tag = v.eTag
+    } else if (fresh.phase !== 'SEALED') return
+    const i: PendingCompany = { root: root(), version: n, tag, key: crypto.randomUUID(), stamp: owner.value,
+      sent: true, status: 'UNKNOWN', action, input: { reason: why } }
+    if (!validCommand(i, props.head)) throw Error()
+    localStorage.setItem(slot(), JSON.stringify(i))
+    pending.value = i
+    company.value = undefined
+    await send(i, seq, true)
+  }))
+}
+async function check(i: PendingCommand, seq: number, mode: 'read' | 'retry' | 'end') {
   const v = (await http.post<never, QuoteReply<AcceptanceCheck>>(submitPath(i) + '/check', i.input, config(i))).data
   if (!active(seq) || !unchanged(i)) return
   retryable.value = terminal.value = false
@@ -334,7 +437,7 @@ async function check(i: PendingAcceptance, seq: number, mode: 'read' | 'retry' |
     return
   }
   if (!v?.attempt || !Object.hasOwn(v, 'attempt') || !Object.hasOwn(v, 'knowledge') || v.result != null ||
-      !matchesAttempt(i, v.attempt, props.head)) { message.value = verifyError; return }
+      !matchesCommand(i, v.attempt, props.head)) { message.value = verifyError; return }
   if (v.knowledge === 'NOT_OBSERVED' && v.reason == null) {
     retryable.value = true
     if (mode === 'retry' && props.head.versionNo === i.version) {
@@ -347,7 +450,8 @@ async function check(i: PendingAcceptance, seq: number, mode: 'read' | 'retry' |
   if (!Object.hasOwn(v, 'reason') || !v.reason ||
       !(v.knowledge === 'CONFLICT' && v.reason === 'COMMAND_KEY_REUSED' ||
         v.knowledge === 'REJECTED' && v.reason !== 'COMMAND_KEY_REUSED')) { message.value = verifyError; return }
-  terminal.value = ['ACCEPTANCE_PLAN_EXPIRED', 'ACCEPTANCE_PLAN_SUPERSEDED', 'COMMAND_KEY_REUSED'].includes(v.reason)
+  terminal.value = ['ACCEPTANCE_PLAN_EXPIRED', 'ACCEPTANCE_PLAN_SUPERSEDED', 'COMMAND_KEY_REUSED',
+    'DRAFT_ALREADY_IN_PROGRESS', 'CUSTOMER_REVOCATION_REQUIRED', 'QUOTE_NOT_WITHDRAWABLE'].includes(v.reason)
   if (mode === 'end' && terminal.value) {
     clear(i)
     message.value = '已再次确认原请求不能生效，本次核对已结束'
@@ -360,8 +464,8 @@ function recover() {
   if (!i) return
   return run(async seq => {
     retryable.value = terminal.value = false
-    let r: Acceptance
-    try { r = (await http.get<never, QuoteReply<Acceptance>>('/main/v1/quotations/commands/' + i.key, { transformResponse })).data }
+    let r: Outcome
+    try { r = (await http.get<never, QuoteReply<Outcome>>('/main/v1/quotations/commands/' + i.key, { transformResponse })).data }
     catch (error) {
       if (!active(seq) || !unchanged(i)) return
       if (failure(error)?.code !== 'RESOURCE_NOT_FOUND') { explain(error, verifyError); return }
@@ -389,22 +493,31 @@ function resolve(mode: 'retry' | 'end') {
 }
 function history() {
   return run(async seq => {
-    historical.value = undefined
+    historical.value = stopped.value = undefined
     const n = props.head.versionNo
-    const doc = (await http.get<never, QuoteReply<PublicDocument>>(version(n) + '/document', { transformResponse })).data
-    if (!active(seq) || !unchanged(pending.value)) return
-    if (!validPublic(doc, root(), n)) throw Error()
-    const items = (await http.post<never, QuoteReply<Acceptance[]>>(base() + '/history/query?includeDecisions=true',
+    const items = (await http.post<never, QuoteReply<Outcome[]>>(base() + '/history/query?includeDecisions=true',
       { versionNo: n }, { transformResponse })).data
     if (!active(seq) || !unchanged(pending.value)) return
-    if (Array.isArray(items) && items.length === 0) { message.value = '本版尚无接受记录'; return }
-    if (!Array.isArray(items) || items.length !== 1 || !items[0] || !validHistory(items[0], props.head, doc) ||
-        result.value && result.value.versionNo === n && !same(result.value, items[0]) ||
-        currentRead.value?.knowledge === 'KNOWN' && !same(currentRead.value.fact, items[0].fact)) {
+    if (!Array.isArray(items) || items.length > 2 || items.some(x => !x || typeof x !== 'object')) throw Error()
+    if (!items.length) { message.value = '本版尚无客户决定或公司撤回记录'; return }
+    const accepted = items[0] && !('action' in items[0]) ? items[0] : undefined
+    const last = items.at(-1)
+    const stop = last && 'action' in last ? last : undefined
+    const doc = stop?.action === 'WITHDRAW' ? undefined :
+      (await http.get<never, QuoteReply<PublicDocument>>(version(n) + '/document', { transformResponse })).data
+    if (!active(seq) || !unchanged(pending.value)) return
+    if (items.length !== Number(!!accepted) + Number(!!stop) ||
+        accepted && (!doc || !validHistory(accepted, props.head, doc)) ||
+        stop && (!validStopHistory(stop, props.head, doc) || (stop.action === 'REVOKE_ACCEPTANCE') !== !!accepted) ||
+        result.value && result.value.versionNo === n && !same(result.value, accepted) ||
+        change.value && change.value.action !== 'NEGOTIATE' && change.value.versionNo === n && !same(change.value, stop) ||
+        currentRead.value?.knowledge === 'KNOWN' && !same(currentRead.value.fact, accepted?.fact)) {
       message.value = '历史原件未确认，请重新核对'
       return
     }
-    historical.value = items[0]
+    historical.value = accepted
+    stopped.value = stop
+    if (stop) currentRead.value = read.value = plan.value = undefined
   })
 }
 function refresh() {

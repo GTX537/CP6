@@ -149,6 +149,55 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     [CurrentPermissionPostgresFact]
+    public async Task WP0411B_Intake_rejection_continues_exact_chain_and_preserves_net()
+    {
+        await using var h = await Seed();
+        await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+        using var http = new HttpClient();
+        var source = new QuoteIntake(bridge, http);
+        var f = await DirectSeal(h, intake: source, saveOffer: SaveOffer, sealOffer: SealOffer);
+        var offer = await PublishOffer(h, f, new());
+        var owner = DirectOwner(h, f, source: source, evidence: offer.Source);
+        var c = AcceptanceApi(owner, Guid.NewGuid(), offer.Issued.IssuedTag);
+        offer.Source.Reply("REJECT", offer.Issued.IssuedAt);
+        var plan = await AcceptancePlan(offer, c);
+        var result = AcceptanceData<QuoteActionReceiptV1>(c, await c.Accept(offer.Root, 1, plan.Request, default));
+        Assert.Equal(result, await owner.RecoverCommand(result.CommandKey, default));
+        var query = new IcOriginalQueryV1("HO-ORIGINAL-QUERY/1", h.Tenant, "MAIN_INTAKE", DirectLegal,
+            new("COMMERCIAL", source.Handoff, source.Source.RequestVersion, source.Source.IntentDigest), null, 100);
+        var entries = (await source.Service.OriginalsAsync(source.Caller, query)).Results
+            .Where(x => x.Contract == CommercialOriginalV1.Quote).ToArray();
+        Assert.Equal(new[] { "1", "2", "3" }, entries.Select(x => x.Ordinal));
+        var bodies = entries.Select(x => JsonSerializer.Deserialize<JsonElement>(Convert.FromBase64String(x.OriginalBodyBase64))).ToArray();
+        Assert.Equal(new[] { "DRAFT", "ISSUED", "REJECTED" }, bodies.Select(x => x.GetProperty("quoteStatus").GetString()));
+        foreach (var field in new[] { "quoteVersion", "net", "validUntil", "source", "supersedesQuoteVersion" })
+            Assert.True(JsonElement.DeepEquals(bodies[1].GetProperty(field), bodies[2].GetProperty(field)));
+        var previous = CommercialOriginalV1.Capture(source.FrozenRoute!, entries[1].BodyHash,
+            Convert.FromBase64String(entries[1].OriginalBodyBase64));
+        Assert.Equal(previous.Coordinates.BusinessDigest, bodies[2].GetProperty("sequence").GetProperty("previousBusinessDigest").GetString());
+        var q = f.Quote;
+        var negotiate = AcceptanceApi(owner, Guid.NewGuid(), f.Seal.ETag);
+        var start = AcceptanceData<QuoteActionReceiptV1>(negotiate,
+            await negotiate.Negotiate(offer.Root, 1, new("拒绝后继续协商"), default));
+        var draft = await q.Owner.ReadAsync(q.Root);
+        Assert.Equal(start.DraftTag, draft.ETag);
+        var saved = await SaveOffer(q with { Created = draft });
+        var review = await q.Owner.ExecuteAsync(q.Command(saved, "SUBMIT") with { Engineering = q.Technical });
+        var next = await f.Approve(review);
+        Assert.Equal(2, next.State.VersionNo);
+        var latest = (await source.Service.OriginalsAsync(source.Caller, query)).Results
+            .Where(x => x.Contract == CommercialOriginalV1.Quote).ToArray();
+        Assert.Equal(entries.Select(x => x.BodyHash), latest.Take(3).Select(x => x.BodyHash));
+        Assert.Equal(4, latest.Length);
+        var successor = JsonSerializer.Deserialize<JsonElement>(Convert.FromBase64String(latest[3].OriginalBodyBase64));
+        Assert.Equal("2", successor.GetProperty("quoteVersion").GetString());
+        Assert.Equal("1", successor.GetProperty("supersedesQuoteVersion").GetString());
+        Assert.Equal("DRAFT", successor.GetProperty("quoteStatus").GetString());
+        Assert.Equal(result, await owner.RecoverCommand(result.CommandKey, default));
+        Assert.Equal(1, await UseReceiptCount(h));
+    }
+
+    [CurrentPermissionPostgresFact]
     public async Task WP0411A3_Intake_requires_explicit_renewal_and_publishes_one_linked_acceptance()
     {
         var clock = new QuoteWriteProbe();

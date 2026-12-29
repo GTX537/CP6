@@ -3,7 +3,7 @@ import { createI18n } from 'vue-i18n'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import QuoteIssuePanel from './QuoteIssuePanel.vue'
 import type { QuoteReceipt } from './formalQuoteContract'
-import { matchesReceipt, type Acceptance, type PendingAcceptance } from './quoteAcceptance'
+import { matchesOutcome, matchesReceipt, type Acceptance, type ActionReceipt, type PendingAcceptance, type PendingCommand } from './quoteAcceptance'
 import { quoteOwner } from './quoteDocument'
 import { read as formalReceipt } from './formalQuoteSamples'
 
@@ -74,6 +74,141 @@ const sample = {
   "useKey": "bf4ad1e8-0a52-4128-8f23-7dc0efc77d1b",
   "receiptHash": "559a92b2f206be29623f2b0b78f0e21f6b19ccf59f7b1ab38f84977e1a9a5d98"
 }
+// 隔离库通过控制器返回的四份原件。保留 Web 序列化的可空字段及时间精度。
+const actions = [
+  {
+    "quoteId": "015a5614-8376-4fe6-a4c9-61cf6dc97492",
+    "versionNo": 1,
+    "commandKey": "28d5542e-b97a-4d26-8cd2-91c42cfdbeee",
+    "ifMatch": "\"QTN-CONTROL:015a5614-8376-4fe6-a4c9-61cf6dc97492:1:2\"",
+    "action": "REJECT",
+    "request": {
+      "planId": "50d7eb3d-989b-4b85-88d7-8518f469a442",
+      "evidence": {
+        "reference": {
+          "owner": "CustomerEvidenceOwner",
+          "id": "a4ffcb38-8f7b-4fc1-9433-41c858b10bed",
+          "version": "1",
+          "digest": "88ad6eb75d12da634c52d9462105d740bd3178b6aa802da011fd4acaad42838f",
+          "purpose": "REJECT"
+        },
+        "basis": {
+          "legal": "PRICE-L",
+          "customer": "59ff8d1e-a64f-4c34-a1b0-1b945791504d",
+          "document": {
+            "quoteId": "015a5614-8376-4fe6-a4c9-61cf6dc97492",
+            "versionNo": 1,
+            "documentId": "bf2cdc05-ce4c-4400-8a38-5f5b183fc012",
+            "issuedAt": "2026-12-29T09:50:48.899661+00:00",
+            "sha256": "4e8a0eff4192ff38f64faba9bed0fe606a85307f3a72fd15a5a0f4616290103c",
+            "byteLength": 42800,
+            "offerKey": "OFFER-27",
+            "currency": "USD",
+            "net": "10000"
+          },
+          "commercialContentDigest": "6f4ebfe3c71a738333f81e9b9a7b35c7a3417d16e55a5a11ac6216a0bbfb2877"
+        },
+        "customerActor": "cc4f8c84-66af-4c86-a09b-633dbe960c70",
+        "action": "REJECT",
+        "coverage": "WHOLE_VERSION",
+        "amended": false,
+        "occurredAt": "2026-12-29T09:50:48.899661+00:00",
+        "receivedAt": "2026-12-29T09:50:48.899661+00:00"
+      },
+      "mappingRenewalId": null
+    },
+    "reason": null,
+    "status": "REJECTED",
+    "controlTag": "\"QTN-CONTROL:015a5614-8376-4fe6-a4c9-61cf6dc97492:1:3\"",
+    "decisionId": "b75637b2-3f42-4214-b291-584b99983423",
+    "decisionDigest": "603140f141fc2cba2dc7be79b58bfbf9d98553190bda070172aea96cae3d3c37",
+    "recordedAt": "2026-12-29T09:50:52.822084+00:00",
+    "recordedBy": "b3ed182c-4bab-44d7-a0de-d2cf5bf43623",
+    "draftTag": null
+  },
+  {
+    "quoteId": "ea0fa5c4-e7d9-4116-a5f6-a251709c2ea0",
+    "versionNo": 1,
+    "commandKey": "3690fc1f-c838-4e52-b5c2-2b36cc8967cf",
+    "ifMatch": "\"QTN-CONTROL:ea0fa5c4-e7d9-4116-a5f6-a251709c2ea0:1:3\"",
+    "action": "REVOKE_ACCEPTANCE",
+    "request": {
+      "planId": "8c7be7bc-8006-4b27-a026-588508a72d20",
+      "evidence": {
+        "reference": {
+          "owner": "CustomerEvidenceOwner",
+          "id": "58e1179d-fb1d-4624-a99a-e46d7bc598ed",
+          "version": "1",
+          "digest": "6d54b44bb7c6c90162178816b72ffaf4d8f38cb67245139999c489b49c101884",
+          "purpose": "REVOKE_ACCEPTANCE"
+        },
+        "basis": {
+          "legal": "PRICE-L",
+          "customer": "69160f5f-9b73-4787-8890-859f8a573bbb",
+          "document": {
+            "quoteId": "ea0fa5c4-e7d9-4116-a5f6-a251709c2ea0",
+            "versionNo": 1,
+            "documentId": "2f9a8acd-f2de-4036-a8c7-d9f0df3a19b0",
+            "issuedAt": "2026-12-29T09:51:22.682563+00:00",
+            "sha256": "f3a8b81898cf75d3bff8676ca7779afc1887b13de777707d6e2d84f185643082",
+            "byteLength": 42714,
+            "offerKey": "OFFER-27",
+            "currency": "USD",
+            "net": "10000"
+          },
+          "commercialContentDigest": "6e929b2f54c0f640cb0d938e7dcf6c4a420fcb8880b934a06119b7c06edff8dd"
+        },
+        "customerActor": "a7fcf33d-2a2b-4952-b45c-4b0f2ef2c52a",
+        "action": "REVOKE_ACCEPTANCE",
+        "coverage": "WHOLE_VERSION",
+        "amended": false,
+        "occurredAt": "2026-12-29T09:51:26.182466+00:00",
+        "receivedAt": "2026-12-29T09:51:26.182466+00:00"
+      },
+      "mappingRenewalId": null
+    },
+    "reason": null,
+    "status": "WITHDRAWN",
+    "controlTag": "\"QTN-CONTROL:ea0fa5c4-e7d9-4116-a5f6-a251709c2ea0:1:4\"",
+    "decisionId": "cf92a446-f6ea-403d-abd7-68d3f1b37f40",
+    "decisionDigest": "7d54c63c7be355634d6ebd0fcac1c469c76d02afcc466f7a8c0eab0235b15132",
+    "recordedAt": "2026-12-29T09:51:27.541993+00:00",
+    "recordedBy": "e63b4fb2-8e7f-4e90-b4a6-e3cf8a8d1cd7",
+    "draftTag": null
+  },
+  {
+    "quoteId": "a5d21761-f7cb-4a18-852a-470fa5df31a3",
+    "versionNo": 1,
+    "commandKey": "8fdf52f2-39ae-4847-8f33-93ab7345b16e",
+    "ifMatch": "\"QTN-CONTROL:a5d21761-f7cb-4a18-852a-470fa5df31a3:1:1\"",
+    "action": "WITHDRAW",
+    "request": null,
+    "reason": "公司决定撤回",
+    "status": "WITHDRAWN",
+    "controlTag": "\"QTN-CONTROL:a5d21761-f7cb-4a18-852a-470fa5df31a3:1:2\"",
+    "decisionId": "34016ec9-1ab4-4655-bbd7-9883253c44e3",
+    "decisionDigest": "e077a6fa8ec8494dcfb51bdc90b1a21ff7a3169b5597c5fb911c89ef85372759",
+    "recordedAt": "2026-12-29T09:50:18.23553+00:00",
+    "recordedBy": "73e38a6e-e2e4-4515-92fb-4d799bee9bdf",
+    "draftTag": null
+  },
+  {
+    "quoteId": "67161305-004f-4bcc-a2ed-14e569991c96",
+    "versionNo": 1,
+    "commandKey": "2ae59779-44d8-4c5a-bd40-b45ee54a5a22",
+    "ifMatch": "\"QTN1:67161305-004f-4bcc-a2ed-14e569991c96:6:1aa8cfde92bc4a255502f91a68d4fbb85fbb6973b618193a855f73b2826de9ca\"",
+    "action": "NEGOTIATE",
+    "request": null,
+    "reason": "重新商定单价",
+    "status": "DRAFT",
+    "controlTag": "\"QTN-CONTROL:67161305-004f-4bcc-a2ed-14e569991c96:1:3\"",
+    "decisionId": "f4a05098-9bb0-4f51-bddc-1d9624bab676",
+    "decisionDigest": "80c1eac776f3d11a557fe98298feecff5af38e2f89e2c8484a44f55c12081400",
+    "recordedAt": "2026-12-29T09:52:01.302868+00:00",
+    "recordedBy": "cd370c8d-c5a1-43bf-a48d-121924770edf",
+    "draftTag": "\"QTN1:67161305-004f-4bcc-a2ed-14e569991c96:7:9f4638c82cd86cf592992da9ee7fb90b8fa3df7c58976b1af0008ddb6afc3ace\""
+  }
+] as ActionReceipt[]
 const input = sample.request
 const evidence = input.evidence
 const document = evidence.basis.document
@@ -136,6 +271,155 @@ async function unknown() {
   return panel
 }
 describe('整版接受', () => {
+  it('停止与再谈真实回执逐叶核对，两侧同缺和单侧缺均拒绝', () => {
+    for (const r of actions) {
+      const target = { ...head, quoteId: r.quoteId,
+        recoveryScope: { ...head.recoveryScope!, actorId: r.recordedBy } } as QuoteReceipt
+      const i = { root: r.quoteId, version: r.versionNo, tag: r.ifMatch, key: r.commandKey.toUpperCase(),
+        stamp: quoteOwner(target), sent: true, status: 'UNKNOWN',
+        ...(r.request ? { input: r.request } : { action: r.action, input: { reason: r.reason } }) } as PendingCommand
+      expect(matchesOutcome(i, r, target), r.action).toBe(true)
+      const visit = (node: object, path: string[]) => {
+        for (const [name, value] of Object.entries(node)) {
+          if (value == null) continue
+          if (typeof value === 'object') visit(value, [...path, name])
+          for (const missing of [null, '', undefined]) {
+            const altered = structuredClone(r)
+            const parent = path.reduce((p, k) => Reflect.get(p, k) as object, altered as object)
+            if (missing === undefined) Reflect.deleteProperty(parent, name)
+            else Reflect.set(parent, name, missing)
+            const label = [r.action, ...path, name].join('.')
+            expect(matchesOutcome(i, altered, target), label).toBe(false)
+            if (path[0] === 'request' || name === 'request' || name === 'reason') {
+              const invalid = { ...i, input: r.request ? altered.request : { reason: altered.reason } } as PendingCommand
+              expect(matchesOutcome(invalid, r, target), label).toBe(false)
+              expect(matchesOutcome(invalid, altered, target), label).toBe(false)
+            }
+          }
+        }
+      }
+      visit(r, [])
+      if (r.request) {
+        const wrong = structuredClone(r)
+        wrong.request!.evidence.reference.owner = 'Other'
+        expect(matchesOutcome(i, wrong, target)).toBe(false)
+      }
+    }
+  })
+  it.each(['REJECT', 'REVOKE_ACCEPTANCE'])('乙段从真实答复办理 %s，提交前持久化并在刷新后只查回', async action => {
+    const tag = action === 'REJECT' ? sample.ifMatch : sample.controlTag
+    const vote = { ...evidence, action, reference: { ...evidence.reference, purpose: action } }
+    const request = { ...input, evidence: vote }
+    let resolve!: (v: unknown) => void
+    api.post.mockImplementation(async (url: string) => {
+      if (url.endsWith('/customer-evidence/query')) return { data: { ...read, evidence: vote, controlTag: tag } }
+      if (url.endsWith('/customer-decision-preview')) return { data: { ...plan, request, controlTag: tag } }
+      if (url.endsWith('/customer-decisions')) return new Promise(done => { resolve = done })
+      throw Error()
+    })
+    const panel = await preview()
+    expect(panel.get('[data-accept-submit]').text()).toContain(action === 'REJECT' ? '客户拒绝' : '客户撤销')
+    expect(panel.find('[data-renewal-id]').exists()).toBe(false)
+    await panel.get('[data-accept-submit]').trigger('click')
+    await flushPromises()
+    const original = saved()
+    expect(original).toMatchObject({ status: 'UNKNOWN', tag, input: request, sent: true })
+    panel.unmount()
+    const next = mountOffer()
+    await flushPromises()
+    expect(next.find('[data-accept-recover]').exists()).toBe(true)
+    expect(next.find('[data-accept-retry]').exists()).toBe(false)
+    resolve({ data: reply() })
+    await flushPromises()
+    expect(saved()).toEqual(original)
+    expect(writes()).toHaveLength(1)
+    next.unmount()
+  })
+  it('乙段未查签发时不把封存版说成已签发，并显示撤回和再谈入口', async () => {
+    const panel = mountOffer()
+    await flushPromises()
+    expect(panel.get('[data-quote-withdraw]').text()).toContain('公司撤回')
+    expect(panel.get('[data-quote-negotiate]').text()).toContain('重新谈价')
+    await panel.setProps({ head: { ...head, phase: 'DRAFT' } })
+    await flushPromises()
+    expect(panel.text()).not.toContain('当前已签发版本')
+    panel.unmount()
+  })
+  it.each(['WITHDRAW', 'NEGOTIATE'])('公司操作 %s 在锁内重读，原号查回核实原文，错误回执不清号', async action => {
+    const seal = formalReceipt('seal') as QuoteReceipt
+    seal.evidenceMode = 'REAL'
+    seal.recoveryScope = head.recoveryScope
+    const control = { quoteId: seal.quoteId, versionNo: seal.versionNo, status: 'DRAFT', revision: 1,
+      net: seal.totals!.net, currency: seal.body.currency, digest: seal.versionDigest,
+      eTag: '"QTN-CONTROL:' + seal.quoteId + ':' + seal.versionNo + ':1"' }
+    const panel = mountOffer(seal)
+    await flushPromises()
+    const reason = '按原版本重新核对报价'
+    const withdraw = action === 'WITHDRAW'
+    await panel.get(withdraw ? '[data-quote-withdraw]' : '[data-quote-negotiate]').trigger('click')
+    await panel.get('[data-action-reason]').setValue(reason)
+    api.get.mockResolvedValueOnce({ data: { ...seal, eTag: head.eTag } })
+    await panel.get('[data-action-submit]').trigger('click')
+    await flushPromises()
+    expect(api.post).not.toHaveBeenCalled()
+    expect(localStorage.length).toBe(0)
+    api.get.mockResolvedValue({ data: seal })
+    api.post.mockImplementation(async (url: string) => {
+      if (url.endsWith('includeControl=true')) return { data: control }
+      throw Error('回包丢失')
+    })
+    await panel.get('[data-action-submit]').trigger('click')
+    await flushPromises()
+    const i = saved()
+    expect(i).toMatchObject({ action, input: { reason }, status: 'UNKNOWN', sent: true, tag: withdraw ? control.eTag : seal.eTag })
+    expect(api.post.mock.calls.at(-1)?.[0]).toBe('/main/v1/quotations/' + seal.quoteId + '/versions/' + seal.versionNo +
+      (withdraw ? '/control' : '/negotiations'))
+    const result = { action, reason, request: null, commandKey: i.key.toUpperCase(), recordedBy: sample.recordedBy,
+      decisionId: sample.decisionId, decisionDigest: sample.decisionDigest, recordedAt: sample.recordedAt,
+      quoteId: seal.quoteId, versionNo: seal.versionNo, ifMatch: i.tag,
+      controlTag: withdraw ? control.eTag.replace(':1"', ':2"') : control.eTag, status: withdraw ? 'WITHDRAWN' : 'DRAFT',
+      draftTag: withdraw ? null : '"QTN1:' + seal.quoteId + ':' + (seal.revision + 1) + ':' + 'b'.repeat(64) + '"' }
+    panel.unmount()
+    const again = mountOffer(seal)
+    await flushPromises()
+    expect(again.find('[data-action-submit]').exists()).toBe(false)
+    for (const patch of [{ reason: '其他事由' }, { reason: '' }, { recordedBy: crypto.randomUUID() },
+      { action: 'REJECT' }, { decisionId: null }, { controlTag: sample.controlTag }, { versionNo: NaN }]) {
+      api.get.mockResolvedValueOnce({ data: { ...result, ...patch } })
+      await again.get('[data-accept-recover]').trigger('click')
+      await flushPromises()
+      expect(saved()).toEqual(i)
+    }
+    api.get.mockResolvedValueOnce({ data: result })
+    await again.get('[data-accept-recover]').trigger('click')
+    await flushPromises()
+    expect(localStorage.length).toBe(0)
+    expect(again.get('[data-action-result]').text()).toContain(withdraw ? '公司已撤回' : '已建立后继草稿')
+    again.unmount()
+  })
+  it('客户撤销保留原接受和首事实，拒绝把撤销当第二次接受', async () => {
+    const panel = mountOffer()
+    await flushPromises()
+    const vote = { ...evidence, action: 'REVOKE_ACCEPTANCE', reference: { ...evidence.reference,
+      id: crypto.randomUUID(), purpose: 'REVOKE_ACCEPTANCE' } }
+    const revoked = { quoteId: root, versionNo: 1, commandKey: crypto.randomUUID(), ifMatch: sample.controlTag,
+      controlTag: sample.controlTag.replace(':3"', ':4"'), decisionId: crypto.randomUUID(), action: vote.action,
+      status: 'WITHDRAWN', recordedBy: sample.recordedBy, recordedAt: sample.recordedAt,
+      decisionDigest: sample.decisionDigest, request: { ...input, planId: crypto.randomUUID(), evidence: vote } }
+    for (const history of [[revoked], [sample, sample], [sample, { ...revoked, controlTag: sample.controlTag }]]) {
+      api.post.mockResolvedValueOnce({ data: history })
+      await panel.get('[data-accept-history]').trigger('click')
+      await flushPromises()
+      expect(panel.find('[data-stop-history]').exists()).toBe(false)
+    }
+    api.post.mockResolvedValueOnce({ data: [sample, revoked] })
+    await panel.get('[data-accept-history]').trigger('click')
+    await flushPromises()
+    expect(panel.get('[data-stop-history]').text()).toContain(revoked.decisionId)
+    expect(panel.get('[data-accept-record]').text()).toContain(sample.decisionId)
+    expect(panel.find('[data-accept-known]').exists()).toBe(false)
+    panel.unmount()
+  })
   it('后继草稿改了币种且没有合计，按当前已签发版本查证、登记并按原编号重试', async () => {
     const wire = formalReceipt('seal') as QuoteReceipt
     const seal = JSON.parse(JSON.stringify(wire).replaceAll(wire.quoteId, root)
