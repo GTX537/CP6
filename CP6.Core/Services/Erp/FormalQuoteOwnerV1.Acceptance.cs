@@ -52,7 +52,12 @@ public sealed partial class FormalQuoteOwnerV1
         if (t.Control.Status == "ACCEPTED") throw Invalid("QUOTE_ALREADY_ACCEPTED", 409);
         if (t.Control is not { Status: "ISSUED", Revision: 2 } || t.Control.ETag != tag || t.Manifest.Issue.IssuedTag != tag)
             throw Invalid("QUOTE_STALE", 412);
-        if (at < t.Manifest.Issue.IssuedAt || at >= t.Seal.State.Body.ValidUntilUtc) throw Invalid("QUOTE_EXPIRED", 409);
+        RequireAcceptanceWindow(t.Manifest.Issue.IssuedAt, t.Seal.State.Body.ValidUntilUtc!.Value, at);
+    }
+
+    internal static void RequireAcceptanceWindow(DateTimeOffset issued, DateTimeOffset until, DateTimeOffset at)
+    {
+        if (at < issued || at >= until) throw Invalid("QUOTE_EXPIRED", 409);
     }
 
     private QuoteEvidenceLookupV1 EvidenceLookup(OfferSession session, AcceptanceTarget t, Guid id) =>
@@ -143,7 +148,8 @@ public sealed partial class FormalQuoteOwnerV1
         var cut = await ProtectAcceptance(session, target, new(root, number, id, tag, body), voters,
             ticket, null, null, false, false, token);
         var plan = new QuoteAcceptancePlanV1(root, number, tag, body, cut.Until);
-        await Acceptances(session).SavePlan(new(db.CurrentTenantId, scope.EnvironmentId, session.Access.ActorId, plan, cut.Vector), token);
+        await Acceptances(session).SavePlan(new(db.CurrentTenantId, scope.EnvironmentId, session.Access.ActorId,
+            plan, cut.Vector, target.Seal.State.Version!.Content.Sources.Fx), token);
         return plan;
     }, ct);
 
@@ -159,8 +165,10 @@ public sealed partial class FormalQuoteOwnerV1
         var validation = session.Validation;
         var now = await validation.DatabaseTime(ct);
         if (current == null) Issued(target, attempt.IfMatch, now);
+        // F08 固定封版所选汇率。PartnerSession 在同一账套门内重读准确版本和业务日时间线。
+        if (plan != null && plan.Fx != state.Version!.Content.Sources.Fx) throw Invalid("QUOTE_RATE_CHANGED", 412);
         var lookup = EvidenceLookup(session, target, body.Evidence.Reference.Id);
-        var until = ticket?.Until ?? plan?.Response.ExpiresAt ?? state.Body.ValidUntilUtc!.Value;
+        var until = current == null ? ticket?.Until ?? plan!.Response.ExpiresAt : state.Body.ValidUntilUtc!.Value;
         var command = new QuotePartnerCommandV1(attempt.CommandKey, id, number, target.Control.Digest, target.Seal.ETag,
             "ACCEPT", Guid.NewGuid(), Guid.NewGuid()) { MappingRenewalId = body.MappingRenewalId };
         QuoteEvidenceObservationV1? observed = null;
@@ -221,7 +229,7 @@ public sealed partial class FormalQuoteOwnerV1
             vector = Digest(new { target.Seal.ETag, target.Control, target.Manifest, observed, evidence, voters,
                 session.Access.ReadScopeVersion, receipt.Bp, receipt.AccountId, receipt.Mapping, receipt.Currency,
                 receipt.Roles, receipt.DependencyRefs, body.MappingRenewalId, Previous = predecessor?.BusinessDigest });
-            if (plan != null && plan.Vector != vector) throw Invalid("ACCEPTANCE_PLAN_CHANGED", 412);
+            if (current == null && plan != null && plan.Vector != vector) throw Invalid("ACCEPTANCE_PLAN_CHANGED", 412);
         }
         var gates = new IssueGates(voters, Publication, Evidence, Root, Capture, current, hidden, checking);
         var inspect = ticket != null || current != null;
@@ -248,10 +256,10 @@ public sealed partial class FormalQuoteOwnerV1
         var lookup = EvidenceLookup(session, target, result.Request.Evidence.Reference.Id);
         var source = customerEvidence ?? throw Missing();
         // 历史只核原件可见性，不要求客户代表今天仍有权作出一个新决定。
-        if (await source.ReadAsync(db, Native, lookup, false, ct) == null) throw Missing();
+        if ((await source.ReadAsync(db, Native, lookup, false, ct))?.Evidence != result.Request.Evidence) throw Missing();
         session.Access.AtCommit(async last =>
         {
-            if (await source.ReadAsync(db, Native, lookup, false, last) == null) throw Missing();
+            if ((await source.ReadAsync(db, Native, lookup, false, last))?.Evidence != result.Request.Evidence) throw Missing();
         });
         var use = await PartnerOriginal(db, protection, result.RecordedBy, result.CommandKey, ct) ?? throw OriginalUnavailable();
         await DisclosePartner(session, use, ct, audit);
@@ -312,11 +320,23 @@ public sealed partial class FormalQuoteOwnerV1
             }
             var hidden = await HiddenCommandCollision(session, key, CommandEntry.Acceptance, token);
             session.LockedNewCommand = key;
-            refusal?.Throw();
             var target = await AcceptanceVersion(session, root, number, token);
             if (body?.Evidence?.Reference == null || body.PlanId == Guid.Empty) throw NeedEvidence();
             var plan = await store.ReadPlan(actor, root, number, body.PlanId, token);
             if (plan.Response.Request != body || tag != plan.Response.ControlTag) throw Invalid("ACCEPTANCE_PLAN_CHANGED", 412);
+            if (inspect)
+            {
+                // 仅不可回退的后继或固定计划到期能排除旧报文迟到生效。暂时撤权、来源变化均不作终局。
+                var head = await Visible(session.Access, await session.Store.Head(root, token), token);
+                var superseded = head.State.Revision > target.Seal.State.Revision ||
+                    target.Control.Revision > 2 && target.Control.Status == "ACCEPTED";
+                if (superseded || await session.Validation.DatabaseTime(token) >= plan.Response.ExpiresAt)
+                {
+                    await authority.ValidateFinalAuthorityAsync(session.Access, actor, token);
+                    throw Invalid(superseded ? "ACCEPTANCE_PLAN_SUPERSEDED" : "ACCEPTANCE_PLAN_EXPIRED", 409);
+                }
+            }
+            refusal?.Throw();
             var cut = await ProtectAcceptance(session, target, attempt, voters ?? throw BpUseScopeGate.LockUnproven(),
                 null, plan, null, hidden, inspect, token);
             if (hidden && !inspect) throw Missing();
@@ -378,11 +398,13 @@ public sealed partial class FormalQuoteOwnerV1
                     if (result == null || await store.Original(result.RecordedBy, result.CommandKey, token) != result) return null;
                     var use = await PartnerOriginal(db, protection, result.RecordedBy, result.CommandKey, token);
                     if (use == null || !MatchesAcceptance(result, use, target)) return null;
+                    var plan = await store.ReadPlan(result.RecordedBy, root, number, result.Request.PlanId, token);
+                    if (plan.Response.Request != result.Request || plan.Response.ControlTag != result.IfMatch) return null;
                     var voters = await approval.CheckQuoteVoters(target.Seal.State, token);
                     var key = Guid.NewGuid();
                     await session.Store.Hold("offer-command", QuoteIssueStoreV1.Address(session.Access.ActorId, key), token);
                     var proof = await ProtectAcceptance(session, target, new(root, number, key, result.IfMatch, result.Request),
-                        voters, null, null, use, false, false, token);
+                        voters, null, plan, use, false, false, token);
                     return (session.Validation, result, proof.Vector);
                 }, ct);
             if (cut == null || cut.Value.Validation.ValidatedAt is not { } at) return unknown;

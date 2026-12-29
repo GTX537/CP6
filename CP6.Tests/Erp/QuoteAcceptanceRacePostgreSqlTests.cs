@@ -2,6 +2,9 @@ using System.Text.Json;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Common;
 using CP6.Core.Services.Erp;
+using CP6.Core.Services.Fin;
+using CP6.Core.Services.Integration;
+using CP6.Core.Services.Plm;
 using CP6.Tests.Platform;
 using CP6.WebApi.Controllers.Erp;
 using Microsoft.AspNetCore.Http;
@@ -129,6 +132,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.Equal("NOT_OBSERVED", check.Knowledge);
             await AssertNoDecision(h);
             var result = AcceptanceData<QuoteAcceptanceReceiptV1>(c, await c.Accept(f.Root, 1, body, default));
+            if (Environment.GetEnvironmentVariable("WP0411_SAMPLES") is { } samples)
+                await File.WriteAllTextAsync(Path.Combine(samples, "acceptance.json"),
+                    JsonSerializer.Serialize(result, JsonSerializerOptions.Web));
             Assert.Equal((key, "ACCEPTED", "PROVEN", 1L), (result.CommandKey, result.Status, result.Fact.Status, result.Fact.Revision));
             Assert.Equal(body, result.Request);
             Assert.Equal(result.DecisionId, result.Fact.DecisionId);
@@ -169,6 +175,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.Null(unknown.ObservedAt);
             Assert.Null(unknown.Proof);
             Assert.Equal(result, DocumentData<QuoteAcceptanceReceiptV1>(await recovery.Recover(key, default), recovery));
+            var original = f.Source.Value!;
+            f.Source.Value = original with { Reference = original.Reference with { Owner = "Other" } };
+            AssertIssueHidden(recovery, await recovery.Recover(key, default));
+            f.Source.Value = original;
             f.Source.Visible = false;
             AssertIssueHidden(recovery, await recovery.Recover(key, default));
             AssertIssueHidden(recovery, await recovery.Recover(Guid.NewGuid(), default));
@@ -222,10 +232,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         c.Request.Headers.IfMatch = tag.Replace(f.Root.ToString("D"), Guid.NewGuid().ToString("D"));
         AcceptanceRefusal(c, await c.Accept(f.Root, 1, body, default), 412);
         c.Request.Headers.IfMatch = tag;
-        probe.FinalClock = f.Fixture.Seal.State.Body.ValidUntilUtc;
-        AcceptanceRefusal(c, await c.Accept(f.Root, 1, body, default), 409);
+        var end = f.Fixture.Seal.State.Body.ValidUntilUtc!.Value;
+        FormalQuoteOwnerV1.RequireAcceptanceWindow(f.Issued.IssuedAt, end, end.AddTicks(-1));
+        Assert.Equal("QUOTE_EXPIRED", Assert.Throws<OrderPriceCorrectionException>(() =>
+            FormalQuoteOwnerV1.RequireAcceptanceWindow(f.Issued.IssuedAt, end, end)).Message);
+        // PostgreSQL 的时钟粒度为微秒。取第一个不早于原期限的可表示时点，不截短报价本身。
+        var databaseEnd = end.AddTicks((10 - end.Ticks % 10) % 10);
+        probe.FinalClock = databaseEnd;
+        Assert.Contains("QUOTE_EXPIRED", AcceptanceRefusal(c, await c.Accept(f.Root, 1, body, default), 409));
         probe.FinalClock = null;
-        probe.Late = () => probe.FinalClock = f.Fixture.Seal.State.Body.ValidUntilUtc;
+        probe.Late = () => probe.FinalClock = databaseEnd;
         var late = Assert.IsType<ObjectResult>(await c.Accept(f.Root, 1, body, default));
         Assert.True(late.StatusCode is 409 or 412);
         Assert.NotNull(probe.FinalClock);
@@ -238,6 +254,28 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await AssertNoDecision(h);
         await q.Owner.ExecuteAsync(q.Command(f.Fixture.Seal, "REVISE"));
         AcceptanceRefusal(c, await c.Accept(f.Root, 1, body, default), 412);
+        var terminal = AcceptanceData<QuoteAcceptanceCheckV1>(c, await c.Check(f.Root, 1, body, default));
+        Assert.Equal(("REJECTED", "ACCEPTANCE_PLAN_SUPERSEDED"), (terminal.Knowledge, terminal.Reason));
+        await AssertNoDecision(h);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0411A2_Frozen_customer_after_preview_and_unreadable_version_do_not_disclose_or_commit()
+    {
+        await using var h = await Seed();
+        var f = await PublishOffer(h, await DirectSeal(h, saveOffer: SaveOffer, sealOffer: SealOffer), new());
+        var c = AcceptanceApi(DirectOwner(h, f.Fixture, evidence: f.Source), Guid.NewGuid(), f.Issued.IssuedTag);
+        var plan = await AcceptancePlan(f, c);
+        var ws = UseWorkspace(h, h.Db, f.Fixture.Quote.Protection);
+        await ApplyUseStatus(ws, await PrepareUseStatus(ws, f.Fixture.Quote.Body.Customer!.Id, "FROZEN"), Guid.NewGuid());
+        var refused = Assert.IsType<ObjectResult>(await c.Accept(f.Root, 1, plan.Request, default));
+        Assert.Contains("BP_FROZEN", JsonSerializer.Serialize(refused.Value));
+        var missing = AcceptanceRefusal(c, await c.Evidence(f.Root, f.Query with { VersionNo = 9 }, default), 404);
+        var menu = await h.Db.Sys_Menus.SingleAsync(x => x.MenuKey == FormalQuoteOwnerV1.Resource);
+        Assert.True(await h.Db.Sys_RoleActions.Where(a => a.MenuId == menu.MenuId && a.ActionCode == "customer.evidence.read")
+            .ExecuteDeleteAsync() > 0);
+        Assert.Equal(missing, AcceptanceRefusal(c, await c.Evidence(f.Root, f.Query, default), 404));
+        Assert.Equal(missing, AcceptanceRefusal(c, await c.Accept(f.Root, 1, plan.Request, default), 404));
         await AssertNoDecision(h);
     }
 
@@ -260,6 +298,87 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var receipt = AcceptanceData<QuoteAcceptanceReceiptV1>(a, winner);
         Assert.Equal(receipt, await owner.RecoverCommand(receipt.CommandKey, default));
         Assert.Equal(2, await UseReceiptCount(h));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0411A2_Command_cut_excludes_uncommitted_subtransactions_and_reacquires_root()
+    {
+        var probe = new QuoteWriteProbe();
+        await using var h = await Seed(probe);
+        var f = await DirectSeal(h, saveOffer: SaveOffer, sealOffer: SealOffer);
+        var first = new FormalQuoteStoreV1(h.Db, ScopeEnvironment, "REAL", f.Quote.Protection);
+        var second = new FormalQuoteStoreV1(h.Db, ScopeEnvironment, "REAL", f.Quote.Protection);
+        await using var observer = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+        await using var read = await observer.Database.BeginTransactionAsync();
+        var monitor = new MainOwnerOperationJournalV1(observer);
+        var journal = new MainOwnerOperationJournalV1(h.Db);
+        foreach (var reverse in new[] { false, true })
+        {
+            probe.Order.Clear();
+            var (left, right) = reverse ? (second, first) : (first, second);
+            var id = Guid.NewGuid();
+            const string owner = "Main.Erp.QuoteAcceptance.v1";
+            await using var write = await h.Db.Database.BeginTransactionAsync();
+            await write.CreateSavepointAsync("before");
+            await left.Hold("root", f.Quote.Root, default);
+            await right.Hold("root", f.Quote.Root, default);
+            Assert.Equal(1, probe.Order.Count(item => item == "报价"));
+            await write.CreateSavepointAsync("record");
+            await journal.Store(owner, "QTN-ACCEPTANCE/1", id, h.User, [1], new { original = id },
+                [f.Quote.Root, ScopeEnvironment, Guid.NewGuid(), Guid.NewGuid()], new { action = "ACCEPT" }, default);
+            async Task Uncommitted()
+            {
+                Assert.NotNull(await journal.Read(owner, id, default));
+                Assert.Null(await EngineeringQuoteStoreV1.CommittedCut(h.Db, default));
+                Assert.Null(await monitor.ReadCommitted(owner, id, default));
+            }
+            await Uncommitted();
+            await write.ReleaseSavepointAsync("record");
+            await Uncommitted();
+            await write.RollbackToSavepointAsync("before");
+            Assert.Null(await journal.Read(owner, id, default));
+            Assert.NotNull(await EngineeringQuoteStoreV1.CommittedCut(h.Db, default));
+            await right.Hold("root", f.Quote.Root, default);
+            await left.Hold("root", f.Quote.Root, default);
+            Assert.Equal(2, probe.Order.Count(item => item == "报价"));
+            await write.RollbackAsync();
+            Assert.Null(await monitor.ReadCommitted(owner, id, default));
+        }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0411A4_Acceptance_pins_selected_rate_and_rejects_a_replaced_timeline()
+    {
+        await using var h = await Seed();
+        var board = await FxSetup(h, "qtn-acceptance", legal: DirectLegal);
+        await using var host = board.Host;
+        var root = await FxCreate(board, "SIM-A");
+        await FxPublish(board, root);
+        var store = new FxPublicationStoreV1(h.Db, board.Ledger);
+        var rate = await store.Latest<FxVersion>(root, "RATE", null, default);
+        Assert.NotNull(rate);
+        var reference = new QuoteRefV1("FIN-FX-01", rate.Id, rate.Sequence,
+            MainOwnerOperationJournalV1.Digest(BusinessPartnerWorkspaceV1.Canonical(rate)), "RATE_VERSION");
+        var basis = new QuoteFxBasisV1(root, reference, rate.Content.Rate, "CNY", "USD", GlBusinessDay.AddDays(3));
+        var scope = new ManufacturingFinanceScopeV1(h.Db, ScopeEnvironment.ToString("D"));
+        var context = await scope.IssueContextAsync(board.Ledger, h.User, default);
+        var fx = new DirectFx(basis, new(h, context), new(h.Db, null!, scope));
+        var f = await DirectSeal(h, fx: fx, saveOffer: SaveOffer, sealOffer: SealOffer);
+        var offer = await PublishOffer(h, f, new());
+        var owner = DirectOwner(h, f, fx.Ledger, evidence: offer.Source, rates: fx.Owner);
+        var c = AcceptanceApi(owner, Guid.NewGuid(), offer.Issued.IssuedTag);
+        var plan = await AcceptancePlan(offer, c);
+        var originals = new QuoteAcceptanceStoreV1(h.Db, ScopeEnvironment, new(h.Db, ScopeEnvironment, "REAL", f.Quote.Protection));
+        var held = await originals.ReadPlan(h.User, offer.Root, 1, plan.Request.PlanId, default);
+        Assert.Equal(basis, held.Fx);
+        await board.Maker.Write($"/rates/{root}/revisions", FxInput(await FxHead(board.Maker, root),
+            new { draft = FxContent(GlBusinessDay.AddDays(2), false, "0.000000000001") }));
+        await FxPublish(board, root);
+        var response = AcceptanceRefusal(c, await c.Accept(offer.Root, 1, plan.Request, default), 412);
+        Assert.Contains("QUOTE_RATE_CHANGED", response);
+        Assert.Equal(held, await originals.ReadPlan(h.User, offer.Root, 1, plan.Request.PlanId, default));
+        await AssertNoDecision(h);
+        Assert.Equal(0L, await UseCount(h));
     }
 
     [CurrentPermissionPostgresFact]

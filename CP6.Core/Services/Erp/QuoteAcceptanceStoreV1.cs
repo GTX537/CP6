@@ -14,7 +14,8 @@ internal sealed class QuoteAcceptanceStoreV1(CP6Context db, Guid environment, Qu
     private const string Contract = "QTN-ACCEPTANCE/1";
     private Guid Tenant => db.CurrentTenantId;
     private static OrderPriceCorrectionException Corrupt() => Invalid("REPLAY_EVIDENCE_UNAVAILABLE", 503);
-    internal sealed record Plan(Guid Tenant, Guid Environment, Guid Actor, QuoteAcceptancePlanV1 Response, string Vector);
+    internal sealed record Plan(Guid Tenant, Guid Environment, Guid Actor, QuoteAcceptancePlanV1 Response, string Vector,
+        QuoteFxBasisV1? Fx);
     private sealed record Command(Guid Tenant, Guid Environment, Guid Actor, string Method, string Route,
         QuoteAcceptanceAttemptV1 Attempt, string? Intent, string? Fact);
     private sealed record Envelope(Guid Version, byte[] Material, Command Command, QuoteOfferHeadersV1 Headers, byte[] Mac);
