@@ -2,6 +2,7 @@ using System.Data.Common;
 using System.Text.Json;
 using CP6.Core.Services.Common;
 using CP6.Core.Services.Erp;
+using CP6.Core.Services.ErpIntegration;
 using CP6.Tests.Platform;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -145,5 +146,135 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(1, await UseReceiptCount(h));
         Assert.Equal(409, Assert.IsType<ObjectResult>(response).StatusCode);
         Assert.Null((await Templates(f, source)).PreviousPlanId);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0411A3_Intake_requires_explicit_renewal_and_publishes_one_linked_acceptance()
+    {
+        var clock = new QuoteWriteProbe();
+        await using var h = await Seed(clock);
+        await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+        using var http = new HttpClient();
+        var source = new QuoteIntake(bridge, http);
+        var f = await DirectSeal(h, intake: source, saveOffer: SaveOffer, sealOffer: SealOffer);
+        var offer = await PublishOffer(h, f, new());
+        var issuedEvent = await h.Db.Database.SqlQuery<string>($"""
+            SELECT body_hash AS "Value" FROM cp6_quote_v1.outbox
+            WHERE tenant_id={h.Tenant} AND quote_id={offer.Root} AND ordinal=2
+            """).SingleAsync();
+        Assert.True(Hash(issuedEvent));
+        var owner = DirectOwner(h, f, source: source, evidence: offer.Source);
+        var key = Guid.NewGuid();
+        var c = AcceptanceApi(owner, key, offer.Issued.IssuedTag);
+        var capture = new RenewalSource(h.Db, source.Mapping);
+        var ws = MappingService(h, h.Db, f.Quote.Protection, capture);
+        var old = await h.Db.Database.SqlQuery<DateTimeOffset>($"""
+            SELECT expires_at AS "Value" FROM main_bp.mapping_account_observations
+            WHERE tenant_id={h.Tenant} AND observation_id={source.Observation}
+            """).SingleAsync();
+        clock.FinalClock = old;
+        async Task RefuseImplicit()
+        {
+            var read = AcceptanceData<QuoteEvidenceReadV1>(c, await c.Evidence(offer.Root, offer.Query, default));
+            var response = Assert.IsType<ObjectResult>(await c.Preview(offer.Root, 1, new(read), default));
+            Assert.Contains("OWNER_PARTICIPANT_UNPROVEN", JsonSerializer.Serialize(response.Value));
+            await AssertNoDecision(h);
+        }
+        await RefuseImplicit();
+        await QuoteIntake.Apply(ws, await source.Preview(h, ws, "CONFIRM", f.Quote.Body.Customer!.Id, null));
+        await RefuseImplicit();
+        var group = "qa_intake_group_" + Guid.NewGuid().ToString("N");
+        var member = "qa_intake_member_" + Guid.NewGuid().ToString("N");
+        var grants = QuoteGroupGrants(group, member) + $"""
+            GRANT USAGE ON SCHEMA erp_integration TO {group};
+            GRANT SELECT ON erp_integration.ic_handoff_v1,erp_integration.ic_inbox_v1,erp_integration.ic_slot_v1,
+                erp_integration.ic_request_v1,erp_integration.ic_generation_v1,erp_integration.ic_result_v1,
+                erp_integration.ic_decision_v1,erp_integration.ic_intake_v1,erp_integration.ic_command_v1,
+                erp_integration.ic_execution_v1 TO {group};
+            GRANT INSERT,UPDATE ON erp_integration.ic_generation_v1 TO {group};
+            GRANT INSERT ON erp_integration.ic_result_v1 TO {group};
+            GRANT SELECT,INSERT ON erp_integration.ic_source_control_v1,erp_integration.ic_source_publication_v1 TO {group};
+            GRANT UPDATE(watermark) ON erp_integration.ic_source_control_v1 TO {group};
+            GRANT UPDATE(tenant_id) ON main_bp.mapping_slots,main_bp.mapping_reverse_claims,
+                main_bp.mapping_use_guards,main_bp.mapping_authorities TO {group};
+            GRANT INSERT ON main_bp.mapping_renewals,main_bp.mapping_renewal_commands,main_bp.mapping_renewal_audit,
+                main_bp.use_receipts TO {group};
+            """;
+        await h.Db.Database.ExecuteSqlRawAsync(grants);
+        await h.Db.Database.OpenConnectionAsync();
+        var change = $"SET ROLE {member}";
+        await h.Db.Database.ExecuteSqlRawAsync(change);
+        try
+        {
+            var command = RenewalFor(f, source);
+            var proof = await ws.RenewMappingAsync(command);
+            Assert.Equal(proof, await ws.RecoverMappingRenewalAsync(DirectLegal, command.CommandId));
+            var later = await ws.RenewMappingAsync(RenewalFor(f, source));
+            await RefuseImplicit();
+            var plan = await AcceptancePlan(offer, c, proof.ProofId);
+            Assert.Equal(proof.ProofId, plan.Request.MappingRenewalId);
+            clock.Late = () => clock.FinalClock = proof.ExpiresAt;
+            var late = Assert.IsType<ObjectResult>(await c.Accept(offer.Root, 1, plan.Request, default));
+            Assert.Equal(proof.ExpiresAt, clock.FinalClock);
+            Assert.Contains("OWNER_PARTICIPANT_UNPROVEN", JsonSerializer.Serialize(late.Value));
+            clock.Late = null;
+            clock.FinalClock = old;
+            await AssertNoDecision(h);
+            var accepted = AcceptanceData<QuoteAcceptanceReceiptV1>(c, await c.Accept(offer.Root, 1, plan.Request, default));
+            Assert.Equal(accepted, await owner.RecoverCommand(key, default));
+            Assert.Equal(accepted, AcceptanceData<QuoteAcceptanceReceiptV1>(c, await c.Accept(offer.Root, 1, plan.Request, default)));
+            Assert.Equal(2, await UseReceiptCount(h));
+            var receipt = await h.Db.Database.SqlQuery<string>($"""
+                SELECT receipt::text AS "Value" FROM main_bp.use_receipts
+                WHERE tenant_id={h.Tenant} AND purpose='SALES_CONFIRM' AND use_key={accepted.UseKey}
+                """).SingleAsync();
+            Assert.Contains(proof.ProofId.ToString("D"), receipt);
+            Assert.DoesNotContain(later.ProofId.ToString("D"), receipt);
+            Assert.Equal("KNOWN", AcceptanceData<QuoteCurrentReadV1>(c, await c.Current(offer.Root, new(1), default)).Knowledge);
+            await using var admin = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+            var revoke = $"REVOKE {group} FROM {member}";
+            await admin.Database.ExecuteSqlRawAsync(revoke);
+            Assert.False(await h.Db.Database.SqlQueryRaw<bool>("""
+                SELECT has_schema_privilege(current_user,'cp6_quote_v1','USAGE') AS "Value"
+                """).SingleAsync());
+        }
+        finally { await h.Db.Database.ExecuteSqlRawAsync("RESET ROLE"); }
+        var query = new IcOriginalQueryV1("HO-ORIGINAL-QUERY/1", h.Tenant, "MAIN_INTAKE", DirectLegal,
+            new("COMMERCIAL", source.Handoff, source.Source.RequestVersion, source.Source.IntentDigest), null, 100);
+        var entries = (await source.Service.OriginalsAsync(source.Caller, query)).Results
+            .Where(x => x.Contract == CommercialOriginalV1.Quote).ToArray();
+        Assert.Equal(new[] { "1", "2", "3" }, entries.Select(x => x.Ordinal));
+        var wire = CommercialOriginalV1.Capture(source.FrozenRoute!, entries[2].BodyHash,
+            Convert.FromBase64String(entries[2].OriginalBodyBase64));
+        var stream = new IcStreamIdentityV1(source.FrozenRoute!.Producer, CommercialOriginalV1.Quote, source.FrozenRoute.Epoch);
+        var minimum = new IcMinimumV1(stream, offer.Root.ToString("D"), "3", wire.Coordinates.BusinessDigest);
+        var chain = await source.Service.QuoteChainAsync(source.Caller, query, minimum, default);
+        Assert.Equal(entries.Select(x => x.BodyHash), chain.Select(x => x.BodyHash));
+        using var prior = JsonDocument.Parse(Convert.FromBase64String(chain[1].OriginalBodyBase64));
+        Assert.Equal(issuedEvent, chain[1].BodyHash);
+        Assert.True(JsonElement.DeepEquals(prior.RootElement.GetProperty("validUntil"),
+            JsonSerializer.SerializeToElement(f.Seal.State.Body.ValidUntilUtc, CommercialCanonicalV1.Json)));
+        using var current = JsonDocument.Parse(wire.OriginalBytes());
+        Assert.Equal("ACCEPTED", current.RootElement.GetProperty("quoteStatus").GetString());
+        foreach (var name in new[] { "quoteVersion", "net", "supersedesQuoteVersion", "validUntil", "source" })
+            Assert.True(JsonElement.DeepEquals(prior.RootElement.GetProperty(name), current.RootElement.GetProperty(name)));
+        foreach (var name in new[] { "tax", "gross" }) Assert.Equal(JsonValueKind.Null, current.RootElement.GetProperty(name).ValueKind);
+        var publisher = new QuoteResultPublisherV1(h.Db, new(h.Db, ScopeEnvironment, "REAL", f.Quote.Protection));
+        async Task<QuoteResultPublisherV1.Entry> Deliver(bool ack)
+        {
+            await using var tx = await h.Db.Database.BeginTransactionAsync();
+            var delivery = Assert.IsType<QuoteResultPublisherV1.Delivery>(await publisher.Lease(default));
+            await publisher.Complete(delivery, ack, default);
+            await tx.CommitAsync();
+            return delivery.Original;
+        }
+        Assert.Equal(1, (await Deliver(true)).Ordinal);
+        Assert.Equal(2, (await Deliver(true)).Ordinal);
+        var attempt = await Deliver(false);
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_quote_v1.deliveries SET due_at=clock_timestamp() WHERE tenant_id={h.Tenant}
+            """);
+        Assert.Equal(wire.OriginalBytes(), attempt.Body);
+        Assert.Equal(Digest(attempt), Digest(await Deliver(true)));
     }
 }

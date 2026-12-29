@@ -12,7 +12,8 @@ public sealed partial class FormalQuoteOwnerV1
     private sealed record AcceptanceTarget(QuoteReceiptV1 Seal, QuoteControlV1 Control, QuoteIssueManifestV1 Manifest,
         QuoteEvidenceBasisV1 Basis);
     private sealed record EvidenceTicket(QuoteEvidenceLookupV1 Lookup, string Observation, string Control, DateTimeOffset Until);
-    private sealed record AcceptanceCut(QuotePartnerResultV1? Use, string Vector, DateTimeOffset Until);
+    private sealed record AcceptanceCut(QuotePartnerResultV1? Use, string Vector, DateTimeOffset Until,
+        CommercialIntakeService.PreparedQuote? Publication);
     private QuoteAcceptanceStoreV1 Acceptances(OfferSession session) => new(db, scope.EnvironmentId, session.Offers);
     private static OrderPriceCorrectionException NeedEvidence() => Invalid("ACCEPTANCE_EVIDENCE_REQUIRED");
     private static OrderPriceCorrectionException NoEvidenceOwner() => Invalid("CUSTOMER_EVIDENCE_UNAVAILABLE", 503);
@@ -164,12 +165,33 @@ public sealed partial class FormalQuoteOwnerV1
             "ACCEPT", Guid.NewGuid(), Guid.NewGuid()) { MappingRenewalId = body.MappingRenewalId };
         QuoteEvidenceObservationV1? observed = null;
         string? vector = null;
-        Task Publication(OperationsAccessV1 write, QuoteOfferBindingV1 binding,
+        var publisher = new QuoteResultPublisherV1(db, session.Offers);
+        CommercialIntakeService.PreparedQuote? publication = null;
+        QuoteResultPublisherV1.Entry? predecessor = null;
+        async Task Publication(OperationsAccessV1 write, QuoteOfferBindingV1 binding,
             CommercialIntakeService.QuoteSource? source, CancellationToken last)
         {
-            if (!binding.Origin.IsManual || source != null || binding.Route != null || body.MappingRenewalId != null)
-                throw Invalid("QUOTE_SOURCE_UNAVAILABLE", 503);
-            return Task.CompletedTask;
+            if (binding.Origin.IsManual)
+            {
+                if (source != null || binding.Route != null || body.MappingRenewalId != null) throw QuoteIssueStoreV1.Required();
+                return;
+            }
+            if (source == null || binding.Route == null || intake is not CommercialIntakeService service)
+                throw QuoteIssueStoreV1.Required();
+            predecessor = await publisher.Head(id, last) ?? throw Invalid("INCOMPLETE", 409);
+            if (predecessor.Route != binding.Route) throw Invalid("INCOMPLETE", 409);
+            if (current != null)
+            {
+                using var original = System.Text.Json.JsonDocument.Parse(predecessor.Body);
+                if (!original.RootElement.GetProperty("quoteStatus").ValueEquals("ACCEPTED") ||
+                    !original.RootElement.GetProperty("quoteVersion").ValueEquals(number.ToString(System.Globalization.CultureInfo.InvariantCulture)))
+                    throw Invalid("INCOMPLETE", 409);
+                return;
+            }
+            publication = await service.HoldQuotePublication(db, Native, write, source, binding.Route,
+                state, predecessor, last, accept: true);
+            session.Access.AtCommit(publication.Verify);
+            validation.SourceTerms += at => { if (publication.ValidUntil <= at) throw Missing(); };
         }
         async Task Evidence(CancellationToken last)
         {
@@ -188,6 +210,8 @@ public sealed partial class FormalQuoteOwnerV1
             if (await session.Offers.Control(id, number, false, last) != target.Control ||
                 (await session.Store.Head(id, last))?.Receipt.ETag != target.Seal.ETag) throw Invalid("QUOTE_STALE", 412);
             await session.Offers.VerifyIssue(target.Manifest, last);
+            if (predecessor != null && (await publisher.Head(id, last))?.BodyHash != predecessor.BodyHash)
+                throw Invalid("INCOMPLETE", 409);
             if (current == null) await Acceptances(session).RequireVacant(id, last);
             else if ((await Acceptances(session).Decision(id, number, last))?.DecisionId != current.Command.EffectId)
                 throw OriginalUnavailable();
@@ -196,7 +220,7 @@ public sealed partial class FormalQuoteOwnerV1
         {
             vector = Digest(new { target.Seal.ETag, target.Control, target.Manifest, observed, evidence, voters,
                 session.Access.ReadScopeVersion, receipt.Bp, receipt.AccountId, receipt.Mapping, receipt.Currency,
-                receipt.Roles, receipt.DependencyRefs, body.MappingRenewalId });
+                receipt.Roles, receipt.DependencyRefs, body.MappingRenewalId, Previous = predecessor?.BusinessDigest });
             if (plan != null && plan.Vector != vector) throw Invalid("ACCEPTANCE_PLAN_CHANGED", 412);
         }
         var gates = new IssueGates(voters, Publication, Evidence, Root, Capture, current, hidden, checking);
@@ -205,7 +229,7 @@ public sealed partial class FormalQuoteOwnerV1
             inspect, validation, ct, gates);
         if (partner.State == "CONFLICT") throw Invalid("COMMAND_KEY_REUSED", 409);
         if (vector == null || !inspect && partner.Original?.Command != command) throw BpUseScopeGate.Unproven();
-        return new(partner.Original, vector, until);
+        return new(partner.Original, vector, until, publication);
     }
 
     private static bool MatchesAcceptance(QuoteAcceptanceReceiptV1 r, QuotePartnerResultV1 use, AcceptanceTarget target) =>
@@ -300,13 +324,17 @@ public sealed partial class FormalQuoteOwnerV1
             var control = await session.Offers.AppendAccepted(target.Control, token);
             var result = await store.Record(attempt, headers, use, control, token);
             if (!MatchesAcceptance(result, use, target with { Control = control })) throw OriginalUnavailable();
+            if (use.Origin.IsIntake != (cut.Publication != null)) throw QuoteIssueStoreV1.Required();
+            var publisher = new QuoteResultPublisherV1(db, session.Offers);
+            if (cut.Publication != null) await publisher.Publish(cut.Publication, control, token);
             session.Access.AtCommit(async last =>
             {
                 if (await store.Original(actor, key, last, ownWrite: true) != result ||
                     await store.Decision(root, number, last) != result ||
                     await session.Offers.Control(root, number, false, last) != control ||
                     (await session.Store.Head(root, last))?.Receipt.ETag != target.Seal.ETag ||
-                    await store.ReadPlan(actor, root, number, body.PlanId, last) != plan)
+                    await store.ReadPlan(actor, root, number, body.PlanId, last) != plan ||
+                    cut.Publication != null && (await publisher.Head(root, last))?.BodyHash != cut.Publication.Wire.BodyHash)
                     throw OriginalUnavailable();
                 await session.Offers.VerifyIssue(target.Manifest, last);
             });
