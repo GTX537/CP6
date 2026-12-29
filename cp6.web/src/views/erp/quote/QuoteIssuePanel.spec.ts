@@ -270,6 +270,16 @@ describe('VA41 新组件与正式报价工作区', () => {
     return panel
   }
 
+  it('后继工作稿送审时仍可核对已签发版，不开放签发、封存或复制', async () => {
+    const panel = await load({ ...real('submit'), versionNo: 1 })
+    expect(panel.find('[data-evidence-query]').exists()).toBe(true)
+    expect(panel.find('[data-offer-preview]').exists()).toBe(false)
+    expect(panel.find('[data-offer-seal]').exists()).toBe(false)
+    expect(panel.find('[data-template-query]').exists()).toBe(false)
+    expect(panel.find('[data-issue]').exists()).toBe(false)
+    panel.unmount()
+  })
+
   it('单读保留业务要约号，旧复制原命令仍核对派生号', () => {
     const copy = real('copy')
     const intent = original('copy')
@@ -905,6 +915,21 @@ describe('报价预览原编号与内容核对', () => {
     await panel.get('[data-file-query]').trigger('click')
     await flushPromises()
     expect(panel.find('[data-download]').exists()).toBe(false)
+    panel.unmount()
+  })
+  it('客户决定甲 预览刚过期时保留签发原号并提示稍后再次核对', async () => {
+    const panel = await issuePage()
+    api.post.mockRejectedValueOnce(Error())
+    await panel.get('[data-issue]').trigger('click')
+    await flushPromises()
+    const original = stored()
+    api.get.mockRejectedValueOnce(failure(404, 'RESOURCE_NOT_FOUND'))
+    api.post.mockResolvedValueOnce({ data: { knowledge: 'REJECTED', reason: 'QUOTE_PREVIEW_EXPIRED', attempt: attempt() } })
+    await panel.get('[data-issue-recover]').trigger('click')
+    await flushPromises()
+    expect(panel.text()).toContain('请稍后再次核对')
+    expect(panel.find('[data-issue-end]').exists()).toBe(false)
+    expect(stored()).toEqual(original)
     panel.unmount()
   })
   it('丙三 两次核对均有原请求和确定过期才允许本人结束，核对不依赖页面锁', async () => {

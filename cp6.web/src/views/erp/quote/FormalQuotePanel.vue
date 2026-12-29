@@ -108,6 +108,8 @@
       :key="head.quoteId" :head="head" :draft="draft" @applied="openOffer" />
     <QuoteVersionDocument v-else-if="fileSource?.evidenceMode === 'REAL' && fileSource.versionNo > 0 && !busy"
       :key="fileSource.quoteId" :quote-id="fileSource.quoteId" :max-version="fileSource.versionNo" />
+    <QuoteAcceptancePanel v-if="head?.evidenceMode === 'REAL' && head.versionNo > 0 && !summary && !pending && !busy &&
+      ['REVIEW', 'WITHDRAW_PENDING', 'DECIDED'].includes(head.phase)" :head="head" />
     <template v-if="head?.versionNo">
       <p v-if="head.totals">
         {{ t('版本') }} {{ head.versionNo }} · {{ t('净额') }} {{ head.totals.net }} ·
@@ -138,6 +140,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import QuoteIssuePanel from './QuoteIssuePanel.vue'
+import QuoteAcceptancePanel from './QuoteAcceptancePanel.vue'
 import QuoteVersionDocument from './QuoteVersionDocument.vue'
 import { useI18n } from 'vue-i18n'
 import { useFormalQuote, quoteDiff, type LegacyQuote, type QuoteReceipt } from './formalQuote'

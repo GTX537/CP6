@@ -17,8 +17,8 @@ public sealed partial class FormalQuoteOwnerV1
         var original = await Visible(access, await session.Store.Version(issued.QuoteId, issued.VersionNo, ct), ct);
         await RequireDisclosure(access, original.State, ct);
         await DocumentPermission(access, original.State, ct);
-        var use = (await PartnerSession(authority, db, access, issued.CommandKey, null, null, false, session.Validation, ct))
-            .Original ?? throw Missing();
+        var use = await PartnerOriginal(db, protection, access.ActorId, issued.CommandKey, ct) ?? throw Missing();
+        await DisclosePartner(session, use, ct);
         var manifest = await session.Offers.Manifest(issued.QuoteId, issued.DocumentId, issued.VersionNo, ct)
             ?? throw QuoteIssueStoreV1.NotRegistered();
         if (manifest.Issue != issued || manifest.Actor != access.ActorId || manifest.SealDigest != original.State.Version?.Digest ||
@@ -41,8 +41,10 @@ public sealed partial class FormalQuoteOwnerV1
             var actor = session.Access.ActorId;
             if (await session.Offers.Original(actor, key, token) is { } offer)
                 return await DiscloseOffer(session, offer.Result, token);
-            var issue = await session.Offers.OriginalIssue(actor, key, token) ?? throw Missing();
-            return await DiscloseIssue(session, issue, token);
+            if (await session.Offers.OriginalIssue(actor, key, token) is { } issue)
+                return await DiscloseIssue(session, issue, token);
+            var result = await Acceptances(session).Original(actor, key, token) ?? throw Missing();
+            return await DiscloseAcceptance(session, result, token);
         }, ct);
 
     internal async Task<QuoteIssueCheckV1> CheckIssue(Guid root, long number, QuoteIssueInputV1 input,
@@ -91,7 +93,7 @@ public sealed partial class FormalQuoteOwnerV1
                     throw Invalid("COMMAND_KEY_REUSED", 409);
                 return prior;
             }
-            var hidden = await HiddenCommandCollision(session, key, issuing: true, token);
+            var hidden = await HiddenCommandCollision(session, key, CommandEntry.Issue, token);
             session.LockedNewCommand = key;
             if (!inspect && refusal != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(refusal);
             await RequireDocumentAccess(session.Access, token);
@@ -160,7 +162,8 @@ public sealed partial class FormalQuoteOwnerV1
             }
 
             // 参加者沿用当前连接和验证集合。核对也走到登记和读回，最后由外层回滚。
-            var gates = new IssueGates(voters ?? throw BpUseScopeGate.LockUnproven(), Publication, Template, Document);
+            var gates = new IssueGates(voters ?? throw BpUseScopeGate.LockUnproven(), Publication, Template, Document,
+                HiddenCollision: hidden, Checking: inspect);
             var result = await PartnerSession(authority, db, session.Access, key, command, ExpectedEffect(command),
                 false, validation, token, gates);
             if (result.State == "CONFLICT")

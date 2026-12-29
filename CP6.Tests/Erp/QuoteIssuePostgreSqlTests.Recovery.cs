@@ -76,6 +76,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await AssertDraft(h);
         // 核对确实跑过用途暂写后，沿用原夹具控制数据库时刻，模板撤回也不能掩盖计划的确定到期。
         Assert.True(probe.Inserts > 0);
+        probe.FinalClock = plan.ExpiresAt;
+        var boundary = await Check();
+        Assert.Equal(("REJECTED", "QUOTE_PREVIEW_EXPIRED"), (boundary.Knowledge, boundary.Reason));
+        Assert.Equal(key, boundary.Attempt!.CommandKey);
         source.Withdrawn = true;
         probe.FinalClock = plan.ExpiresAt.AddSeconds(59);
         Assert.NotEqual("QUOTE_ISSUE_PLAN_EXPIRED", (await Check()).Reason);

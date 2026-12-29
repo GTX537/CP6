@@ -46,7 +46,7 @@ public sealed partial class CommercialIntakeService
     // 只构造受理对应的下一条消息，不提前写登记、控制或目录。
     internal async Task<PreparedQuote> HoldQuotePublication(CP6Context context, NpgsqlTransaction tx,
         OperationsAccessV1 access, QuoteSource source, CommercialRouteV1 route, QuoteStateV1 state,
-        QuoteResultPublisherV1.Entry? prior, CancellationToken ct, bool issue = false)
+        QuoteResultPublisherV1.Entry? prior, CancellationToken ct, bool issue = false, bool accept = false)
     {
         await source.RequireHeld(context, tx, access.ActorId, ct);
         var db = tx.Connection!;
@@ -68,14 +68,23 @@ public sealed partial class CommercialIntakeService
         var amount = decimal.Parse(totals.Net, CultureInfo.InvariantCulture);
         var eventId = Guid.NewGuid().ToString("D");
         var receiptId = Guid.NewGuid().ToString("D");
-        var version = Version(issue ? state.VersionNo : checked(state.VersionNo + 1));
-        var preceding = issue ? state.VersionNo - 1 : state.VersionNo;
-        if (issue)
+        if (issue && accept) throw Failure("CONTRACT_INVALID");
+        var sameVersion = issue || accept;
+        var version = Version(sameVersion ? state.VersionNo : checked(state.VersionNo + 1));
+        var preceding = sameVersion ? state.VersionNo - 1 : state.VersionNo;
+        if (sameVersion)
         {
             if (prior == null || state.Version == null || state.Phase != "SEALED") throw Failure("INCOMPLETE");
-            using var draft = JsonDocument.Parse(prior.Body);
-            if (!draft.RootElement.GetProperty("quoteVersion").ValueEquals(version) ||
-                !draft.RootElement.GetProperty("quoteStatus").ValueEquals("DRAFT")) throw Failure("PREDECESSOR_CONFLICT");
+            using var previous = JsonDocument.Parse(prior.Body);
+            var head = previous.RootElement;
+            if (!head.GetProperty("quoteVersion").ValueEquals(version) ||
+                !head.GetProperty("quoteStatus").ValueEquals(accept ? "ISSUED" : "DRAFT") ||
+                accept && (!head.GetProperty("net").GetProperty("amount").ValueEquals(amount.ToString("F4", CultureInfo.InvariantCulture)) ||
+                    !head.GetProperty("net").GetProperty("currency").ValueEquals(prices.CurrencyCode) ||
+                    // 原件可精确到亚毫秒，前驱和后继必须使用同一份消息时间投影。
+                    !JsonElement.DeepEquals(head.GetProperty("validUntil"),
+                        JsonSerializer.SerializeToElement(state.Body.ValidUntilUtc, CommercialCanonicalV1.Json))))
+                throw Failure("PREDECESSOR_CONFLICT");
         }
         object Body(IcEvidenceRefV1 evidence) => new
         {
@@ -83,7 +92,8 @@ public sealed partial class CommercialIntakeService
             source = row.Wire.Coordinates.Source, sequence = new { ordinal,
                 previousOrdinal = number == 0 ? null : Version(number), previousBusinessDigest = prior?.BusinessDigest },
             route.Authority, route.LegalEntityKey, quoteKey = stream, quoteVersion = version,
-            supersedesQuoteVersion = preceding == 0 ? null : Version(preceding), quoteStatus = issue ? "ISSUED" : "DRAFT",
+            supersedesQuoteVersion = preceding == 0 ? null : Version(preceding),
+            quoteStatus = accept ? "ACCEPTED" : issue ? "ISSUED" : "DRAFT",
             net = new { amount = amount.ToString("F4", CultureInfo.InvariantCulture), currency = prices.CurrencyCode,
                 basis = "NET_EX_TAX_AFTER_DISCOUNT", currencyPolicyVersion = prices.Currency.Version },
             tax = (object?)null, gross = (object?)null, validUntil = state.Body.ValidUntilUtc,

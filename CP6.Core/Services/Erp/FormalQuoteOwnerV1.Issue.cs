@@ -15,6 +15,7 @@ public sealed partial class FormalQuoteOwnerV1
         FormalQuoteStoreV1 Store, QuoteIssueStoreV1 Offers)
     {
         internal Guid? LockedNewCommand { get; set; }
+        internal bool HiddenPreviewCollision { get; set; }
     }
 
     internal sealed class OfferRolledBack(Guid commandKey, OrderPriceCorrectionException refusal)
@@ -426,32 +427,54 @@ public sealed partial class FormalQuoteOwnerV1
 
     private sealed class OfferCheckRollback : InvalidOperationException;
 
-    // 已持有原号锁并排除本入口重放。跨入口占号只有在原件可读时才披露冲突。
-    private async Task<bool> HiddenCommandCollision(OfferSession session, Guid key, bool issuing, CancellationToken ct)
+    private enum CommandEntry { Offer, Preview, Issue, Partner, Acceptance }
+
+    // 已持共同原号。跨入口的披露可能取得财务锁并登记终检，隐藏时两者均不得带入空号试办。
+    private async Task<bool> HiddenCommandCollision(OfferSession session, Guid key, CommandEntry entry, CancellationToken ct,
+        bool hasUse = false)
     {
         var actor = session.Access.ActorId;
+        var tx = db.Database.CurrentTransaction ?? throw Unavailable();
+        const string point = "quote_original_disclosure";
+        async Task Conflict(Func<OfferSession, Task> disclose)
+        {
+            await tx.CreateSavepointAsync(point, ct);
+            var read = new OperationsAccessV1(db, authority, session.Access.Authorities[0]);
+            var probe = new OfferSession(read, new(db), session.Store, session.Offers);
+            try
+            {
+                await disclose(probe);
+                await authority.ValidateFinalAuthorityAsync(read, actor, ct);
+                await probe.Validation.Validate(actor, ct);
+            }
+            finally
+            {
+                await tx.RollbackToSavepointAsync(point, ct);
+                await tx.ReleaseSavepointAsync(point, ct);
+            }
+            throw Invalid("COMMAND_KEY_REUSED", 409);
+        }
         try
         {
-            if (issuing)
-            {
-                if (await session.Offers.Original(actor, key, ct) is { } offer)
-                {
-                    await DiscloseOffer(session, offer.Result, ct);
-                    throw Invalid("COMMAND_KEY_REUSED", 409);
-                }
-            }
-            else if (await session.Offers.OriginalIssue(actor, key, ct) is { } issued)
-            {
-                await DiscloseIssue(session, issued, ct);
-                throw Invalid("COMMAND_KEY_REUSED", 409);
-            }
+            // 签发和其用途共用原号，必须先查外层。已命中独立用途时保留历史重放优先级。
+            if (entry != CommandEntry.Issue && await session.Offers.OriginalIssue(actor, key, ct) is { } issued)
+                await Conflict(probe => DiscloseIssue(probe, issued, ct));
+            if (entry != CommandEntry.Acceptance && await Acceptances(session).Original(actor, key, ct) is { } decision)
+                await Conflict(probe => DiscloseAcceptance(probe, decision, ct));
+            if (hasUse) return false;
+            if (entry != CommandEntry.Offer && await session.Offers.Original(actor, key, ct) is { } offer)
+                await Conflict(probe => DiscloseOffer(probe, offer.Result, ct));
+            // 签发自身在持伙伴原号的 PartnerSession 中区分独立用途。
+            if (entry is CommandEntry.Offer or CommandEntry.Preview or CommandEntry.Acceptance &&
+                await PartnerOriginal(db, protection, actor, key, ct) is { } prior)
+                await Conflict(probe => DisclosePartner(probe, prior, ct));
         }
         catch (OrderPriceCorrectionException e) when (e.Status is 401 or 403 or 404 ||
             e.Message == "OWNER_SCOPE_MAPPING_UNAVAILABLE") { return true; }
-        catch (ScopeAuthorizationExceptionV1 e) when (e.Status is 401 or 403 or 404) { return true; }
+        catch (ScopeAuthorizationExceptionV1 e) when (e.Status is 401 or 403 or 404 || HiddenScope(e)) { return true; }
         catch (CommercialProtocolException e) when (e.Code is "FORBIDDEN" or "REQUEST_NOT_AVAILABLE") { return true; }
 
-        if (await QuoteDocumentRegistryV1.Find(db, actor, key, ct) is not { } preview) return false;
+        if (entry == CommandEntry.Preview || await QuoteDocumentRegistryV1.Find(db, actor, key, ct) is not { } preview) return false;
         if (await CanDisclosePreview(session, preview, ct)) throw Invalid("COMMAND_KEY_REUSED", 409);
         return true;
     }
@@ -518,7 +541,7 @@ public sealed partial class FormalQuoteOwnerV1
                     throw Invalid("COMMAND_KEY_REUSED", 409);
                 return result;
             }
-            var hidden = await HiddenCommandCollision(session, key, issuing: false, token);
+            var hidden = await HiddenCommandCollision(session, key, CommandEntry.Offer, token);
             session.LockedNewCommand = key;
             refusal?.Throw();
             QuoteReceiptV1 receipt;
