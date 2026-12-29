@@ -112,6 +112,13 @@ public sealed partial class FormalQuoteOwnerV1
         var number = first.VersionNo;
         var (seal, before, binding) = await ActionTarget(s, root, number, ct);
         var grant = await ScopedAction(s, seal.State, CorrectAction, ct);
+        // 已失效的计划不再准备受理消息，避免重复转换或证据变化掩盖未决原号的终局。
+        if (prior != null)
+        {
+            if (before.ETag != prior.Read.ControlTag) throw StaleCorrection();
+            if (await s.Validation.DatabaseTime(ct) >= prior.Read.ExpiresAt)
+                throw Invalid("CORRECTION_PLAN_EXPIRED", 409);
+        }
         var expected = prior?.Plan?.CommercialEffect;
         CommercialIntakeService.PreparedQuote? publication = null;
         if (writing && expected is "RESTORED_CURRENT" or "CURRENT_EFFECT_WITHDRAWN")
@@ -264,7 +271,6 @@ public sealed partial class FormalQuoteOwnerV1
                 await impacts.PublishCorrection(r, last, verify: true);
             }
             s.Access.AtCommit(Verify);
-            if (hidden) throw Missing();
             if (inspect)
             {
                 await authority.ValidateFinalAuthorityAsync(s.Access, actor, token);
@@ -272,6 +278,7 @@ public sealed partial class FormalQuoteOwnerV1
                 await s.Validation.Validate(actor, token);
                 throw new OfferCheckRollback();
             }
+        if (hidden) throw Missing();
             return r;
         }, ct);
     }

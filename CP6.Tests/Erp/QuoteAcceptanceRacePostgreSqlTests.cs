@@ -546,6 +546,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
     private sealed record PublishedOffer(DirectQuote Fixture, QuoteIssuedV1 Issued, CustomerReply Source)
     {
+        internal Guid PreviewKey { get; init; }
         internal Guid Root => Issued.QuoteId;
         internal QuoteEvidenceQueryV1 Query => new(1, Source.Value!.Reference.Id);
     }
@@ -560,7 +561,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var basis = QuoteAcceptanceStoreV1.Basis(f.Seal.State.Version!, doc);
         var reply = new QuoteCustomerEvidenceV1(new("CustomerEvidenceOwner", Guid.NewGuid(), "1", Digest(basis), "ACCEPT"),
             basis, Guid.NewGuid(), "ACCEPT", "WHOLE_VERSION", false, issued.IssuedAt, issued.IssuedAt);
-        return new(f, issued, new(reply));
+        return new(f, issued, new(reply)) { PreviewKey = plan.CommandKey };
     }
 
     private static QuoteAcceptanceController AcceptanceApi(FormalQuoteOwnerV1 owner, Guid key, string tag)

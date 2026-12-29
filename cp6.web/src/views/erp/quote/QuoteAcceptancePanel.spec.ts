@@ -518,20 +518,23 @@ describe('丙更正', () => {
     expect(page.text()).toContain('收到时间不得早于答复')
     page.unmount()
   })
-  it('丙核查 过期再次确认后本人结束，旧预览不能沿用', async () => {
+  it.each(['CORRECTION_PLAN_EXPIRED', 'CORRECTION_PLAN_STALE'])('丙核查 过期或他人已更正时再次确认后本人结束 %s', async reason => {
     const page = await prepared()
     await page.get('[data-correction-submit]').trigger('click')
     await flushPromises()
     const check = { data: { commandKey: saved().key, quoteId: root, ifMatch: sample.controlTag, factIfMatch: factTag,
-      request: saved().input, knowledge: 'REJECTED', reason: 'CORRECTION_PLAN_EXPIRED' } }
+      request: saved().input, knowledge: 'REJECTED', reason } }
     api.post.mockResolvedValueOnce(check).mockResolvedValueOnce(check)
     await page.get('[data-correction-check]').trigger('click')
     await flushPromises()
     expect(localStorage.length).toBe(1)
+    expect(page.find('[data-correction-retry]').exists()).toBe(false)
     await page.get('[data-correction-end]').trigger('click')
     await flushPromises()
     expect(localStorage.length).toBe(0)
     expect(page.find('[data-correction-submit]').exists()).toBe(false)
+    expect(page.find('[data-evidence-query]').exists()).toBe(true)
+    expect(api.post.mock.calls.filter(([url]) => url.endsWith('/acceptance-fact-corrections'))).toHaveLength(1)
     page.unmount()
   })
   it('重试前核对原文，重试撤权保留未决编号', async () => {
