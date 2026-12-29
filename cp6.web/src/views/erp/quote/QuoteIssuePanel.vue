@@ -58,6 +58,7 @@
     <QuoteDocumentPreview v-for="version in previous" :key="version" :head="head" :historical-version="version" />
   </section>
   <QuoteVersionDocument v-if="visible && head.versionNo > 0" :quote-id="head.quoteId" :max-version="head.versionNo" />
+  <QuoteAcceptancePanel v-if="visible && head.evidenceMode === 'REAL' && head.versionNo > 0" :head="head" />
 </template>
 
 <script setup lang="ts">
@@ -68,6 +69,7 @@ import { issuePrefix, previewPrefix, previousPreviews, quoteOwner, useQuoteIdent
 import http from '@/api/http'
 import QuoteDocumentPreview from './QuoteDocumentPreview.vue'
 import QuoteVersionDocument from './QuoteVersionDocument.vue'
+import QuoteAcceptancePanel from './QuoteAcceptancePanel.vue'
 import type { QuoteBody, QuoteReceipt, QuoteReply } from './formalQuoteContract'
 import { id, revisionOf, same, validBody } from './formalQuoteChecks'
 
