@@ -244,7 +244,8 @@ public sealed partial class FormalQuoteOwnerV1
 
         await HoldHead(store, state.QuoteId, command.IfMatch, ct);
         var content = new QuoteVersionV1(state.QuoteId, number, previous?.Content.VersionNo, state.Body, state.Sources,
-            state.Watermark, checkedSources.Totals, state.Review!, technical, held?.Disclosures ?? [], Mode, Now, access.ActorId);
+            state.Watermark, checkedSources.Totals, state.Review!, technical, held?.Disclosures ?? [], Mode, Now, access.ActorId,
+            offer?.Validation.Mapping?.RenewalId);
         var digest = Digest(content);
         if (offer != null)
         {

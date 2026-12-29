@@ -148,6 +148,127 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Null((await Templates(f, source)).PreviousPlanId);
     }
 
+    // 以真实封闭请求合同读取选证编号，覆盖旧客户端缺省字段。
+    private static T WithProof<T>(T value, Guid proof)
+    {
+        var body = JsonSerializer.SerializeToNode(value, JsonSerializerOptions.Web)!;
+        body["mappingRenewalId"] = proof.ToString("D").ToUpperInvariant();
+        return body.Deserialize<T>(JsonSerializerOptions.Web)!;
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0411C1_Intake_renegotiation_pins_renewal_until_acceptance()
+    {
+        var clock = new QuoteWriteProbe();
+        await using var h = await Seed(clock);
+        await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+        using var http = new HttpClient();
+        var source = new QuoteIntake(bridge, http);
+        var templates = new TemplateFixture();
+        Guid? selected = null;
+        async Task<QuoteReceiptV1> Seal(DemoQuote quote, QuoteReceiptV1 approval)
+        {
+            if (!selected.HasValue) return await SealOffer(quote, approval);
+            var request = SealRequest(approval);
+            var number = Guid.NewGuid();
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => quote.Owner.WriteOfferAsync(number, approval.ETag, request));
+            Assert.Equal(approval.ETag, (await quote.Owner.ReadAsync(quote.Root)).ETag);
+            var seal = await quote.Owner.WriteOfferAsync(number, approval.ETag, WithProof(request, selected.Value));
+            Assert.Equal(Digest(seal), Digest(await quote.Owner.RecoverOfferAsync(number)));
+            return await quote.Owner.ReadAsync(quote.Root);
+        }
+        var f = await DirectSeal(h, intake: source, saveOffer: SaveOffer, sealOffer: Seal);
+        var first = await PublishOffer(h, f, templates);
+        var q = f.Quote;
+        var owner = DirectOwner(h, f, source: source, evidence: first.Source);
+        first.Source.Reply("REJECT", first.Issued.IssuedAt);
+        var c = AcceptanceApi(owner, Guid.NewGuid(), first.Issued.IssuedTag);
+        var reject = await AcceptancePlan(first, c);
+        AcceptanceData<QuoteActionReceiptV1>(c, await c.Accept(q.Root, 1, reject.Request, default));
+        var next = AcceptanceApi(owner, Guid.NewGuid(), f.Seal.ETag);
+        AcceptanceData<QuoteActionReceiptV1>(next, await next.Negotiate(q.Root, 1, new("跨日再谈"), default));
+        var draft = await owner.ReadAsync(q.Root);
+        var lookup = new QuoteOfferLookupV1("INTAKE", q.Body, source.Handoff);
+        var old = await h.Db.Database.SqlQuery<DateTimeOffset>($"""
+            SELECT expires_at AS "Value" FROM main_bp.mapping_account_observations
+            WHERE tenant_id={h.Tenant} AND observation_id={source.Observation}
+            """).SingleAsync();
+        // 跨日拒绝后将库时定位到旧证右端，模拟外部重新签认后的十分钟窗口。
+        clock.FinalClock = old.AddDays(1);
+        await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => owner.LookupOfferAsync(q.Root, draft.ETag, lookup));
+        clock.FinalClock = old;
+        var ws = MappingService(h, h.Db, q.Protection, new RenewalSource(h.Db, source.Mapping));
+        var proof = await ws.RenewMappingAsync(RenewalFor(f, source));
+        selected = proof.ProofId;
+        var later = await ws.RenewMappingAsync(RenewalFor(f, source));
+        await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => owner.LookupOfferAsync(q.Root, draft.ETag, lookup));
+        await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => owner.LookupOfferAsync(q.Root, draft.ETag, WithProof(lookup, Guid.NewGuid())));
+        var chosen = await owner.LookupOfferAsync(q.Root, draft.ETag, WithProof(lookup, selected.Value));
+        var request = new QuoteOfferRequestV1("SAVE", q.Root, "指定续证", q.Body, chosen.Context);
+        var number = Guid.NewGuid();
+        Task<QuoteOfferResultV1> Save(Guid id) => owner.WriteOfferAsync(number, draft.ETag, WithProof(request, id));
+        await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Save(later.ProofId));
+        clock.FinalClock = proof.ExpiresAt;
+        await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Save(selected.Value));
+        Assert.Equal(draft.ETag, (await owner.ReadAsync(q.Root)).ETag);
+        clock.FinalClock = old;
+        var committed = await Save(selected.Value);
+        Assert.Equal(Digest(committed), Digest(await owner.RecoverOfferAsync(number)));
+        var saved = await owner.ReadAsync(q.Root);
+        var review = await owner.ExecuteAsync(q.Command(saved, "SUBMIT") with { Engineering = q.Technical });
+        var seal = await f.Approve(review);
+        var content = (await owner.ReadAsync(q.Root, 2)).State.Version!.Content;
+        Assert.Equal(proof.ProofId, JsonSerializer.SerializeToElement(content, JsonSerializerOptions.Web)
+            .GetProperty("mappingRenewalId").GetGuid());
+        var list = DocumentController(q, Guid.NewGuid(), seal.ETag, templates);
+        var options = DocumentData<QuoteTemplateReadV1>(await list.Templates(q.Root, new(2), default), list);
+        var preview = DocumentController(q, Guid.NewGuid(), options.ControlTag, templates);
+        var plan = DocumentData<QuotePreviewCheckV1>(await preview.IssuePreview(q.Root, 2,
+            new(options.Templates.Single(), options.PreviousPlanId, false), default), preview).Plan!;
+        var issue = DocumentController(q, Guid.NewGuid(), plan.ControlTag, templates);
+        Assert.IsType<ObjectResult>(await issue.Issue(q.Root, 2, IssueInput(plan), default));
+        Assert.Equal(1, await UseReceiptCount(h));
+        var issued = DocumentData<QuoteIssuedV1>(await issue.Issue(q.Root, 2, WithProof(IssueInput(plan), proof.ProofId), default), issue);
+        Assert.Equal(issued, await owner.RecoverCommand(issued.CommandKey, default));
+        var doc = DocumentData<QuotePublicDocumentV1>(await issue.VersionDocument(q.Root, 2, default), issue);
+        var basis = QuoteAcceptanceStoreV1.Basis(seal.State.Version!, doc);
+        var reply = new CustomerReply(new(new("CustomerEvidenceOwner", Guid.NewGuid(), "1", Digest(basis), "ACCEPT"),
+            basis, Guid.NewGuid(), "ACCEPT", "WHOLE_VERSION", false, issued.IssuedAt, issued.IssuedAt));
+        var consumer = DirectOwner(h, f with { Seal = seal }, source: source, evidence: reply);
+        var accept = AcceptanceApi(consumer, Guid.NewGuid(), issued.IssuedTag);
+        var read = AcceptanceData<QuoteEvidenceReadV1>(accept, await accept.Evidence(q.Root, new(2, reply.Value!.Reference.Id), default));
+        var decision = AcceptanceData<QuoteAcceptancePlanV1>(accept, await accept.Preview(q.Root, 2, new(read, proof.ProofId), default));
+        var accepted = AcceptanceData<QuoteAcceptanceReceiptV1>(accept, await accept.Accept(q.Root, 2, decision.Request, default));
+        Assert.Equal((2L, "ACCEPTED", 3), (accepted.VersionNo, accepted.Status, await UseReceiptCount(h)));
+        Assert.Equal(Digest(f.Seal.State), Digest((await owner.ReadAsync(q.Root, 1)).State));
+
+        // 先拿到有效选源，再撤销原有关系。保存不能仅凭选源票沿用旧关系。
+        var edit = AcceptanceApi(consumer, Guid.NewGuid(), seal.ETag);
+        AcceptanceData<QuoteActionReceiptV1>(edit, await edit.Negotiate(q.Root, 2, new("继续讨论"), default));
+        var third = await owner.ReadAsync(q.Root);
+        var ticket = await owner.LookupOfferAsync(q.Root, third.ETag, WithProof(lookup, proof.ProofId));
+        clock.FinalClock = null;
+        await QuoteIntake.Apply(ws, await source.Preview(h, ws, "UNLINK", null, null));
+        await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => owner.WriteOfferAsync(Guid.NewGuid(), third.ETag,
+            WithProof(request with { Context = ticket.Context }, proof.ProofId)));
+        Assert.Equal(third.ETag, (await owner.ReadAsync(q.Root)).ETag);
+        Assert.Equal(3, await UseReceiptCount(h));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0411C1_Manual_and_independent_issue_cannot_select_a_renewal()
+    {
+        await using var h = await Seed();
+        var f = await DirectSeal(h, saveOffer: SaveOffer, sealOffer: SealOffer);
+        var templates = new TemplateFixture();
+        var plan = await PreviewForIssue(h, f, templates);
+        var issue = DocumentController(f.Quote, Guid.NewGuid(), plan.ControlTag, templates);
+        Assert.IsType<ObjectResult>(await issue.Issue(f.Quote.Root, 1, WithProof(IssueInput(plan), Guid.NewGuid()), default));
+        await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+            Consume(f.Quote.Owner, DirectCommand(f) with { MappingRenewalId = Guid.NewGuid() }));
+        await AssertDraft(h);
+    }
+
     [CurrentPermissionPostgresFact]
     public async Task WP0411B_Intake_rejection_continues_exact_chain_and_preserves_net()
     {

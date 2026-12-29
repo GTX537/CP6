@@ -180,6 +180,39 @@ describe('办理要约', () => {
     expect(panel.find('[data-offer-save]').exists()).toBe(true)
     panel.unmount()
   })
+  it('丙续证 选证后换号必须重选，保存及封存都绑定本次编号', async () => {
+    const panel = open()
+    const current = { ...head, phase: 'DRAFT', body: draft }
+    await panel.setProps({ head: current, draft })
+    api.get.mockResolvedValue({ data: current })
+    api.post.mockImplementation((_url, body) => ({ data: { quoteId: root, kind: 'INTAKE', handoffId: approval,
+      intakeId: '受理单', ifMatch: label, customer: approval, offerKey: 'A', context: '核对客户',
+      mappingRenewalId: body.mappingRenewalId, expiresAt: new Date(Date.now() + 600000).toISOString() } }))
+    await panel.get('[data-offer-kind]').setValue('INTAKE')
+    await panel.get('[data-offer-id]').setValue(approval)
+    const proof = crypto.randomUUID()
+    for (const value of [root, proof]) {
+      await panel.get('[data-offer-renewal]').setValue(value.toUpperCase())
+      expect(panel.find('[data-offer-save]').exists()).toBe(false)
+      await panel.get('[data-offer-lookup]').trigger('click')
+      await flushPromises()
+      expect(api.post.mock.calls.at(-1)![1].mappingRenewalId).toBe(value)
+      expect(panel.find('[data-offer-save]').exists()).toBe(true)
+    }
+    api.put.mockImplementationOnce(unavailable)
+    await panel.get('[data-offer-save]').trigger('click')
+    await flushPromises()
+    expect(api.put.mock.calls[0]![1].mappingRenewalId).toBe(proof)
+    panel.unmount()
+    localStorage.clear()
+    api.get.mockResolvedValue({ data: head })
+    const approved = open()
+    await approved.get('[data-offer-renewal]').setValue(proof)
+    await approved.get('[data-offer-seal]').trigger('click')
+    await flushPromises()
+    expect(api.post.mock.calls.at(-1)![1]).toMatchObject({ action: 'SEAL', mappingRenewalId: proof })
+    approved.unmount()
+  })
   it('保存回滚核对结束后改稿，必须重新选源并另用新号', async () => {
     const panel = open()
     const current = { ...head, phase: 'DRAFT', body: draft }
@@ -735,6 +768,19 @@ describe('报价预览原编号与内容核对', () => {
     await flushPromises()
     return panel
   }
+  it('丙续证 签发只认所选证明，回执少编号保留原号', async () => {
+    const panel = await issuePage()
+    const proof = crypto.randomUUID()
+    await panel.get('[data-issue-renewal]').setValue(proof.toUpperCase())
+    api.post.mockImplementationOnce((_url, input, config) => ({ data: { commandKey: config.headers['Idempotency-Key'],
+      quoteId: root, versionNo: 1, controlTag, request: { ...input, mappingRenewalId: null }, status: 'ISSUED',
+      documentId: crypto.randomUUID(), issuedAt: new Date().toISOString(), issuedTag: controlTag.replace(':1:1', ':1:2') } }))
+    await panel.get('[data-issue]').trigger('click')
+    await flushPromises()
+    expect(stored().input.mappingRenewalId).toBe(proof)
+    expect(panel.find('[data-download]').exists()).toBe(false)
+    panel.unmount()
+  })
   it('丙段 签发断线后刷新只查原号，不重发或换号，切换身份撤下原件', async () => {
     const first = await issuePage()
     api.post.mockImplementationOnce(() => new Promise(() => {}))

@@ -27,6 +27,7 @@ public sealed partial class FormalQuoteOwnerV1
     }
 
     private static bool MatchesIssue(QuoteIssueManifestV1 m, QuotePartnerResultV1 use) =>
+        m.Issue.Request.MappingRenewalId == use.Command.MappingRenewalId &&
         m.Actor == use.Actor && m.Tenant == use.Tenant && m.Environment == use.Environment &&
         m.EvidenceDigest == use.EvidenceDigest && m.ReceiptHash == use.Receipt.ReceiptHash && m.UseKey == use.Receipt.UseKey &&
         use.Command.CommandKey == m.Issue.CommandKey && use.Command.UseKey == m.UseKey && use.Command.Action == "ISSUE" &&
@@ -68,7 +69,7 @@ public sealed partial class FormalQuoteOwnerV1
     {
         var (key, tag) = DocumentHeaders(headers);
         var input = OperationsOwnerV1.Freeze(request);
-        if (input?.Template == null || input.PlanId == Guid.Empty || !Hash(input.Sha256) || input.ByteLength <= 0)
+        if (input?.Template == null || input.MappingRenewalId == Guid.Empty || input.PlanId == Guid.Empty || !Hash(input.Sha256) || input.ByteLength <= 0)
             throw Invalid("QUOTE_COMMAND_INVALID", 400);
         return OfferRun(async (session, token) =>
         {
@@ -117,7 +118,7 @@ public sealed partial class FormalQuoteOwnerV1
             if (refusal != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(refusal);
             CurrentDocument(target, tag, observedAt);
             var command = new QuotePartnerCommandV1(key, root, number, target.Seal.Digest, target.Receipt.ETag,
-                "ISSUE", Guid.NewGuid(), Guid.NewGuid());
+                "ISSUE", Guid.NewGuid(), Guid.NewGuid()) { MappingRenewalId = input.MappingRenewalId };
             var publisher = new QuoteResultPublisherV1(db, offers);
             CommercialIntakeService.PreparedQuote? publication = null;
             async Task Publication(OperationsAccessV1 write, QuoteOfferBindingV1 binding,
@@ -125,7 +126,7 @@ public sealed partial class FormalQuoteOwnerV1
             {
                 if (binding.Origin.IsManual)
                 {
-                    if (source != null || binding.Route != null) throw QuoteIssueStoreV1.Required();
+                    if (source != null || binding.Route != null || input.MappingRenewalId != null) throw QuoteIssueStoreV1.Required();
                     return;
                 }
                 if (source == null || binding.Route == null || intake is not CommercialIntakeService service)

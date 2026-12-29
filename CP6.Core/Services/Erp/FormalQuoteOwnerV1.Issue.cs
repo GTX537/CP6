@@ -101,10 +101,11 @@ public sealed partial class FormalQuoteOwnerV1
     }
 
     private async Task<OfferEvidence> HoldOffer(OfferSession session, OperationsAccessV1 write, QuoteStateV1 state,
-        QuoteBodyV1 body, QuoteOfferBindingV1? saved, bool seal, CancellationToken ct)
+        QuoteBodyV1 body, QuoteOfferBindingV1? saved, bool seal, CancellationToken ct, Guid? renewal = null)
     {
         var creation = await session.Store.Creation(state.QuoteId, ct) ?? throw Missing();
         var origin = creation.Origin ?? throw QuoteIssueStoreV1.Required();
+        if (renewal != null && (!origin.IsIntake || renewal == Guid.Empty)) throw Invalid("QUOTE_COMMAND_INVALID", 400);
         var original = saved?.Authority ?? origin;
         if (creation.Command.LegacyNo != null || creation.Command.Action is not ("CREATE" or "COPY") ||
             creation.Command.Action == "COPY" && saved == null || origin.Creation != creation.Command.OperationId ||
@@ -159,7 +160,8 @@ public sealed partial class FormalQuoteOwnerV1
                 customer = (await db.BusinessPartners.AsNoTracking().Where(b => b.TenantId == origin.Tenant && b.Id == origin.Customer)
                     .Select(b => b.BpCd).SingleOrDefaultAsync(ct))?.TrimEnd() ?? throw Missing();
             }
-            var mapping = await partners.HoldQuoteMapping(write, Native, held, customer, validation, ct);
+            var mapping = await partners.HoldQuoteMapping(write, Native, held, customer, validation, ct, renewal,
+                renewalAction: seal ? "confirm" : "edit");
             if (mapping.Proof.Partner != origin.Customer) throw Missing();
             access.AtCommit(mapping.Verify);
         }
@@ -187,7 +189,7 @@ public sealed partial class FormalQuoteOwnerV1
         if (body.Lines.Any(l => l.Estimate != null)) await write.ActionAsync(Resource, "costbasis.read", ct);
         var binding = await session.Offers.Binding(root, ct);
         if (binding == null && (state.VersionNo != 0 || await session.Store.Registered(root, ct))) throw QuoteIssueStoreV1.Required();
-        var proof = await HoldOffer(session, write, state, body, binding, false, ct);
+        var proof = await HoldOffer(session, write, state, body, binding, false, ct, lookup.MappingRenewalId);
         var origin = proof.Binding.Origin;
         if (lookup.Kind != origin.Kind || lookup.HandoffId != (origin.IsIntake ? origin.Id : (Guid?)null))
             throw Invalid("SOURCE_BINDING_CONFLICT", 409);
@@ -207,7 +209,7 @@ public sealed partial class FormalQuoteOwnerV1
             var selected = await SelectOffer(session, root, tag, OperationsOwnerV1.Freeze(input), token);
             var o = selected.Binding.Origin;
             var context = Convert.ToBase64String(session.Offers.Seal($"lookup/{root:D}", selected));
-            return new(root, tag, o.Kind, o.IsIntake ? o.Id : null, o.IntakeId, o.Customer, o.Offer, context, selected.ExpiresAt);
+            return new(root, tag, o.Kind, o.IsIntake ? o.Id : null, o.IntakeId, o.Customer, o.Offer, context, selected.ExpiresAt, selected.Criteria.MappingRenewalId);
         }, ct);
 
     private async Task<QuoteReceiptV1> SaveOffer(OfferSession session, QuoteOfferRequestV1 input, Guid operation,
@@ -220,7 +222,7 @@ public sealed partial class FormalQuoteOwnerV1
         try { selected = session.Offers.Open<QuoteOfferTicketV1>($"lookup/{root:D}", Convert.FromBase64String(input.Context!)); }
         catch (Exception error) when (error is FormatException or OrderPriceCorrectionException)
         { throw Invalid("QUOTE_CONTEXT_STALE", 412); }
-        if (selected.Actor != session.Access.ActorId || selected.IfMatch != tag ||
+        if (selected.Actor != session.Access.ActorId || selected.IfMatch != tag || selected.Criteria.MappingRenewalId != input.MappingRenewalId ||
             Digest(selected.Criteria.Body) != Digest(Draft(input.Body!))) throw Invalid("QUOTE_CONTEXT_STALE", 412);
         var actual = await SelectOffer(session, root, tag, selected.Criteria, ct);
         if (Digest(actual with { Selection = selected.Selection, ExpiresAt = selected.ExpiresAt }) != Digest(selected))
@@ -286,6 +288,7 @@ public sealed partial class FormalQuoteOwnerV1
     private static void ValidateOffer(QuoteOfferRequestV1 input)
     {
         if (input.QuoteId == Guid.Empty || !Code(input.Reason, 500) ||
+            input.MappingRenewalId == Guid.Empty || input.Action == "COPY" && input.MappingRenewalId != null ||
             (input.Action == "SAVE") != (input.Body != null) || (input.Action == "SAVE") != (input.Context != null) ||
             (input.Action == "COPY") != (input.Copy != null) || (input.Action == "SEAL") != (input.ApprovalId != null) ||
             input.ApprovalId == Guid.Empty || input.Action is not ("SAVE" or "COPY" or "SEAL") ||
@@ -364,6 +367,8 @@ public sealed partial class FormalQuoteOwnerV1
             if (Digest(prior.Seal.Command.Corrections) != Digest(request.Corrections))
                 throw Invalid("EST_CORRECTION_MISMATCH", 409);
             var old = prior.Seal.Receipt;
+            if (old.State.Version!.Content.MappingRenewalId != request.MappingRenewalId)
+                throw Invalid("SOURCE_BINDING_CONFLICT", 409);
             await DiscloseOffer(session, new(Guid.Empty, tag, request, "NO_CHANGE", old.ETag, old.State.Revision,
                 old.State.VersionNo, prior.Control), ct);
             return (old, prior.Control, true);
@@ -377,7 +382,7 @@ public sealed partial class FormalQuoteOwnerV1
         if (voters == null || voters != await approval.CheckQuoteVoters(state, ct)) throw BpUseScopeGate.LockUnproven();
         var command = new QuoteCommandV1(operation, root, "SEAL", tag, request.Reason, Corrections: request.Corrections);
         _ = Permission(command);
-        var proof = await HoldOffer(session, write, state, state.Body, binding, true, ct);
+        var proof = await HoldOffer(session, write, state, state.Body, binding, true, ct, request.MappingRenewalId);
         async Task Verify(EngineeringQuoteDecisionV1 technical, CancellationToken last)
         {
             await offers.Claim(binding, false, last);
