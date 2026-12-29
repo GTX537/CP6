@@ -206,11 +206,14 @@ public sealed partial class GoodsReceiptAcceptanceV1(CP6Context db, OperationsOw
         if (verified.Any(v => v.Trace != null))
         {
             // 最后一次等待之后，按同一个数据库时点复核。技术政策期限核全部叶。商业窗口已并入重检周期，
-            // 只约束更正后重检过的叶。未受影响的叶与未更正收货相同，商业窗口只须覆盖收货发生时点。
+            // 只约束本次新采用的重检结论。锁后读到的上一份事实已记入同一来源的叶，采用时已核过期限。
+            // 未受影响的叶与未更正收货相同，商业窗口只须覆盖收货发生时点。
+            var recorded = previous?.Lines.Where(l => l.Source != null).ToDictionary(l => l.PartId, l => l.Source);
             var now = await db.Database.SqlQueryRaw<DateTimeOffset>(
                 "SELECT pg_catalog.clock_timestamp() AS \"Value\"").SingleAsync(t);
             if (verified.Any(v => now < v.Task.Context.Binding.Scope.From || now >= v.Task.Context.Binding.Scope.Until ||
-                v.Task.Cycle is { } cycle && (now < cycle.From || now >= cycle.Until)))
+                v.Task.Cycle is { } cycle && recorded?.GetValueOrDefault(v.Task.Part) != v.Source &&
+                (now < cycle.From || now >= cycle.Until)))
                 throw Error("IQC_CYCLE_EXPIRED", 409);
         }
         if (claim != null) await Store.RequireLease(claim, reader.ActorId, t);

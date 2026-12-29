@@ -67,6 +67,60 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
 
         [CurrentPermissionPostgresFact]
+        public async Task Wp0707_R1Z2_recorded_leaf_may_expire_but_a_new_adoption_may_not()
+        {
+            var clock = new CommercialWindow();
+            var until = DateTimeOffset.UtcNow.AddHours(1);
+            var leaves = await SubmitMeasuredBatch(await server.CreateIsolatedDatabaseAsync(), "100", true,
+                (h, owner) => new StockIqcResultSourceV1(h.Db, owner, ScopeFence(h)), null, [clock], "40",
+                policyMinimum: "30", commercialUntil: b => InboundReceiptContractV1.Quantity(b.Mapping.LocalExtent) == 40
+                    ? until : b.Population.Population.Binding.Scope.Until);
+            await using var c = leaves.Single(f => f.Task.BaseSlots.Length == 40);
+            var d = leaves.Single(f => f.Task.BaseSlots.Length == 60);
+            await EnableCommercial(c);
+            var gr = Acceptance(c);
+            var id = c.Task.Receipt;
+            await Decide(c, await Approve(c, await Freeze(c)));
+            await Decide(d, await Approve(d, await Freeze(d, split:
+                [new("0","59","ACCEPTED"),new("59","60","REJECTED")])));
+            await gr.IngestAsync(await GrNotice(c), default);
+            await gr.IngestAsync(await GrNotice(d), default);
+            await ApplyLeafVoid(c, 1, [new("0","20"),new("30","40")], [new("20","30")]);
+            var nextC = await SignStockCycle(c,
+                [new("0","20","ACCEPTED"),new("30","39","ACCEPTED"),new("39","40","REJECTED")]);
+            await gr.IngestAsync(await GrNotice(nextC), default);
+            var ready = await gr.ReadAsync(id, default);
+            Task<GrAcceptanceResultV1> Apply() =>
+                gr.ApplyAsync(id, Guid.NewGuid(), ready.Tag, new(ready.Heads), default);
+
+            // C 的重检结论还没入账就到期，不能首次采用。
+            clock.TwoHoursLater = true;
+            Assert.Equal("IQC_CYCLE_EXPIRED", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(Apply)).Message);
+            Assert.Equal(0, await AcceptanceCommands(c));
+            Assert.Null((await gr.SupplyAsync(id, default)).Fact);
+            clock.TwoHoursLater = false;
+            await Apply();
+            var recorded = (await gr.SupplyAsync(id, default)).Fact!.Lines.Single(l => l.PartId == c.Task.Part);
+            Assert.Equal((nextC.Task.Id, "29.00000000"), (recorded.Source!.TaskId, recorded.Accepted));
+
+            // C 入账后到期。D 在自己的有效期内更正、重检并由续办入口采用，C 沿用已入账的结论。
+            clock.TwoHoursLater = true;
+            await ApplyLeafVoid(d, 2, [new("0","20"),new("30","60")], [new("20","30")]);
+            var nextD = await SignStockCycle(d,
+                [new("0","20","ACCEPTED"),new("30","59","ACCEPTED"),new("59","60","REJECTED")]);
+            await gr.IngestAsync(await GrNotice(nextD), default);
+            var final = await gr.ResumeAsync(id, default);
+            Assert.Equal(("APPLIED", "78.00000000", "78.000000"), (final.Commercial, final.Accepted, final.PoAccepted));
+            var fact = (await gr.SupplyAsync(id, default)).Fact!;
+            var kept = fact.Lines.Single(l => l.PartId == c.Task.Part);
+            Assert.Equal((recorded.Source, recorded.Accepted), (kept.Source, kept.Accepted));
+            Assert.Equal((2L, "49.00000000"), (fact.Revision, fact.Lines.Single(l => l.PartId == d.Task.Part).Accepted));
+            Assert.Equal(80m, Measure(await gr.ManifestAsync(id, "RECEIPT", 3, default)));
+            Assert.Equal(78m, Measure(await gr.ManifestAsync(id, "ACCEPTANCE", 2, default)));
+            Assert.Equal(2, await AcceptanceCommands(c));
+        }
+
+        [CurrentPermissionPostgresFact]
         public async Task Wp0707_R1Z_boxes_and_base_units_agree_before_and_after_void()
         {
             await using var f = Assert.Single(await SubmitMeasuredBatch(await server.CreateIsolatedDatabaseAsync(), "10", true,
