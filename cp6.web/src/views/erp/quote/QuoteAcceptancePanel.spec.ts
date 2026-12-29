@@ -506,6 +506,18 @@ describe('丙更正', () => {
       page.unmount()
     }
   })
+  it('换证时间越界指明真实答复与收到时间要求', async () => {
+    const page = mountOffer()
+    await flushPromises()
+    await page.get('[data-correction-decision]').setValue(sample.decisionId)
+    await page.get('[data-assessment-id]').setValue(assessmentId)
+    api.post.mockRejectedValueOnce(failure(409, 'CORRECTION_EVIDENCE_TIME_INVALID'))
+    await page.get('[data-assessment-query]').trigger('click')
+    await flushPromises()
+    expect(page.text()).toContain('不晚于原决定登记时间')
+    expect(page.text()).toContain('收到时间不得早于答复')
+    page.unmount()
+  })
   it('丙核查 过期再次确认后本人结束，旧预览不能沿用', async () => {
     const page = await prepared()
     await page.get('[data-correction-submit]').trigger('click')

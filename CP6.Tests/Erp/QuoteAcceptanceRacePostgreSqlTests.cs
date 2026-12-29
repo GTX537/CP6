@@ -30,7 +30,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         {
             var original = first.Request.Evidence;
             var id = Guid.NewGuid();
-            var proof = original with { Reference = original.Reference with { Id = Guid.NewGuid(), Digest = Digest(id) } };
+            // 补来的另一封邮件由真实代表发出，登记后才收到，不能照抄误记的代表和时间。
+            var proof = original with
+            {
+                Reference = original.Reference with { Id = Guid.NewGuid(), Digest = Digest(id) },
+                CustomerActor = Guid.NewGuid(), OccurredAt = first.RecordedAt, ReceivedAt = DateTimeOffset.UtcNow
+            };
             if (replace) f.Source.Earlier[proof.Reference.Id] = proof;
             var assessment = new QuoteAssessmentV1(new("AcceptanceFactOwner", id, "1", Digest(new { old, id }), "CORRECTION"),
                 first.QuoteId, first.VersionNo, first.DecisionId, first.DecisionDigest, old.Revision, old.Digest,
@@ -83,6 +88,63 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(Digest(plan), Digest(result.Request));
         Assert.Equal(Digest(result), Digest(await owner.RecoverCommand(plan.CorrectionKey, default)));
         return result;
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0411R1C_Replacement_rechecks_historical_window_and_current_revocation()
+    {
+        await using var h = await Seed();
+        var f = await PublishOffer(h, await DirectSeal(h, saveOffer: SaveOffer, sealOffer: SealOffer), new());
+        await EngineeringAction(h, FormalQuoteOwnerV1.Resource, "acceptance-fact.correct");
+        var source = new AssessmentFixture();
+        var owner = DirectOwner(h, f.Fixture, evidence: f.Source, assessments: source);
+        var c = AcceptanceApi(owner, Guid.NewGuid(), f.Issued.IssuedTag);
+        var first = AcceptanceData<QuoteAcceptanceReceiptV1>(c,
+            await c.Accept(f.Root, 1, (await AcceptancePlan(f, c)).Request, default));
+        var removed = await Correct(owner, await CorrectionPlan(owner, first, source.Prepare(f, first, first.Fact, false)));
+        var query = source.Prepare(f, first, removed.Fact, true);
+        var assessment = source.Records[query.AssessmentId];
+        var proof = assessment.Evidence!;
+        var until = f.Fixture.Seal.State.Body.ValidUntilUtc!.Value;
+        void Set(QuoteCustomerEvidenceV1 value)
+        {
+            source.Records[query.AssessmentId] = assessment with { Evidence = value };
+            f.Source.Earlier[proof.Reference.Id] = value;
+        }
+        foreach (var bad in new[]
+        {
+            proof with { OccurredAt = f.Issued.IssuedAt.AddTicks(-10) },
+            proof with { OccurredAt = until, ReceivedAt = until },
+            proof with { OccurredAt = first.RecordedAt.AddTicks(10) },
+            proof with { ReceivedAt = proof.OccurredAt.AddTicks(-10) }
+        })
+        {
+            Set(bad);
+            Assert.Contains("CORRECTION_EVIDENCE_TIME_INVALID", AcceptanceRefusal(c, await c.Assessment(f.Root, query, default), 409));
+        }
+        foreach (var basis in new[]
+        {
+            proof.Basis with { Customer = Guid.NewGuid() },
+            proof.Basis with { Document = proof.Basis.Document with { VersionNo = 2 } },
+            proof.Basis with { CommercialContentDigest = Digest(Guid.NewGuid()) }
+        })
+        {
+            Set(proof with { Basis = basis });
+            Assert.Contains("ACCEPTANCE_EVIDENCE_MISMATCH", AcceptanceRefusal(c, await c.Assessment(f.Root, query, default), 409));
+        }
+        Set(proof);
+        Assert.NotEqual(first.Request.Evidence.CustomerActor, proof.CustomerActor);
+        Assert.True(proof.ReceivedAt > first.RecordedAt);
+        var restored = await Correct(owner, await CorrectionPlan(owner, first, query));
+        Assert.Equal("RESTORED_CURRENT", restored.CommercialEffect);
+        var cancel = AcceptanceApi(owner, Guid.NewGuid(), restored.ControlTag);
+        f.Source.Reply("REVOKE_ACCEPTANCE", proof.OccurredAt);
+        Assert.Contains("ACCEPTANCE_EVIDENCE_REQUIRED", AcceptanceRefusal(cancel, await cancel.Evidence(f.Root, f.Query, default), 422));
+        f.Source.Reply("REVOKE_ACCEPTANCE", proof.OccurredAt.AddTicks(10));
+        var revocation = (await AcceptancePlan(f, cancel)).Request;
+        Assert.Equal("WITHDRAWN", AcceptanceData<QuoteActionReceiptV1>(cancel,
+            await cancel.Accept(f.Root, 1, revocation, default)).Status);
+        Assert.Equal(first, await owner.RecoverCommand(first.CommandKey, default));
     }
 
     [CurrentPermissionPostgresFact]
@@ -230,6 +292,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             }
             var third = await Correct(ordinary, await CorrectionPlan(ordinary, first, source.Prepare(f, first, second.Fact, true)));
             Assert.Equal("RESTORED_CURRENT", third.CommercialEffect);
+            Assert.NotEqual(first.Request.Evidence.CustomerActor, third.Request.Read.Assessment.Evidence!.CustomerActor);
+            Assert.True(third.Request.Read.Assessment.Evidence.ReceivedAt > first.RecordedAt);
             var fourth = await Correct(ordinary, await CorrectionPlan(ordinary, first, source.Prepare(f, first, third.Fact, true)));
             Assert.Equal("CURRENT_EVIDENCE_ONLY", fourth.CommercialEffect);
             Assert.Equal(third.ControlTag, fourth.ControlTag);

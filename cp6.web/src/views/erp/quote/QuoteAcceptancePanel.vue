@@ -101,6 +101,7 @@
     <fieldset v-if="!pending" class="confirmation">
       <legend>{{ t('更正接受证据') }}</legend>
       <p>{{ t('只更正证据，保留客户原决定及已办订单。') }}</p>
+      <p>{{ t('换证可以更正客户代表和时间，请提供同一客户对原签发文件的整版接受证据。') }}</p>
       <div v-if="pendingFix" class="actions">
         <span>{{ t('原操作编号') }} <code>{{ pendingFix.key }}</code></span>
         <button type="button" data-correction-recover :disabled="busy" @click="recoverFix">{{ t('查回更正结果') }}</button>
@@ -122,6 +123,11 @@
           <p>{{ t(assessment.assessment.finding === 'ACCEPTANCE_UNPROVEN' ? '原证据无法证明接受' : '替换历史佐证') }}
             · {{ assessment.assessment.reason }} <code>{{ assessment.assessment.evidence?.reference.id }}</code></p>
           <p v-if="assessment.disputed">{{ t('存在未解争议，当前效力未确认') }}</p>
+        <dl v-if="assessment.assessment.evidence">
+          <dt>{{ t('客户代表') }}</dt><dd>{{ assessment.assessment.evidence.customerActor }}</dd>
+          <dt>{{ t('答复时间') }}</dt><dd>{{ assessment.assessment.evidence.occurredAt }}</dd>
+          <dt>{{ t('收到时间') }}</dt><dd>{{ assessment.assessment.evidence.receivedAt }}</dd>
+        </dl>
           <button type="button" data-correction-preview :disabled="busy" @click="previewFix">{{ t('预览全部订单影响') }}</button>
         </template>
         <template v-if="fixPlan">
@@ -201,6 +207,8 @@ const uncertain = '接受结果未确认，请按原编号查回'
 const reasons: Record<string, string> = {
   ASSESSMENT_UNAVAILABLE: '专业评估来源暂不可用，请稍后核对',
   ASSESSMENT_UNPROVEN: '无法核实专业评估，请核对评估原件和客户证据',
+  CORRECTION_EVIDENCE_TIME_INVALID: '请核对原答复。答复须在签发时或之后、报价到期前，且不晚于原决定登记时间。收到时间不得早于答复，请更正证据后重新评估',
+  ACCEPTANCE_EVIDENCE_MISMATCH: '请核对原客户、签发版本、正式文件和整版接受内容，再重新评估',
   CORRECTION_PLAN_STALE: '报价、证据或订单影响已改变，请重新查询评估',
   CORRECTION_PLAN_EXPIRED: '更正预览已过期，请重新查询评估',
   PRECONDITION_BODY_MISMATCH: '控制和证据版本不匹配，请重新核对评估',

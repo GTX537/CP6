@@ -123,11 +123,14 @@ public sealed partial class FormalQuoteOwnerV1
         if (a.DecisionDigest != first.DecisionDigest || prior != null && a != prior.Read.Assessment) throw StaleCorrection();
         if (a.Evidence is { } replacement)
         {
-            var original = first.Request.Evidence;
-            if (replacement.Reference == null || replacement.Action != "ACCEPT" || replacement.Basis != original.Basis ||
-                replacement.CustomerActor != original.CustomerActor || replacement.OccurredAt != original.OccurredAt ||
-                replacement.ReceivedAt != original.ReceivedAt) throw Invalid("ACCEPTANCE_EVIDENCE_MISMATCH", 409);
+            if (replacement.Reference == null || replacement.Action != "ACCEPT" ||
+                replacement.Basis != first.Request.Evidence.Basis) throw Invalid("ACCEPTANCE_EVIDENCE_MISMATCH", 409);
             var target = await AcceptanceVersion(s, root, number, ct);
+            // 补件可以晚到，但必须证明登记前、签发后且仍在报价有效期内的那次接受。
+            if (replacement.OccurredAt < target.Manifest.Issue.IssuedAt ||
+                replacement.OccurredAt >= target.Seal.State.Body.ValidUntilUtc!.Value ||
+                replacement.OccurredAt > first.RecordedAt || replacement.ReceivedAt < replacement.OccurredAt)
+                throw Invalid("CORRECTION_EVIDENCE_TIME_INVALID", 409);
             var proof = await HoldEvidence(s, target, EvidenceLookup(s, target, replacement.Reference.Id), ct);
             if (proof.Evidence != replacement) throw EvidenceChanged();
         }
@@ -732,8 +735,17 @@ public sealed partial class FormalQuoteOwnerV1
             await decisions.Original(first.RecordedBy, first.CommandKey, ct) != first ||
             await decisions.Stop(root, number, ct) != null) throw OriginalUnavailable();
         await new BpUseParticipant(db, protection, time).RequireQuoteReceipt(use, ct);
-        if (vote.Reference.Id == first.Request.Evidence.Reference.Id ||
-            vote.OccurredAt <= first.Request.Evidence.OccurredAt) throw NeedEvidence();
+        // 未证撤下不产生新答复。沿已提交的事实链找最近一次确证的原件。
+        var evidence = first.Request.Evidence;
+        var proven = (await Impacts(s).Chain(first, ct)).LastOrDefault(item => item.Fact.Status == "PROVEN");
+        if (proven != null)
+        {
+            var correction = await decisions.OriginalCorrection(proven.RecordedBy, proven.CommandKey, ct);
+            if (correction?.Request.Read.Assessment.Evidence is not { } replacement ||
+                replacement.Reference != proven.Fact.Evidence || replacement.Basis != target.Basis) throw OriginalUnavailable();
+            evidence = replacement;
+        }
+        if (vote.Reference.Id == evidence.Reference.Id || vote.OccurredAt <= evidence.OccurredAt) throw NeedEvidence();
         return first;
     }
 
