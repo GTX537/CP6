@@ -37,5 +37,6 @@ public sealed record GrAcceptanceFactV1(Guid Id, Guid ReceiptId, Guid PoId, Guid
     long Revision, Guid? PreviousId, string ScopeVersion, string ScopeTag, string Heads, GrAcceptancePartV1[] Lines);
 public sealed record GrSupplyAcceptanceV1(string State, string Cut, GrAcceptanceFactV1? Fact, string? Available);
 public sealed record GrScopeSetV1(Guid ReceiptId, string Version, string ScopeTag, GoodsReceiptLineScopeV1[] Lines);
-internal sealed record GrVerifiedDecisionV1(GrAcceptanceSourceV1 Source, IqcSegmentV1[] Segments, bool Discrete);
+internal sealed record GrVerifiedDecisionV1(GrAcceptanceSourceV1 Source, IqcSegmentV1[] Segments, bool Discrete,
+    IqcFrozenTaskV1 Task, GoodsReceiptProviderV1.StockScope? Trace, DateTimeOffset ValidFrom, DateTimeOffset ValidTo);
 internal sealed record GrClaimV1(Guid ReceiptId, long Epoch, Guid ActorId);

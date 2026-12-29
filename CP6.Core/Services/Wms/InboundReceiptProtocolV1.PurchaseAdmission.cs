@@ -20,6 +20,28 @@ public sealed partial class InboundReceiptProtocolV1
         CP6.Core.Services.Integration.OperationsAccessV1 reader, GoodsReceiptProviderV1 purchase,
         GoodsReceiptProviderV1.ReceiptAdmission admission, CancellationToken ct, StockPostingSourceCutV1? participant = null)
     {
+        var (request, plan) = await HoldPurchasePrefix(reader, purchase, admission, participant, ct);
+        var result = await QueryWithinOwnerAsync(reader, request.Id, purchase.ReadSourceForAdmission(admission), ct);
+        if (result.Status != "POSTED" || result.StockPlanRef != plan.StockPlanRef) throw Hidden();
+        return result;
+    }
+
+    internal async Task<(InboundOriginalResultV1 Posted, GoodsReceiptProviderV1.CommercialGrant Grant)>
+        HoldCommercialPurchaseAsync(GoodsReceiptProviderV1.ReceiptAdmission admission, GoodsReceiptViewV1 view,
+            CancellationToken ct)
+    {
+        var reader = admission.Reader;
+        var (request, plan) = await HoldPurchasePrefix(reader, admission.Provider, admission, null, ct);
+        var grant = await admission.Provider.HoldCommercialGrant(admission, view, ct);
+        var result = await QueryWithinOwnerAsync(reader, request.Id, grant.Inbound, ct);
+        if (result.Status != "POSTED" || result.StockPlanRef != plan.StockPlanRef) throw Hidden();
+        return (result, grant);
+    }
+
+    private async Task<(InboundRequestRowV1, InboundFrozenPlanV1)> HoldPurchasePrefix(
+        CP6.Core.Services.Integration.OperationsAccessV1 reader, GoodsReceiptProviderV1 purchase,
+        GoodsReceiptProviderV1.ReceiptAdmission admission, StockPostingSourceCutV1? participant, CancellationToken ct)
+    {
         RequireAccess(reader);
         var request = await store.ByPurchase(admission.Receipt, ct) ?? throw Hidden();
         if (request.SourceKind != "PURCHASE" || request.EnvironmentId != admission.Lease.Snapshot.EnvironmentId)
@@ -32,9 +54,6 @@ public sealed partial class InboundReceiptProtocolV1
         await store.HoldSources(plan.Ranges.Select(r => InboundReceiptContractV1.SourceKey(
             request.EnvironmentId, request.SourceKind, r)).ToArray(), ct);
         await store.HoldRequest(request.Id, ct);
-        var result = await QueryWithinOwnerAsync(reader, request.Id, purchase.ReadSourceForAdmission(admission), ct);
-        if (result.Status != "POSTED" || result.StockPlanRef != plan.StockPlanRef)
-            throw Hidden();
-        return result;
+        return (request, plan);
     }
 }

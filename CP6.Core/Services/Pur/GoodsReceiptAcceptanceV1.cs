@@ -176,8 +176,8 @@ public sealed partial class GoodsReceiptAcceptanceV1(CP6Context db, OperationsOw
         var fact = previous;
         GrVerifiedDecisionV1[] verified = [];
         if (context.Sources.Length == 0) await purchase.RequireEmptyScope(held, receipt, t);
-        else if (same) await iqc.HoldCommercialReadAsync(db, reader, held, context.Sources, t);
-        else verified = await iqc.HoldCommercialAsync(db, reader, held, context.Sources, t);
+        else if (same) await iqc.HoldCommercialReadAsync(db, reader, held, receipt, context.Sources, t);
+        else verified = await iqc.HoldCommercialAsync(db, reader, held, receipt, context.Sources, t);
         if (!same)
         {
             fact = GoodsReceiptReductionV1.Reduce(receipt, verified, previous);
@@ -194,6 +194,16 @@ public sealed partial class GoodsReceiptAcceptanceV1(CP6Context db, OperationsOw
         if ((await purchase.LockedScope(held, finalCut, t)).ScopeTag != receipt.ScopeTag ||
             (await Store.Fact(id, null, finalCut, t))?.Id != previous?.Id ||
             await IngressState(id, context.Originals, finalCut, t) != context.Ingress) throw Conflict();
+        if (verified.Any(v => v.Trace != null))
+        {
+            // 最后一次等待之后，所有后继叶按同一个数据库时点复核生效窗。
+            var now = await db.Database.SqlQueryRaw<DateTimeOffset>(
+                "SELECT pg_catalog.clock_timestamp() AS \"Value\"").SingleAsync(t);
+            if (verified.Any(v => now < v.ValidFrom || now >= v.ValidTo ||
+                now < v.Task.Context.Binding.Scope.From || now >= v.Task.Context.Binding.Scope.Until ||
+                v.Task.Cycle is { } cycle && (now < cycle.From || now >= cycle.Until)))
+                throw Error("IQC_CYCLE_EXPIRED", 409);
+        }
         await Commit(tx, t);
         return result;
     }, ct);

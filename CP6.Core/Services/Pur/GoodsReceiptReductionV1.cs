@@ -9,7 +9,8 @@ internal static class GoodsReceiptReductionV1
 {
     private static OrderPriceCorrectionException Invalid() => Error("GR_QUALITY_SCOPE_MISMATCH", 409);
 
-    internal static bool Matches(GoodsReceiptViewV1 receipt, GrAcceptanceSourceV1 source)
+    internal static bool Matches(GoodsReceiptViewV1 receipt, GrAcceptanceSourceV1 source,
+        IqcFrozenTaskV1? task = null, GoodsReceiptProviderV1.StockScope? trace = null)
     {
         var part = receipt.Parts.SingleOrDefault(p => p.Id == source.PartId);
         if (part == null || !GoodsReceiptProviderV1.MatchesPurchaseSource(part.Source, source.Source)) return false;
@@ -17,9 +18,25 @@ internal static class GoodsReceiptReductionV1
         var amount = receipt.Amounts.Single(a => a.PartId == part.Id);
         var proof = source.Proof;
         var inspection = proof.InspectionSourceRef;
-        var expected = IqcQualityNoticeV1.EffectiveScope(receipt.Id, receipt.ScopeTag, scope, amount.Domain, receipt.ScopeVersion);
+        // 来源版固定在原叶。签发标签只随本叶改变，整单标签仍约束应用和并发。
+        var tag = receipt.ScopeTag;
+        if (receipt.Commercial == "VOID_SUCCESSOR")
+        {
+            if (task == null || trace == null || trace.Leaf.Part.Id != part.Id ||
+                trace.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture) != receipt.ScopeVersion ||
+                trace.Leaf.ReceiptId != receipt.Id || trace.Leaf.StockOperation != receipt.StockOperation ||
+                trace.Leaf.Amount.Domain != amount.Domain || trace.Leaf.Amount.PhysicalRoot != amount.PhysicalRoot ||
+                Hash(trace.Last?.Current ?? trace.Leaf.Scope) != Hash(scope) ||
+                (trace.Last == null) != (task.Cycle == null) ||
+                trace.Last != null && Hash(trace.Last) != Hash(task.Cycle!.Range)) return false;
+            tag = trace.Last?.ScopeTag ?? trace.Leaf.ScopeTag;
+            if (task.Id != source.TaskId || task.Receipt != receipt.Id || task.Part != part.Id || task.ScopeTag != tag ||
+                task.StockOperation != receipt.StockOperation || task.StockRoot != amount.PhysicalRoot ||
+                !GoodsReceiptProviderV1.MatchesPurchaseSource(task.Source, part.Source)) return false;
+        }
+        var expected = IqcQualityNoticeV1.EffectiveScope(receipt.Id, tag, scope, amount.Domain, part.Domain.Version);
         return inspection.Owner == Producer && Guid.TryParse(inspection.Id, out var leaf) && leaf == part.Id &&
-            Version(inspection.Version) && proof.Coverage == "FULL_SCOPE" &&
+            inspection.Version == part.Domain.Version && Version(inspection.Version) && proof.Coverage == "FULL_SCOPE" &&
             proof.DecisionRef.Owner == IqcQualityNoticeV1.Owner && Reference(proof.DecisionRef) &&
             proof.DomainRef == amount.Domain && proof.EffectiveScopeRef == expected &&
             proof.Ref.Owner == IqcQualityNoticeV1.Owner && Reference(proof.Ref) && Reference(proof.DecisionFamilyRef) &&
@@ -41,7 +58,7 @@ internal static class GoodsReceiptReductionV1
         var needed = receipt.Scope.Where(l => l.Effective.Length != 0).Select(l => l.PartId).ToHashSet();
         if (receipt.StockOperation == null || receipt.Physical != "RECEIVED" ||
             verified.Length != needed.Count || !needed.SetEquals(verified.Select(d => d.Source.PartId)) ||
-            verified.Any(d => !Matches(receipt, d.Source))) throw Invalid();
+            verified.Any(d => !Matches(receipt, d.Source, d.Task, d.Trace))) throw Invalid();
         var lines = new List<GrAcceptancePartV1>();
         foreach (var part in receipt.Parts.OrderBy(p => p.Id))
         {

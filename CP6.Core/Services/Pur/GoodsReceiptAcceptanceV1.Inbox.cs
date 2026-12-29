@@ -41,7 +41,9 @@ public sealed partial class GoodsReceiptAcceptanceV1
             if (raw.Length > MaxPurchaseBytes) throw Error("GR_QUALITY_INPUT_INVALID", 400);
             var authentic = MatchesEnvelope(input, original.Delivery.Body);
             var body = authentic ? original.Delivery.Body : raw;
-            var state = !GoodsReceiptReductionV1.Matches(receipt, original.Source) ? "PENDING_SCOPE" :
+            var traces = await purchase.ReadCommercialScopes(reader, receipt, cut, token);
+            var state = !GoodsReceiptReductionV1.Matches(receipt, original.Source, original.Task,
+                traces?.GetValueOrDefault(original.Task.Part)) ? "PENDING_SCOPE" :
                 await CompleteChain(original, cut, false, token) ? "RECEIVED" : "GAP";
             var digest = Hash(new { input.TaskId, input.OriginalId, body });
             return await Store.Receive(reader.ActorId, Quality, new(receipt.Id, original.Task.Part, input.TaskId,

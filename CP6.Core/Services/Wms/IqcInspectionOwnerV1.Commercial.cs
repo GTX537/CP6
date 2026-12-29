@@ -94,7 +94,8 @@ public sealed partial class IqcInspectionOwnerV1
     }
 
     private sealed record CommercialCheck(IqcFrozenTaskV1 Task, IqcDispositionEventV1 Entry, IqcObservationSnapshotV1 Snapshot,
-        IqcPurchaseSourceV1.Held Held, long Revision);
+        IqcPurchaseSourceV1.Held Held, long Revision, GoodsReceiptProviderV1.StockScope? Trace = null,
+        CommercialReassessment? Reassessment = null);
 
     // 读取和应用是两个事务。写事务里按单据重核全部任务的当前可读范围，与 CommercialHeads 的披露全集一致。
     internal async Task RequireCommercialTasksAsync(OperationsAccessV1 reader,
@@ -134,30 +135,57 @@ public sealed partial class IqcInspectionOwnerV1
 
     // 相同事实再次登记时不重做专业准入，但按同一锁序核对收货原件、任务和当前决定，提交前再核一次。
     internal async Task HoldCommercialReadAsync(CP6Context transaction, OperationsAccessV1 reader,
-        GoodsReceiptProviderV1.ReceiptAdmission admission, GrAcceptanceSourceV1[] sources, CancellationToken ct)
+        GoodsReceiptProviderV1.ReceiptAdmission admission, GoodsReceiptViewV1 receipt, GrAcceptanceSourceV1[] sources,
+        CancellationToken ct)
     {
-        var (gate, batch) = await HoldCommercialOriginals(transaction, reader, admission, sources, ct);
+        var (gate, batch) = await HoldCommercialOriginals(transaction, reader, admission, receipt, sources, ct);
         foreach (var b in batch) await Store.HoldTask(b.Task.Part, ct);
         foreach (var b in batch) await RecheckAtCommit(reader, gate, b, ct);
     }
 
     // 只读参加 GR 的原生事务。不领取库存写权、不生成质量 Use，也不签发专业决定。
     internal async Task<GrVerifiedDecisionV1[]> HoldCommercialAsync(CP6Context transaction, OperationsAccessV1 reader,
-        GoodsReceiptProviderV1.ReceiptAdmission admission, GrAcceptanceSourceV1[] sources, CancellationToken ct)
+        GoodsReceiptProviderV1.ReceiptAdmission admission, GoodsReceiptViewV1 receipt, GrAcceptanceSourceV1[] sources,
+        CancellationToken ct)
     {
-        var (gate, batch) = await HoldCommercialOriginals(transaction, reader, admission, sources, ct);
+        var (gate, batch) = await HoldCommercialOriginals(transaction, reader, admission, receipt, sources, ct);
         await EngineeringBaselineSourceFenceV1.Begin(db, ct);
         var programs = new IqcObservationProgramV1[batch.Count];
         var permissions = new IqcProfessionalCutV1[batch.Count];
-        var policies = await quality.HoldCommercialDecisionsAsync(reader, batch.Select(b => b.Held).ToArray(),
-            async (index, policy, t) =>
+        async Task Qualify(int index, QualityPolicyResolutionV1 policy, CancellationToken t)
+        {
+            var b = batch[index];
+            if (policy.Mode != "REQUIRED") throw Invalid("IQC_CURRENT_BLOCKED", 409);
+            programs[index] = await HoldProgram(reader, b.Held, policy, t);
+            permissions[index] = await HoldAction(reader, DispositionRequest(b.Task, b.Snapshot, "FINAL_CURRENT",
+                b.Entry.Packet, b.Entry.Review, b.Entry.Decision!.Reference), t);
+        }
+
+        var pending = new PendingReassessment?[batch.Count];
+        QualityPolicyOwnerV1.EnlistedPurchaseAdmission[] policies;
+        if (receipt.Commercial != "VOID_SUCCESSOR")
+            policies = await quality.HoldCommercialDecisionsAsync(reader, batch.Select(b => b.Held).ToArray(), Qualify, ct);
+        else
+        {
+            // 已持整单采购、库存地址及 IN。逐叶只准备依据，目录 36、政策 40、Part 41 分批取锁。
+            var plans = new QualityPolicyOwnerV1.PendingPolicy[batch.Count];
+            for (var i = 0; i < batch.Count; i++)
             {
-                var b = batch[index];
-                if (policy.Mode != "REQUIRED") throw Invalid("IQC_CURRENT_BLOCKED", 409);
-                programs[index] = await HoldProgram(reader, b.Held, policy, t);
-                permissions[index] = await HoldAction(reader, DispositionRequest(b.Task, b.Snapshot, "FINAL_CURRENT",
-                    b.Entry.Packet, b.Entry.Review, b.Entry.Decision!.Reference), t);
-            }, ct);
+                var b = batch[i];
+                if (b.Reassessment is { } corrected)
+                {
+                    var cycle = b.Task.Cycle ?? throw Hidden();
+                    var prior = await PlanReassessment(reader, gate, admission.Lease, cycle.Approval.TaskId,
+                        "VERIFY", null, ct, null, false, corrected.History.DirectoryRevision ?? throw Hidden(), null, corrected);
+                    if (prior.Part != b.Task.Part) throw Hidden();
+                    pending[i] = prior;
+                    plans[i] = prior.Policy;
+                }
+                else plans[i] = await quality.PlanUnchangedCommercial(reader, b.Held, ct);
+            }
+            for (var i = 0; i < plans.Length; i++) await Qualify(i, plans[i].Resolution, ct);
+            policies = await quality.HoldPlannedPolicies(plans, false, ct);
+        }
         foreach (var b in batch) await Store.HoldTask(b.Task.Part, ct);
         var verified = new List<GrVerifiedDecisionV1>();
         for (var i = 0; i < batch.Count; i++)
@@ -165,13 +193,22 @@ public sealed partial class IqcInspectionOwnerV1
             var b = batch[i];
             var decision = b.Entry.Decision!;
             var source = sources.Single(s => s.TaskId == b.Task.Id);
-            RequireCurrent(b.Task, b.Held, policies[i], programs[i]);
+            if (pending[i] is { } prior)
+            {
+                var ready = await prior.Confirm(ct);
+                await VerifyCycle(b.Task, b.Reassessment!.History, ready, false, ct);
+                if (!MatchesCurrent(b.Task, policies[i].Selection, programs[i], b.Trace!.Last!.ScopeTag,
+                    b.Held.StockOperation, b.Held.StockRoot.RootId, b.Held.InboundRequest))
+                    throw Invalid("IQC_TASK_BASIS_CHANGED", 409);
+            }
+            else RequireCurrent(b.Task, b.Held, policies[i], programs[i]);
             var head = policies[i].Family.Heads.SingleOrDefault(h => h.FamilyId == b.Task.Context.FamilyId);
             if (head == null || !permissions[i].EvaluationUsable ||
                 !MatchesDisposition(b.Entry, b.Snapshot, head, permissions[i])) throw Invalid("IQC_CURRENT_BLOCKED", 409);
             var local = decision.Partition.SelectMany(s => IqcQualityNoticeV1.Local(b.Task.Context.Mapping, s)
                 .Select(r => new IqcSegmentV1(r.From, r.To, s.Quality))).OrderBy(s => Quantity(s.From)).ToArray();
-            verified.Add(new(source, local, policies[i].Evidence.Population.Population.UnitKind == "DISCRETE"));
+            verified.Add(new(source, local, policies[i].Evidence.Population.Population.UnitKind == "DISCRETE", b.Task, b.Trace,
+                b.Held.Basis.Commercial.ValidFrom, b.Held.Basis.Commercial.ValidTo));
             await RecheckAtCommit(reader, gate, b, ct);
         }
         return verified.ToArray();
@@ -179,7 +216,7 @@ public sealed partial class IqcInspectionOwnerV1
 
     private async Task<(OperationsOwnerV1.Authority Gate, List<CommercialCheck> Batch)> HoldCommercialOriginals(
         CP6Context transaction, OperationsAccessV1 reader, GoodsReceiptProviderV1.ReceiptAdmission admission,
-        GrAcceptanceSourceV1[] sources, CancellationToken ct)
+        GoodsReceiptViewV1 receipt, GrAcceptanceSourceV1[] sources, CancellationToken ct)
     {
         if (!ReferenceEquals(db, transaction) || !reader.OwnsContext(db) || !scope.Owns(db) ||
             !ReferenceEquals(admission.Provider, purchase) || admission.Actor != reader.ActorId) throw Hidden();
@@ -187,7 +224,11 @@ public sealed partial class IqcInspectionOwnerV1
         var gate = await owner.AuthorityAsync(Resource, "query", ct);
         if (gate.Actor.UserId != reader.ActorId) throw Hidden();
         RequireTaskScope(gate);
-        var posted = await inbound.HoldPostedPurchaseForAdmissionAsync(reader, purchase, admission, ct);
+        GoodsReceiptProviderV1.CommercialGrant? grant = null;
+        InboundOriginalResultV1 posted;
+        if (receipt.Commercial == "VOID_SUCCESSOR")
+            (posted, grant) = await inbound.HoldCommercialPurchaseAsync(admission, receipt, ct);
+        else posted = await inbound.HoldPostedPurchaseForAdmissionAsync(reader, purchase, admission, ct);
         var batch = new List<CommercialCheck>();
         foreach (var source in sources.OrderBy(s => s.PartId))
         {
@@ -197,8 +238,12 @@ public sealed partial class IqcInspectionOwnerV1
             if (task.Receipt != admission.Receipt || task.Environment != scope.EnvironmentId || task.Part != source.PartId)
                 throw Hidden();
             var root = IqcPurchaseSourceV1.Posted(posted, task.Part) ?? throw Hidden();
-            var leaf = await purchase.ReadPostedLeafForAdmissionAsync(admission, reader, task.Part, ct);
-            var basis = await purchase.HoldActualQualityBasisForAdmissionAsync(admission, reader, task.Part, ct) ?? throw Hidden();
+            var trace = grant?.Scopes.GetValueOrDefault(task.Part);
+            if (grant != null && (!GoodsReceiptReductionV1.Matches(receipt, source, task, trace) ||
+                root.Request != task.InboundRequest)) throw Hidden();
+            var leaf = trace?.Leaf ?? await purchase.ReadPostedLeafForAdmissionAsync(admission, reader, task.Part, ct);
+            var basis = grant?.Bases[task.Part] ??
+                await purchase.HoldActualQualityBasisForAdmissionAsync(admission, reader, task.Part, ct) ?? throw Hidden();
             if (!root.Matches(leaf.StockOperation, leaf.Amount) ||
                 !GoodsReceiptProviderV1.MatchesPurchaseSource(leaf.Part.Source, task.Source)) throw Hidden();
             _ = await View(reader, task, observations, ct);
@@ -210,7 +255,10 @@ public sealed partial class IqcInspectionOwnerV1
                 entry.Packet.BasisDigest != IqcEvidenceV1.Digest(task)) throw Invalid("IQC_CURRENT_BLOCKED", 409);
             var snapshot = observations.Snapshot();
             RequireSubmitted(observations, snapshot);
-            batch.Add(new(task, entry, snapshot, new(admission, basis, leaf, root.Request, root.Operation, root.Root), history.Revision));
+            var corrected = trace?.Last is { } range
+                ? new CommercialReassessment(admission, new(range, basis, grant!.Inbound), history) : null;
+            batch.Add(new(task, entry, snapshot, new(admission, basis, leaf, root.Request, root.Operation, root.Root),
+                history.Revision, trace, corrected));
         }
         return (gate, batch);
     }
@@ -226,6 +274,9 @@ public sealed partial class IqcInspectionOwnerV1
             var state = await Store.Read(check.Task, t);
             await RequireReadable(reader, gate, check.Task, state, t);
             var history = await ReadDispositionHistory(reader, check.Task, t);
+            if (check.Trace != null && (await IqcCycleStoreV1.Staged(db, check.Task, t) ||
+                (await Store.LeafAsync(check.Task.Receipt, check.Task.Part, t))?.Digest != IqcEvidenceV1.Digest(check.Task)))
+                throw Invalid("IQC_CYCLE_CHANGED", 409);
             if (history.Revision != check.Revision ||
                 history.Current?.Decision?.Reference != check.Entry.Decision!.Reference ||
                 state.Snapshot().Digest != check.Snapshot.Digest) throw Invalid("IQC_CURRENT_BLOCKED", 409);

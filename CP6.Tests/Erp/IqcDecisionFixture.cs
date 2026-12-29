@@ -36,7 +36,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
         private async Task<DecisionFixture[]> SubmitMeasuredBatch(string database, string receiptEnd, bool complete,
             Func<Harness, OperationsOwnerV1, IQualityConsumerResultSourceV1>? stockSource, int? accepted,
-            IInterceptor[] probes, string? splitAt = null, bool waivable = false, bool currentMove = false)
+            IInterceptor[] probes, string? splitAt = null, bool waivable = false, bool currentMove = false,
+            string policyMinimum = "40")
         {
             var commit = new IqcLostCommitReply();
             QualityFixture professional = null!;
@@ -55,7 +56,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 professional = professional with
                     { Create = professional.Create with { Body = body with { Requirements = [rule] } } };
             }
-            var policy = await PrepareIqcPolicy(h, professional);
+            var policy = await PrepareIqcPolicy(h, professional, policyMinimum);
             purchase.Professional.IqcEvidence = basis =>
             {
                 var mapped = policy.FreezeLeaf(basis);
