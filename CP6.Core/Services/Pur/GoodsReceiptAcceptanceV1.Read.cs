@@ -13,7 +13,7 @@ public sealed partial class GoodsReceiptAcceptanceV1
 
     private sealed record Inspection(GoodsReceiptViewV1 Receipt, GrInspectionOriginalV1[] Originals,
         GrAcceptanceSourceV1[] Sources, string Heads, string Ingress, string State, GrAcceptanceFactV1? Projected,
-        PoAcceptanceSnapshotV1? Order)
+        PoAcceptanceSnapshotV1? Order, bool Complete)
     {
         internal bool Applied => State == "APPLIED";
     }
@@ -36,7 +36,9 @@ public sealed partial class GoodsReceiptAcceptanceV1
         var sources = active.Select(o => o.Source).ToArray();
         var heads = Heads(sources);
         var ingress = await IngressState(id, active, cut, ct);
-        var complete = sources.Length == required.Count && active.All(o => o.State == "DECIDED" && Matches(receipt, o.Source));
+        var traces = receipt.StockOperation == null ? null : await purchase.ReadCommercialScopes(reader, receipt, cut, ct);
+        var complete = sources.Length == required.Count && active.All(o => o.State == "DECIDED" &&
+            Matches(receipt, o.Source, o.Task, traces?.GetValueOrDefault(o.Task.Part)));
         var aligned = order?.ApplicationId == projected?.Id && (projected == null ||
             order!.Digest == Hash(projected) && Hash(order) == Hash(PurchaseOrderAcceptanceV1.Project(projected)));
         var state = !aligned ? "CONFLICT" : receipt.StockOperation == null ? "PENDING" :
@@ -45,7 +47,7 @@ public sealed partial class GoodsReceiptAcceptanceV1
             ingress != "RECEIVED" ? ingress :
             projected != null && projected.ScopeTag == receipt.ScopeTag && projected.Heads == heads
                 ? "APPLIED" : required.Count == 0 ? "EMPTY_SCOPE" : "READY";
-        return new(receipt, active, sources, heads, ingress, state, projected, order);
+        return new(receipt, active, sources, heads, ingress, state, projected, order, complete);
     }
 
     public Task<GrAcceptanceViewV1> ReadAsync(Guid id, CancellationToken ct) =>
@@ -118,8 +120,7 @@ public sealed partial class GoodsReceiptAcceptanceV1
     {
         if (Controls == null || status.State is "CONFLICT" or "REASSESS" ||
             status.Receipt.Amounts.Select(a => a.CoordinateUnit).Distinct().Count() != 1 ||
-            status.Originals.Length != status.Receipt.Parts.Length ||
-            status.Originals.Any(o => o.State != "DECIDED" || !Matches(status.Receipt, o.Source))) return null;
+            status.Originals.Length != status.Receipt.Parts.Length || !status.Complete) return null;
         var stock = await (await reader.SourceAsync(OperationsOwnerV1.Stock, ct)).ForStockQualitySnapshot(scope, ct);
         var store = new StockIqcStoreV1(db, scope.EnvironmentId);
         var cut = await StockCommittedCutV1.Capture(db, ct);

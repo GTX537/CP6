@@ -271,20 +271,42 @@ public sealed partial class IqcInspectionOwnerV1
         Func<CancellationToken, Task>? qualify = null, bool familyWriter = false, long? activeDirectory = null,
         StockKernel.StockPostingSourceCutV1? participant = null)
     {
+        var pending = await PlanReassessment(reader, gate, lease, id, action, input, ct, qualify, familyWriter,
+            activeDirectory, participant, null);
+        await quality.HoldPlannedPolicies([pending.Policy], familyWriter, ct);
+        await Store.HoldTask(pending.Part, ct);
+        return await pending.Confirm(ct);
+    }
+
+    private sealed record PendingReassessment(Guid Part, QualityPolicyOwnerV1.PendingPolicy Policy,
+        Func<CancellationToken, Task<PreparedReassessment>> Confirm);
+
+    private sealed record CommercialReassessment(GoodsReceiptProviderV1.ReceiptAdmission Admission,
+        GoodsReceiptProviderV1.ReassessmentSource Source, IqcDispositionHistoryV1 History);
+
+    private async Task<PendingReassessment> PlanReassessment(OperationsAccessV1 reader, OperationsOwnerV1.Authority gate,
+        ScopeAuthorizationLeaseV1 lease, Guid id, string? action, IqcReassessmentInputV1? input, CancellationToken ct,
+        Func<CancellationToken, Task>? qualify, bool familyWriter, long? activeDirectory,
+        StockKernel.StockPostingSourceCutV1? participant, CommercialReassessment? commercial)
+    {
         RequireTaskScope(gate);
         var task = TaskFrom(await Store.TaskAsync(id, ct) ?? throw Hidden());
         if (task.Id != id || task.Environment != scope.EnvironmentId) throw Hidden();
         var observed = await Store.Read(task, ct);
         RequireTaskScope(gate, task, observed.Assignee);
         if (action != null && !await Reassessments.CanHold(action == "VERIFY", ct)) throw Hidden();
-        var held = action == null
+        var held = commercial?.Admission ?? (action == null
             ? await purchase.ReadReceiptForReassessmentOptionsAsync(reader, scope, lease, task.Receipt, ct)
-            : await purchase.HoldReceiptForAdmissionAsync(reader, scope, lease, task.Receipt, ct);
+            : await purchase.HoldReceiptForAdmissionAsync(reader, scope, lease, task.Receipt, ct));
         var root = task.Cycle == null ? task : TaskFrom(await Store.TaskAsync(task.Cycle.Root, ct) ?? throw Hidden());
         if (root.Cycle != null || task.Part != root.Part || task.Receipt != root.Receipt || task.StockRoot != root.StockRoot ||
             task.Environment != root.Environment || task.InboundRequest != root.InboundRequest ||
             !GoodsReceiptProviderV1.MatchesPurchaseSource(root.Source, task.Source)) throw Hidden();
-        var corrected = await inbound.HoldReassessmentAsync(held, root, ct, participant);
+        var corrected = commercial?.Source ?? await inbound.HoldReassessmentAsync(held, root, ct, participant);
+        if (commercial != null && (action != "VERIFY" || familyWriter || participant != null ||
+            held.Receipt != root.Receipt || root.StockOperation != corrected.Range.Operation ||
+            root.ScopeTag != corrected.Range.OriginalTag || root.StockRoot != corrected.Range.Physical.PhysicalRoot ||
+            !GoodsReceiptProviderV1.MatchesPurchaseSource(root.Source, corrected.Range.Source))) throw Hidden();
         await EngineeringBaselineSourceFenceV1.Begin(db, ct);
         var snapshot = (await View(reader, task, observed, ct)).Snapshot;
         var history = await ReadDispositionHistory(reader, task, ct);
@@ -339,7 +361,7 @@ public sealed partial class IqcInspectionOwnerV1
 
         IqcReassessmentOptionsV1? options = null;
         IqcProfessionalCutV1? permission = null;
-        var prepared = await quality.HoldReassessmentPlan(reader, held, corrected, root, directory, async (plan, t) =>
+        var (prepared, policy) = await quality.PlanReassessment(reader, held, corrected, root, directory, async (plan, t) =>
         {
             var program = await HoldProgram(reader, plan.Context.Binding, plan.Policy, t);
             var slots = IqcObservationStateV1.CreateSlots(program, plan.Policy, plan.Context)
@@ -363,11 +385,13 @@ public sealed partial class IqcInspectionOwnerV1
             if (qualify != null) await qualify(t);
         }, ct, familyWriter, activeDirectory);
 
-        await Store.HoldTask(task.Part, ct);
-        await CheckHeads(ct);
-        if (await Reassessments.Staged(id, ct)) throw Invalid("IQC_REASSESSMENT_CHANGED", 409);
-        reader.AtCommit(CheckHeads);
-        return new(options ?? throw Hidden(), previous, permission, task, prepared.Admission);
+        return new(task.Part, policy, async t =>
+        {
+            await CheckHeads(t);
+            if (await Reassessments.Staged(id, t)) throw Invalid("IQC_REASSESSMENT_CHANGED", 409);
+            reader.AtCommit(CheckHeads);
+            return new(options ?? throw Hidden(), previous, permission, task, prepared.Admission);
+        });
 
         async Task CheckHeads(CancellationToken t)
         {
