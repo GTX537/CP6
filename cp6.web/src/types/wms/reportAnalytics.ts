@@ -14,7 +14,7 @@ export interface UseContext {
   cutId: string; revision: string; requestedUse: Use; poolIds: string[]; evaluations: Mode[]
 }
 export interface AnalyticsRequest {
-  definition: 'STOCK_POSITION/1'; mode: Mode; poolIds: string[]; asOf: Nullable
+  definition: 'STOCK_POSITION/1' | 'WAREHOUSE_ANALYTICS/2'; mode: Mode; poolIds: string[]; asOf: Nullable
   originalOperationId: Nullable; context: UseContext | null
 }
 export interface ExportRequest { reportId: string; format: 'CSV' | 'JSON' }
@@ -39,6 +39,7 @@ interface Evidence extends SourceRef {
   reversesLegId: Nullable; position: Nullable; signedQuantity: Nullable; effectiveAt: Nullable
   ranges: Array<{ rootId: string; from: string; to: string }>
   rootId: Nullable; account: Nullable; lineKey: Nullable; movementId: Nullable; executionKey: Nullable
+  occurrence?: { schema: string; kind: string; mode: string; producer: string; occurrenceDigest: string; effectDigest: string }
   nativeHead: { nativeRef: SourceRef; schema: string; digestDomain: string; stream: string; frontier: string } | null
   claim: { claimId: string; revision: string; granted: string; unbacked: string; reservedUnallocated: string
     allocatedUnpicked: string; pickedNotIssued: string; consumedNet: string; releasedNet: string } | null
@@ -47,7 +48,38 @@ interface Card {
   metric: string; warehouse: string; siteId: Nullable; localDate: Nullable
   calendarRevision: Nullable; count: number | null; unresolved: number | null; reason: Nullable; membershipDigest: Nullable
 }
+interface Calendar {
+  warehouse: string; siteId: Nullable; zone: Nullable; revision: Nullable; day: Nullable; reason: Nullable
+}
+interface Month {
+  poolId: string; warehouse: string; product: string; owner: string; ownerCode: Nullable; unit: Nullable; unitVersion: Nullable
+  opening: Nullable; inbound: Nullable; outbound: Nullable; adjustment: Nullable; closing: Nullable
+  transferNet: Nullable; returns: Nullable; reason: Nullable
+}
+interface Abc {
+  metric: 'QUANTITY' | 'FREQUENCY'; productOwner: string; productId: string; product: string
+  owner: Nullable; ownerCode: Nullable; unit: Nullable; unitVersion: Nullable
+  score: Nullable; cumulative: Nullable; denominator: Nullable; rank: number | null; grade: Nullable; state: string
+}
+interface AgeRange {
+  poolId: string; rootId: string; from: string; to: string; quantity: string
+  receivedAt: Nullable; enteredAt: Nullable; demandAt: Nullable; ageDays: number | null; locationDays: number | null
+  bucket: string; handlingIdle: boolean | null; demandIdle: boolean | null
+}
+interface Rate { numerator: number | null; denominator: number | null; rate: Nullable; state: string }
+interface Bridge {
+  start: string; end: string; schema: Nullable; cut: Nullable; observedAt: Nullable; digest: Nullable
+  transport: Rate; business: Rate; application: Rate; failedRetryQueue: number | null; dead: number | null
+  inFlight: number | null; pending: number | null; applicationUnknown: number | null
+  recent: Array<{ id: string; createdAt: string; transport: string; application: string; businessId: string }>
+}
+export interface WarehouseAnalysis {
+  schema: string; sourceCut: string; sourceDigest: string; asOf: string; algorithm: string; idleDays: number
+  period: string; scope: string; calendars: Calendar[]; months: Month[]; abc: Abc[]
+  totalRanges: number; ranges: AgeRange[]; bridge: Bridge; reasons: string[]
+}
 export interface ReportPage {
+  analysis?: WarehouseAnalysis
   operationId: string; request: AnalyticsRequest; state: string; digest: string; source: Manifest
   asOf: string; consistency: string; reasons: string[]; totalRows: number; totalEvidence: number
   offset: number; nextCursor: Nullable; rows: Position[]; totals: Total[]; evidence: Evidence[]; cards: Card[]
@@ -98,6 +130,12 @@ function reference(v: unknown) {
 }
 function validSource(e: Evidence) {
   if (!has(e,'rootId account lineKey movementId executionKey nativeHead claim')) return false
+  const o = e.occurrence
+  if (o !== undefined && (!has(o,'schema kind mode producer occurrenceDigest effectDigest') ||
+      e.kind !== 'MOVEMENT' || e.owner !== 'WMS-STOCK-01' || !uuid(e.movementId) || e.position !== 'LOCATION' ||
+      o.schema !== 'STK-SOURCE-EXECUTION-1' || !['REAL','DEMO'].includes(o.mode) || !nonempty(o.producer) ||
+      !['RECEIPT','SHIP','CONSUME','MOVE','RETURN','TRANSIT_DISPATCH','TRANSIT_RECEIVE','ADJUSTMENT'].includes(o.kind) ||
+      !hex(o.occurrenceDigest) || !hex(o.effectDigest))) return false
   if (e.kind === 'MOVEMENT') return hex(e.legId) && hex(e.oppositeLegId) && hex(e.account) &&
     nonempty(e.lineKey) && nonempty(e.executionKey) && quantity(e.signedQuantity) &&
     (e.movementId === null || uuid(e.movementId)) && (e.reversesLegId === null || hex(e.reversesLegId))
@@ -129,7 +167,7 @@ export function validContext(v: unknown, cut: string, ids: string[]): v is UseCo
 }
 export function validInput(v: unknown): v is AnalyticsRequest {
   if (!object(v) || !has(v, 'definition mode poolIds asOf originalOperationId context') ||
-    v.definition !== 'STOCK_POSITION/1' || !pools(v.poolIds)) return false
+    (v.definition !== 'STOCK_POSITION/1' && v.definition !== 'WAREHOUSE_ANALYTICS/2') || !pools(v.poolIds)) return false
   if (v.context !== null && (!object(v.context) || !uuid(v.context.cutId) || !validContext(v.context, v.context.cutId, v.poolIds))) return false
   if (v.mode === 'CURRENT') return v.asOf === null && v.originalOperationId === null
   return time(v.asOf) && (v.mode === 'ORIGINAL_KNOWN' && uuid(v.originalOperationId) ||
@@ -185,6 +223,57 @@ export function validRegistration(value: unknown, op: Pending): value is Registr
   return object(value.body) && has(value.body,'reportId format') && same(value.body,op.body)
 }
 
+function validAnalysis(a: WarehouseAnalysis | undefined, page: ReportPage) {
+  if (!a || !has(a,'schema sourceCut sourceDigest asOf algorithm idleDays period scope calendars months abc totalRanges ranges bridge reasons') ||
+    a.schema !== 'WAREHOUSE_ANALYTICS/2' || !sameId(a.sourceCut,page.source.cutId) || a.sourceDigest !== page.source.contentDigest ||
+    a.asOf !== page.asOf || a.algorithm !== 'END_CUMULATIVE_LE_V1' || a.idleDays !== 90 ||
+    a.period !== 'SITE_MONTH_TO_DATE' || a.scope !== 'REQUESTED_POOLS' ||
+    !Array.isArray(a.reasons) || !a.reasons.every(r => nonempty(r) && page.reasons.includes(r)) ||
+    !Array.isArray(a.months) || a.months.length !== page.request.poolIds.length ||
+    !a.months.every((m,i) => sameId(m?.poolId,page.request.poolIds[i])) ||
+    !Array.isArray(a.abc) || !Array.isArray(a.calendars) || !Array.isArray(a.ranges) || !count(a.totalRanges) ||
+    a.ranges.length !== Math.min(100,Math.max(0,a.totalRanges-page.offset))) return false
+  const textOrNull = (s: unknown) => s === null || nonempty(s)
+  const timeOrNull = (s: unknown) => s === null || time(s)
+  const q = (s: unknown) => s === null || quantity(s)
+  const n = (v: unknown) => v === null || count(v)
+  const date = (v: unknown) => v === null || Number.isSafeInteger(v)
+  const flag = (v: unknown) => v === null || typeof v === 'boolean'
+  const b = a.bridge
+  if (!has(b,'start end schema cut observedAt digest transport business application failedRetryQueue dead inFlight pending applicationUnknown recent') ||
+    !time(b.start) || !time(b.end) || b.end !== page.asOf || Date.parse(b.start) >= Date.parse(b.end) ||
+    !(b.cut === null ? b.schema === null && b.observedAt === null && b.digest === null :
+      nonempty(b.cut) && b.schema === 'INT-OPS/1' && time(b.observedAt) && hex(b.digest)) ||
+    ![b.dead,b.failedRetryQueue,b.pending,b.inFlight,b.applicationUnknown].every(n) ||
+    !Array.isArray(b.recent) || b.recent.length > 10 ||
+    !b.recent.every(e => has(e,'id createdAt transport application businessId') && nonempty(e.id) && time(e.createdAt) &&
+      nonempty(e.transport) && nonempty(e.application) && nonempty(e.businessId))) return false
+  if (![b.transport,b.business,b.application].every(r => has(r,'numerator denominator rate state') &&
+    (r.state === 'KNOWN' ? nonempty(r.rate) && /^(0(\.\d+)?|1)$/.test(r.rate) && count(r.numerator) && count(r.denominator) &&
+      r.denominator > 0 && r.numerator <= r.denominator : r.rate === null &&
+      (r.state === 'NO_DATA' ? r.numerator === 0 && r.denominator === 0 :
+        r.state === 'UNKNOWN' && r.numerator === null && r.denominator === null)))) return false
+  return a.calendars.every(c => has(c,'warehouse siteId zone revision day reason') && nonempty(c.warehouse) &&
+    (c.reason === null ? uuid(c.siteId) && nonempty(c.zone) && nonempty(c.revision) && nonempty(c.day) && /^\d{4}-\d\d-\d\d$/.test(c.day) :
+      nonempty(c.reason) && c.siteId === null && c.zone === null && c.revision === null && c.day === null)) &&
+    a.months.every(m => has(m,'poolId warehouse product owner ownerCode unit unitVersion opening inbound outbound adjustment closing transferNet returns reason') &&
+      nonempty(m.warehouse) && nonempty(m.product) && nonempty(m.owner) && [m.unit,m.unitVersion,m.ownerCode].every(textOrNull) &&
+      a.calendars.some(c => c.warehouse === m.warehouse) && textOrNull(m.reason) &&
+      [m.opening,m.inbound,m.outbound,m.adjustment,m.closing,m.transferNet,m.returns].every(m.reason ? q : quantity)) &&
+    a.abc.every(r => has(r,'metric productOwner productId product owner ownerCode unit unitVersion score cumulative denominator rank grade state') &&
+      [r.productOwner,r.productId,r.product].every(nonempty) && textOrNull(r.ownerCode) &&
+      (r.metric === 'FREQUENCY' ? r.owner === null && r.unit === null && r.unitVersion === null :
+        r.metric === 'QUANTITY' && [r.owner,r.unit,r.unitVersion].every(nonempty)) &&
+      [r.score,r.cumulative,r.denominator].every(v => v === null || (r.metric === 'QUANTITY' ? quantity(v) : nonempty(v) && /^\d+$/.test(v))) &&
+      (r.state === 'RANKED' ? count(r.rank) && r.rank > 0 && nonempty(r.grade) && ['A','B','C'].includes(r.grade) &&
+        [r.score,r.cumulative,r.denominator].every(nonempty) : r.grade === null && r.rank === null &&
+        ['NO_DATA','NO_ACTIVITY','UNRESOLVED','INCOMPLETE_DENOMINATOR'].includes(r.state))) &&
+    a.ranges.every(r => has(r,'poolId rootId from to quantity receivedAt enteredAt demandAt ageDays locationDays bucket handlingIdle demandIdle') &&
+      page.request.poolIds.some(id => sameId(id,r.poolId)) && uuid(r.rootId) && [r.from,r.to,r.quantity].every(quantity) &&
+      [r.receivedAt,r.enteredAt,r.demandAt].every(timeOrNull) && date(r.ageDays) && date(r.locationDays) &&
+      ['D0_30','D31_60','D61_90','OVER_90','UNKNOWN','FUTURE_ANOMALY'].includes(r.bucket) &&
+      flag(r.handlingIdle) && flag(r.demandIdle))
+}
 export function validPage(value: unknown, id: string, expected?: AnalyticsRequest, prior?: ReportPage, offset = 0): value is ReportPage {
   const p = value as ReportPage
   if (!has(p,'operationId request state digest source asOf consistency reasons totalRows totalEvidence offset nextCursor rows totals evidence cards cardsDefinition cardsObservedAt') ||
@@ -211,9 +300,11 @@ export function validPage(value: unknown, id: string, expected?: AnalyticsReques
       !current && p.cardsObservedAt !== null ||
       p.request.mode === 'RESTATED' && (s.evaluation !== 'EFFECTIVE_RESTATED' || s.effectiveAt !== p.asOf)) return false
   const part = (n: number) => Math.min(100, Math.max(0, n - offset))
+  if (p.request.definition === 'WAREHOUSE_ANALYTICS/2' ? !validAnalysis(p.analysis,p) : p.analysis !== undefined) return false
   if (p.rows.length !== part(p.totalRows) || p.evidence.length !== part(p.totalEvidence) ||
-      (Math.max(p.totalRows,p.totalEvidence) > offset + 100 ? !uuid(p.nextCursor) : p.nextCursor !== null)) return false
-  const stable = ({ offset: _a, nextCursor: _b, rows: _c, evidence: _d, ...rest }: ReportPage) => rest
+      (Math.max(p.totalRows,p.totalEvidence,p.analysis?.totalRanges ?? 0) > offset + 100 ? !uuid(p.nextCursor) : p.nextCursor !== null)) return false
+  const stable = ({ offset: _a, nextCursor: _b, rows: _c, evidence: _d, analysis, ...rest }: ReportPage) =>
+    analysis ? { ...rest, analysis: { ...analysis, ranges: [] } } : rest
   if (prior && !same(stable(prior), stable(p))) return false
   return p.rows.every(r => has(r,'poolId warehouse location product lot owner ownerCode unit unitVersion position account quantity allocated free freeState quantityReason controlReason value currency valueReason') &&
     s.poolIds.some(x => sameId(x,r.poolId)) && nonempty(r.warehouse) && nonempty(r.product) && typeof r.lot === 'string' &&

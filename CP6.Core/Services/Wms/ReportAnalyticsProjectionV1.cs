@@ -19,7 +19,7 @@ internal static class ReportAnalyticsProjectionV1
     private static OrderPriceCorrectionException Invalid(string message = "INCONSISTENT_CUT") => new(message, 409);
     private static OrderPriceCorrectionException Overflow() => new("METRIC_OVERFLOW", 422);
 
-    private static BigInteger Units(string value)
+    internal static BigInteger Units(string value)
     {
         if (!decimal.TryParse(value, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
                 Invariant, out var number) || number.ToString("0.00000000", Invariant) != value && RmaRangeSetV1.Text(number) != value ||
@@ -27,7 +27,7 @@ internal static class ReportAnalyticsProjectionV1
         return new BigInteger(number * 100000000m);
     }
 
-    private static string Format(BigInteger units, int precision = 21)
+    internal static string Format(BigInteger units, int precision = 21)
     {
         var magnitude = BigInteger.Abs(units);
         if (magnitude >= BigInteger.Pow(10, precision)) throw Overflow();

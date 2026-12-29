@@ -40,7 +40,11 @@ public sealed record AnalyticsEvidenceV1(Guid PoolId, string Kind, string Owner,
     string Digest, string Schema, string DigestDomain, string? LegId, string? OppositeLegId, string? ReversesLegId,
     string? Position, string? SignedQuantity, DateTimeOffset? EffectiveAt, ReturnStockSpanV1[] Ranges,
     Guid? RootId = null, StockNativeSourceHeadV1? NativeHead = null, StockSourceClaimV1? Claim = null,
-    string? Account = null, string? LineKey = null, Guid? MovementId = null, string? ExecutionKey = null);
+    string? Account = null, string? LineKey = null, Guid? MovementId = null, string? ExecutionKey = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ReportOccurrenceV2? Occurrence = null);
+
+public sealed record ReportOccurrenceV2(string Schema, string Kind, string Mode, string Producer,
+    string OccurrenceDigest, string EffectDigest);
 
 public sealed record AnalyticsCardV1(string Metric, string Warehouse, Guid? SiteId, string? LocalDate,
     string? CalendarRevision, int? Count, int? Unresolved, string? Reason, string? MembershipDigest);
@@ -48,7 +52,8 @@ public sealed record AnalyticsCardV1(string Metric, string Warehouse, Guid? Site
 public sealed record AnalyticsPageV1(Guid OperationId, AnalyticsRequestV1 Request, string State, string Digest,
     StockSourceManifestV1 Source, DateTimeOffset AsOf, string Consistency, string[] Reasons,
     int TotalRows, int TotalEvidence, int Offset, Guid? NextCursor, AnalyticsRowV1[] Rows, AnalyticsTotalV1[] Totals,
-    AnalyticsEvidenceV1[] Evidence, AnalyticsCardV1[] Cards, DateTimeOffset? CardsObservedAt, string CardsDefinition);
+    AnalyticsEvidenceV1[] Evidence, AnalyticsCardV1[] Cards, DateTimeOffset? CardsObservedAt, string CardsDefinition,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WarehouseAnalysisV2? Analysis = null);
 
 public sealed record AnalyticsExportV1(Guid OperationId, Guid ReportId, string ReportDigest, string Format,
     int RowCount, long ByteCount, string Sha256, DateTimeOffset ExpiresAt);

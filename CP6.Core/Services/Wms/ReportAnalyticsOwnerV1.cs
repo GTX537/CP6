@@ -12,7 +12,7 @@ namespace CP6.Core.Services.Wms;
 
 public sealed partial class ReportAnalyticsOwnerV1(CP6Context db, OperationsOwnerV1 authority,
     StockOperationsService stock, IOptions<AnalyticsCalendarsV1>? calendars = null,
-    IServiceProviderIsService? services = null)
+    IServiceProviderIsService? services = null, IReportBridgeSourceV2? bridge = null)
 {
     private const int PageSize = 100;
     private const string Resource = OperationsOwnerV1.ReportCenter;
@@ -27,7 +27,9 @@ public sealed partial class ReportAnalyticsOwnerV1(CP6Context db, OperationsOwne
     private sealed record Intent(Guid Id, AnalyticsRequestV1 Request, Guid CutId, Guid Anchor,
         StockSourceManifestV1? Original, string Epoch);
     private sealed record Snapshot(Intent Intent, StockSourceManifestV1 Source, Projection Data,
-        FrozenCards Operations, string Digest, Guid[] Cursors);
+        FrozenCards Operations, string Digest, Guid[] Cursors,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        WarehouseAnalysisV2? Analysis = null);
     private static OrderPriceCorrectionException Hidden() => new("REPORT_NOT_FOUND", 404);
     private static OrderPriceCorrectionException Bad() => new("REPORT_QUERY_INVALID", 400);
     private static OrderPriceCorrectionException Conflict() => new("REPORT_INPUT_CONFLICT", 409);
@@ -149,7 +151,8 @@ public sealed partial class ReportAnalyticsOwnerV1(CP6Context db, OperationsOwne
         if (input is not { PoolIds.Length: > 0 } || input.PoolIds.Contains(Guid.Empty) ||
             input.PoolIds.Distinct().Count() != input.PoolIds.Length) throw Bad();
         if (input.PoolIds.Length > 200) throw Limit();
-        if (input.Definition != Definition) throw new OrderPriceCorrectionException("REPORT_DEFINITION_CHANGED",409);
+        if (input.Definition is not (Definition or ReportAnalyticsMetricsV2.DefinitionV2))
+            throw new OrderPriceCorrectionException("REPORT_DEFINITION_CHANGED",409);
         if (input.Mode switch
         {
             "CURRENT" => input.AsOf != null || input.OriginalOperationId != null,
@@ -183,8 +186,17 @@ public sealed partial class ReportAnalyticsOwnerV1(CP6Context db, OperationsOwne
     private async Task Save(Scope scope, string kind, Guid id, object input, object result, Guid[] ids, CancellationToken ct)
     {
         var writer = await db.Database.SqlQueryRaw<string>("""SELECT pg_current_xact_id()::text AS "Value" """).SingleAsync(ct);
+        // 导出登记与制品沿用有权快照的定义，旧登记没有扩展字段时仍按原版读取。
+        var definition = (input,result) switch
+        {
+            (AnalyticsRequestV1 { Definition: ReportAnalyticsMetricsV2.DefinitionV2 },_) => ReportAnalyticsMetricsV2.DefinitionV2,
+            (Intent intent,_) => intent.Request.Definition,
+            (_,ExportIntent export) => export.ReportDefinition ?? Definition,
+            (ExportIntent export,_) => export.ReportDefinition ?? Definition,
+            _ => Definition
+        };
         await journal.Store(scope.Owner(kind), Contract, id, scope.Report.ActorId, Encode(input), result, ids,
-            new { writer, kind, scope.Environment, scope.Epoch, Definition, Digest = Hash(result) }, ct);
+            new { writer, kind, scope.Environment, scope.Epoch, Definition = definition, Digest = Hash(result) }, ct);
     }
 
     private async Task<Snapshot> Authorized(Scope scope, Guid id, CancellationToken ct)
@@ -195,6 +207,8 @@ public sealed partial class ReportAnalyticsOwnerV1(CP6Context db, OperationsOwne
         var source = await Disclose(scope, saved.Source.CutId, saved.Source.AnchorPoolId, ct);
         if (Hash(source.Manifest) != Hash(saved.Source)) throw Hidden();
         await CheckCards(scope, saved.Operations, ct);
+        if (saved.Intent.Request.Definition == ReportAnalyticsMetricsV2.DefinitionV2)
+            await CheckAnalysis(scope,saved.Analysis ?? throw Hidden(),ct);
         return saved;
     }
 
@@ -298,10 +312,13 @@ public sealed partial class ReportAnalyticsOwnerV1(CP6Context db, OperationsOwne
             var cut = await Disclose(scope, m.CutId, m.AnchorPoolId, t);
             if (Hash(cut.Manifest) != Hash(m)) throw Hidden();
             var cards = await CaptureCards(scope, request, data.Rows, t);
-            var digest = Hash(new { Contract, intent, m, data, cards, VectorOnly });
-            var count = Math.Max(data.Rows.Length,data.Evidence.Length);
+            var analysis = request.Definition == ReportAnalyticsMetricsV2.DefinitionV2
+                ? await CaptureAnalysis(scope,request,cut,data,cards,t) : null;
+            var digest = analysis == null ? Hash(new { Contract, intent, m, data, cards, VectorOnly }) :
+                Hash(new { Contract, intent, m, data, cards, VectorOnly, analysis });
+            var count = Math.Max(Math.Max(data.Rows.Length,data.Evidence.Length),analysis?.TotalRanges ?? 0);
             var snapshot = new Snapshot(intent, m, data, cards, digest,
-                Enumerable.Range(0,(count-1)/PageSize).Select(_ => Guid.NewGuid()).ToArray());
+                Enumerable.Range(0,(count-1)/PageSize).Select(_ => Guid.NewGuid()).ToArray(),analysis);
             await Save(scope, "snapshot", id, intent, snapshot, request.PoolIds, t);
             return Page(snapshot,scope,null);
         }, ct);
@@ -339,11 +356,13 @@ public sealed partial class ReportAnalyticsOwnerV1(CP6Context db, OperationsOwne
         var offset = index*PageSize;
         var data = snapshot.Data;
         var reasons = data.Reasons.Concat(snapshot.Operations.Cards.Where(c => c.Reason != null).Select(c => c.Reason!))
+            .Concat(snapshot.Analysis?.Reasons ?? [])
             .Distinct().Order(StringComparer.Ordinal).ToArray();
         return new(snapshot.Intent.Id, snapshot.Intent.Request, reasons.Length == 0 ? "READY_COMPLETE" : "READY_PARTIAL",
             snapshot.Digest, snapshot.Source, snapshot.Intent.Request.AsOf ?? snapshot.Source.ObservedAt, VectorOnly, reasons,
             data.Rows.Length, data.Evidence.Length, offset, index < snapshot.Cursors.Length ? At(snapshot.Cursors[index]) : null,
             data.Rows.Skip(offset).Take(PageSize).ToArray(),data.Totals,data.Evidence.Skip(offset).Take(PageSize).ToArray(),
-            snapshot.Operations.Cards, snapshot.Operations.ObservedAt, snapshot.Operations.Definition);
+            snapshot.Operations.Cards, snapshot.Operations.ObservedAt, snapshot.Operations.Definition,
+            snapshot.Analysis is { } a ? a with { Ranges = a.Ranges.Skip(offset).Take(PageSize).ToArray() } : null);
     }
 }
