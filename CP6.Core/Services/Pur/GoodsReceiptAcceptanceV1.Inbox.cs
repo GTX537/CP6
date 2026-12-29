@@ -29,9 +29,10 @@ public sealed partial class GoodsReceiptAcceptanceV1
     public Task<GrIngressV1> IngestAsync(GrQualityInputV1 input, CancellationToken ct) =>
         ReceiveQuality(async (reader, t) => (input, await iqc.CommercialOriginal(reader, input.TaskId, input.OriginalId, t)), ct);
 
-    private Task<GrIngressV1> ReceiveQuality(Func<OperationsAccessV1, CancellationToken,
-        Task<(GrQualityInputV1, GrInspectionOriginalV1)>> resolve, CancellationToken ct) =>
-        Execute(t => Visit("ingest.quality", async (reader, cut, token) =>
+    private async Task<GrIngressV1> ReceiveQuality(Func<OperationsAccessV1, CancellationToken,
+        Task<(GrQualityInputV1, GrInspectionOriginalV1)>> resolve, CancellationToken ct)
+    {
+        var result = await Execute(t => Visit("ingest.quality", async (reader, cut, token) =>
         {
             var (input, original) = await resolve(reader, token);
             var receipt = await purchase.ReadReceiptHistoryWithinOwnerAsync(reader, original.Task.Receipt, token);
@@ -41,8 +42,9 @@ public sealed partial class GoodsReceiptAcceptanceV1
             if (raw.Length > MaxPurchaseBytes) throw Error("GR_QUALITY_INPUT_INVALID", 400);
             var authentic = MatchesEnvelope(input, original.Delivery.Body);
             var body = authentic ? original.Delivery.Body : raw;
-            var traces = await purchase.ReadCommercialScopes(reader, receipt, cut, token);
-            var state = !GoodsReceiptReductionV1.Matches(receipt, original.Source, original.Task,
+            // 实收源暂不可见也保留已验真的信封。等待原因由重读当前原件区分，不覆盖不可变收件。
+            var traces = receipt.StockOperation == null ? null : await purchase.ReadCommercialScopes(reader, receipt, cut, token);
+            var state = receipt.StockOperation == null || !GoodsReceiptReductionV1.Matches(receipt, original.Source, original.Task,
                 traces?.GetValueOrDefault(original.Task.Part)) ? "PENDING_SCOPE" :
                 await CompleteChain(original, cut, false, token) ? "RECEIVED" : "GAP";
             var digest = Hash(new { input.TaskId, input.OriginalId, body });
@@ -50,6 +52,11 @@ public sealed partial class GoodsReceiptAcceptanceV1
                 input.MessageId, input.OriginalId, original.Slot, original.Decision.Sequence, state, body, digest),
                 cut, authentic, token);
         }, t), ct);
+        // 补链者会在本次续办中重读，不能用自身补包不断唤醒自己。
+        if (resumeIdentity == null && result.State is not ("CONFLICT" or "ALIAS"))
+            ResumeSignals?.Notify(db.CurrentTenantId, result.ReceiptId);
+        return result;
+    }
 
     internal static bool MatchesEnvelope(GrQualityInputV1 input, byte[] original)
     {

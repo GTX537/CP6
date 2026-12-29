@@ -32,7 +32,7 @@ public sealed partial class GoodsReceiptAcceptanceV1(CP6Context db, OperationsOw
         {
             try { return await operation(ct); }
             catch (Exception e) when (e.GetBaseException() is PostgresException { SqlState: "40001" or "40P01" } or
-                PostgresException { SqlState: "23505", SchemaName: "cp6_pur_gr_v1", TableName: "quality_inbox" or "acceptance_commands" })
+                PostgresException { SqlState: "23505", SchemaName: "cp6_pur_gr_v1", TableName: "quality_inbox" or "acceptance_commands" or "acceptance_claims" })
             {
                 ct.ThrowIfCancellationRequested();
                 if (attempt >= 3) throw new OrderPriceCorrectionException("TECHNICAL_RETRY", 503, e);
@@ -48,9 +48,19 @@ public sealed partial class GoodsReceiptAcceptanceV1(CP6Context db, OperationsOw
         var gate = await owner.AuthorityAsync(OperationsOwnerV1.InboundQc, "query", ct);
         IqcInspectionOwnerV1.RequireTaskScope(gate);
         var reader = new OperationsAccessV1(db, owner, gate) { HoldsWriteFence = action != null };
-        await purchase.RequireInspection(reader, action, ct);
-        reader.AtCommit(t => purchase.RequireInspection(reader, action, t));
+        await Require(ct);
+        reader.AtCommit(Require);
         return reader;
+
+        async Task Require(CancellationToken t)
+        {
+            await purchase.RequireInspection(reader, action, t);
+            if (resumeIdentity == null) return;
+            // 补链、领取和应用是独立事务。每笔写入前都先核足整条续办路径的动作。
+            await resumeIdentity.RequireScope(db, reader.ActorId, scope.EnvironmentId, t);
+            if (action != "acceptance.apply") await purchase.RequireInspection(reader, "acceptance.apply", t);
+            if (action != "ingest.quality") await purchase.RequireInspection(reader, "ingest.quality", t);
+        }
     }
 
     private async Task<T> Visit<T>(string? action, Func<OperationsAccessV1, string, CancellationToken, Task<T>> operation,
@@ -189,7 +199,6 @@ public sealed partial class GoodsReceiptAcceptanceV1(CP6Context db, OperationsOw
         await Store.Record(reader.ActorId, intent, result, t);
         await owner.ValidateFinalAuthorityAsync(reader, check.ActorId, t);
         await scope.ValidateAsync(lease, t);
-        if (claim != null) await Store.RequireLease(claim, reader.ActorId, t);
         var finalCut = await Receipts.Capture(t);
         if ((await purchase.LockedScope(held, finalCut, t)).ScopeTag != receipt.ScopeTag ||
             (await Store.Fact(id, null, finalCut, t))?.Id != previous?.Id ||
@@ -204,6 +213,7 @@ public sealed partial class GoodsReceiptAcceptanceV1(CP6Context db, OperationsOw
                 v.Task.Cycle is { } cycle && (now < cycle.From || now >= cycle.Until)))
                 throw Error("IQC_CYCLE_EXPIRED", 409);
         }
+        if (claim != null) await Store.RequireLease(claim, reader.ActorId, t);
         await Commit(tx, t);
         return result;
     }, ct);

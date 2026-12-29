@@ -1058,10 +1058,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
 
         private static (OperationsOwnerV1 Access, PurchaseOrderCommercialOwner Po, GoodsReceiptProviderV1 Gr) Owners(
-            Harness h, CP6Context db, AuthorizationCatalogStoreV1 catalog, GrProfessionalFixture professional)
+            Harness h, CP6Context db, AuthorizationCatalogStoreV1 catalog, GrProfessionalFixture professional,
+            GrResumeIdentityV1? worker = null)
         {
             var http = new OperationsHttp { HttpContext = h.Http };
-            var access = new OperationsOwnerV1(db, http, _ => Task.FromResult(h.User), catalog.Capture);
+            var access = worker?.Owner(db, catalog.Capture) ??
+                new OperationsOwnerV1(db, http, _ => Task.FromResult(h.User), catalog.Capture);
             var financeScope = new ManufacturingFinanceScopeV1(db, ScopeEnvironment.ToString("D"));
             var fx = new FxPublicationOwnerV1(db, null!, financeScope);
             var financial = new GlAccountWorkflowOwnerV1(db, null!, financeScope, access);

@@ -363,3 +363,56 @@ build-green2 与 build-tests 的 CP6.Core.dll、CP6.WebApi.dll 摘要分别相�
 | WP14-06 | 36215 | 财务义务、更正和关账联验。 |
 | WP14-08 | 36736 | 跨域撤权、迟到和未明恢复。 |
 | WP14-09 | 37175 | 旧写者切换和迁移回退演练。 |
+
+## WP07-07y 乙段，收货验收自动续办
+
+### 运行条件与持久等待
+
+[后台任务](../../../../CP6.Core/Services/Pur/GoodsReceiptResumeWorkerV1.cs) 由收货服务注册。部署配置 `GoodsReceiptResume.Enabled` 默认关闭。`Targets` 每项必须有 `TenantId`、`EnvironmentId`、`Legal`、`SubjectId`。法人使用 PO 的原值，三个标识均不得为空。部署方提供已有服务主体及其当前业务权限。配置中没有账号口令或默认代办人。修改配置后重启服务。外部采购及专业原件适配器必须能在该作用域内证明当前读权和准入，不能证明时不产生验收。
+
+1. 启动扫描一次，之后每 30 秒扫描。每项配置独立按收货编号向后取最多 16 张，末页后回到起点。只看本租户、部署环境、已授权法人站点的真实订单和已提交的 QUALITY_RECEIVED、SCOPE_CHANGED 事件。编号仅用于分页，业务先后以范围、专业前驱和当前头为准。
+2. 收件和更正成功返回后在进程内投递收货编号，指定单据的唤醒不移动周期游标。提示队列最多 128 条。重启、提示溢出、别的进程提交或提交后丢应答时，由原事务内的事件和扫描补办。扫描不消费或删除事件。单项配置和单据分别退避，首次 15 秒，逐次加倍至 300 秒，最多保留 4096 个退避项。实际重试要等后续触发。游标和退避重启后重建。
+3. 已验真的信封在实收暂不可见或范围未对齐时以 PENDING_SCOPE 保存在 quality_inbox 原槽，缺真实前驱时为 GAP。重新披露的实收、范围和链决定当前状态。历史收件回执不改写，当前结果查 IngressAsync。缺少可信签发原件或披露权仍拒绝。过时决定迟到只留历史，同槽重贴不同载荷记冲突。
+4. [续办入口](../../../../CP6.Core/Services/Pur/GoodsReceiptAcceptanceV1.Resume.cs) 按原流、纪元和实际签发位补包。领取递增代次后用原收货编号、范围标签和决定头生成固定请求号。已发出提交但应答丢失时先用该号、原标签和原正文核对登记，未查实不声称成功。手工应用、手工续办和后台续办共用 Apply，保留原手工入口。
+
+### 锁与提交
+
+- 扫描、查原件或读状态用 Serializable 身份共享围栏及当前范围快照。每次扫描释放读事务后再逐单建独立作用域。补前驱先读历史，再走原收件事务，Serializable 身份写门下只提交收件和事件。领租约是另一笔 Serializable 事务，身份门、范围和整单披露后锁 GR，追加五分钟租约并释放。旧代次及过期租约不能产生新效果。
+- 应用预读后开 RC，身份及范围租约 → PO → 适用 RFQ 单据与组 → 适用 PR 头、站点和份额 → 到货 → GR → 全任务读权 → Stock 地址 → IN 来源和请求 → 工程和专业依据 → 目录 36 → 政策头 40 → Part 41。初验租约后参加各路径，终检主体、来源、前驱、范围、入站、时窗及租约，再由 GR 一次提交应用、事件、PO 快照和命令。已登记的同号按读门查回，不重复应用。
+- 更正沿用 Serializable 身份 → PO → 到货 → GR → 受影响目录、政策和 Part，同笔重开、写 VOID 和 SCOPE_CHANGED。提示在事务退出后发布。不持有检验锁回取采购锁，不在锁内调用外部服务。40001 和 40P01 仍整笔重试，租约代次唯一键竞争也重开快照。
+
+### 仅供后台续办服务主体的权限清单
+
+每个列出的模式需 USAGE，表和视图需 SELECT，直接函数及调用者权限函数的内层调用需 EXECUTE。定义者函数内的锁及访问由定义者承担。行锁还需相应表至少一列 UPDATE。下列条件按实际来源叠加，不新增授权。
+
+| 环节 | 业务条件、对象及锁 |
+| --- | --- |
+| 主体与业务动作 | [独立作用域](../../../../CP6.Core/Services/Pur/GrResumeIdentityV1.cs) 绑定当前连接上下文和配置主体，不创建 HTTP 会话。沿用 ReadTrustedSubjectAsync 及当前角色、字段、部门、菜单和动作判定。pur-gr 需 query、inspection.read、ingest.quality、acceptance.apply。wms-qc-inspection、wms-inbound-receipt、wms-stock、mes-quality-inspection 按路径需 query 和当前对象范围。pur-po 需 query、source.read、commercial.read 和 Source、Commercial、Result 读权。按来源另核 RFQ、PR 和主数据。无需库存 source.resume 或签发、批准权限。 |
+| 身份、菜单、部门、范围 | public 的 Sys_Tenants、Sys_Users、Sys_Roles、Sys_UserRole、Sys_Dept、Sys_Menus、Sys_MenuAction、Sys_RoleMenus、Sys_RoleAction、Sys_RoleFieldPerm、Sys_RoleDataScope，cp6_authentication_v1.identity_admission_revisions，按部门范围另读 cp6_operations_owner_v1.department_mappings。读围栏对 cp6_platform_admin_guard_v1.root 取 FOR SHARE。写门调用 cp6_authentication_v1.acquire() 和内层 cp6_platform_admin_guard_v1.acquire()，读并 UPDATE root.revision。cp6_scope_authorization_v1.writers_ready() 核 pg_trigger，读 environment、fences，写租约取 fences FOR UPDATE。 |
+| 候选、收件、租约、应用及查回 | cp6_pur_gr_v1 的 arrivals、receipts、facts、按需 slices，quality_inbox、acceptance_outbox、acceptance_claims、acceptance_applications、acceptance_commands，cp6_po_v1.acceptance_snapshots。后六张表需按写入路径 INSERT。committed_facts 内读 facts 并以 pg_current_xact_id_if_assigned、pg_visible_in_snapshot 排除自身和切点外写入。committed_tuple 调 pg_xact_status。hold_arrival 和 hold_receipt 由定义者取 FOR UPDATE。 |
+| PO 和来源 | cp6_po_v1 的 orders、revisions、events、site_access、evidence、evidence_readers、rates、tax_uses。订单根取事务咨询锁。RFQ 加单据和组锁，读 cp6_rfq_v1 的 rfqs、records、states、edits、links、site_access、source_versions、source_readers。PR 读 cp6_main_owner_v1 的 pr_heads、pr_shares、pr_claims、pr_revisions、pr_lines、pr_assignments、pr_slots、pr_roots。pr_hold_receipt_head、pr_receipt_site_for、pr_hold_receipt_grant、pr_access_for 按链核 committed_tuple，定义者对 pr_heads、pr_access、pr_shares 取 FOR SHARE。供应商、产品、税码、汇率、单位沿原来源，供应商需行锁，币种及未启用工程围栏的单位需 SHARE，税码回执可能重入两层 acquire。 |
+| 历史池和地址预取 | public 的 T_Stock、T_Location、T_Warehouse、T_StockTransaction，非管理员加 T_WmsRoleScope。T_Stock 取 SHARE ROW EXCLUSIVE，需 UPDATE。cp6_stock_posting_v1 的 action_results、aliases、claim_spends、command_keys、control_ranges、executions、legs、line_effects、outbox、pool_writes、resolved_ranges、results、root_identities、root_legs、source_uses 取 ROW EXCLUSIVE，需对应表锁权限。按原流水读 cp6_stock_return_v1.movement_sequences 和 cp6_capacity_v1.operations。核 pg_catalog 的 pg_database、pg_locks、pg_trigger、pg_proc、pg_class、pg_attribute、pg_index、pg_namespace，按绑定另需 cp6_rma_formal_v1、cp6_stock_move_v1、cp6_stock_ordinary_authority_v1、cp6_storage_core、cp6_warehouse_draft_v1、cp6_stock_creation_writer_v2 的 USAGE。 |
+| 已过账入库 | cp6_inbound_receipt_v1 的 requests、facts、source_roots、source_ranges。source_roots 预取需 INSERT。hold_source、hold_request 由定义者对 source_roots、requests 取 FOR UPDATE。public 的 T_InboundReceipt、T_InboundOrder、T_WorkOrder，按范围加 T_InboundReceiptDetail、T_Order、T_OutboundOrder、T_OutboundOrderDetail、Sys_Dept，cp6_rma_formal_v1.inbound_receipt_sources、cp6_order_owner_v1.department_mappings。 |
+| 检验、工程与质量 | cp6_wms_iqc_v1 的 tasks、observation_events、dispositions、deliveries、reassessments，按结果读 impacts、effect_uses、cp6_main_owner_v1.operations。cp6_quality_policy_v1 的 revisions、source_originals、family_cuts、inspection_sources、inspection_adoptions、task_contexts、effect_uses。按绑定执行 cp6_engineering_baseline_v1.hold_source(text)，定义者取 SHARE NOWAIT，旧结构读 public.__EFMigrationsHistory。技术、方法、资格、独立复核、观察、复用规则及目录和头按甲段原件复核。条件依赖另见 [WP09-14](../WP09-14/DELIVERY.md) 和 [WP10-64](../WP10-64/DELIVERY.md)。 |
+
+### PostgreSQL 隔离验收
+
+[乙段用例](../../../../CP6.Tests/Erp/GoodsReceiptAcceptanceWorkerPostgreSqlTests.cs) 运行收货注册的真实后台服务。启动、周期和唤醒走 StartAsync 和 ExecuteAsync。精确编排多连接争用时也直接调用相同的 ScanAsync 批次入口。手工调用单列，不计作自动运行。每组使用 Release、单作业、900 秒上限。证据目录为 `D:/CP6-test-artifacts/WP07-07/z2-20261229T153142Z/`，筛选和退出状态见 steps.txt，各组保留 summary.json 和 results/p001.trx。
+
+| 范围 | 实测与判定 |
+| --- | --- |
+| 基线 red | 两条新增用例均失败。后台注册为空，续办提交后丢应答报 GR_OUTCOME_UNKNOWN。租约到期回滚和隔离的范围等待在基线已成立。 |
+| 108 通知先后 | auto 3/3。先真实提交更正，随后重评和签发。收件在处理更正提示前完成。启动后处理队列中的原更正提示，原槽从等待到 APPLIED，PO 验收 70。旧范围晚到只查历史，换消息号将旧正文贴到新位置记 CONFLICT。 |
+| 108 可见性及补链 | 只在隔离连接的查询中暂时隐藏已提交 VOID 或 RECEIVED，原信封和持久槽不变。启动扫描未越过缺来源门。恢复可见性后用可控时钟推进一次 30 秒周期，按真实签发号修复 GAP，原决定为 SUPERSEDED。未伪造早于更正落库的检验原件。 |
+| 身份负例 | auto 中未配主体、空主体、不存在主体、跨租户、错环境、错法人、菜单停用和任务范围撤销均未增加收件、租约、应用、命令或 PO 投影。 |
+| 110 和 102 | races 3/3。两次后台扫描、手工续办和手工应用以不同连接交错，人工先提交且丢应答，原号可查，只生成一份应用和一份 PO 投影。启动先提交也按原号恢复。更正在领租约后先推进时，旧代次和旧标签无新效果。扫描首项注入不存在的候选号，后项仍成功，重复触发跳过退避项。 |
+| 租约与原号 | lease 3/3。仅对第二次租约查询前移数据库时钟，已暂存应用及 PO 全退。新领取后实际提交，隔离拦截器抛出丢应答，按原号和原体查回，未重复登记。甲段 P80 和未签发中间周期一并通过。 |
+| 甲段回归 | z1 3/3。普通组成员从取锁前到应用、核对和查询，撤组后失权。另验逐叶保留、回滚、两种提交次序及范围终检。此组使用甲段普通角色夹具，未证明生产最小授权。 |
+| 前驱提交唤醒及反向争用 | order 1/1。更正已发起，手工续办补入真实前驱，手工应用完成预读，后台由前驱收件唤醒并先提交。两份租约、一份应用、一份采购投影、两个可查命令。更正随后推进到范围 3，范围 2 的应用只可查历史。所有等待点均在新事务取锁前。 |
+| 直接影响的旧例 | base 3/3。原范围 GAP 补链、撤回、异体和撤权，跨租户及空任务范围的同体响应，HTTP 原号恢复、隐藏子键、保存点和双连接提交切点。 |
+
+六组最终结果共 16 条不同用例，乙段 8 条、甲段 5 条、首期 3 条，失败和跳过均为 0。两条红态已分别在 auto 和 lease 转绿。十项目 Release 构建 build-red、build-green、build-order 分别为 318、317、240 个警告，均为 0 错误。最后一次只补充测试和夹具，Core 与 WebApi 程序集摘要前后一致，已绿用例复用原结果。核对记录见 verified-counts.json、green-assemblies.json 和 order-assemblies.json。
+
+**验收边界**　上述介入点只控制连接先后、读取可见性、时钟、异常和候选编号。到货、作废依据、专业资格、技术资料和复用规则使用甲段隔离夹具。实收、重评、批准、签发、收件、应用、PO 和原号恢复使用产品逻辑。服务主体取隔离库当前获权用户，测试直接向独立作用域装配专业来源，未使用生产配置或凭据。启动补办以新建后台实例读取已有库记录验证，双实例用同库独立作用域验证，未做真实宿主断电、多机部署、生产最小授权或大规模积压压测。
+
+**剩余出口**　乙段覆盖 108、110 和 102 的范围再推进及租约保护。通知乱序与隔离可见性延迟分别取证。没有总体验收、发版或远端采用结论。上方 11 条后继与当前任务定义的直接反向依赖一致，边界未变。059、064、083、103、R18 等库存双序、页面、同切点可用量、供给和逐行交接留丙段。其余原验收及修订继续按历史表保留。

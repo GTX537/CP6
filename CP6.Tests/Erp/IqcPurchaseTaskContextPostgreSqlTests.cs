@@ -154,7 +154,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.Equal((404, "NOT_FOUND_OR_NOT_VISIBLE"), (hidden.Status, hidden.Message));
         }
 
-        private static OperationsOwnerV1 IqcAuthority(Harness h, bool transfer = false)
+        private static OperationsOwnerV1 IqcAuthority(Harness h, bool transfer = false, GrResumeIdentityV1? worker = null)
         {
             var catalog = new AuthorizationCatalogStoreV1();
             RegisterQualityPolicyCatalog(catalog);
@@ -170,7 +170,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 catalog.RegisterFields(resource, resource == OperationsOwnerV1.InboundQc ? [] : [new("UnitPrice", "单价")]);
             }
             catalog.Seal();
-            return new(h.Db, new OperationsHttp { HttpContext = h.Http }, _ => Task.FromResult(h.User), catalog.Capture);
+            return worker?.Owner(h.Db, catalog.Capture) ??
+                new(h.Db, new OperationsHttp { HttpContext = h.Http }, _ => Task.FromResult(h.User), catalog.Capture);
         }
 
         private static Task<OperationsAccessV1> Read(Harness h, OperationsOwnerV1 owner) => ReadQuality(h, owner);

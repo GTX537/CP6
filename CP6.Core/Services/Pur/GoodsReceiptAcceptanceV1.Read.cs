@@ -36,7 +36,7 @@ public sealed partial class GoodsReceiptAcceptanceV1
         var sources = active.Select(o => o.Source).ToArray();
         var heads = Heads(sources);
         var ingress = await IngressState(id, active, cut, ct);
-        var traces = await purchase.ReadCommercialScopes(reader, receipt, cut, ct);
+        var traces = receipt.StockOperation == null ? null : await purchase.ReadCommercialScopes(reader, receipt, cut, ct);
         var complete = sources.Length == required.Count && active.All(o => o.State == "DECIDED" &&
             Matches(receipt, o.Source, o.Task, traces?.GetValueOrDefault(o.Task.Part)));
         var aligned = order?.ApplicationId == projected?.Id && (projected == null ||
