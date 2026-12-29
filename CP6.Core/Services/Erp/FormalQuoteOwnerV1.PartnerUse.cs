@@ -26,6 +26,8 @@ public sealed partial class FormalQuoteOwnerV1
         QuotePartnerContinuationV1? continuation, CancellationToken ct = default)
     {
         try { return await RunPartner(command.CommandKey, command, continuation, true, ct); }
+        catch (OrderPriceCorrectionException error) when (error.Message == "COMMAND_KEY_REUSED")
+        { return new("CONFLICT", error.Message, null); }
         catch (OrderPriceCorrectionException error) when (error.Status is 400 or 409 or 412 or 422)
         { return new("REJECTED", error.Message, null); }
         catch (OrderPriceCorrectionException error) when (error.Status == 503)
@@ -193,6 +195,34 @@ public sealed partial class FormalQuoteOwnerV1
         }
     }
 
+    // 只披露已定位的原件。签发内嵌用途和独立用途共用读门，不在历史读取中递入命令会话。
+    private async Task DisclosePartner(OfferSession session, QuotePartnerResultV1 prior, CancellationToken ct)
+    {
+        var access = session.Access;
+        if (prior.Actor != access.ActorId || prior.Environment != scope.EnvironmentId || prior.Mode != Mode || partners == null)
+            throw Missing();
+        var historical = await ReadSeal(access, session.Store, prior.Command, ct);
+        if (historical.Receipt.State.Version!.Digest != prior.Command.SealDigest ||
+            historical.Receipt.ETag != prior.Command.IfMatch) throw OriginalUnavailable();
+        if (prior.Origin.IsIntake)
+        {
+            if (intake is not CommercialIntakeService service) throw Missing();
+            await service.HoldQuoteAsync(db, Native, access, prior.Origin, null, session.Validation, ct);
+            await partners.ReadQuoteMapping(access, prior.Origin.Legal, ct);
+        }
+        await partners.QuoteProfile(access, prior.Receipt.Bp.BpId, prior.Origin.Legal,
+            historical.Receipt.State.Body.BaseCd, prior.Receipt.Bp, ct);
+        foreach (var dependency in prior.Receipt.DependencyRefs)
+        {
+            if (dependency.Purpose == "BP_ROLE_DEPENDENCY")
+                await partners.QuoteProfile(access, Guid.Parse(dependency.Id), prior.Origin.Legal, null, null, ct);
+        }
+        await partners.ReadQuoteFinance(access, Native, prior, financeContext, session.Validation, ct);
+        if (historical.Receipt.State.Version.Usages.Length != 0)
+            await (estimates ?? throw Missing()).ReadQuoteUses(access, historical.Receipt.State.Version, ct);
+        await new BpUseParticipant(db, protection, time).RequireQuoteReceipt(prior, ct);
+    }
+
     // 报价外层只在既有锁序的三个位置参加。伙伴独立入口不提供这些步骤。
     internal sealed record IssueGates(string Voters,
         Func<OperationsAccessV1, QuoteOfferBindingV1, CommercialIntakeService.QuoteSource?, CancellationToken, Task> Publication,
@@ -209,43 +239,38 @@ public sealed partial class FormalQuoteOwnerV1
         await RequireDisclosure(access, null, ct);
         var actor = access.ActorId;
         var store = new FormalQuoteStoreV1(db, scope.EnvironmentId, Mode, protection);
+        var offerStore = new QuoteIssueStoreV1(db, scope.EnvironmentId, Mode, protection);
+        var session = new OfferSession(access, validation, store, offerStore);
         var participant = new BpUseParticipant(db, protection, time);
         var operation = PhysicalOperation(actor, key);
         await EngineeringQuoteStoreV1.RequireCommitted(db, ct);
         var candidate = command == null ? null : await store.Version(command.QuoteId, command.VersionNo, ct);
         // 预读只定位应先保护的审批主体。原键命中不要求保留新交易的审批资格。
         string? plannedVoters = issue?.Voters;
-        if (issue == null && candidate != null && await PartnerOriginal(db, protection, actor, key, ct) == null)
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo? refusal = null;
+        if (issue == null && candidate != null)
         {
-            var selected = await Visible(access, candidate, ct);
-            plannedVoters = await approval.CheckQuoteVoters(selected.State, ct);
+            try
+            {
+                var selected = await Visible(access, candidate, ct);
+                plannedVoters = await approval.CheckQuoteVoters(selected.State, ct);
+            }
+            catch (Exception e) when (e is OrderPriceCorrectionException or ScopeAuthorizationExceptionV1 or CommercialProtocolException)
+            {
+                refusal = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e);
+            }
         }
+        // 外层签发已持共同原号。独立入口也必须先持该号，再按旧地址持伙伴原号。
+        if (issue == null) await store.Hold("offer-command", QuoteIssueStoreV1.Address(actor, key), ct);
         await store.Hold("partner-command", operation, ct);
         await EngineeringQuoteStoreV1.RequireCommitted(db, ct);
         var prior = await PartnerOriginal(db, protection, actor, key, ct);
-        if (prior != null)
+        if (command == null && (prior == null || await offerStore.OriginalIssue(actor, key, ct) != null)) throw Missing();
+        var hidden = issue == null && command != null &&
+            await HiddenCommandCollision(session, key, CommandEntry.Partner, ct, hasUse: prior != null);
+        if (prior != null && !hidden)
         {
-            if (prior.Environment != scope.EnvironmentId || prior.Mode != Mode || partners == null) throw Missing();
-            var historical = await ReadSeal(access, store, prior.Command, ct);
-            if (historical.Receipt.State.Version!.Digest != prior.Command.SealDigest ||
-                historical.Receipt.ETag != prior.Command.IfMatch) throw OriginalUnavailable();
-            if (prior.Origin.IsIntake)
-            {
-                if (intake is not CommercialIntakeService service) throw Missing();
-                await service.HoldQuoteAsync(db, Native, access, prior.Origin, null, validation, ct);
-                await partners.ReadQuoteMapping(access, prior.Origin.Legal, ct);
-            }
-            await partners.QuoteProfile(access, prior.Receipt.Bp.BpId, prior.Origin.Legal,
-                historical.Receipt.State.Body.BaseCd, prior.Receipt.Bp, ct);
-            foreach (var dependency in prior.Receipt.DependencyRefs)
-            {
-                if (dependency.Purpose == "BP_ROLE_DEPENDENCY")
-                    await partners.QuoteProfile(access, Guid.Parse(dependency.Id), prior.Origin.Legal, null, null, ct);
-            }
-            await partners.ReadQuoteFinance(access, Native, prior, financeContext, validation, ct);
-            if (historical.Receipt.State.Version.Usages.Length != 0)
-                await (estimates ?? throw Missing()).ReadQuoteUses(access, historical.Receipt.State.Version, ct);
-            await participant.RequireQuoteReceipt(prior, ct);
+            await DisclosePartner(session, prior, ct);
             // 独立伙伴原号也必须先核原件读权，不能按新签发目标推断旧原件可见。
             if (issue != null) return new("CONFLICT", "COMMAND_KEY_REUSED", null);
             if (command != null && command != prior.Command)
@@ -256,6 +281,7 @@ public sealed partial class FormalQuoteOwnerV1
             return new("REGISTERED", null, prior);
         }
         if (command == null || candidate == null) throw Missing();
+        refusal?.Throw();
         var seal = await ReadSeal(access, store, command, ct);
         var state = seal.Receipt.State;
         var version = state.Version!;
@@ -283,7 +309,6 @@ public sealed partial class FormalQuoteOwnerV1
             origin.ReasonDigest != Digest(state.Body.ManualOriginReason) ||
             origin.IsManual && origin.Digest != Digest(creation.Receipt.State.Body) ||
             creation.Command.LegacyNo != null) throw Unavailable();
-        var offerStore = new QuoteIssueStoreV1(db, scope.EnvironmentId, Mode, protection);
         QuoteOfferBindingV1? binding = null;
         if (await store.Registered(state.QuoteId, ct))
         {
@@ -371,6 +396,7 @@ public sealed partial class FormalQuoteOwnerV1
                 await approval.CheckQuoteVoters(state, last) != voters) throw BpUseScopeGate.Unproven();
         });
         if (inspect) return new("NOT_OBSERVED", null, null);
+        if (hidden) throw Missing();
         var receipt = prepared.At(at);
         var result = new QuotePartnerResultV1(db.CurrentTenantId, scope.EnvironmentId, Mode, actor, command, continuation,
             origin, Digest(new { evidence, receipt.ReceiptHash }), receipt, at);

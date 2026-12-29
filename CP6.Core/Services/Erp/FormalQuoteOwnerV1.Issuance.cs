@@ -17,8 +17,8 @@ public sealed partial class FormalQuoteOwnerV1
         var original = await Visible(access, await session.Store.Version(issued.QuoteId, issued.VersionNo, ct), ct);
         await RequireDisclosure(access, original.State, ct);
         await DocumentPermission(access, original.State, ct);
-        var use = (await PartnerSession(authority, db, access, issued.CommandKey, null, null, false, session.Validation, ct))
-            .Original ?? throw Missing();
+        var use = await PartnerOriginal(db, protection, access.ActorId, issued.CommandKey, ct) ?? throw Missing();
+        await DisclosePartner(session, use, ct);
         var manifest = await session.Offers.Manifest(issued.QuoteId, issued.DocumentId, issued.VersionNo, ct)
             ?? throw QuoteIssueStoreV1.NotRegistered();
         if (manifest.Issue != issued || manifest.Actor != access.ActorId || manifest.SealDigest != original.State.Version?.Digest ||
@@ -91,7 +91,7 @@ public sealed partial class FormalQuoteOwnerV1
                     throw Invalid("COMMAND_KEY_REUSED", 409);
                 return prior;
             }
-            var hidden = await HiddenCommandCollision(session, key, issuing: true, token);
+            var hidden = await HiddenCommandCollision(session, key, CommandEntry.Issue, token);
             session.LockedNewCommand = key;
             if (!inspect && refusal != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(refusal);
             await RequireDocumentAccess(session.Access, token);

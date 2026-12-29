@@ -139,16 +139,7 @@ public sealed partial class FormalQuoteOwnerV1
                     };
                 return saved;
             }
-            if (await session.Offers.Original(actor, key, token) is { } offer)
-            {
-                await DiscloseOffer(session, offer.Result, token);
-                throw Invalid("COMMAND_KEY_REUSED", 409);
-            }
-            if (await session.Offers.OriginalIssue(actor, key, token) is { } issued)
-            {
-                await DiscloseIssue(session, issued, token);
-                throw Invalid("COMMAND_KEY_REUSED", 409);
-            }
+            session.HiddenPreviewCollision = await HiddenCommandCollision(session, key, CommandEntry.Preview, token);
             return null;
         }
 
@@ -207,6 +198,7 @@ public sealed partial class FormalQuoteOwnerV1
                 Validate(now);
                 session.Validation.CheckTerms = Validate;
                 if (inspect) return new("NOT_OBSERVED", null, Attempt: attempt);
+                if (session.HiddenPreviewCollision) throw Missing();
                 return await documents.Stage(Command(actor), headers, target.Control, selected.Spec, pdf, expires, token);
             }, ct, document: true);
         }
