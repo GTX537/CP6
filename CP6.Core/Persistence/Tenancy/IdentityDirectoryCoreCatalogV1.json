@@ -3810,6 +3810,7 @@
     "20270104100000_BusinessPartnerMappingRenewalV1",
     "20270105100000_TransferManagedRequestV1",
     "20270105110000_PurchaseInspectionSuccessorCycleV1",
+    "20270106100000_TransferManagedMoveV1",
     "20270106110000_QuoteAcceptanceFactV1"
   ]
 }

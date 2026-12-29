@@ -1,6 +1,8 @@
 using System.Globalization;
+using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Plm;
+using CP6.Core.Services.Wms.Reservations;
 using CP6.Core.Services.Wms.StockKernel;
 using Microsoft.EntityFrameworkCore;
 using static CP6.Core.Services.Wms.Transfer.TransferEnvironmentStoreV1;
@@ -76,6 +78,66 @@ public sealed partial class TransferRequestOwnerV1
         internal string BudgetKey => $"WMS_TRANSFER/{Rule.Route.SourceRef.Id:D}";
     }
 
+    private sealed record StockBirth(Guid Root, byte[] Body);
+
+    private async Task<Dictionary<Guid, ReturnStockDimensionsV1>> StockBirths(OperationsAccessV1 reader,
+        TransferDeploymentV1 space, Guid[] roots, CancellationToken ct)
+    {
+        var cut = await StockCommittedCutV1.Capture(db, ct);
+        var rows = await db.Database.SqlQuery<StockBirth>($"""
+            SELECT b.root_id AS "Root", b.dimensions AS "Body"
+            FROM cp6_stock_posting_v1.root_identities b
+            JOIN cp6_stock_posting_v1.executions e USING(tenant_id,terminal_owner,terminal_id)
+            WHERE b.tenant_id={db.CurrentTenantId} AND b.root_id=ANY({roots})
+              AND e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+              AND pg_visible_in_snapshot(e.writer_xid,{cut.For(db)}::pg_snapshot)
+            """).ToArrayAsync(ct);
+        // 模拟需求可以先于实物登记。正式本地移动必须有已提交的出生原件。
+        if (space.Mode == "PRODUCTION" && rows.Length != roots.Length) throw HiddenManaged();
+        if (rows.Length != 0)
+            await StockIqcStoreV1.RequireReadableHistory(db, reader, rows.Select(r => r.Root).ToArray(), cut, ct);
+        return rows.ToDictionary(r => r.Root, r => System.Text.Json.JsonSerializer.Deserialize<ReturnStockDimensionsV1>(
+            r.Body, RmaFormalStoreV1.Json) ?? throw HiddenManaged());
+    }
+
+    private static bool SameIdentity(string left, string right) =>
+        Guid.TryParse(left, out var id) ? id != Guid.Empty && Guid.TryParse(right, out var other) && id == other
+            : string.Equals(left, right, StringComparison.Ordinal);
+
+    private static ReturnStockOwnerV1 CatalogueOwner(InventoryOwnerIdentityV1 owner) =>
+        new(owner.Kind, new(owner.Reference.Owner, owner.Reference.Id.ToString("D"),
+            owner.Reference.Version, owner.Reference.Digest));
+
+    private static bool SameOwner(ReturnStockOwnerV1? left, ReturnStockOwnerV1? right) =>
+        left is { Kind: "SELF" or "CUSTOMER" } && right != null && left.Kind == right.Kind &&
+        RsvRules.Ref(left.Reference) && RsvRules.Ref(right.Reference) &&
+        left.Reference.Owner == right.Reference.Owner && SameIdentity(left.Reference.Id, right.Reference.Id) &&
+        (left.Reference.Version != right.Reference.Version || left.Reference.Digest == right.Reference.Digest);
+
+    private static OrderPriceCorrectionException OwnerMismatch(int number) =>
+        Error($"TRANSFER_OWNER_MISMATCH（第 {number} 行货主不对应）", 409);
+    private static OrderPriceCorrectionException PurposeMismatch(int number) =>
+        Error($"TRANSFER_PURPOSE_MISMATCH（第 {number} 行用途不对应）", 409);
+
+    // 目录读的是法人或客户身份和用途 UUID，收货保留专业来源的原始编号。异构编号只认同一规则签发的两端。
+    internal static void RequireStockIdentity(InventoryProductOptionV1 product, TransferStockIdentityV1? link,
+        ReturnStockDimensionsV1 dimensions, int number)
+    {
+        var approved = CatalogueOwner(product.Owner);
+        var actual = dimensions.Owner;
+        if (actual == null || actual.Kind != approved.Kind || !RsvRules.Ref(actual.Reference) ||
+            (link == null || actual.Reference.Owner == approved.Reference.Owner) && !SameOwner(approved, actual) ||
+            link != null && (link.CatalogueOwner?.Reference == null ||
+                !SameOwner(approved, CatalogueOwner(link.CatalogueOwner)) || !SameOwner(link.StockOwner, actual)))
+            throw OwnerMismatch(number);
+        var purpose = dimensions.OriginPurposeRef;
+        if (!RsvRules.Code(purpose) || (link == null ? !SameIdentity(product.OriginPurposeRef.Id, purpose.Id)
+            : link.CataloguePurpose == null || string.IsNullOrWhiteSpace(link.CataloguePurpose.Version) ||
+              !SameIdentity(product.OriginPurposeRef.Id, link.CataloguePurpose.Id) ||
+              !RsvRules.Code(link.StockPurpose) || !SameIdentity(link.StockPurpose.Id, purpose.Id)))
+            throw PurposeMismatch(number);
+    }
+
     private async Task<ManagedSource[]> ResolveManaged(OperationsAccessV1 a, TransferEnvironmentRegistrationV1 registration,
         TransferManagedLineInputV1[] lines, Guid request, TransferRequestLineV1[] previous, CancellationToken ct)
     {
@@ -89,7 +151,8 @@ public sealed partial class TransferRequestOwnerV1
             if (rule.MatLink != null || rule.Kind is "WO" or "MATERIAL_OBLIGATION" or "MAT_ISSUE" or "MAT_RETURN")
                 throw Error("TRANSFER_MAT_REFERENCE_ONLY", 422);
             if (rule.Kind != "LOCAL") throw Error("TRANSFER_SOURCE_UNAVAILABLE");
-            if (rule.Route != route || rule.Catalogue != input.Request.ProductCatalogueRef
+            if (rule.Route with { DemandFrom = route.DemandFrom, RootFrom = route.RootFrom } != route
+                || rule.Catalogue != input.Request.ProductCatalogueRef
                 || route.Origin == null || route.Destination == null || route.Transit == null
                 || route.Origin.RootId == Guid.Empty || string.IsNullOrWhiteSpace(route.Origin.Lot)
                 || route.Origin.WarehouseId != input.Request.SourceWarehouseId || route.Origin.LocationId != input.Request.SourceLocationId
@@ -99,7 +162,9 @@ public sealed partial class TransferRequestOwnerV1
                 || new[] { route.Destination, route.Transit }.Any(p => p.RootId != route.Origin.RootId
                     || p.Unit != route.Origin.Unit || p.Lot != route.Origin.Lot))
                 throw Error("TRANSFER_COORDINATE_MISMATCH", 422);
-            if (route.DemandFrom == null || !Quantity.IsMatch(route.DemandFrom) || route.RootFrom == null || !Quantity.IsMatch(route.RootFrom))
+            if (route.DemandFrom == null || !Quantity.IsMatch(route.DemandFrom) || route.RootFrom == null || !Quantity.IsMatch(route.RootFrom)
+                || rule.Route.DemandFrom == null || !Quantity.IsMatch(rule.Route.DemandFrom)
+                || rule.Route.RootFrom == null || !Quantity.IsMatch(rule.Route.RootFrom))
                 throw Error("TRANSFER_QUANTITY_INVALID", 422);
             rules.Add(rule);
         }
@@ -111,14 +176,19 @@ public sealed partial class TransferRequestOwnerV1
         var reader = await a.SourceAsync(OperationsOwnerV1.Stock, ct);
         var pools = rules.SelectMany(r => r.StockRows).Distinct().ToArray();
         await StockQuantityControlV1.RequireReadablePools(reader, pools, ct);
+        var births = await StockBirths(reader, registration.Original.Deployment,
+            lines.Select(l => l.Route.Origin.RootId).Distinct().ToArray(), ct);
         var result = new List<ManagedSource>();
         for (var i = 0; i < resolved.Length; i++)
         {
             var l = resolved[i];
-            var r = rules[i].Route;
+            var r = lines[i].Route;
+            var offset = N(r.DemandFrom) - N(rules[i].Route.DemandFrom);
             var transit = transitSites[r.Transit.WarehouseId];
             if (l.SourceSiteRef.Id != r.Origin.SiteId || l.DestinationSiteRef.Id != r.Destination.SiteId
-                || transit.Id != r.Transit.SiteId || r.Origin.Unit != baseUnit || rules[i].Quantity != l.BaseQuantity
+                || transit.Id != r.Transit.SiteId || r.Origin.Unit != baseUnit || offset < 0
+                || offset != N(r.RootFrom) - N(rules[i].Route.RootFrom)
+                || offset + N(l.BaseQuantity) > N(Amount(rules[i].Quantity))
                 || !await (from location in a.TransferLocations()
                     join wh in db.Warehouses.AsNoTracking() on location.WarehouseCd equals wh.WarehouseCd
                     where !wh.IsDeleted && !location.IsBlocked && location.Id == r.Transit.LocationId
@@ -131,8 +201,12 @@ public sealed partial class TransferRequestOwnerV1
             var customer = l.Product.Owner.Kind == "CUSTOMER" ? await db.BusinessPartners.AsNoTracking()
                 .Where(x => x.Id == l.Product.Owner.Reference.Id && !x.IsDeleted).Select(x => x.BpCd).SingleAsync(ct) : null;
             if (row.WarehouseCd != source.WarehouseCd || row.LocationCd != source.LocationCd || row.LotNo != r.Origin.Lot
-                || row.UnitCd != l.BaseUnitCode || row.ProductCd != code || row.OwnerType != l.Product.Owner.Kind || row.OwnerCd != customer)
+                || row.UnitCd != l.BaseUnitCode || row.ProductCd != code)
                 throw Error("TRANSFER_COORDINATE_MISMATCH", 422);
+            if (row.OwnerType != l.Product.Owner.Kind || row.OwnerCd != customer) throw OwnerMismatch(i + 1);
+            if (births.TryGetValue(r.Origin.RootId, out var birth))
+                RequireStockIdentity(l.Product, rules[i].Identity, birth, i + 1);
+            else if (rules[i].Identity != null) throw HiddenManaged();
             Amount(Q(N(r.DemandFrom) + N(l.BaseQuantity)));
             Amount(Q(N(r.RootFrom) + N(l.BaseQuantity)));
             result.Add(new(l, rules[i], transit));
@@ -156,15 +230,17 @@ public sealed partial class TransferRequestOwnerV1
         {
             var l = source.Line;
             var p = l.Product;
-            var route = source.Rule.Route;
+            var route = command.Lines[lines.Count].Route;
             var origin = route.SourceRef;
             // 预算身份取签发的来源，不能随申请、草稿、操作号或重试改变。
+            var start = source.Rule.Route.DemandFrom;
+            var full = new TransferDemandBudgetV1.Interval(start, Amount(Q(N(start) + N(source.Rule.Quantity))));
             var range = new TransferDemandBudgetV1.Interval(route.DemandFrom, Q(N(route.DemandFrom) + N(l.BaseQuantity)));
             var demand = new TransferDemandBudgetV1.LocalDemand(origin.Id, source.BudgetKey, "1", origin.Id, origin.Id,
                 new(p.ProductRef.Owner, p.ProductRef.Id, p.ProductRef.Version, p.ProductRef.Digest),
                 new(p.BaseUomRef.Id, p.BaseUomRef.Version), l.SourceSiteRef.Id, l.DestinationSiteRef.Id,
                 new(p.OriginPurposeRef.Id, p.OriginPurposeRef.Version),
-                [new(l.Input.DestinationWarehouseId, l.Input.DestinationLocationId)], l.BaseQuantity, [range], "OPEN",
+                [new(l.Input.DestinationWarehouseId, l.Input.DestinationLocationId)], source.Rule.Quantity, [full], "OPEN",
                 new(origin.Owner, origin.Id, origin.Version, origin.Digest));
             var saved = await budget.RegisterLocal(demand, "0", ct);
             var binding = Guid.NewGuid();
@@ -172,7 +248,7 @@ public sealed partial class TransferRequestOwnerV1
                 [new("whole", new(Zero, l.BaseQuantity), range)]), ct);
             lines.Add(new(new(l.Id, l.Input, p, l.SourceSiteRef, l.DestinationSiteRef, l.BaseQuantity, source.BudgetKey,
                 new(saved.Ref.Owner, saved.Ref.Id, saved.Ref.Version, saved.Ref.Digest), saved.Body, binding, original),
-                route, source.Transit, source.Rule.StockRows));
+                route, source.Transit, source.Rule.StockRows, source.Rule.Identity));
         }
         var digest = Store.Digest(new { schema = "TF_LOCAL_1", space, id, command.DepartmentId, version = "1", lines });
         var view = SealManaged(new(id, command.DraftKey, a.ActorId, command.DepartmentId, space, "1", "1", "DRAFT",

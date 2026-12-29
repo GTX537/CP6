@@ -159,6 +159,7 @@ QuoteAcceptancePanel.vue 150–183 统一处理改证、改续证、身份变化
 ## 主线接合
 
 本地任务只改报价、对应测试与证据。未推送、未操作 PR、台账、席位、其他工作树或远端自动化。未更新生产、发包或执行真实库迁移。主线 95b602379 已合入 WP10-10，随后 63ffc2e6a 更新台账和任务定义，迁移登记已是 20270106110000。git merge-tree 预演只报 IdentityDirectoryCoreCatalogV1.json 尾部迁移列表重叠。证据根 IdentityDirectoryCoreCatalogV1.joined.json 由两个方向分别构造并逐字比较，join-check.txt 核对候选目录 396 个迁移名与主线加本卡的迁移源码集合零差异，末尾顺序为 20270106100000_TransferManagedMoveV1、20270106110000_QuoteAcceptanceFactV1。此文件只供接合核查。未在本分支合入主线，未将两条并列迁移一起安装的验证计为通过。总控接合后应按新输入复核目录、迁移和受影响的共同 Owner 路径。
+接合更新（2026-12-29）：已在本地合入主线 `63ffc2e6a`，原生成器确认调拨后紧接报价接受迁移，十项目 Release 构建及身份目录与依赖、权限目录与种子、普通成员、受理续证、报价迁移和调拨目录共 25 项定向检查通过，证据见 `D:/CP6-test-artifacts/WP04-11/join-20261229T070133Z/`。
 
 ## 其余验收出口
 

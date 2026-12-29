@@ -107,6 +107,7 @@ internal sealed class StockMoveAdmissionV1
             await OwnerAdmissionLocksV1.Hold(db, marker, () => throw StockProfileRegistryV1.Unproven(), t);
             var restrictions = await originals.Locks.Capture(reader.InventoryStocks(), pools, t, requireHeld: true);
             var cut = restrictions.Committed.For(db);
+            await StockIqcStoreV1.RequireReadableHistory(db, reader, roots, restrictions.Committed, t);
             if (RmaFormalStoreV1.Digest(await Locate(db, roots, cut, t)) != digest) throw Hidden();
             await originals.Verify(cut, t);
             await reader.ValidateFinalAsync(t);

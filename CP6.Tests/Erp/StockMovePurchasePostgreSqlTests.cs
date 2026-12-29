@@ -421,12 +421,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
 
         private async Task<MoveFixture> MovePurchases(string mode, bool sameOrder = false, string? singleQuantity = null,
-            IInterceptor[]? additional = null)
+            IInterceptor[]? additional = null, string? database = null)
         {
             var trace = new MoveLocks();
             var commit = new HoldUseCommit();
             QualityFixture professional = null!;
-            var p = await CreatePurchaseFixture(await server.CreateIsolatedDatabaseAsync(), "40", sameOrder ? null : "FX",
+            var p = await CreatePurchaseFixture(database ?? await server.CreateIsolatedDatabaseAsync(), "40", sameOrder ? null : "FX",
                 async host => professional = await fixtures.QualitySetup(host), null, false, false, [trace, commit, .. additional ?? []]);
             var h = p.H;
             await EngineeringAction(h, OperationsOwnerV1.InboundQc, "query");

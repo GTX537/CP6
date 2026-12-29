@@ -144,8 +144,8 @@ internal sealed partial class ReservationSessionV1
 
     private sealed record Execution(string Owner,Guid Id,string Kind,string? Status,string? GroupDigest);
 
-    // 仅查询原执行键的已提交事实。查无库存结果绝不能单独推出“不再执行”。
-    private async Task<bool> Terminal(RsvUse use,RsvUseFact fact,CancellationToken t)
+    // 普通查回只认已提交事实。调拨同提交参加者只认本事务新写的成功结果，不接受缺席推断。
+    private async Task<bool> Terminal(RsvUse use,RsvUseFact fact,CancellationToken t,bool enlisted=false)
     {
         var input=use.Input;
         if(!fact.AllAliasesClosed || !Ref(fact.SourceReceipt) || fact.SourceReceipt!.Owner!=input.Producer ||
@@ -157,8 +157,9 @@ internal sealed partial class ReservationSessionV1
             FROM cp6_stock_posting_v1.executions e
             LEFT JOIN cp6_stock_posting_v1.results p ON (p.tenant_id,p.owner,p.terminal_id)=(e.tenant_id,e.terminal_owner,e.terminal_id)
             WHERE e.tenant_id={db.CurrentTenantId} AND e.producer={input.Producer} AND e.execution_key={input.ExecutionIdentity.Id}
-              AND e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+              AND (e.writer_xid IS NOT DISTINCT FROM pg_current_xact_id_if_assigned())={enlisted}
             """).SingleOrDefaultAsync(t);
+        if(enlisted && (original==null || fact.State!="EXECUTED"))return false;
         if(await store.Group(input.Producer,input.ExecutionIdentity.Id,t) is {} header)
         {
             var group=header.Value<RsvUseGroup>();
