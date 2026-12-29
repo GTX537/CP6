@@ -461,6 +461,250 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.Equal(predecessor.Reference, again.Basis.PreviousDecision.Reference);
         }
 
+        private static IqcSlotEntryV1 BasisSlot(IqcTaskViewV1 view, string from) =>
+            Assert.Single(view.Snapshot.SlotEntries, e => e.Slot.EpisodeId == null && e.Slot.MemberRange!.From == from);
+
+        private static async Task ReviewReading(DecisionFixture f, string from, string result = "VERIFIED",
+            bool self = false)
+        {
+            var view = await f.Author.ReadAsync(f.Task.Id, default);
+            var entry = BasisSlot(view, from);
+            await (self ? f.Author : f.Reviewer).ReviewAsync(Guid.NewGuid(), view.Id, view.Etag,
+                new(entry.Slot.Id, entry.Head!.Reference, result, "核对原始测量"), default);
+        }
+
+        private static async Task AmendReadings(DecisionFixture f, params string[] starts)
+        {
+            var view = await f.Author.ReadAsync(f.Task.Id, default);
+            await f.Author.MeasureBatchAsync(Guid.NewGuid(), view.Id, view.Etag, new(starts.Select(from =>
+            {
+                var entry = BasisSlot(view, from);
+                var head = entry.Head!;
+                return head.Original with { SlotId = entry.Slot.Id, ExpectedSlotRevision = entry.HeadRevision,
+                    Previous = head.Reference, MeasurementId = head.Reference.Id, Value = "MATCH", Reason = "核对原记录后更正" };
+            }).ToArray()), default);
+        }
+
+        private static async Task IssueAfterInterruption(DecisionFixture second, DecisionFixture third,
+            IqcObservationSnapshotV1 original, IqcSegmentV1[] segments)
+        {
+            var owner = third.Author;
+            var id = third.Task.Id;
+            await SubmitCycle(third);
+            var ready = await Approve(third, await Freeze(third, split: segments));
+            Assert.Equal("FULL_SNAPSHOT", ready.Packet!.Kind);
+            var send = Guid.NewGuid();
+            var receipt = await Decide(third, ready, send);
+            Assert.Equal(receipt, await Decide(third, ready, send));
+            var issued = (await owner.DispositionAsync(id, default)).LastDecision!;
+            var first = second.Task.Cycle!.Previous;
+            Assert.Equal((first.Reference, first.Stream, 2L), (issued.Previous, issued.Stream, issued.Sequence));
+            Assert.Equal(segments, issued.Partition);
+            Assert.Equal(75m, issued.Partition.Sum(s => decimal.Parse(s.To) - decimal.Parse(s.From)));
+            Assert.Equal("75", third.Task.Quantity);
+            Assert.Null((await owner.DispositionAsync(second.Task.Id, default)).LastDecision);
+            Assert.Equal(IqcEvidenceV1.Encode(original),
+                IqcEvidenceV1.Encode((await owner.ReadAsync(second.Task.Id, default)).Snapshot));
+            var db = third.Purchase.H.Db;
+            Assert.Equal(1, await db.Database.SqlQuery<int>($"""
+                SELECT count(*)::int AS "Value" FROM cp6_wms_iqc_v1.dispositions
+                WHERE task_id={id} AND state='DECIDED'
+                """).SingleAsync());
+            Assert.Equal(2, await db.Database.SqlQuery<int>($"""
+                SELECT count(*)::int AS "Value" FROM cp6_wms_iqc_v1.deliveries WHERE task_id={id}
+                """).SingleAsync());
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp0914_R2_interrupted_failures_resume_review_and_keep_every_revision()
+        {
+            await using var f = await CycleSource();
+            // 一次建样。依次为未核、退回、退回后改测未核、未核后改测已核、退回后改测已核。
+            string[] starts = ["0", "1", "2", "3", "4"];
+            f.Evidence.RequireNewFrom = starts;
+            var second = await StartCycle(f, (await Activate(f, await ApprovedCycleList(f), Guid.NewGuid())).TaskId!.Value);
+            var id = second.Task.Id;
+            Task<IqcTaskViewV1> Read() => f.Author.ReadAsync(id, default);
+            var doc = f.Professional.Document.Reference;
+            var at = DateTimeOffset.UtcNow.AddSeconds(-1);
+            foreach (var from in starts)
+            {
+                var view = await Read();
+                var slot = BasisSlot(view, from);
+                Assert.Null(slot.Head);
+                await f.Author.SampleAsync(Guid.NewGuid(), id, view.Etag, new(slot.Slot.Id, at, doc, doc, null), default);
+            }
+            var sampled = await Read();
+            await f.Author.MeasureBatchAsync(Guid.NewGuid(), id, sampled.Etag, new(starts.Select(from =>
+            {
+                var slot = BasisSlot(sampled, from);
+                return new IqcMeasurementInputV1(slot.Slot.Id, slot.Sample!.Id, 0, null, null, at, doc, doc, doc, [],
+                    "CATEGORICAL", "MISMATCH", null, null, null);
+            }).ToArray()), default);
+            foreach (var from in new[] { "1", "2", "4" }) await ReviewReading(second, from, "RETURN");
+            await AmendReadings(second, "2", "3", "4");
+            await ReviewReading(second, "3");
+            await ReviewReading(second, "4");
+            var original = await Read();
+            await ApplyLeafVoid(f, 2, [new("0","20"),new("45","100")], [new("20","40"),new("40","45")]);
+            Assert.Equal("IQC_CYCLE_CHANGED", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                ReviewReading(second, "0"))).Message);
+            f.Evidence.RequireNewFrom = [];
+            var list = await ApprovedCycleList(second);
+            var version = await f.Author.ReadReassessmentAsync(id, list.Revision, default);
+            var lines = version.Input.Lines;
+            Assert.Equal(3, lines.New.Count(n => n.Action == "CARRY_PENDING"));
+            Assert.False(lines.Matches(lines with { New = lines.New.Select(n => n.Action == "CARRY_PENDING"
+                ? n with { Action = "REUSE" } : n).ToArray() }));
+            var third = await StartCycle(second, (await Activate(second, list, Guid.NewGuid())).TaskId!.Value);
+            var current = await f.Author.ReadAsync(third.Task.Id, default);
+            Assert.Equal(72, current.Snapshot.VerifiedSlots);
+            Assert.Equal("IQC_CYCLE_CHANGED", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                f.Author.ReassessmentOptionsAsync(id, default))).Message);
+            foreach (var from in starts)
+            {
+                var old = BasisSlot(original, from);
+                var entry = BasisSlot(current, from);
+                Assert.Equal(IqcEvidenceV1.Encode(old with { Slot = entry.Slot }), IqcEvidenceV1.Encode(entry));
+                var line = Assert.Single(lines.Old, l => l.OldSlot == old.Slot.Id);
+                var action = from is "3" or "4" ? "REUSE" : "CARRY_PENDING";
+                Assert.Equal((action, entry.Slot.Id), (line.Action, line.NewSlot!.Value));
+                Assert.Equal(action, Assert.Single(lines.New, n => n.OldSlot == old.Slot.Id).Action);
+                Assert.Equal(old.CurrentReview?.Id, line.Review);
+                Assert.Equal(action == "REUSE" ? "FAIL" : null, line.ReuseEvaluation);
+                Assert.Equal("IQC_FAILED_OBSERVATION_REQUIRED", Assert.Throws<OrderPriceCorrectionException>(() =>
+                    IqcInspectionOwnerV1.ReassessmentLines(second.Task, version.Basis with { RequireNew = [entry.Slot.Id] })).Message);
+                if (old.History.Length == 1) continue;
+                var failure = Assert.Single(line.PriorFailures!);
+                Assert.Equal(old.History[0].Reference, failure.Measurement);
+                using var encoded = JsonDocument.Parse(IqcEvidenceV1.Encode(failure));
+                Assert.Equal(from == "3" ? "UNREVIEWED" : "RETURN",
+                    encoded.RootElement.GetProperty("reviewDisposition").GetString());
+                Assert.Equal(old.Reviews.FirstOrDefault(r => r.Measurement == failure.Measurement)?.Id,
+                    encoded.RootElement.GetProperty("review").Deserialize<Guid?>());
+            }
+            IqcSegmentV1[] expected = [new("0","5","REJECTED"), new("5","20","ACCEPTED"), new("45","90","ACCEPTED"), P80[2]];
+            Assert.Equal("IQC_RESULT_INCOMPLETE", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => SubmitCycle(third))).Message);
+            Assert.Equal("IQC_OBSERVATION_SET_CHANGED", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                Freeze(third, split: expected))).Message);
+            var unsent = await f.Reviewer.DispositionAsync(third.Task.Id, default);
+            Assert.Null(unsent.Packet);
+            Assert.Equal(404, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                f.Reviewer.DecideAsync(Guid.NewGuid(), third.Task.Id, unsent.Etag,
+                    new(unsent.Revision, Guid.NewGuid(), current.Snapshot.Digest, "FULL_SNAPSHOT"), default))).Status);
+            Assert.Equal("SEGREGATION_VIOLATION", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                ReviewReading(third, "0", self: true))).Message);
+            await ReviewReading(third, "0");
+            await AmendReadings(third, "1");
+            await ReviewReading(third, "1");
+            await ReviewReading(third, "2");
+            var verified = await f.Author.ReadAsync(third.Task.Id, default);
+            Assert.Equal(75, verified.Snapshot.VerifiedSlots);
+            foreach (var from in starts)
+            {
+                var entry = BasisSlot(verified, from);
+                Assert.Equal("VERIFIED", entry.CurrentReview!.Disposition);
+                Assert.Equal(BasisSlot(original, from).History[0].Reference, entry.History[0].Reference);
+                Assert.Equal("FAIL", entry.History[0].Evaluation);
+            }
+            Assert.Equal(BasisSlot(verified, "1").Slot.Id, BasisSlot(verified, "1").Head!.SlotId);
+            // 从同一已提交快照分支推演再次中断。带入后直接复核和改测后复核的两种槽都能另建复测组。
+            var h = f.Purchase.H;
+            await using (var tx = await h.Db.Database.BeginTransactionAsync())
+            {
+                var state = await new IqcInspectionStoreV1(h.Db, ScopeEnvironment).Read(third.Task, default);
+                var reviewer = f.Professional.First;
+                var cut = new IqcProfessionalCutV1(h.Tenant, ScopeEnvironment, reviewer, tx, doc.Digest,
+                    doc, h.User, reviewer, true, null, null);
+                foreach (var from in new[] { "0", "1" })
+                {
+                    var slot = BasisSlot(verified, from).Slot.Id;
+                    state = state.Append(state.CreateEpisode(new(slot, state.Snapshot().Digest, doc),
+                        state.Slot(slot), reviewer, cut));
+                }
+                var again = IqcInspectionOwnerV1.ReassessmentLines(third.Task, version.Basis with
+                {
+                    TaskId = third.Task.Id, Snapshot = state.Snapshot(),
+                    Slots = third.Task.BaseSlots.Select(s => s with { Id = Guid.NewGuid() }).ToArray()
+                });
+                Assert.Equal(2, again.ExcludedRetests!.Length);
+                Assert.Equal(15, again.Old.Count(l => l.ReuseEvaluation == "FAIL"));
+                await tx.RollbackAsync();
+            }
+            await IssueAfterInterruption(second, third, original.Snapshot, expected);
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp0914_R2_interrupted_retests_keep_references_and_exclude_void_members()
+        {
+            await using var f = await CycleSource();
+            var second = await StartCycle(f, (await Activate(f, await ApprovedCycleList(f), Guid.NewGuid())).TaskId!.Value);
+            var id = second.Task.Id;
+            Task<IqcTaskViewV1> Read() => f.Author.ReadAsync(id, default);
+            var doc = f.Professional.Document.Reference;
+            // 复测基础读数来自首检旧槽。90 未测，96 未核，97 未裁决，91 未测和 92 已裁决随整件作废。
+            foreach (var from in new[] { "90", "96", "97", "91", "92" })
+            {
+                var view = await Read();
+                var slot = BasisSlot(view, from);
+                Assert.NotEqual(slot.Slot.Id, slot.Head!.SlotId);
+                await f.Reviewer.ActivateEpisodeAsync(Guid.NewGuid(), id, view.Etag,
+                    new(slot.Slot.Id, view.Snapshot.Digest, doc), default);
+                if (from is "90" or "91") continue;
+                view = await Read();
+                var episode = Assert.Single(view.Snapshot.Episodes, e => e.BaseSlotId == slot.Slot.Id);
+                await f.Author.MeasureBatchAsync(Guid.NewGuid(), id, view.Etag,
+                    new(episode.SlotIds.Select(s => slot.Head.Original with { SlotId = s, Value = "MATCH" }).ToArray()), default);
+                if (from == "96") continue;
+                foreach (var child in episode.SlotIds)
+                {
+                    view = await Read();
+                    var head = view.Snapshot.SlotEntries.Single(s => s.Slot.Id == child).Head!;
+                    await f.Reviewer.ReviewAsync(Guid.NewGuid(), id, view.Etag, new(child, head.Reference, "VERIFIED", "核实复测"), default);
+                }
+                if (from != "92") continue;
+                view = await Read();
+                await f.Reviewer.RuleEpisodeAsync(Guid.NewGuid(), id, view.Etag, new(episode.Id, view.Snapshot.Digest, doc, null), default);
+            }
+            var original = await Read();
+            await ApplyLeafVoid(f, 2, [new("0","20"),new("40","91"),new("96","100")], [new("20","40"),new("91","96")]);
+            var list = await ApprovedCycleList(second);
+            var version = await f.Author.ReadReassessmentAsync(id, list.Revision, default);
+            Assert.Equal(IqcEvidenceV1.Encode(original.Snapshot), IqcEvidenceV1.Encode(version.Basis.Snapshot));
+            using var input = JsonDocument.Parse(IqcEvidenceV1.Encode(version.Input.Lines));
+            var excluded = input.RootElement.GetProperty("excludedRetests").EnumerateArray().ToArray();
+            Assert.Equal(5, excluded.Length);
+            foreach (var episode in original.Snapshot.Episodes)
+            {
+                var excludedGroup = Assert.Single(excluded, row => row.GetProperty("episodeId").GetGuid() == episode.Id);
+                Assert.Equal(episode.SlotIds, excludedGroup.GetProperty("slotIds").Deserialize<Guid[]>());
+                var from = original.Snapshot.SlotEntries.Single(s => s.Slot.Id == episode.BaseSlotId).Slot.MemberRange!.From;
+                Assert.Equal(from is "91" or "92" ? "VOID" : "INCOMPLETE_RETEST", excludedGroup.GetProperty("reason").GetString());
+            }
+            var parent = BasisSlot(original, "90");
+            var wrong = parent.Head! with { SlotId = Guid.NewGuid() };
+            var broken = original.Snapshot with { SlotEntries = original.Snapshot.SlotEntries.Select(e =>
+                e.Slot.Id == parent.Slot.Id ? e with { Head = wrong, History = [wrong] } : e).ToArray() };
+            Assert.Equal("IQC_RETEST_INCOMPLETE", Assert.Throws<OrderPriceCorrectionException>(() =>
+                IqcInspectionOwnerV1.ReassessmentLines(second.Task, version.Basis with { Snapshot = broken })).Message);
+            Assert.Equal("IQC_RETEST_REUSE_UNSUPPORTED", Assert.Throws<OrderPriceCorrectionException>(() =>
+                IqcInspectionOwnerV1.ReassessmentLines(second.Task, version.Basis with { Context = second.Task.Context })).Message);
+            foreach (var entry in original.Snapshot.SlotEntries.Where(e => e.Slot.EpisodeId != null && e.Head != null))
+            {
+                var line = Assert.Single(version.Input.Lines.Old, l => l.OldSlot == entry.Slot.Id);
+                Assert.Equal(("EXCLUDE", entry.Head!.Reference, entry.CurrentReview?.Id), (line.Action, line.Measurement, line.Review));
+                Assert.Equal(entry.Slot.MemberRange!.From == "92" ? "VOID" : "INCOMPLETE_RETEST", line.Reason);
+            }
+            var third = await StartCycle(second, (await Activate(second, list, Guid.NewGuid())).TaskId!.Value);
+            var next = await f.Author.ReadAsync(third.Task.Id, default);
+            Assert.Empty(next.Snapshot.Episodes);
+            Assert.Empty(next.Snapshot.Rulings);
+            Assert.Equal(75, next.Snapshot.VerifiedSlots);
+            Assert.Equal(5, next.Snapshot.SlotEntries.Count(s => s.Head!.Evaluation == "FAIL"));
+            await IssueAfterInterruption(second, third, original.Snapshot,
+                [P80[0], P80[1], new("90","91","REJECTED"), new("96","100","REJECTED")]);
+        }
+
         // 不改历史行。仅在前驱的处置查询中模拟多一次业务重开，保持事件总数、末次重开和双包不变。
         private sealed class CycleDrift : DbCommandInterceptor
         {
@@ -551,8 +795,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                         Assert.Equal("IQC_REASSESSMENT_CHANGED", denied.Message);
                     }
                     if (fault == "DECIDE") Assert.Equal((403, "IQC_PROFESSIONAL_AUTHORITY_REVOKED"), (denied.Status, denied.Message));
-                    if (fault == "METHOD") Assert.Contains(denied.Message,
-                        new[] { "IQC_OBSERVATION_PROGRAM_UNPROVEN", "IQC_REUSE_METHOD_MISMATCH" });
+                    if (fault == "METHOD") Assert.Equal("IQC_REUSE_METHOD_MISMATCH", denied.Message);
                     probe.EarlierReopen = null;
                     f.Evidence.ChangedMethod = false;
                     f.Evidence.RevokedAction = null;
@@ -579,9 +822,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.Equal(before, await Effects());
             await ApplyLeafVoid(f, 2, [new("0","20"),new("45","100")], [new("20","40"),new("40","45")]);
             before = await Effects();
-            foreach (Func<Task> stale in new Func<Task>[] { ActivateOld, FreezeNext, Send })
+            foreach (var (stale, reason) in new (Func<Task>, string)[]
             {
-                await Assert.ThrowsAsync<OrderPriceCorrectionException>(stale);
+                (ActivateOld, "IQC_REASSESSMENT_PREDECESSOR_REQUIRED"),
+                // 冻结重新读取标签，签发仍持作废前的批准包，先被处置版本门拒绝。
+                (FreezeNext, "IQC_CYCLE_CHANGED"), (Send, "IQC_DISPOSITION_CHANGED")
+            })
+            {
+                Assert.Equal(reason, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(stale)).Message);
                 Assert.Equal(before, await Effects());
             }
             Assert.Equal(originals, await CycleOriginals(f));

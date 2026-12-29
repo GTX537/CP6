@@ -30,6 +30,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         private sealed partial class SimulatedIqcObservations : IIqcReassessmentSourceV1
         {
             internal bool RequireFirstNew;
+            internal string[] RequireNewFrom = [];
             internal bool RuleUnavailable;
             internal bool WrongRuleOwner;
             public string RuleOwner => "SIMULATED_IQC_REUSE";
@@ -49,7 +50,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 var rule = new EngineeringSourceRefV1(WrongRuleOwner ? "OTHER" : RuleOwner, source.Id, "1",
                     IqcEvidenceV1.Digest(new { source, request.InputDigest, RequireFirstNew }));
                 return Task.FromResult<IqcReuseCutV1?>(new(h.Tenant, environment, "REAL", actor,
-                    db.Database.CurrentTransaction!, request.InputDigest, rule, RequireFirstNew ? [request.Selection[0].Id] : []));
+                    db.Database.CurrentTransaction!, request.InputDigest, rule, RequireFirstNew ? [request.Selection[0].Id] :
+                        request.Selection.Where(s => RequireNewFrom.Contains(s.MemberRange!.From)).Select(s => s.Id).ToArray()));
             }
         }
 

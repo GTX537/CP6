@@ -246,7 +246,7 @@ internal sealed class IqcObservationStateV1(IqcFrozenTaskV1 task, IReadOnlyList<
             RulingCovers(e, r, slots)))).ToArray();
         var verified = slots.Count(s => s.CurrentReview?.Disposition == "VERIFIED" && s.Head?.Evaluation != "UNKNOWN");
         var state = verified != slots.Length ? "INCOMPLETE" : current.Any(x => x.Ruling == null) ? "INCONCLUSIVE"
-            : current.Any(x => x.Ruling?.Outcome == "UNACCEPTABLE") || slots.Any(s => s.History.Any(m => m.Evaluation == "FAIL") &&
+            : current.Any(x => x.Ruling?.Outcome == "UNACCEPTABLE") || slots.Any(s => HasFailure(s) &&
                 !current.Any(x => x.Ruling?.Outcome == "ACCEPTABLE" &&
                     (x.Episode.BaseSlotId == s.Slot.Id || x.Episode.Id == s.Slot.EpisodeId))) ? "FAIL" : "REVIEWED";
         var snapshot = new IqcObservationSnapshotV1(task.Id, ObservationRevision, slots.Length, verified, state,
@@ -259,6 +259,8 @@ internal sealed class IqcObservationStateV1(IqcFrozenTaskV1 task, IReadOnlyList<
         }) };
     }
 
+    internal static bool HasFailure(IqcSlotEntryV1 entry) => entry.History.Any(m => m.Evaluation == "FAIL");
+
     internal static bool RulingCovers(IqcEpisodeV1 episode, IqcRulingV1 ruling, IqcSlotEntryV1[] slots)
     {
         var group = slots.Where(s => s.Slot.Id == episode.BaseSlotId || s.Slot.EpisodeId == episode.Id).ToArray();
@@ -269,9 +271,10 @@ internal sealed class IqcObservationStateV1(IqcFrozenTaskV1 task, IReadOnlyList<
     private IqcSlotEntryV1[] Entries()
     {
         var reused = task.Cycle?.Reuse.ToDictionary(e => e.Slot.Id);
+        var pending = task.Cycle?.Pending?.ToDictionary(e => e.Slot.Id);
         var samples = events.Select(e => e.Sample).OfType<IqcSampleV1>().ToDictionary(s => (s.MemberId, s.Point));
         // 样本按成员和测点共享。仅复用获批的样本身份，待测特性仍须单独采集读数并复核。
-        foreach (var prior in task.Cycle?.Reuse ?? [])
+        foreach (var prior in task.Cycle?.Inherited() ?? [])
         {
             var address = (prior.Slot.MemberId, prior.Slot.Point);
             if (prior.Sample is not { } sample || sample.MemberId != address.MemberId || sample.Point != address.Point ||
@@ -294,9 +297,16 @@ internal sealed class IqcObservationStateV1(IqcFrozenTaskV1 task, IReadOnlyList<
                         throw Invalid("IQC_REUSE_IMMUTABLE", 409);
                     return prior;
                 }
-                var history = measurements[slot.Id].ToArray();
+                // 带入的历史只读。更正以新槽号追加，测量号和版本链仍从带入的读数继续。
+                var carried = pending?.GetValueOrDefault(slot.Id);
+                if (carried != null && (carried.Slot != slot || carried.Head == null ||
+                    carried.CurrentReview?.Disposition == "VERIFIED" || !HasFailure(carried)))
+                    throw Invalid("IQC_REUSE_IMMUTABLE", 409);
+                var history = carried == null ? measurements[slot.Id].ToArray()
+                    : [..carried.History, ..measurements[slot.Id]];
                 var head = history.LastOrDefault();
-                var recorded = head == null ? [] : reviews[head.Reference.Id].ToArray();
+                var recorded = head == null ? [] : carried == null ? reviews[head.Reference.Id].ToArray()
+                    : [..carried.Reviews, ..reviews[head.Reference.Id]];
                 var sample = samples.GetValueOrDefault((slot.MemberId, slot.Point));
                 if (reused != null && sample != null && sample.MemberEvidence != slot.MemberEvidence)
                     throw Invalid("IQC_MEMBER_UNPROVEN");

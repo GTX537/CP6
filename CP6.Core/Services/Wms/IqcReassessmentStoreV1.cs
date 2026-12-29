@@ -10,14 +10,20 @@ using Microsoft.EntityFrameworkCore.Storage;
 
 namespace CP6.Core.Services.Wms;
 
-public sealed record IqcPriorFailureV1(EngineeringSourceRefV1 Measurement, Guid Review);
+// 旧清单的非空复核号已代表 VERIFIED。仅未核或退回的历史失败另写状态。
+public sealed record IqcPriorFailureV1(EngineeringSourceRefV1 Measurement, Guid? Review,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReviewDisposition = null);
 // Evaluation 始终对应最新测量。只有沿用行才有 ReuseEvaluation，旧版缺项仍可按原摘要查回。
 public sealed record IqcOldSlotChoiceV1(Guid OldSlot, Guid Sample, EngineeringSourceRefV1 Measurement,
     Guid? Review, string Evaluation, string Action, Guid? NewSlot, string Reason,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReuseEvaluation = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IqcPriorFailureV1[]? PriorFailures = null);
 public sealed record IqcNewSlotChoiceV1(Guid Slot, string Action, Guid? OldSlot);
-public sealed record IqcReassessmentLinesV1(IqcOldSlotChoiceV1[] Old, IqcNewSlotChoiceV1[] New)
+// 未测的复测槽没有测量行，仍按组列出全部槽号。完整观察、复核和裁决留在同一清单的依据快照。
+public sealed record IqcExcludedRetestV1(Guid EpisodeId, Guid BaseSlotId, EngineeringSourceRefV1 OriginalHead,
+    EngineeringSourceRefV1 Approval, Guid[] SlotIds, string Reason);
+public sealed record IqcReassessmentLinesV1(IqcOldSlotChoiceV1[] Old, IqcNewSlotChoiceV1[] New,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IqcExcludedRetestV1[]? ExcludedRetests = null)
 {
     // 与冻结内容使用同一规范编码，按值比较有序的逐槽行及其嵌套历史引用。
     internal bool Matches(IqcReassessmentLinesV1? submitted) =>

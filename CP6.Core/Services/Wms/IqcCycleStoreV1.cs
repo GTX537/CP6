@@ -16,7 +16,11 @@ public sealed record IqcCycleCheckV1(string State, string? Reason, IqcTaskReceip
 internal sealed record IqcCycleV1(long Number, Guid Root, IqcReassessmentReceiptV1 Approval,
     EngineeringSourceRefV1 Authority, EngineeringSourceRefV1 Rule, string HeadDigest,
     GoodsReceiptRangeResolutionV1 Range, IqcDecisionV1 Previous, IqcSlotEntryV1[] Reuse,
-    DateTimeOffset From, DateTimeOffset Until);
+    DateTimeOffset From, DateTimeOffset Until,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IqcSlotEntryV1[]? Pending = null)
+{
+    internal IEnumerable<IqcSlotEntryV1> Inherited() => Reuse.Concat(Pending ?? []);
+}
 
 internal static class IqcCycleStoreV1
 {
@@ -36,13 +40,14 @@ internal static class IqcCycleStoreV1
             throw new OrderPriceCorrectionException("IQC_REASSESSMENT_CHANGED", 409);
         var old = basis.Snapshot.SlotEntries.ToDictionary(s => s.Slot.Id);
         var slots = basis.Slots.ToDictionary(s => s.Id);
-        var reuse = selection.New.Where(n => n.Action == "REUSE")
+        IqcSlotEntryV1[] Selected(string action) => selection.New.Where(n => n.Action == action)
             .Select(n => old[n.OldSlot!.Value] with { Slot = slots[n.Slot] }).ToArray();
+        var pending = Selected("CARRY_PENDING");
         var scope = context.Binding.Scope;
         var cycle = new IqcCycleV1(checked((task.Cycle?.Number ?? 1) + 1), task.Cycle?.Root ?? task.Id,
             approved.Receipt, approved.Authority, basis.ReuseRule, basis.HeadDigest, basis.Range, basis.PreviousDecision,
-            reuse, commercial.ValidFrom > scope.From ? commercial.ValidFrom : scope.From,
-            commercial.ValidTo < scope.Until ? commercial.ValidTo : scope.Until);
+            Selected("REUSE"), commercial.ValidFrom > scope.From ? commercial.ValidFrom : scope.From,
+            commercial.ValidTo < scope.Until ? commercial.ValidTo : scope.Until, pending.Length == 0 ? null : pending);
         var local = QualityPolicyRules.Ranges(context.LocalRanges);
         return task with
         {
