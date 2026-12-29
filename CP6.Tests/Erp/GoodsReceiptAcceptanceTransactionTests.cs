@@ -31,13 +31,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
         // 用另一条数据库连接建立完整 Owner。可指定另一名人员，专业来源仍认原签发人与复核人。
         private static (GoodsReceiptAcceptanceV1 Owner, SimulatedIqcObservations Evidence) AcceptancePeer(DecisionFixture f,
-            CP6.Core.EFDbContext.CP6Context db, Guid? actor = null)
+            CP6.Core.EFDbContext.CP6Context db, Guid? actor = null, GrResumeIdentityV1? worker = null,
+            GrResumeSignalsV1? signals = null)
         {
             var p = f.Purchase;
             var h = p.H with { Db = db };
             var person = actor is { } id ? DecisionActor(h, id) : h;
-            var (_, _, gr) = Owners(person, db, p.Catalog, p.Professional);
-            var authority = IqcAuthority(person);
+            var (_, _, gr) = Owners(person, db, p.Catalog, p.Professional, worker);
+            var authority = IqcAuthority(person, worker: worker);
             var sequence = new WmsSequenceService(db);
             var inbound = new InboundService(db, sequence, new StockMovementService(db, sequence, owner: authority),
                 owner: authority, receiptSources: new([gr])).ReceiptProtocol;
@@ -49,7 +50,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var qap = IqcPolicyOwner(h, f.Professional, gr, family, new IqcQualityResultReaderV1(db, authority, [observations]),
                 new StockIqcResultSourceV1(db, authority, ScopeFence(h)));
             var iqc = new IqcInspectionOwnerV1(db, authority, ScopeFence(h), gr, inbound, qap, observations);
-            return (new GoodsReceiptAcceptanceV1(db, authority, ScopeFence(h), gr, iqc), observations);
+            return (new GoodsReceiptAcceptanceV1(db, authority, ScopeFence(h), gr, iqc) { ResumeSignals = signals }, observations);
         }
 
         private sealed class AcceptanceLockTrace : DbCommandInterceptor

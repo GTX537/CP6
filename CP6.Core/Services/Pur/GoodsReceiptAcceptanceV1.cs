@@ -32,7 +32,7 @@ public sealed partial class GoodsReceiptAcceptanceV1(CP6Context db, OperationsOw
         {
             try { return await operation(ct); }
             catch (Exception e) when (e.GetBaseException() is PostgresException { SqlState: "40001" or "40P01" } or
-                PostgresException { SqlState: "23505", SchemaName: "cp6_pur_gr_v1", TableName: "quality_inbox" or "acceptance_commands" })
+                PostgresException { SqlState: "23505", SchemaName: "cp6_pur_gr_v1", TableName: "quality_inbox" or "acceptance_commands" or "acceptance_claims" })
             {
                 ct.ThrowIfCancellationRequested();
                 if (attempt >= 3) throw new OrderPriceCorrectionException("TECHNICAL_RETRY", 503, e);
@@ -48,9 +48,19 @@ public sealed partial class GoodsReceiptAcceptanceV1(CP6Context db, OperationsOw
         var gate = await owner.AuthorityAsync(OperationsOwnerV1.InboundQc, "query", ct);
         IqcInspectionOwnerV1.RequireTaskScope(gate);
         var reader = new OperationsAccessV1(db, owner, gate) { HoldsWriteFence = action != null };
-        await purchase.RequireInspection(reader, action, ct);
-        reader.AtCommit(t => purchase.RequireInspection(reader, action, t));
+        await Require(ct);
+        reader.AtCommit(Require);
         return reader;
+
+        async Task Require(CancellationToken t)
+        {
+            await purchase.RequireInspection(reader, action, t);
+            if (resumeIdentity == null) return;
+            // 补链、领取和应用是独立事务。每笔写入前都先核足整条续办路径的动作。
+            await resumeIdentity.RequireScope(db, reader.ActorId, scope.EnvironmentId, t);
+            if (action != "acceptance.apply") await purchase.RequireInspection(reader, "acceptance.apply", t);
+            if (action != "ingest.quality") await purchase.RequireInspection(reader, "ingest.quality", t);
+        }
     }
 
     private async Task<T> Visit<T>(string? action, Func<OperationsAccessV1, string, CancellationToken, Task<T>> operation,
@@ -176,8 +186,8 @@ public sealed partial class GoodsReceiptAcceptanceV1(CP6Context db, OperationsOw
         var fact = previous;
         GrVerifiedDecisionV1[] verified = [];
         if (context.Sources.Length == 0) await purchase.RequireEmptyScope(held, receipt, t);
-        else if (same) await iqc.HoldCommercialReadAsync(db, reader, held, context.Sources, t);
-        else verified = await iqc.HoldCommercialAsync(db, reader, held, context.Sources, t);
+        else if (same) await iqc.HoldCommercialReadAsync(db, reader, held, receipt, context.Sources, t);
+        else verified = await iqc.HoldCommercialAsync(db, reader, held, receipt, context.Sources, t);
         if (!same)
         {
             fact = GoodsReceiptReductionV1.Reduce(receipt, verified, previous);
@@ -189,11 +199,24 @@ public sealed partial class GoodsReceiptAcceptanceV1(CP6Context db, OperationsOw
         await Store.Record(reader.ActorId, intent, result, t);
         await owner.ValidateFinalAuthorityAsync(reader, check.ActorId, t);
         await scope.ValidateAsync(lease, t);
-        if (claim != null) await Store.RequireLease(claim, reader.ActorId, t);
         var finalCut = await Receipts.Capture(t);
         if ((await purchase.LockedScope(held, finalCut, t)).ScopeTag != receipt.ScopeTag ||
             (await Store.Fact(id, null, finalCut, t))?.Id != previous?.Id ||
             await IngressState(id, context.Originals, finalCut, t) != context.Ingress) throw Conflict();
+        if (verified.Any(v => v.Trace != null))
+        {
+            // 最后一次等待之后，按同一个数据库时点复核。技术政策期限核全部叶。商业窗口已并入重检周期，
+            // 只约束本次新采用的重检结论。锁后读到的上一份事实已记入同一来源的叶，采用时已核过期限。
+            // 未受影响的叶与未更正收货相同，商业窗口只须覆盖收货发生时点。
+            var recorded = previous?.Lines.Where(l => l.Source != null).ToDictionary(l => l.PartId, l => l.Source);
+            var now = await db.Database.SqlQueryRaw<DateTimeOffset>(
+                "SELECT pg_catalog.clock_timestamp() AS \"Value\"").SingleAsync(t);
+            if (verified.Any(v => now < v.Task.Context.Binding.Scope.From || now >= v.Task.Context.Binding.Scope.Until ||
+                v.Task.Cycle is { } cycle && recorded?.GetValueOrDefault(v.Task.Part) != v.Source &&
+                (now < cycle.From || now >= cycle.Until)))
+                throw Error("IQC_CYCLE_EXPIRED", 409);
+        }
+        if (claim != null) await Store.RequireLease(claim, reader.ActorId, t);
         await Commit(tx, t);
         return result;
     }, ct);
