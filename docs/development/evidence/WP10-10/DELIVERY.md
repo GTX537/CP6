@@ -1,3 +1,210 @@
+# WP10-10 正式调拨乙一段
+
+本轮 DEV-4 从 `d2c612bf623cee29c9448aacef4b4b0d391c660c` 续接甲段。核实主线 `c4f0c253019638ee31037ff2994c4d5cf9d78bcf`。证据根为 `D:/CP6-test-artifacts/WP10-10/b1-20261229T014405Z/`。本节覆盖甲段报告所说的乙一段交接，甲段原记录和后继表保留。
+
+## 现场指令、准备与执行
+
+[决定入口](../../../../CP6.WebApi/Controllers/Wms/TransferManagedRequestController.cs) 的同一封闭正文增加 ISSUE、PREPARE、EXECUTE 三个动作值。StageId 必填，Lines 为空。正文不接收预留、计划、价款、完成量或回执。首次提交仍以正文 OperationId 和请求头 Idempotency-Key 的同一 UUID 为准。修订、强标签和内容摘要来自当前请求。签发返回固定的 PrepareOperationId 与 ExecuteOperationId，未明或断线按各自原号走 GET operations，禁止改用其他编号。缺少来源登记时不能签发。
+
+|步骤|生效依据|持久结果与恢复|
+|---|---|---|
+|签发|有 managed-issue 权限，对已批准且已分配阶段签发。核原批准人当前权限、登记环境、现场设备、扫描、执行人、阶段全部片段、真实根位置、库存清单、容量和预留清单。|阶段为 ISSUED。相同操作返回原件。同主体同文换号只写别名，返回首签原件。改稿冲突。|
+|准备|managed-prepare 和原指令执行人。用已提交的实际占用双向核对，按原名册、版本和段映射登记并保护整组。无预留选择也反查实际占用。|阶段为 PREPARED。保留准备前冻结的清单、请求、容量、转换、使用组、两个原号和预留逐笔引用。保守占用记入 Unknown，不能按未发生直接关闭。准备不挪动实物或扣第二次预留。|
+|执行|managed-execute、库存 edit 及各参加者当前权限。保留唯一原生库存写根，使用 PostSourceWithinOwnerAsync，核对当笔 writer_xid、命令、库存原件原文、语义摘要、每行真实数量和双腿。|阶段为 COMPLETED，库存为 POSTED。完成量按实际回执 Roots 合计。来源、预留执行结果、质量使用、容量、审计与阶段同一外层提交。确定回滚的 40001 或 40P01 仅整笔重试一次。|
+|查回|按当前请求 query、库存 query、原主体、环境、部门、地点、库存历史行和流水披露。先核可见性，再判异体。|仅原编号日志与准确已提交修订相符才披露。新写权限撤回不抹去原件。请求现状可单独显示与库存事件精确对应的 Planning 收件证据。RECEIVED 仅表示已收，不能触发库存重做或推断已应用。|
+|停止|managed-stop。准备前仍可停止，准备后拒绝简单停止。已完成段保持完成。|整单关闭时在原预算锁内释放整行中的未执行份额。部分完成时关闭整行原绑定并重绑准确完成段，全部完成时保留原绑定。后续同一签发范围只能申请剩余段。库存根能否再移动取决于真实库存落点。|
+
+## 锁次序与准入
+
+签发、准备和执行的根均为 OperationsOwnerV1 的 Stock/query 写事务，调拨 query 是同一根的派生参加者。普通读回和停止保留甲段 TransferRequest 根。两种根共用认证根、运营表有序写门与主数据门。其后依次取得 Scope 根及租约、环境门、原号锁、请求和原批准者与签发者披露、站点及单位、商品目录、预算键全序。只读查回不取命令和预算锁。重放跳过新写准入。停止只走预算收窄路径。
+
+准备对已提交原件执行 ReservationSessionV1.CheckStage、ReservationUseGateV1.Admit 与实际名册复核。在预留表门内写入整组、原槽、逐份登记和保护，持容量来源及目录门复验两端、父链和转换。准备事务不取采购前缀。各登记只随外层提交，读原件始终排除当前顶层事务写入。库存执行是新的单一事务，不能把准备写集当成已提交事实。
+
+执行在调拨前缀后沿 WP10-60/61 原序。位置和启用证明 → PO、RFQ、PR、到货、GR → 执行与收货共用的库存关系和按物理键排序的地址 → IN 来源和请求、FX、税 → 工程和专业资格 → 共享目录及政策头 → 按 Part 锁任务和缺位 → 预留名册、库存预取和容量域。已持的物理锁按既有登记复用，后序复核不补前序锁。所有调拨写者先过同一个公共写门，采购、检验及库存参加者不反向取得调拨命令或预算锁。原生事务、连接、租户和写根由原校验执行。末次授权和来源回读后用数据库时点核对整组时限。
+
+生产没有默认签发机构。隔离夹具模拟签发的本地业务规则、现场事实、专业授权及计量来源，沿用 WP10-60 的隔离采购和地点证明。生产代码只读这些来源合同，不提供客户端自证途径。收件测试由隔离夹具代表下游独立签发主日志收件原件。没有调用真实 Planning 应用、部署、发布、真实库迁移或远程 Actions。
+
+## 部署前逐入口权限清单
+
+甲段下方的公共表图、商品来源及条件分支为本表公共部分。每项模式都核 USAGE，读表核 SELECT，行锁另核至少一列 UPDATE，SHARE 和 SHARE ROW EXCLUSIVE 按 PostgreSQL 18 核 MAINTAIN 或相应写权，普通函数含内层调用核 EXECUTE。写触发器按实表登记检查，内部的调用者权限单独核对。夹具为隔离库授权，不能用作生产授权脚本。
+
+|入口|所需公共部分与新增条件|写入、锁、函数|
+|---|---|---|
+|签发|甲段公共读写与分配的全部来源，另读 cp6_stock_posting_v1.root_identities、root_legs、legs、pool_writes、executions 和签发方的计划、登记、容量证明。|原号与预算咨询锁。插入 cp6_transfer_request_v1.managed_versions 和 cp6_main_owner_v1.operations。重发别名只插入后者。见下文公共触发器。|
+|准备|签发同组，另核 wms-stock 的 rsv-read、rsv-use-register、rsv-use-close 和名册签发者当前权。有 Claim 才写使用。无 Claim 也读实物控制区间。|cp6_reservation_v1.entries、commands、demand_map、outbox 取 SHARE ROW EXCLUSIVE，entries、commands、outbox 及主日志 INSERT。读控制范围、原件、名册、控制头、部署和版本。容量来源行锁，cp6_capacity_v1.domains 读和 SHARE。插入调拨版本和日志。|
+|执行|公共门、签发与使用组读。另核库存 edit，真实写入与流水权限、原名册签发权、rsv-read 和 rsv-use-close、采购和质量原件的当前披露权。|见本节采购与库存全表。预算 UPDATE revision，预留 entries、commands、outbox 追加 EXECUTED。插入调拨版本与主日志。|
+|查回|公共读门和环境、当前对象、原日志与版本。已签发时读库存历史行，完成后读 T_StockTransaction。当前请求另读 cp6_stock_posting_v1.outbox 及对应下游日志。|读路径无原号、预算及库存地址锁，无结果写入。原号重放仍走公共写门与原号锁。未配置下游签发时不显示收件结论。|
+|停止|查回所需的对象和历史范围，甲段预算原件，完整和部分完成分别处理。|原号锁、预算锁。部分完成需 budgets UPDATE、bindings UPDATE 和 INSERT、evidence_ids INSERT，budget_guard、binding_guard、claim_evidence_id 及下方区间函数。追加版本和主日志。|
+
+### 采购与库存全表
+
+下列清单与甲段公共表、商品条件表合用，适用准备或执行时逐一核对。适用模式包括 public 和下列每个 cp6_* 前缀。readiness 中只解析对象也须有相应模式 USAGE。嵌套调用用当前数据库的函数签名核查，触发器由数据库触发，不向普通角色直授触发函数。只有明确的写集需要 INSERT 或 UPDATE。公共图和目录取表锁的权限不能由只读假定。
+
+- 所有写入口沿用 `cp6_authentication_v1.acquire() → cp6_platform_admin_guard_v1.acquire()`、`cp6_scope_authorization_v1.writers_ready()`、`cp6_transfer_environment_v1.ready() → source_profiles()`。环境、Scope、商品及触发器完整清单见下方甲段“公共路径”“商品来源及条件分支”。权限或版本签发发生变化须重新授权。调拨受管版本已有 `cp6_rma_formal_v1.immutable()`，本次不新增表、触发器、函数，也不改变直接 ACL。新增动作只进 Sys_MenuAction，未授任何角色，存在孤立旧授权时跳过该动作。
+- 库存原件在 `cp6_stock_posting_v1`。执行需按原顺序对 action_results、aliases、claim_spends、command_keys、control_ranges、executions、legs、line_effects、outbox、pool_writes、resolved_ranges、results、root_identities、root_legs、source_uses 补 ROW EXCLUSIVE。按实际查询核 SELECT，移动只追加本次 aliases、command_keys、executions、legs、line_effects、outbox、pool_writes、results、root_legs、source_uses，不新建出生根或消耗 Claim。真实库存使用 public.T_Stock 的 SELECT、INSERT、UPDATE，T_StockTransaction 的 SELECT、INSERT，T_WmsSequence 读写，cp6_stock_return_v1.movement_sequences 读写，cp6_storage_core.rowversion_v1 序列 USAGE。普通写入还须核租户行策略、cp6_operations_owner_v1.department_mappings 的读取及流水继承 INSERT、cp6_authentication_v1.identity_admission_revisions 的插入和修订更新权。按实际审计路径核安全日志。
+- 预留有登记时读取 cp6_reservation_v1 的 entries、commands、demand_map、outbox 和当前名册及其全渠道原件。名册读取复用 cp6_main_owner_v1.operations。cp6_stock_move_v1.writer_bindings、cp6_wms_ctrl_v3.gates、cp6_scope_authorization_v1.environment 取 SHARE 并核登记，另读 public.T_OutboundOrder、T_OutboundOrderDetail、T_Stock 以及库存控制和已过账原件。登记、保护和使用结果写 entries、commands、outbox，触发 authority_gate → cp6_authentication_v1.before_change()。准备和执行均依赖名册登记人的权限、组织版本、业务范围、当前外部来源和需求控制原件。实际签发源必须持有当前事务，模拟表不进入生产清单。容量在 cp6_capacity_v1，准备查 domains，执行对其取 SHARE ROW EXCLUSIVE 及行锁，核 SELECT、UPDATE，operations、shares、used_ranges 核 SELECT、INSERT，按实际域核权限，不得只核目标库位。
+- 采购、地点和工程从空间、主数据、PO、RFQ、PR、GR、IN、财税、工程与检验的原授权路径进入。逐项核 `cp6_physical_site_identity_v1.payload(jsonb)`、`cp6_location_hierarchy_v1.ready()`、`cp6_location_control_v1.ready()` 与 `open_blocks(uuid,uuid)`、`cp6_location_draft_v1.ready()`、`cp6_location_kind_v1.lock_read()`、`cp6_pur_gr_v1.hold_arrival(uuid,uuid)`、`hold_receipt(uuid,uuid)`、`committed_tuple(xid)`、`committed_facts(uuid,uuid,pg_snapshot)`、`cp6_inbound_receipt_v1.hold_source(uuid,text)`、`hold_request(uuid,uuid)`、`cp6_engineering_baseline_v1.hold_source(text)`。PR 适用时查 cp6_main_owner_v1.pr_heads、pr_shares、pr_claims 及原件，对实际 FOR SHARE 行核锁权。外币路径还要核 FX 的 gate、账套、成员、上下文及原率、税码和税使用。其他采购分支按[原采购锁表](../../decisions/DECISION-20261210-cross-owner-rc-admission.md)逐项补齐。
+- 受控文档与质量使用 `cp6_quality_specification_v1.ready()`、`cp6_controlled_document_v1.ready()`、`availability_ready()`、`cp6_file_content_v1.ready()`、`workflow_ready()`，以及 cp6_document_review_application_v1、cp6_document_review_fact_v1、cp6_document_review_v1、cp6_approval_decision_v2、cp6_approval_tasks_v2、cp6_approval_start_v2、cp6_approval_intake_v2、cp6_approval_binding_v2、cp6_workflow_authoring_v2 的 ready()。含 cp6_approval_decision_v2.ready_before_recovery()、cp6_approval_start_v2.ready_before_subflows()、cp6_workflow_authoring_v2.activation_ready() 和 publication_ready()。子流程、空间和库存写门的名称解析另核 cp6_approval_runtime_v2、cp6_space_bin_v1、cp6_stock_ordinary_authority_v1、cp6_rma_formal_v1、cp6_storage_core。需检时读 cp6_quality_policy_v1 的 revisions、family_cuts、task_contexts 和决定映射，读 cp6_wms_iqc_v1 的 tasks、dispositions、observation_events 以及收件、应用原件。两模式的 effect_uses 分别核读和 INSERT，撤回或影响记录不由移动写。
+- 触发链逐项核 cp6_authentication_v1.before_change()、cp6_operations_owner_v1.mapping_revision() 和 mapping_validate()、cp6_authentication_v1.bump_admission_revision(uuid,text)、cp6_capacity_v1.balance_validate()、domain_update()、use_validate()、cp6_privacy_disposition_v1.gate()、cp6_privacy_security_fields_v1.native_row()、cp6_stock_move_v1.reject_legacy_writer()、cp6_stock_ordinary_authority_v1.before_write()、cp6_stock_posting_v1.check_pool_write()、cp6_storage_core.set_rowversion_v1()、cp6_warehouse_draft_v1.use_guard()，以及下方预算和主日志的延迟约束。内置函数按原入口保留 pg_advisory_xact_lock、pg_advisory_xact_lock_shared、pg_locks、hashtextextended、pg_current_snapshot、pg_current_xact_id、pg_current_xact_id_if_assigned、pg_visible_in_snapshot、pg_xact_status 和 clock_timestamp。普通数据库身份须核租户和继承，不能用库主或超级用户结果代替。
+
+**普通身份与实测边界。** 在隔离 PostgreSQL 库中使用普通组成员，在申请第一道门之前 SET ROLE，实跑签发、准备、执行、按原号查回与关闭，撤组后按关系 OID 核表权并实查 42501。夹具给测试组批量授予隔离模式下的查询、锁和函数调用权，写集另列。这验证了普通成员可以走到真实提交和撤组失权，没有验证最小授权或生产连接身份。原件为 role/results/p001.trx，提取到 role-verified.txt 的 841 条不重复入口记录，签发 150、准备 153、执行 335、查回 109、停止 94。按关系和锁级去掉入口重复后为 348 项，含模拟表。下表按入口合并，覆盖本次两根免检、无预留、无额外计量域样本。其他分支按前述条件追加。
+
+### 五入口关系锁与函数实测附表
+
+按同一锁级和相同入口集合合并。表内一个对象属于所列全部入口。EXECUTE 所列包含普通函数及由数据库触发的函数。未在提交前统计中出现的延迟触发器、只解析名称的模式、需检、有预留、客户货权及外币分支仍依上文逐项核查。签发及查回也包含别名和原号重放的观察。准备包括最后读计划发生变化后读取当前请求的共享锁。隔离夹具的两张模拟签发表不进入生产清单。
+
+|入口|关系锁或调用|原名|
+|---|---|---|
+|停止|AccessShareLock|`cp6_transfer_local_v1.demand_versions`|
+|准备、执行|AccessShareLock|`cp6_capacity_v1.domains`、`cp6_stock_posting_v1.action_results`、`cp6_stock_posting_v1.claim_spends`、`cp6_stock_posting_v1.control_ranges`|
+|执行|AccessShareLock|`cp6_controlled_document_v1.availability`、`cp6_controlled_document_v1.heads`、`cp6_controlled_document_v1.versions`、`cp6_document_review_application_v1.applications`、`cp6_document_review_application_v1.receipts`|
+|执行|AccessShareLock|`cp6_engineering_baseline_v1.baselines`、`cp6_engineering_iteration_v1.heads`、`cp6_engineering_iteration_v1.versions`、`cp6_engineering_revision_v1.heads`、`cp6_engineering_revision_v1.working_versions`|
+|执行|AccessShareLock|`cp6_file_content_v1.contents`、`cp6_file_content_v1.disposition_completions`、`cp6_file_content_v1.dispositions`、`cp6_file_content_v1.events`、`cp6_file_content_v1.heads`|
+|执行|AccessShareLock|`cp6_inbound_receipt_v1.facts`、`cp6_inbound_receipt_v1.requests`、`cp6_inbound_receipt_v1.source_roots`、`cp6_iteration_review_v1.submissions`、`cp6_location_control_v1.controls`|
+|执行|AccessShareLock|`cp6_location_control_v1.events`、`cp6_location_draft_v1.locations`、`cp6_location_hierarchy_v1.heads`、`cp6_location_hierarchy_v1.versions`、`cp6_location_kind_v1.heads`|
+|执行|AccessShareLock|`cp6_location_kind_v1.versions`、`cp6_operations_owner_v1.department_mappings`、`cp6_po_v1.events`、`cp6_po_v1.evidence`、`cp6_po_v1.evidence_readers`|
+|执行|AccessShareLock|`cp6_po_v1.orders`、`cp6_po_v1.rates`、`cp6_po_v1.site_access`、`cp6_po_v1.tax_uses`、`cp6_pur_gr_v1.arrivals`|
+|执行|AccessShareLock|`cp6_pur_gr_v1.facts`、`cp6_pur_gr_v1.receipts`、`cp6_quality_policy_v1.family_cuts`、`cp6_quality_policy_v1.revisions`、`cp6_quality_policy_v1.source_originals`|
+|执行|AccessShareLock|`cp6_quality_policy_v1.task_contexts`、`cp6_quality_specification_v1.controls`、`cp6_quality_specification_v1.heads`、`cp6_quality_specification_v1.records`、`cp6_quality_specification_v1.versions`|
+|执行|AccessShareLock|`cp6_reservation_v1.entries`、`cp6_rfq_v1.edits`、`cp6_rfq_v1.links`、`cp6_rfq_v1.records`、`cp6_rfq_v1.rfqs`|
+|执行|AccessShareLock|`cp6_rfq_v1.site_access`、`cp6_rfq_v1.source_versions`、`cp6_rfq_v1.states`、`cp6_stock_move_v1.writer_bindings`、`cp6_stock_posting_v1.aliases`|
+|执行|AccessShareLock|`cp6_stock_posting_v1.command_keys`、`cp6_stock_posting_v1.results`、`cp6_stock_posting_v1.root_identities`、`cp6_stock_posting_v1.source_uses`、`cp6_stock_return_v1.movement_sequences`|
+|执行|AccessShareLock|`cp6_warehouse_draft_v1.consumer_fences`、`cp6_warehouse_draft_v1.warehouses`、`cp6_wms_iqc_v1.dispositions`、`cp6_wms_iqc_v1.observation_events`、`cp6_wms_iqc_v1.tasks`|
+|执行|AccessShareLock|`public.T_InboundOrder`、`public.T_InboundReceipt`、`public.T_InboundReceiptDetail`、`public.T_StockTake`、`public.T_StockTakeDetail`|
+|执行|AccessShareLock|`public.T_WmsSequence`、`public.T_WorkOrder`|
+|执行、查回、停止|AccessShareLock|`public.T_StockTransaction`|
+|签发、准备、执行|AccessShareLock|`cp6_engineering_product_v1.heads`、`cp6_engineering_product_v1.mapping_heads`、`cp6_engineering_product_v1.mapping_versions`、`cp6_engineering_product_v1.versions`、`cp6_inventory_identity_v1.heads`|
+|签发、准备、执行|AccessShareLock|`cp6_inventory_identity_v1.versions`、`cp6_physical_site_identity_v1.heads`、`cp6_physical_site_identity_v1.versions`、`cp6_product_identity_v1.heads`、`cp6_product_identity_v1.versions`|
+|签发、准备、执行|AccessShareLock|`cp6_transfer_environment_v1.source_namespaces`、`cp6_uom_profile_v1.heads`、`cp6_uom_profile_v1.product_heads`、`cp6_uom_profile_v1.product_versions`、`cp6_uom_profile_v1.versions`|
+|签发、准备、执行|AccessShareLock|`public.Space_Site`、`public.T_ProductMaster`|
+|签发、准备、执行、停止|AccessShareLock|`cp6_transfer_local_v1.bindings`|
+|签发、准备、执行、查回、停止|AccessShareLock|`cp6_authentication_v1.identity_admission_revisions`、`cp6_main_owner_v1.operations`、`cp6_scope_authorization_v1.environment`、`cp6_stock_posting_v1.executions`、`cp6_stock_posting_v1.legs`|
+|签发、准备、执行、查回、停止|AccessShareLock|`cp6_stock_posting_v1.pool_writes`、`cp6_stock_posting_v1.root_legs`、`cp6_transfer_environment_v1.binding`、`cp6_transfer_environment_v1.tenants`、`cp6_transfer_environment_v1.versions`|
+|签发、准备、执行、查回、停止|AccessShareLock|`cp6_transfer_request_v1.managed_versions`、`public.Sys_Dept`、`public.Sys_MenuAction`、`public.Sys_Menus`、`public.Sys_RoleAction`|
+|签发、准备、执行、查回、停止|AccessShareLock|`public.Sys_RoleDataScope`、`public.Sys_RoleFieldPerm`、`public.Sys_RoleMenus`、`public.Sys_Roles`、`public.Sys_Tenants`|
+|签发、准备、执行、查回、停止|AccessShareLock|`public.Sys_UserRole`、`public.Sys_Users`、`public.T_Location`、`public.T_Stock`、`public.T_Warehouse`|
+|签发、准备、执行、查回、停止|AccessShareLock|`public.T_WmsRoleScope`|
+|停止|EXECUTE|`cp6_transfer_local_v1.binding_guard`、`cp6_transfer_local_v1.claim_evidence_id`、`cp6_transfer_local_v1.valid_map`、`cp6_transfer_local_v1.valid_ranges`|
+|执行|EXECUTE|`cp6_approval_binding_v2.ready`、`cp6_approval_decision_v2.ready`、`cp6_approval_decision_v2.ready_before_recovery`、`cp6_approval_intake_v2.ready`、`cp6_approval_start_v2.ready`|
+|执行|EXECUTE|`cp6_approval_start_v2.ready_before_subflows`、`cp6_approval_tasks_v2.ready`、`cp6_controlled_document_v1.availability_ready`、`cp6_controlled_document_v1.ready`、`cp6_document_review_application_v1.ready`|
+|执行|EXECUTE|`cp6_document_review_fact_v1.ready`、`cp6_document_review_v1.ready`、`cp6_engineering_baseline_v1.hold_source`、`cp6_file_content_v1.ready`、`cp6_file_content_v1.workflow_ready`|
+|执行|EXECUTE|`cp6_inbound_receipt_v1.hold_request`、`cp6_inbound_receipt_v1.hold_source`、`cp6_location_control_v1.open_blocks`、`cp6_location_control_v1.ready`、`cp6_location_draft_v1.ready`|
+|执行|EXECUTE|`cp6_location_hierarchy_v1.ready`、`cp6_location_kind_v1.lock_read`、`cp6_pur_gr_v1.committed_facts`、`cp6_pur_gr_v1.committed_tuple`、`cp6_pur_gr_v1.hold_arrival`|
+|执行|EXECUTE|`cp6_pur_gr_v1.hold_receipt`、`cp6_quality_specification_v1.ready`、`cp6_stock_move_v1.reject_legacy_writer`、`cp6_stock_ordinary_authority_v1.before_write`、`cp6_storage_core.set_rowversion_v1`|
+|执行|EXECUTE|`cp6_warehouse_draft_v1.use_guard`、`cp6_workflow_authoring_v2.activation_ready`、`cp6_workflow_authoring_v2.publication_ready`、`cp6_workflow_authoring_v2.ready`|
+|执行、停止|EXECUTE|`cp6_transfer_local_v1.budget_guard`|
+|签发|EXECUTE|`cp6_controlled_document_v1.availability_complete`、`cp6_location_rule_review_control_v1.command_complete`、`cp6_requirement_impact_v1.complete`|
+|签发、准备、执行|EXECUTE|`cp6_inventory_identity_v1.ready`、`cp6_physical_site_identity_v1.payload`、`cp6_product_identity_v1.payload`|
+|签发、准备、执行、停止|EXECUTE|`cp6_authentication_v1.before_change`|
+|签发、准备、执行、查回、停止|EXECUTE|`cp6_authentication_v1.acquire`、`cp6_platform_admin_guard_v1.acquire`、`cp6_scope_authorization_v1.writers_ready`、`cp6_transfer_environment_v1.ready`、`cp6_transfer_environment_v1.source_profiles`|
+|停止|RowExclusiveLock|`cp6_transfer_local_v1.bindings`、`cp6_transfer_local_v1.evidence_ids`|
+|执行|RowExclusiveLock|`cp6_stock_posting_v1.action_results`、`cp6_stock_posting_v1.aliases`、`cp6_stock_posting_v1.claim_spends`、`cp6_stock_posting_v1.command_keys`、`cp6_stock_posting_v1.control_ranges`|
+|执行|RowExclusiveLock|`cp6_stock_posting_v1.executions`、`cp6_stock_posting_v1.legs`、`cp6_stock_posting_v1.line_effects`、`cp6_stock_posting_v1.outbox`、`cp6_stock_posting_v1.pool_writes`|
+|执行|RowExclusiveLock|`cp6_stock_posting_v1.resolved_ranges`、`cp6_stock_posting_v1.results`、`cp6_stock_posting_v1.root_identities`、`cp6_stock_posting_v1.root_legs`、`cp6_stock_posting_v1.source_uses`|
+|执行|RowExclusiveLock|`cp6_stock_return_v1.movement_sequences`、`public.T_Stock`、`public.T_StockTransaction`、`public.T_WmsSequence`|
+|执行、停止|RowExclusiveLock|`cp6_transfer_local_v1.budgets`|
+|签发、准备、执行、停止|RowExclusiveLock|`cp6_main_owner_v1.operations`、`cp6_transfer_request_v1.managed_versions`|
+|签发、准备、执行、查回、停止|RowExclusiveLock|`cp6_platform_admin_guard_v1.root`|
+|停止|RowShareLock|`cp6_transfer_local_v1.budgets`、`cp6_transfer_local_v1.demand_versions`|
+|执行|RowShareLock|`cp6_inbound_receipt_v1.requests`、`cp6_inbound_receipt_v1.source_roots`、`cp6_pur_gr_v1.arrivals`、`cp6_pur_gr_v1.receipts`、`cp6_stock_posting_v1.executions`|
+|执行|RowShareLock|`cp6_stock_posting_v1.legs`|
+|签发、准备、执行、停止|RowShareLock|`public.Sys_Tenants`|
+|签发、准备、执行、查回、停止|RowShareLock|`cp6_scope_authorization_v1.fences`|
+|准备|ShareLock|`cp6_capacity_v1.domains`|
+|执行|ShareLock|`cp6_engineering_baseline_v1.source_guard_document`、`cp6_engineering_baseline_v1.source_guard_engineering_product`、`cp6_engineering_baseline_v1.source_guard_file`、`cp6_engineering_baseline_v1.source_guard_quality`、`cp6_engineering_baseline_v1.source_guard_revision`|
+|执行|ShareLock|`cp6_engineering_baseline_v1.source_guard_site`、`cp6_engineering_baseline_v1.source_guard_uom`、`cp6_location_control_v1.controls`、`cp6_location_control_v1.events`、`cp6_location_draft_v1.locations`|
+|执行|ShareLock|`cp6_location_hierarchy_v1.heads`、`cp6_location_hierarchy_v1.versions`、`cp6_location_kind_v1.heads`、`cp6_location_kind_v1.versions`、`cp6_warehouse_draft_v1.warehouses`|
+|执行|ShareLock|`public.Pur_GoodsReceipt`、`public.Space_AbcSnapshot`、`public.T_BarcodeAlias`、`public.T_ClientDevice`、`public.T_CrossDockOrder`|
+|执行|ShareLock|`public.T_DeviceActivation`、`public.T_InkLot`、`public.T_IotSensor`、`public.T_KitMaster`、`public.T_KitOrder`|
+|执行|ShareLock|`public.T_LabelJob`、`public.T_LogisticsUnit`、`public.T_LpnPolicy`、`public.T_MobileTask`、`public.T_MobileTaskReservation`|
+|执行|ShareLock|`public.T_Pallet`、`public.T_PaperRoll`、`public.T_PlateMoldStock`、`public.T_RemnantMaterial`、`public.T_ReplenishOrder`|
+|执行|ShareLock|`public.T_RmaDetail`、`public.T_RmaHeader`、`public.T_SampleStock`、`public.T_SlottingPlan`、`public.T_SpaceDispatchApprovalRequest`|
+|执行|ShareLock|`public.T_StockSerial`、`public.T_StockSerialTransaction`、`public.T_WcsTask`、`public.T_WmsBin`、`public.T_WmsFeatureFlag`|
+|执行|ShareLock|`public.T_WmsFeatureFlagChange`|
+|签发、准备、执行|ShareLock|`cp6_engineering_product_v1.heads`、`cp6_engineering_product_v1.mapping_heads`、`cp6_engineering_product_v1.mapping_versions`、`cp6_engineering_product_v1.versions`、`cp6_inventory_identity_v1.heads`|
+|签发、准备、执行|ShareLock|`cp6_inventory_identity_v1.versions`、`cp6_physical_site_identity_v1.heads`、`cp6_physical_site_identity_v1.versions`、`cp6_uom_profile_v1.heads`、`cp6_uom_profile_v1.product_heads`|
+|签发、准备、执行|ShareLock|`cp6_uom_profile_v1.product_versions`、`cp6_uom_profile_v1.versions`、`public.Space_Site`|
+|签发、准备、执行、查回|ShareLock|`public.M_Machine`、`public.T_DefectRecord`、`public.T_InboundOrder`、`public.T_InboundOrderDetail`、`public.T_InboundReceipt`|
+|签发、准备、执行、查回|ShareLock|`public.T_InboundReceiptDetail`、`public.T_MachineDowntime`、`public.T_MaterialShortage`、`public.T_MesSequence`、`public.T_OeeDaily`|
+|签发、准备、执行、查回|ShareLock|`public.T_Order`、`public.T_OrderDetail`、`public.T_OrderMaterial`、`public.T_OrderProcess`、`public.T_OrderProcessNote`|
+|签发、准备、执行、查回|ShareLock|`public.T_OutboundOrder`、`public.T_OutboundOrderDetail`、`public.T_ProductionResult`、`public.T_QcInspection`、`public.T_QcInspectionItem`|
+|签发、准备、执行、查回|ShareLock|`public.T_QualityInspection`、`public.T_QualityInspectionItem`、`public.T_ShippingPackage`、`public.T_Stock`、`public.T_StockTake`|
+|签发、准备、执行、查回|ShareLock|`public.T_StockTakeDetail`、`public.T_StockTransaction`、`public.T_WmsSequence`、`public.T_WorkOrder`、`public.T_WorkOrderMaterial`|
+|签发、准备、执行、查回|ShareLock|`public.T_WorkOrderProcess`|
+|签发、准备、执行、查回、停止|ShareLock|`cp6_transfer_environment_v1.binding`、`cp6_transfer_environment_v1.tenants`、`cp6_transfer_environment_v1.versions`、`public.M_DefectCategory`、`public.M_GenericCode`|
+|签发、准备、执行、查回、停止|ShareLock|`public.M_InspectionTemplate`、`public.T_Location`、`public.T_OutboundRoutingRule`、`public.T_ProductMaster`、`public.T_ProductMaterial`|
+|签发、准备、执行、查回、停止|ShareLock|`public.T_ProductProcess`、`public.T_Warehouse`、`public.T_WmsRoleScope`|
+|执行|ShareRowExclusiveLock|`cp6_capacity_v1.domains`|
+|签发、准备、执行、查回、停止|ShareRowExclusiveLock|`public.M_Machine`、`public.T_DefectRecord`、`public.T_InboundOrder`、`public.T_InboundOrderDetail`、`public.T_InboundReceipt`|
+|签发、准备、执行、查回、停止|ShareRowExclusiveLock|`public.T_InboundReceiptDetail`、`public.T_MachineDowntime`、`public.T_MaterialShortage`、`public.T_MesSequence`、`public.T_OeeDaily`|
+|签发、准备、执行、查回、停止|ShareRowExclusiveLock|`public.T_Order`、`public.T_OrderDetail`、`public.T_OrderMaterial`、`public.T_OrderProcess`、`public.T_OrderProcessNote`|
+|签发、准备、执行、查回、停止|ShareRowExclusiveLock|`public.T_OutboundOrder`、`public.T_OutboundOrderDetail`、`public.T_ProductionResult`、`public.T_QcInspection`、`public.T_QcInspectionItem`|
+|签发、准备、执行、查回、停止|ShareRowExclusiveLock|`public.T_QualityInspection`、`public.T_QualityInspectionItem`、`public.T_ShippingPackage`、`public.T_Stock`、`public.T_StockTake`|
+|签发、准备、执行、查回、停止|ShareRowExclusiveLock|`public.T_StockTakeDetail`、`public.T_StockTransaction`、`public.T_WmsSequence`、`public.T_WorkOrder`、`public.T_WorkOrderMaterial`|
+|签发、准备、执行、查回、停止|ShareRowExclusiveLock|`public.T_WorkOrderProcess`|
+
+## 验收分工与保留出口
+
+甲段的原验收表和直接后继 18 条继续适用。本段仅更新下列本地移动场景，未关闭整卡目标。未触及 WP10-63 的页面、来源适配或创建槽永久关闭，也没有实施 WP10-11 的在途和分收。
+
+|原项|乙一段验证路径|责任边界|
+|---|---|---|
+|001、002、003、012、020|真实创建、独立审批和阶段分配后进入 ISSUE、PREPARE、EXECUTE。二十件实物移动、两个预留、两根整组、末腿回滚、相邻成功、交叠和漏选拒绝。|原根 100 及 Claim 30 的精确样本和同根分处两地的 4、6 样本沿用并复核库存参加者。正式请求的两根样本按各自 StockId 分行。|
+|005、006、007、010、011、014、015、016、017、019|使用登记不扣第二次，漏 Claim、预留事实不全、错误用途、货主、位置容量超限、半份串号均拒绝。主路径与库存、预留参加者的实测分列。|没有把本卡未跑的全部容量域组合、跨站或多分配矩阵计入正式阶段验收。|
+|023、036|真实执行对同一 Allowance 归并 4 和 7，对上限 10 拒绝。已完成 20 的绑定在关闭后仍保留，释放的尾段 10 可新申请。|同来源换版和旧入口切换留乙二。|
+|024–028、034、098、106|签发、准备和执行重新核当前批准、签发、授权与内容，异体冲突。真实过账后撤新写权仍能按原号读取，跨环境或无权不能制造效果。|撤回换人留乙二。|
+|029–032、047–056、107–112|登记及保护整组提交，准备保留原号，回包丢失查回原结果，拒绝换号，确证中止按原号整笔重试。|停止与执行并发矩阵、已准备未执行关闭和永久拒绝后继留乙二。跨仓及差异、补链仍归 WP10-11。|
+|077–082、095、096|复核 MAT 只读分流。库存 POSTED 与下游 RECEIVED 按不同原件展示，原执行回执不改。|消费应用由下游证明，未验页面、真实上线签发、生产权限或远端采用。|
+|035、087、090、097|本段未实施。|等值改稿、同范围写者切换和一行跨两根由乙二承接。|
+
+### 原编号处理
+
+原命令查询只披露当前可读且已提交的原件。404 同时覆盖不存在和不可读，单独收到 404 不能证明未发生。新指令先签发再准备和执行。后两步的编号由首签固定，任何分支均不能更换阶段执行号。调用端的刷新、清存档、身份切换、跨页面和换人由 WP10-63 与乙二段按各自范围承接。
+
+|观察|首次发送|原先未明后重试|
+|---|---|---|
+|成功或原号已登记|保留原结果。请求现状另读。|同号同体取原结果，库存在同一阶段只应用一次。|
+|登记前输入错误、超限或缺原件|核实原因并修正。准备和执行继续使用首签固定编号。|保留原号和原正文，先读日志及阶段，避免把迟到提交当成无效果。|
+|异体冲突、过时修订或强标签|查原指令并按最新版本核实。不得让异体覆盖已有原件。|先查原号，可读时对照首次原件，未核实前不重做。|
+|确定回滚、暂时失败或容量不足|40001、40P01 由服务整笔再试一次，复核余额和准入后仍用原号。|未决仍查原号，同一阶段和原准备不换号。|
+|断线或确认丢失|保留原号，查原操作，不释放占用。|只按原阶段核实，不能据 404 断言未登记。|
+|撤权、跨租户或不可读|无新写。恢复原身份和可读范围后查询。|保留编号。仅撤新写权时，原结果仍按当前可读性查回。|
+|来源变化、过期或撤回待决|拒绝新效果。依据恢复后核原阶段和版本。|先核既有原件，无原件时保持占用，待恢复后同号处理。永久关闭留乙二。|
+
+## 本轮验证记录
+
+本机只执行[任务定义](../../task-definitions.json#L19884) 范围内的 PostgreSQL 定向验证。每个构建和测试组分别经 heavy-guard，十项目 Release /m:2，测试为 --no-build、--jobs 1、单组 900 秒，使用 55952–55960。最后一次 role-build 为 0 错误、318 警告。role-pdb.json 与提交前摘要检查包含本轮全部 31 份 C# 文件。没有运行全量或外部 Actions。
+
+### 三条裁定与原件
+
+- [检验准入](../../../../CP6.Core/Services/Wms/IqcInspectionOwnerV1.Final.cs) 在普通移动见到原决定对应的 WITHDRAW 处于 FROZEN 或 APPROVED 时暂停。仅专业来源明确给出相符的失效、撤销或拒绝依据才放行。原撤回决定已经生效时仍按原协议失去当前决定。原来的移动先赢用例先验证有效待办会阻止移动，再模拟审批过期，确认迟到的旧审批不能覆盖新使用。
+- [库存历史](../../../../CP6.Core/Services/Wms/StockKernel/StockIqcStoreV1.cs) 从同一可见切点的出生和移动腿反查根去过的全部库存行。即使本次移动的区间从未去过先前的库位，也须可读那个库存行。准备、执行及查回分别走当前披露。未登记旧请求和直接移库没有改接到本协议。
+- 仅对已通过普通质量使用准入、确认应用且选段合格的根，在移动复核与最后期限检查中排除采购商业截止时间。原发生时间和商业依据起点、来源、版本、有效叶、质量政策、资格和移动证明继续核对。免检与其他未取得该使用的根继续检查商业期限。具体见 [移动核查](../../../../CP6.Core/Services/Wms/IqcInspectionOwnerV1.MoveAdmission.cs) 及 [整组期限](../../../../CP6.Core/Services/Wms/StockKernel/StockMoveQualityUseV1.cs)。
+
+### 分组与复用
+
+|证据组|结果及采用范围|
+|---|---|
+|red-build、red|原起点新增 3 例，全部预期失败。原程序未识别签发、未安装本次迁移、待审撤回未阻止移动。失败日志和 TRX 留存。|
+|local-build、compile-build|首次实现构建多传一个取消参数，移除后重新编译通过。|
+|local、local2|首组 2 项通过。第二组 3 项通过，普通角色在完成全部写入并撤组后，按表名探测权限时因失去模式 USAGE 返回 42501。该项明确计失败。|
+|role-build、role|改为按 OID 核对并实际访问表断言 42501，补充同类型不同法人、跨环境隐藏、计划替换、两连接迟到请求和按原签发范围复核。3 项通过，覆盖普通成员 40P01、20 件与预留、需检相邻段。原版的 40001、OVER、串号半份分别复用 local、local2 两组中的适用结果，这三条未在末次构建下单独重跑。新增的共同读门、签发、计划终检路径由 role 和 managed 复核，库存重试、额度及串号原算式未变。|
+|quality、qreg|三条裁定 4 项，直接回归 5 项。包含两个撤回顺序、仅收到未应用、末次授权等待跨越政策期限和第二根失败。|
+|managed、rsv|受管回归 20 项，新增权限、前滚与动作目录 3 项，直接预留回归 15 项。|
+|catalog、auth|Core 身份目录及依赖 2 项、权限目录 9 项。末次构建未改迁移、目录、路由或权限反射配置。|
+|locks、move|库存根锁和名册容量 4 项、原子组和位置 5 项。|
+|move2|5 项通过，覆盖跨站授权、逐份 Grant、两端和父链、货主及技术用途。|
+
+以上按最后一次适用结果统计为 **78 项通过，0 失败，0 跳过**。其中乙一段 13、甲段受管请求 20、预留 15、库存 14、质量 5、身份目录 2、权限目录 9。证据根下的 verified-counts.txt、last-results.json、observations.json、各组 partitions.json、summary.json 和 results/p*.trx 分别保留分组、末次结果、历次观察、发现、退出码与原件。检查了每份 TRX 的 SHA256，以及发现、列出、执行和跳过数。脱敏工具遮住的两个单例名按各自分区唯一差集和已核通过数定位。失败批次未整体计作通过。
+
+本轮的执行测试在 [TransferLocalPostingPostgreSqlTests](../../../../CP6.Tests/Erp/TransferLocalPostingPostgreSqlTests.cs) 中，裁定、目录和原件探针在 [TransferManagedMovePostgreSqlTests](../../../../CP6.Tests/Erp/TransferManagedMovePostgreSqlTests.cs) 中。使用已有采购、检验、名册和容量夹具，没有在产品代码中加入模拟通道。审批状态来源由夹具按同事务、同主体和请求摘要模拟，实际决定、库存应用、使用记录及回滚走产品路径。真实业务签发、最小生产授权和 Planning 应用未测。
+
+执行期间本地 origin/main 更新到 90ab2785b683b7c90673d7309b4a880c78301821，第二父提交为本轮起点 d2c612bf623cee29c9448aacef4b4b0d391c660c，两者树均为 e5fc732af7a0c733d42482b798c8138cdc0fe0a9。完整差异为空。本轮不另改分支历史，未推送或操作 PR、台账与席位，乙一段仍待主控与独立复核。
+
+---
+
+下方保留甲段交付原文，乙一段接续的项目以本节实测为准。
+
 # WP10-10 正式调拨甲段
 
 DEV-4 本地交付范围为需求、受管请求、阶段份额、批准和停止、三坐标、领退料只读关联、原编号查回与占用终检提速。整卡仍需乙段实际执行。指定 Main 基线 6222d5dd2435c82bd1bdb31dee9eaf0eb9eda633，续接起点 52ff389f5c72b488fc4aa09c8b9f122feec6fed7。证据根为 D:/CP6-test-artifacts/WP10-10/a-20261228T221938Z/。各项均为本地证据。

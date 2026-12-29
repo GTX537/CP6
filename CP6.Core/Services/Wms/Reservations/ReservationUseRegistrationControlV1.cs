@@ -72,14 +72,7 @@ internal sealed partial class ReservationSessionV1
         {
             if(signed!=null)
             {
-                var groupId=Guid.NewGuid();
-                await store.Append(r,groupId,input.ReservationId,input.ClaimId,groupId,"useGroup",1,signed,
-                    "USE_GROUP_FROZEN",ct,execution);
-                foreach(var (member,current) in signed.Stage.Claims.Zip(members))
-                {
-                    if(await store.Slot(member.Producer,member.UseRequestKey,ct)!=null)throw Error("USE_IDENTITY_CONFLICT",409);
-                    await AddSlot(current.Request,member,current.Demand,groupId);
-                }
+                await AppendGroup(r,input,signed,members);
             }
             else
             {
@@ -94,11 +87,30 @@ internal sealed partial class ReservationSessionV1
                 "USE_CLOSED_NEVER_REGISTERED",ct,execution);
             return await store.Record(cmd,r,id,null,Element(new {state="CLOSED_NEVER_REGISTERED",closureId=id}),ct);
         }
+        var item=await AppendUse(r,input,ranges,roster,id);
+        return await store.Record(cmd,r,id,null,UseView(item,null),ct);
+    }
+
+    private async Task AppendGroup(RsvRequest r,RsvUseInput input,RsvUseGroup signed,
+        (RsvRequest Request,RsvRange[] Demand)[] members)
+    {
+        var groupId=Guid.NewGuid();
+        await store.Append(r,groupId,input.ReservationId,input.ClaimId,groupId,"useGroup",1,signed,
+            "USE_GROUP_FROZEN",ct,input.ExecutionIdentity);
+        foreach(var (member,current) in signed.Stage.Claims.Zip(members))
+        {
+            if(await store.Slot(member.Producer,member.UseRequestKey,ct)!=null)throw Error("USE_IDENTITY_CONFLICT",409);
+            await AddSlot(current.Request,member,current.Demand,groupId);
+        }
+    }
+
+    private async Task<RsvUse> AppendUse(RsvRequest r,RsvUseInput input,RsvRange[] ranges,FulfilmentRefV1? roster,Guid id)
+    {
         var digest=roster==null?Hash("RSV-USE-1",new {r.Reference,input,ranges}):
             Hash("RSV-USE-ROSTER-1",new {r.Reference,input,ranges,roster});
         var item=new RsvUse(id,new(Owner,id.ToString("D"),"1",digest),input,ranges,roster);
-        await store.Append(r,id,input.ReservationId,input.ClaimId,id,"use",1,item,"USE_REGISTERED",ct,execution);
-        return await store.Record(cmd,r,id,null,UseView(item,null),ct);
+        await store.Append(r,id,input.ReservationId,input.ClaimId,id,"use",1,item,"USE_REGISTERED",ct,input.ExecutionIdentity);
+        return item;
     }
 
     private Task AddSlot(RsvRequest r,RsvUseInput input,RsvRange[] ranges,Guid group)=>
@@ -171,12 +183,15 @@ internal sealed partial class ReservationSessionV1
             {
                 var id=Guid.NewGuid();
                 first??=id;
-                await store.Append(r,id,use.Input.ReservationId,use.Input.ClaimId,use.UseId,"unknown",2,
-                    new RsvUseProtection(use.Reference,"1",group.Digest,"EXECUTION_UNKNOWN"),"USE_EXECUTION_UNKNOWN",ct);
+                await AppendProtection(r,id,use,group);
             }
             views.Add(UseView(use,null,protect));
         }
         var result=Element(new {state=protect?"EXECUTION_UNKNOWN":"READY",groupDigest=group.Digest,uses=views});
         return protect?await store.Record(cmd,members[0].Request,first!.Value,null,result,ct):result;
     }
+
+    private Task AppendProtection(RsvRequest r,Guid id,RsvUse use,RsvUseGroup group) =>
+        store.Append(r,id,use.Input.ReservationId,use.Input.ClaimId,use.UseId,"unknown",2,
+            new RsvUseProtection(use.Reference,"1",group.Digest,"EXECUTION_UNKNOWN"),"USE_EXECUTION_UNKNOWN",ct);
 }

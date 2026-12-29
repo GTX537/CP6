@@ -89,7 +89,8 @@ public sealed partial class TransferRequestOwnerV1
             if (rule.MatLink != null || rule.Kind is "WO" or "MATERIAL_OBLIGATION" or "MAT_ISSUE" or "MAT_RETURN")
                 throw Error("TRANSFER_MAT_REFERENCE_ONLY", 422);
             if (rule.Kind != "LOCAL") throw Error("TRANSFER_SOURCE_UNAVAILABLE");
-            if (rule.Route != route || rule.Catalogue != input.Request.ProductCatalogueRef
+            if (rule.Route with { DemandFrom = route.DemandFrom, RootFrom = route.RootFrom } != route
+                || rule.Catalogue != input.Request.ProductCatalogueRef
                 || route.Origin == null || route.Destination == null || route.Transit == null
                 || route.Origin.RootId == Guid.Empty || string.IsNullOrWhiteSpace(route.Origin.Lot)
                 || route.Origin.WarehouseId != input.Request.SourceWarehouseId || route.Origin.LocationId != input.Request.SourceLocationId
@@ -99,7 +100,9 @@ public sealed partial class TransferRequestOwnerV1
                 || new[] { route.Destination, route.Transit }.Any(p => p.RootId != route.Origin.RootId
                     || p.Unit != route.Origin.Unit || p.Lot != route.Origin.Lot))
                 throw Error("TRANSFER_COORDINATE_MISMATCH", 422);
-            if (route.DemandFrom == null || !Quantity.IsMatch(route.DemandFrom) || route.RootFrom == null || !Quantity.IsMatch(route.RootFrom))
+            if (route.DemandFrom == null || !Quantity.IsMatch(route.DemandFrom) || route.RootFrom == null || !Quantity.IsMatch(route.RootFrom)
+                || rule.Route.DemandFrom == null || !Quantity.IsMatch(rule.Route.DemandFrom)
+                || rule.Route.RootFrom == null || !Quantity.IsMatch(rule.Route.RootFrom))
                 throw Error("TRANSFER_QUANTITY_INVALID", 422);
             rules.Add(rule);
         }
@@ -115,10 +118,13 @@ public sealed partial class TransferRequestOwnerV1
         for (var i = 0; i < resolved.Length; i++)
         {
             var l = resolved[i];
-            var r = rules[i].Route;
+            var r = lines[i].Route;
+            var offset = N(r.DemandFrom) - N(rules[i].Route.DemandFrom);
             var transit = transitSites[r.Transit.WarehouseId];
             if (l.SourceSiteRef.Id != r.Origin.SiteId || l.DestinationSiteRef.Id != r.Destination.SiteId
-                || transit.Id != r.Transit.SiteId || r.Origin.Unit != baseUnit || rules[i].Quantity != l.BaseQuantity
+                || transit.Id != r.Transit.SiteId || r.Origin.Unit != baseUnit || offset < 0
+                || offset != N(r.RootFrom) - N(rules[i].Route.RootFrom)
+                || offset + N(l.BaseQuantity) > N(Amount(rules[i].Quantity))
                 || !await (from location in a.TransferLocations()
                     join wh in db.Warehouses.AsNoTracking() on location.WarehouseCd equals wh.WarehouseCd
                     where !wh.IsDeleted && !location.IsBlocked && location.Id == r.Transit.LocationId
@@ -156,15 +162,17 @@ public sealed partial class TransferRequestOwnerV1
         {
             var l = source.Line;
             var p = l.Product;
-            var route = source.Rule.Route;
+            var route = command.Lines[lines.Count].Route;
             var origin = route.SourceRef;
             // 预算身份取签发的来源，不能随申请、草稿、操作号或重试改变。
+            var start = source.Rule.Route.DemandFrom;
+            var full = new TransferDemandBudgetV1.Interval(start, Amount(Q(N(start) + N(source.Rule.Quantity))));
             var range = new TransferDemandBudgetV1.Interval(route.DemandFrom, Q(N(route.DemandFrom) + N(l.BaseQuantity)));
             var demand = new TransferDemandBudgetV1.LocalDemand(origin.Id, source.BudgetKey, "1", origin.Id, origin.Id,
                 new(p.ProductRef.Owner, p.ProductRef.Id, p.ProductRef.Version, p.ProductRef.Digest),
                 new(p.BaseUomRef.Id, p.BaseUomRef.Version), l.SourceSiteRef.Id, l.DestinationSiteRef.Id,
                 new(p.OriginPurposeRef.Id, p.OriginPurposeRef.Version),
-                [new(l.Input.DestinationWarehouseId, l.Input.DestinationLocationId)], l.BaseQuantity, [range], "OPEN",
+                [new(l.Input.DestinationWarehouseId, l.Input.DestinationLocationId)], source.Rule.Quantity, [full], "OPEN",
                 new(origin.Owner, origin.Id, origin.Version, origin.Digest));
             var saved = await budget.RegisterLocal(demand, "0", ct);
             var binding = Guid.NewGuid();

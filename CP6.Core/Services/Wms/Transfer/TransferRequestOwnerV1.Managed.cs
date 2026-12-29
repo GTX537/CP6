@@ -29,7 +29,12 @@ public sealed partial class TransferRequestOwnerV1
             var registration = await EnvironmentStore().Acquire(a, t);
             return await body(a, registration, new(db, registration.Original.Deployment), t);
         }, ct, managedTransfer: write);
-        try { return write ? await StockProfileExecutorV1.RetryPosting(Attempt, ct) : await Attempt(); }
+        return await RunManaged(Attempt, write, ct);
+    }
+
+    private static async Task<T> RunManaged<T>(Func<Task<T>> attempt, bool write, CancellationToken ct)
+    {
+        try { return write ? await StockProfileExecutorV1.RetryPosting(attempt, ct) : await attempt(); }
         catch (OrderPriceCorrectionException ex) when (ex.Status is 401 or 403 or 404 &&
             ex.Message is not ("TRANSFER_INDEPENDENT_APPROVER_REQUIRED" or "TRANSFER_INDEPENDENT_CONFIRMATION_REQUIRED"))
         { throw HiddenManaged(); }
@@ -57,6 +62,14 @@ public sealed partial class TransferRequestOwnerV1
         if (await a.TransferLocations().CountAsync(x => locations.Contains(x.Id), ct) != locations.Length)
             throw HiddenManaged();
         await StockQuantityControlV1.RequireReadablePools(reader, pools, ct);
+        if (view.Stages.Any(s => s.Move != null))
+        {
+            await ReadMovePools(reader, view.Deployment, view.Stages.Where(s => s.Move != null).SelectMany(s => s.Lines), ct);
+            var movements = view.Stages.SelectMany(s => s.Move?.Movements ?? []).Distinct().ToArray();
+            if (movements.Length != 0 &&
+                await reader.InventoryTransactions().CountAsync(row => movements.Contains(row.Id), ct) != movements.Length)
+                throw HiddenManaged();
+        }
     }
 
     private async Task<TransferManagedResultV1> ManagedOriginal(OperationsAccessV1 a, Journal.Original? saved,
@@ -79,7 +92,7 @@ public sealed partial class TransferRequestOwnerV1
         {
             var view = await store.Current(id, t);
             await ManagedVisible(a, view, t);
-            return view;
+            return view with { Planning = await store.PlanningReceived(view, t) };
         }, ct);
 
     public Task<TransferManagedResultV1> ManagedOperationAsync(Guid operation, CancellationToken ct = default) =>
@@ -124,6 +137,8 @@ public sealed partial class TransferRequestOwnerV1
         CancellationToken ct = default)
     {
         Command(input.OperationId, input.Reason);
+        if (action is "ISSUE" or "PREPARE" or "EXECUTE")
+            return MoveManaged(id, action, OperationsOwnerV1.Freeze(input), ct);
         var permission = action switch
         {
             "SUBMIT" => "submit", "APPROVE" or "REJECT" => "approve",

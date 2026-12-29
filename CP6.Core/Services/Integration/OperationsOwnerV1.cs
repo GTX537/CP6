@@ -147,6 +147,8 @@ public sealed partial class OperationsOwnerV1
             ? AuthorityCoreAsync(resource, action, actor, true, ct) : throw new OrderPriceCorrectionException("ACTION_FORBIDDEN", 403);
     internal Task<Authority> TransferApprovalAuthorityAsync(Guid actor, CancellationToken ct)
         => AuthorityCoreAsync(TransferRequest, "approve", actor, true, ct);
+    internal Task<Authority> TransferIssuerAuthorityAsync(Guid actor, CancellationToken ct)
+        => AuthorityCoreAsync(TransferRequest, "managed-issue", actor, true, ct);
     internal async Task<OperationsAccessV1> ManagedTransferApproverReadAsync(Guid actor, CancellationToken ct)
     {
         // 只从已保存的批准取主体。关联库存也必须用该主体查询，不能回落到当前分配人。
@@ -233,7 +235,8 @@ public sealed partial class OperationsOwnerV1
         bool confirmReportAbort=false, FormalQuoteOwnerV1.PartnerValidation? quotePartner=null, bool managedTransfer=false)
     {
         // 旧重试递归只传既有参数，在分派之前拒绝非法的事实入口组合。
-        if (managedTransfer && (resource != TransferRequest || action != "query" || !write || delegation != null)
+        if (managedTransfer && (resource is not (TransferRequest or Stock) || action != "query" || !write || delegation != null
+                || resource == Stock && retrySerialization)
             || stockQualitySnapshot && (resource != Stock || action != "query" || write || delegation != null)
             || (resourceFactSnapshot && resource != Machine)
             || (resourceFactSession is not null && (!resourceFactSnapshot || !write || delegation is not null)))

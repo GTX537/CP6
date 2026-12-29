@@ -97,6 +97,15 @@ public sealed partial class IqcInspectionOwnerV1 : IPurchaseQualityNoticeSourceV
         RequireSubmitted(state, snapshot);
         var (effect, local) = move.SelectUse(task, decision);
         var program = await HoldProgram(reader, held, policy, ct);
+        // 当前决定仍可能是上一笔已应用的合格决定。待办撤回必须另核，不能仅凭 Current 放行。
+        if (history.Latest is { State: "FROZEN" or "APPROVED", Packet: { Kind: "WITHDRAW" } withdrawal } pending)
+        {
+            var status = await HoldAction(reader, DispositionRequest(task, snapshot, "MOVE_WITHDRAWAL",
+                withdrawal, pending.Review, decision.Reference), ct);
+            if (withdrawal.Previous != decision.Reference || status.Authority != withdrawal.Authority ||
+                !status.EvaluationUsable || status.WithdrawalState is not ("EXPIRED" or "REVOKED" or "REJECTED"))
+                throw Invalid("IQC_CURRENT_BLOCKED", 409);
+        }
         var permission = await HoldAction(reader, DispositionRequest(task, snapshot, "FINAL_CURRENT", packet, review,
             new { effect, local, businessDigest = move.BusinessDigest }), ct);
         var stock = await quality.HoldIqcStockWriterAsync(reader, effect, local, ct);

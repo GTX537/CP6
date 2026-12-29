@@ -3808,6 +3808,7 @@
     "20270102110000_QuoteDocumentStagingV1",
     "20270102120000_QuoteDocumentIssueV1",
     "20270104100000_BusinessPartnerMappingRenewalV1",
-    "20270105100000_TransferManagedRequestV1"
+    "20270105100000_TransferManagedRequestV1",
+    "20270106100000_TransferManagedMoveV1"
   ]
 }

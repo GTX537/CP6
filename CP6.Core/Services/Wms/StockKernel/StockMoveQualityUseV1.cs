@@ -56,19 +56,19 @@ internal sealed partial class StockMoveBatchV1
     internal bool Inspected(StockPostingLineEffectV1 effect) =>
         effect.Spans.Length > 0 && effect.Spans.All(s => inspections.ContainsKey(s.RootId));
 
-    internal void HoldQualityWindow(QualityPolicyOwnerV1.EnlistedPurchaseAdmission[] policies)
+    internal void HoldQualityWindow(QualityPolicyOwnerV1.EnlistedPurchaseAdmission[] policies, bool[] inspected)
     {
-        if (inspections.Count == 0) return;
         var from = warehouses.Evidence.Document.From;
         var until = warehouses.Evidence.Document.Until;
         Include(routes.Evidence.Document.From, routes.Evidence.Document.Until);
         Include(isolation.Evidence.Document.From, isolation.Evidence.Document.Until);
         Include(releases.Evidence.Document.From, releases.Evidence.Document.Until);
-        foreach (var policy in policies)
+        for (var i = 0; i < policies.Length; ++i)
         {
+            var policy = policies[i];
             var scope = policy.Selection.Context!.Binding.Scope;
             Include(scope.From, scope.Until);
-            Include(policy.Evidence.Commercial.ValidFrom, policy.Evidence.Commercial.ValidTo);
+            Include(policy.Evidence.Commercial.ValidFrom, inspected[i] ? DateTimeOffset.MaxValue : policy.Evidence.Commercial.ValidTo);
         }
         if (parent.StockMoveWindow is { } prior) Include(prior.From, prior.Until);
         parent.StockMoveWindow = (from, until);

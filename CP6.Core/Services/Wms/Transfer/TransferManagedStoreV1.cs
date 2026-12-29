@@ -67,10 +67,46 @@ internal sealed class TransferManagedStoreV1(CP6Context db, TransferDeploymentV1
             ) AS current_request WHERE state IN ('APPROVED','STOPPING')
             """).ToArrayAsync(ct);
         return rows.SelectMany(b => JsonSerializer.Deserialize<TransferManagedViewV1>(b, Store.Json)!.Stages)
-            .Where(Counts).SelectMany(s => s.Lines).ToArray();
+            .Where(s => Counts(s) && s.State != "COMPLETED").SelectMany(s => s.Lines).ToArray();
     }
 
-    internal static bool Counts(TransferManagedStageV1 s) => s.State is "ALLOCATED" or "UNKNOWN" or "COMPLETED";
+    internal static bool Counts(TransferManagedStageV1 s) => s.State is "ALLOCATED" or "ISSUED" or "PREPARED" or "UNKNOWN" or "COMPLETED";
+
+    internal Task<Guid[]> StockRoots(Guid[] roots, CancellationToken ct) =>
+        db.Database.SqlQuery<Guid>($"""
+            SELECT root_id AS "Value" FROM cp6_stock_posting_v1.root_identities
+              WHERE tenant_id={Tenant} AND root_id=ANY({roots})
+            """).ToArrayAsync(ct);
+
+    // 下游只披露与当前过账事件精确对应的收件原件。收件不推进调拨版本，也不能证明已经应用。
+    internal async Task<TransferPlanningReceiptV1[]?> PlanningReceived(TransferManagedViewV1 view, CancellationToken ct)
+    {
+        var posted = view.Stages.Where(s => s.State == "COMPLETED" && s.Move?.Receipt != null)
+            .ToDictionary(s => Guid.Parse(s.Move!.Receipt!.Id));
+        if (posted.Count == 0) return null;
+        var events = await db.Database.SqlQuery<PlanningEvent>($"""
+            SELECT o.event_id AS "Event",o.terminal_id AS "Terminal",j.result_bytes AS "Result"
+            FROM cp6_stock_posting_v1.outbox o JOIN cp6_main_owner_v1.operations j
+              ON j.tenant_id=o.tenant_id AND j.operation_id=o.event_id
+            WHERE o.tenant_id={Tenant} AND o.owner='WMS-STOCK-01' AND o.terminal_id=ANY({posted.Keys.ToArray()})
+              AND o.event_type='STOCK_QUANTITY_POSTED' AND j.owner='Main.Plan.Transfer.v1'
+              AND j.contract='Main.Plan.Transfer.received.v1' AND j.state='COMMITTED'
+              AND j.xmin IS DISTINCT FROM pg_current_xact_id_if_assigned()::xid
+            ORDER BY o.event_id
+            """).ToArrayAsync(ct);
+        if (events.Length == 0) return null;
+        return events.Select(e =>
+        {
+            var stage = posted[e.Terminal];
+            var expected = new TransferPlanningReceiptV1(Tenant, space, view.Id, stage.Id, e.Event,
+                stage.Move!.Receipt!, stage.Move.ReceiptDigest!, "RECEIVED");
+            if (!MainOwnerOperationJournalV1.Encode(expected).AsSpan().SequenceEqual(e.Result))
+                throw TransferEnvironmentStoreV1.Error("TRANSFER_RECEIPT_UNPROVEN");
+            return expected;
+        }).ToArray();
+    }
+
+    private sealed record PlanningEvent(Guid Event, Guid Terminal, byte[] Result);
 
     internal Task Append(TransferManagedResultV1 result, CancellationToken ct)
     {

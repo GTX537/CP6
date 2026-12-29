@@ -10,7 +10,9 @@ public sealed partial class TransferRequestOwnerV1
     {
         decimal Sum(string state) => v.Stages.Where(s => s.State == state).SelectMany(s => s.Lines).Sum(p => N(p.Selection.Quantity));
         var tag = Store.Digest(new { v.Id, v.Deployment, v.Revision, v.State, v.ContentDigest, v.Approval, v.Stages });
-        return v with { Etag = $"\"{tag}\"", Allocated = Q(Sum("ALLOCATED")), Completed = Q(Sum("COMPLETED")), Unknown = Q(Sum("UNKNOWN")) };
+        var completed = v.Stages.Where(s => s.State == "COMPLETED").Sum(s => N(s.Move!.Quantity!));
+        return v with { Etag = $"\"{tag}\"", Allocated = Q(Sum("ALLOCATED") + Sum("ISSUED")),
+            Completed = Q(completed), Unknown = Q(Sum("UNKNOWN") + Sum("PREPARED")) };
     }
 
     private async Task<TransferManagedStageV1> AllocateManaged(OperationsAccessV1 a, TransferManagedStoreV1 store,
@@ -18,6 +20,8 @@ public sealed partial class TransferRequestOwnerV1
     {
         var byId = v.Lines.ToDictionary(l => l.Request.Id);
         var occupied = v.Stages.Where(TransferManagedStoreV1.Counts).SelectMany(s => s.Lines).ToList();
+        var pending = v.Stages.Where(s => TransferManagedStoreV1.Counts(s) && s.State != "COMPLETED")
+            .SelectMany(s => s.Lines).ToList();
         var other = await store.Occupied(v.Id, v.Lines.Select(l => l.Route.Origin.RootId).Distinct().ToArray(), ct);
         var pieces = new List<TransferManagedPieceV1>();
         foreach (var selection in selections)
@@ -33,12 +37,22 @@ public sealed partial class TransferRequestOwnerV1
             var demand = N(line.Route.DemandFrom);
             if (to > N(line.Request.BaseQuantity) || occupied.Any(p => p.Selection.RequestLineId == selection.RequestLineId
                 && N(p.Selection.RequestFrom) < to && from < N(p.RequestTo))
-                || occupied.Concat(other).Any(p => p.RootId == root && N(p.RootFrom) < rootTo && rootFrom < N(p.RootTo)))
+                || pending.Concat(other).Any(p => p.RootId == root && N(p.RootFrom) < rootTo && rootFrom < N(p.RootTo)))
                 throw Error("TRANSFER_REQUEST_RANGE_UNAVAILABLE", 409);
             var piece = new TransferManagedPieceV1(Guid.NewGuid(), selection, Q(to), Q(demand + from),
                 Q(demand + to), root, Q(rootFrom), Q(rootTo));
             pieces.Add(piece);
             occupied.Add(piece);
+            pending.Add(piece);
+        }
+        // 需求段终身保留，库存根按当前实物落点复核。先检查整组历史读权，再判断具体位置。
+        var known = await store.StockRoots(pieces.Select(p => p.RootId).Distinct().ToArray(), ct);
+        if (known.Length != 0)
+        {
+            var actual = pieces.Where(p => known.Contains(p.RootId)).ToArray();
+            await ReadMovePools(await a.SourceAsync(OperationsOwnerV1.Stock, ct), v.Deployment, actual, ct);
+            foreach (var piece in actual)
+                await RequirePosition(byId[piece.Selection.RequestLineId], new(piece.RootId, piece.RootFrom, piece.RootTo), ct);
         }
         return new(Guid.NewGuid(), a.ActorId, "ALLOCATED", [.. pieces]);
     }
@@ -87,15 +101,7 @@ public sealed partial class TransferRequestOwnerV1
             var current = await ResolveManaged(a, registration,
                 v.Lines.Select(l => new TransferManagedLineInputV1(l.Request.Input, l.Route)).ToArray(),
                 id, v.Lines.Select(l => l.Request).ToArray(), ct);
-            for (var i = 0; i < current.Length; i++)
-            {
-                var original = v.Lines[i];
-                var l = current[i].Line;
-                if (original.Request.Product != l.Product || original.Request.SourceSiteRef != l.SourceSiteRef
-                    || original.Request.DestinationSiteRef != l.DestinationSiteRef || original.TransitSiteRef != current[i].Transit
-                    || original.Request.BaseQuantity != l.BaseQuantity || !original.StockRows.SequenceEqual(current[i].Rule.StockRows))
-                    throw Error("TRANSFER_SOURCE_CHANGED", 412);
-            }
+            RequireCurrentLines(v, current);
         }
         var budget = await Budget(v.Deployment, v.Lines.Select(l => l.Request.BudgetKey), ct);
         foreach (var line in v.Lines.Select(l => l.Request))
@@ -117,16 +123,17 @@ public sealed partial class TransferRequestOwnerV1
                 v = v with { Stages = [.. v.Stages, stage] };
                 break;
             case "STOP":
+                if (v.Stages.Any(s => s.State == "PREPARED")) throw Error("TRANSFER_STAGE_UNKNOWN", 409);
                 v = v with { State = "STOPPING", Stages = v.Stages.Select(s =>
-                    s.State == "ALLOCATED" ? s with { State = "STOPPED" } : s).ToArray() };
+                    s.State is "ALLOCATED" or "ISSUED" ? s with { State = "STOPPED" } : s).ToArray() };
                 break;
             default:
                 var prior = v.Stages.Single(s => s.Id == c.StageId);
                 var replacement = action switch
                 {
                     "MARK_UNKNOWN" when prior.State == "ALLOCATED" => prior with { State = "UNKNOWN", ReportedBy = a.ActorId },
-                    "STOP_STAGE" when prior.State == "ALLOCATED" => prior with { State = "STOPPED" },
-                    "STOP_STAGE" when prior.State == "UNKNOWN" => throw Error("TRANSFER_STAGE_UNKNOWN", 409),
+                    "STOP_STAGE" when prior.State is "ALLOCATED" or "ISSUED" => prior with { State = "STOPPED" },
+                    "STOP_STAGE" when prior.State is "UNKNOWN" or "PREPARED" => throw Error("TRANSFER_STAGE_UNKNOWN", 409),
                     "NO_EFFECT" when prior.State == "UNKNOWN" && (a.ActorId == prior.AllocatedBy || a.ActorId == prior.ReportedBy)
                         => throw Error("TRANSFER_INDEPENDENT_CONFIRMATION_REQUIRED", 403),
                     "NO_EFFECT" when prior.State == "UNKNOWN" => prior with { State = "NO_EFFECT", ConfirmedBy = a.ActorId },
@@ -137,8 +144,60 @@ public sealed partial class TransferRequestOwnerV1
         }
         if (v.State == "STOPPING" && !v.Stages.Any(s => s.State == "UNKNOWN")) v = v with { State = "CLOSED" };
         if (v.State is "CLOSED" or "REJECTED")
-            foreach (var line in v.Lines.Select(l => l.Request))
-                await budget.Release(line.BudgetKey, line.BindingId, id, line.Id, ct);
+            v = await CloseManagedBudget(v, budget, ct);
         return SealManaged(v with { Revision = Next(v.Revision) });
+    }
+
+    private static void RequireCurrentLines(TransferManagedViewV1 v, ManagedSource[] current)
+    {
+        for (var i = 0; i < current.Length; i++)
+        {
+            var original = v.Lines[i];
+            var l = current[i].Line;
+            using var demand = System.Text.Json.JsonDocument.Parse(original.Request.DemandOriginalJson);
+            var signed = demand.RootElement;
+            if (signed.GetProperty("quantity").GetString() != current[i].Rule.Quantity ||
+                signed.GetProperty("authorizedRanges")[0].GetProperty("from").GetString() != current[i].Rule.Route.DemandFrom ||
+                original.Request.Product != l.Product || original.Request.SourceSiteRef != l.SourceSiteRef
+                || original.Request.DestinationSiteRef != l.DestinationSiteRef || original.TransitSiteRef != current[i].Transit
+                || original.Request.BaseQuantity != l.BaseQuantity || !original.StockRows.SequenceEqual(current[i].Rule.StockRows))
+                throw Error("TRANSFER_SOURCE_CHANGED", 412);
+        }
+    }
+
+    private static async Task<TransferManagedViewV1> CloseManagedBudget(TransferManagedViewV1 view,
+        TransferDemandBudgetV1 budget, CancellationToken ct)
+    {
+        var lines = new List<TransferManagedLineV1>();
+        foreach (var current in view.Lines)
+        {
+            var line = current.Request;
+            var done = view.Stages.Where(s => s.State == "COMPLETED").SelectMany(s => s.Lines)
+                .Where(p => p.Selection.RequestLineId == line.Id).OrderBy(p => N(p.DemandFrom)).ToArray();
+            var total = done.Sum(p => N(p.Selection.Quantity));
+            if (total < N(line.BaseQuantity))
+            {
+                await budget.Release(line.BudgetKey, line.BindingId, view.Id, line.Id, ct);
+                if (done.Length != 0)
+                {
+                    // 原绑定不可改。预算锁内按已完成段重绑，紧凑的绑定坐标不改写原阶段的三组区间。
+                    var offset = 0m;
+                    var segments = done.Select(piece =>
+                    {
+                        var start = offset;
+                        offset += N(piece.Selection.Quantity);
+                        return new TransferDemandBudgetV1.Segment(piece.SegmentId.ToString("D"),
+                            new(Q(start), Q(offset)), new(piece.DemandFrom, piece.DemandTo));
+                    }).ToArray();
+                    var next = Guid.NewGuid();
+                    var d = line.DemandRef;
+                    var result = await budget.Bind(line.BudgetKey, new(next, view.Id, line.Id,
+                        new(d.Owner, d.Id, d.Version, d.Digest), Q(total), segments), ct);
+                    line = line with { BindingId = next, BindingOriginalJson = result };
+                }
+            }
+            lines.Add(current with { Request = line });
+        }
+        return view with { Lines = [.. lines] };
     }
 }

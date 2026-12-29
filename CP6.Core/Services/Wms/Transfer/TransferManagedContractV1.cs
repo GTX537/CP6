@@ -28,11 +28,19 @@ public sealed record TransferManagedLineV1(TransferRequestLineV1 Request, Transf
 public sealed record TransferManagedPieceV1(Guid SegmentId, TransferStageSelectionV1 Selection,
     string RequestTo, string DemandFrom, string DemandTo, Guid RootId, string RootFrom, string RootTo);
 public sealed record TransferManagedStageV1(Guid Id, Guid AllocatedBy, string State,
-    TransferManagedPieceV1[] Lines, Guid? ReportedBy = null, Guid? ConfirmedBy = null);
+    TransferManagedPieceV1[] Lines, Guid? ReportedBy = null, Guid? ConfirmedBy = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TransferManagedMoveV1? Move = null);
+public sealed record TransferManagedMoveV1(Guid IssueOperationId, Guid Issuer, Guid Performer, string Device,
+    string Scan, Guid PrepareOperationId, Guid ExecuteOperationId, ReturnStockPlanRefV1 Intent,
+    string InstructionDigest, string SelectionDigest, string CapacityDigest, Guid[] Uses, string? GroupDigest,
+    string Posting, ReturnStockReceiptRefV1? Receipt, Guid[] Movements, string? Quantity, string? ReceiptDigest);
 public sealed record TransferManagedViewV1(Guid Id, string DraftKey, Guid CreatorId, Guid? DepartmentId,
     TransferDeploymentV1 Deployment, string Version, string Revision, string State, string ContentDigest, string Etag,
     TransferManagedLineV1[] Lines, Guid? SubmitterId, TransferRequestApprovalV1? Approval, TransferManagedStageV1[] Stages,
-    string Allocated, string Completed, string Unknown);
+    string Allocated, string Completed, string Unknown,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TransferPlanningReceiptV1[]? Planning = null);
+public sealed record TransferPlanningReceiptV1(Guid Tenant, TransferDeploymentV1 Deployment, Guid RequestId,
+    Guid StageId, Guid EventId, ReturnStockReceiptRefV1 Receipt, string ReceiptDigest, string State);
 public sealed record TransferManagedResultV1(Guid OperationId, TransferManagedViewV1 Request);
 
 // 由签发方在本机同一工作单元内查当前原件。客户端不能提供签发结果或领退料判定。
