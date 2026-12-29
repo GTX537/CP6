@@ -73,6 +73,10 @@ public class ErpPermissionAttributeTests
         [("POST", "{id:guid}/versions/{versionNo:long}/customer-decision-preview")] = "customer.decide",
         [("POST", "{id:guid}/versions/{versionNo:long}/customer-decisions")] = "customer.decide",
         [("POST", "{id:guid}/versions/{versionNo:long}/customer-decisions/check")] = "command.read",
+        [("POST", "{id:guid}/versions/{versionNo:long}/control")] = "control",
+        [("POST", "{id:guid}/versions/{versionNo:long}/control/check")] = "command.read",
+        [("POST", "{id:guid}/versions/{versionNo:long}/negotiations")] = "negotiate",
+        [("POST", "{id:guid}/versions/{versionNo:long}/negotiations/check")] = "command.read",
         [("POST", "{id:guid}/readiness/query")] = "query"
     };
 

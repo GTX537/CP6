@@ -58,7 +58,8 @@
     <QuoteDocumentPreview v-for="version in previous" :key="version" :head="head" :historical-version="version" />
   </section>
   <QuoteVersionDocument v-if="visible && head.versionNo > 0" :quote-id="head.quoteId" :max-version="head.versionNo" />
-  <QuoteAcceptancePanel v-if="visible && head.evidenceMode === 'REAL' && head.versionNo > 0" :head="head" />
+  <QuoteAcceptancePanel v-if="visible && head.evidenceMode === 'REAL' && head.versionNo > 0" :head="head"
+    @negotiated="emit('applied', head.quoteId, head.body.offerKey)" />
 </template>
 
 <script setup lang="ts">
@@ -270,6 +271,10 @@ const businessConflicts: Record<string, string> = {
   QUOTE_APPLICATION_REQUIRED: '请先应用审批决定，再核对封存',
   QUOTE_DECISION_MISMATCH: '审批决定与本稿不符，请重新核对审批',
   QUOTE_PREDECESSOR_UNPROVEN: '前一版尚未核实，请核对原版后再封存',
+  QUOTE_WITHDRAWAL_REQUIRED: '旧版已经签发，即使过期也须先由公司撤回，再封存新版',
+  ACCEPTANCE_TERMINATION_UNPROVEN: '旧版客户承诺尚未证实终结。请核实客户撤销依据，不能仅凭到期或证据未确认替代',
+  QUOTE_SOURCE_IN_USE: '旧版仍有订单在使用。请核实来源释放情况，不能自动取消订单或释放配额',
+  QUOTE_ADOPTIONS_UNPROVEN: '无法确认旧版的完整采用清单，请核实订单来源后再封存',
   QTN_SAME_VERSION_CONTENT_CONFLICT: '同版报价金额不一致，请核对原版和消息',
   EST_CORRECTION_MISMATCH: '估算更正与原件不符，请重新核对估算',
   INCOMPLETE: '报价消息链不完整，请补齐原件后再办理',

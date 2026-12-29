@@ -99,6 +99,16 @@ public sealed partial class FormalQuoteOwnerV1
             {
                 var head = await Visible(access, current, token);
                 Match(head, command.IfMatch);
+                if (command.Action == "REVISE" && head.State.Phase == "SEALED" &&
+                    await store.Registered(command.QuoteId, token))
+                {
+                    var negotiate = await access.ActionAsync(Resource, "negotiate", token);
+                    if (!CanReadPrices(negotiate) ||
+                        !await negotiate.CanAccessEstimateDraft(head.State.Creator, head.State.Department, token))
+                        throw Missing();
+                    if ((await store.LatestSeal(command.QuoteId, token))?.Receipt.ETag != head.ETag)
+                        throw Invalid("QUOTE_STALE", 412);
+                }
                 next = await Transition(access, store, head.State, command, token);
                 next = next with { Revision = checked(head.State.Revision + 1), ParentDigest = Digest(head.State) };
             }

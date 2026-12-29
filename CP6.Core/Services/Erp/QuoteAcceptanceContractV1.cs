@@ -48,3 +48,15 @@ public sealed record QuoteAcceptanceCheckV1(string Knowledge, QuoteAcceptanceRec
 public sealed record QuoteCurrentQueryV1(long VersionNo);
 public sealed record QuoteCurrentReadV1(Guid QuoteId, long VersionNo, string Knowledge, string? Status = null,
     string? ControlTag = null, QuoteAcceptanceFactV1? Fact = null, DateTimeOffset? ObservedAt = null, string? Proof = null);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record QuoteReasonV1(string Reason);
+
+// 停止没有新用途或新接受事实。客户决定使用原证据计划，发行方操作只提交原因。
+public sealed record QuoteActionAttemptV1(Guid QuoteId, long VersionNo, Guid CommandKey, string IfMatch,
+    string Action, QuoteAcceptanceInputV1? Request, string? Reason);
+public sealed record QuoteActionReceiptV1(Guid QuoteId, long VersionNo, Guid CommandKey, string IfMatch,
+    string Action, QuoteAcceptanceInputV1? Request, string? Reason, string Status, string ControlTag,
+    Guid DecisionId, string DecisionDigest, DateTimeOffset RecordedAt, Guid RecordedBy, string? DraftTag);
+public sealed record QuoteActionCheckV1(string Knowledge, QuoteActionReceiptV1? Result, string? Reason = null,
+    QuoteActionAttemptV1? Attempt = null);
