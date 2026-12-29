@@ -180,6 +180,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var original = fixture.Query.Subject;
         foreach (var action in new[] { "query", "edit", "add", "confirm" })
             await EngineeringAction(harness, FormalQuoteOwnerV1.Resource, action);
+        if (real) await EngineeringAction(harness, FormalQuoteOwnerV1.Resource, "negotiate");
         var voter = new Sys_User { UserName = "demo-quote-reviewer", RoleId = 72 };
         harness.Db.Sys_Users.Add(voter);
         harness.Db.Sys_RoleDataScopes.Add(new() { RoleId = 72, ResourceKey = FormalQuoteOwnerV1.Resource, ScopeType = 5 });

@@ -159,11 +159,12 @@ internal sealed partial class QuoteIssueStoreV1(CP6Context db, Guid environment,
             { AcceptedAssumptions = x.Estimate!.AcceptedAssumptions.OrderBy(a => a.BindingId).ToArray() }).ToArray());
     }
 
-    internal async Task<QuoteControlV1?> Control(Guid quote, long number, bool first, CancellationToken ct)
+    internal async Task<QuoteControlV1?> Control(Guid quote, long number, bool first, CancellationToken ct, long? revision = null)
     {
         var row = await db.Database.SqlQuery<ControlRow>($"""
             SELECT original AS "Original",revision AS "Revision",status AS "Status" FROM cp6_quote_v1.controls
             WHERE tenant_id={Tenant} AND quote_id={quote} AND version_no={number} AND (NOT {first} OR revision=1)
+                AND ({revision ?? 0} = 0 OR revision={revision ?? 0})
             ORDER BY revision DESC LIMIT 1
             """).SingleOrDefaultAsync(ct);
         if (row == null) return null;
@@ -189,6 +190,20 @@ internal sealed partial class QuoteIssueStoreV1(CP6Context db, Guid environment,
         if (issued is not { Status: "ISSUED", Revision: 2 } || await Control(issued.QuoteId, issued.VersionNo, false, ct) != issued)
             throw Invalid("QUOTE_STALE", 412);
         return await AppendControl(issued, "ACCEPTED", ct);
+    }
+
+    internal async Task<QuoteControlV1> AppendStop(QuoteControlV1 current, string action, CancellationToken ct)
+    {
+        if (await Control(current.QuoteId, current.VersionNo, false, ct) != current)
+            throw Invalid("QUOTE_STALE", 412);
+        var status = (action, current.Status) switch
+        {
+            ("REJECT", "ISSUED") => "REJECTED",
+            ("REVOKE_ACCEPTANCE", "ACCEPTED" or "WITHDRAWN") => "WITHDRAWN",
+            ("WITHDRAW", "DRAFT" or "ISSUED") => "WITHDRAWN",
+            _ => throw Invalid("QUOTE_PHASE_CONFLICT", 409)
+        };
+        return await AppendControl(current, status, ct);
     }
 
     private async Task<QuoteControlV1> AppendControl(QuoteControlV1 current, string status, CancellationToken ct)

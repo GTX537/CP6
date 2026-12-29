@@ -27,12 +27,36 @@ public sealed class QuoteAcceptanceController(FormalQuoteOwnerV1 owner) : Contro
     [HttpPost("{id:guid}/versions/{versionNo:long}/customer-decisions")]
     [RequirePermission(FormalQuoteOwnerV1.Resource, "customer.decide", HideDeniedResource = true, AllowQuoteRecovery = true)]
     public Task<IActionResult> Accept(Guid id, long versionNo, [FromBody] QuoteAcceptanceInputV1 input, CancellationToken ct) =>
-        Reply(() => owner.AcceptQuote(id, versionNo, input, Headers(), false, ct));
+        input?.Evidence?.Action is "REJECT" or "REVOKE_ACCEPTANCE"
+            ? Reply(() => owner.ApplyAction(id, versionNo, input.Evidence.Action, input, null, Headers(), false, ct))
+            : Reply(() => owner.AcceptQuote(id, versionNo, input!, Headers(), false, ct));
 
     [HttpPost("{id:guid}/versions/{versionNo:long}/customer-decisions/check")]
     [RequirePermission(FormalQuoteOwnerV1.Resource, "command.read", HideDeniedResource = true)]
     public Task<IActionResult> Check(Guid id, long versionNo, [FromBody] QuoteAcceptanceInputV1 input, CancellationToken ct) =>
-        Reply(() => owner.CheckAcceptance(id, versionNo, input, Headers(), ct));
+        input?.Evidence?.Action is "REJECT" or "REVOKE_ACCEPTANCE"
+            ? Reply(() => owner.CheckAction(id, versionNo, input.Evidence.Action, input, null, Headers(), ct))
+            : Reply(() => owner.CheckAcceptance(id, versionNo, input!, Headers(), ct));
+
+    [HttpPost("{id:guid}/versions/{versionNo:long}/control")]
+    [RequirePermission(FormalQuoteOwnerV1.Resource, "control", HideDeniedResource = true, AllowQuoteRecovery = true)]
+    public Task<IActionResult> Withdraw(Guid id, long versionNo, [FromBody] QuoteReasonV1 input, CancellationToken ct) =>
+        Reply(() => owner.ApplyAction(id, versionNo, "WITHDRAW", null, input.Reason, Headers(), false, ct));
+
+    [HttpPost("{id:guid}/versions/{versionNo:long}/control/check")]
+    [RequirePermission(FormalQuoteOwnerV1.Resource, "command.read", HideDeniedResource = true)]
+    public Task<IActionResult> CheckWithdraw(Guid id, long versionNo, [FromBody] QuoteReasonV1 input, CancellationToken ct) =>
+        Reply(() => owner.CheckAction(id, versionNo, "WITHDRAW", null, input.Reason, Headers(), ct));
+
+    [HttpPost("{id:guid}/versions/{versionNo:long}/negotiations")]
+    [RequirePermission(FormalQuoteOwnerV1.Resource, "negotiate", HideDeniedResource = true, AllowQuoteRecovery = true)]
+    public Task<IActionResult> Negotiate(Guid id, long versionNo, [FromBody] QuoteReasonV1 input, CancellationToken ct) =>
+        Reply(() => owner.ApplyAction(id, versionNo, "NEGOTIATE", null, input.Reason, Headers(), false, ct));
+
+    [HttpPost("{id:guid}/versions/{versionNo:long}/negotiations/check")]
+    [RequirePermission(FormalQuoteOwnerV1.Resource, "command.read", HideDeniedResource = true)]
+    public Task<IActionResult> CheckNegotiate(Guid id, long versionNo, [FromBody] QuoteReasonV1 input, CancellationToken ct) =>
+        Reply(() => owner.CheckAction(id, versionNo, "NEGOTIATE", null, input.Reason, Headers(), ct));
 
     [HttpPost("{id:guid}/readiness/query")]
     [RequirePermission(FormalQuoteOwnerV1.Resource, "query", HideDeniedResource = true)]

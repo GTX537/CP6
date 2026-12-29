@@ -11,7 +11,12 @@ namespace CP6.Tests.Erp;
 public sealed class QuoteAcceptanceMigrationPostgreSqlTests(TenantManagementPostgresFixture server)
 {
     [CurrentPermissionPostgresFact]
-    public async Task WP0411A2_Migration_preserves_history_and_intersects_direct_grants()
+    public Task WP0411A2_Migration_preserves_history_and_intersects_direct_grants() => VerifyMigration(false);
+
+    [CurrentPermissionPostgresFact]
+    public Task WP0411B_Migration_preserves_each_original_and_grants_only_direct_writers() => VerifyMigration(true);
+
+    private async Task VerifyMigration(bool stop)
     {
         const string target = "20270106110000_QuoteAcceptanceFactV1";
         var tenant = new TenantContext { CurrentTenantId = Guid.NewGuid() };
@@ -66,11 +71,13 @@ public sealed class QuoteAcceptanceMigrationPostgreSqlTests(TenantManagementPost
                     original,encode(sha256(original),'hex'),original,ARRAY[quote_id],jsonb_build_object()
                 FROM cp6_quote_v1.issued_documents;
             """);
+        var includeAcceptance = false;
         async Task<string[]> Originals()
         {
             var hashes = new List<string>();
             foreach (var name in new[] { "bindings", "claims", "selections", "seals", "controls", "outbox",
-                "deliveries", "document_plans", "issued_documents", "operations" })
+                "deliveries", "document_plans", "issued_documents", "operations" }.Concat(includeAcceptance
+                    ? new[] { "acceptance_plans", "customer_decisions", "acceptance_facts", "active_acceptances" } : []))
             {
                 var schema = name == "operations" ? "cp6_main_owner_v1" : "cp6_quote_v1";
                 var values = (string[])(await Query($"""
@@ -85,6 +92,33 @@ public sealed class QuoteAcceptanceMigrationPostgreSqlTests(TenantManagementPost
         var before = await Originals();
         await db.GetService<IMigrator>().MigrateAsync(target);
         Assert.Equal(before, await Originals());
+        if (stop)
+        {
+            const string next = "20270107100000_QuoteDecisionStopV1";
+            Assert.Contains(next, installed.Database.GetMigrations());
+            await Query("""
+                INSERT INTO cp6_quote_v1.controls SELECT tenant_id,quote_id,1,3,'ACCEPTED',original FROM cp6_quote_v1.seals;
+                INSERT INTO cp6_quote_v1.acceptance_plans
+                  SELECT tenant_id,environment_id,actor_id,gen_random_uuid(),quote_id,1,document_id,gen_random_uuid(),now(),original
+                  FROM cp6_quote_v1.issued_documents;
+                INSERT INTO cp6_quote_v1.customer_decisions
+                  SELECT tenant_id,actor_id,gen_random_uuid(),gen_random_uuid(),quote_id,1,3,plan_id,evidence_id,
+                    gen_random_uuid(),'ACCEPT',original FROM cp6_quote_v1.acceptance_plans;
+                INSERT INTO cp6_quote_v1.acceptance_facts
+                  SELECT tenant_id,quote_id,1,decision_id,1,'PROVEN',original FROM cp6_quote_v1.customer_decisions;
+                INSERT INTO cp6_quote_v1.active_acceptances
+                  SELECT tenant_id,quote_id,1,decision_id,1 FROM cp6_quote_v1.customer_decisions;
+                """);
+            includeAcceptance = true;
+            before = await Originals();
+            await db.GetService<IMigrator>().MigrateAsync(next);
+            Assert.Equal(before, await Originals());
+            Assert.True((bool)(await Query($"""
+                SELECT has_table_privilege('{member}','cp6_quote_v1.active_acceptances','DELETE')
+                   AND NOT has_table_privilege('{reader}','cp6_quote_v1.active_acceptances','DELETE')
+                   AND NOT has_table_privilege('{partial}','cp6_quote_v1.active_acceptances','DELETE')
+                """))!);
+        }
         foreach (var name in new[] { "acceptance_plans", "customer_decisions", "acceptance_facts", "active_acceptances" })
         {
             var table = "cp6_quote_v1." + name;
@@ -95,13 +129,14 @@ public sealed class QuoteAcceptanceMigrationPostgreSqlTests(TenantManagementPost
                 """));
             Assert.True((bool)(await Query($"""
                 SELECT has_table_privilege('{member}','{table}','SELECT') AND has_table_privilege('{member}','{table}','INSERT')
-                    AND NOT has_table_privilege('{member}','{table}','UPDATE,DELETE,TRUNCATE')
+                    AND NOT has_table_privilege('{member}','{table}','{(stop && name == "active_acceptances" ? "UPDATE,TRUNCATE" : "UPDATE,DELETE,TRUNCATE")}')
                     AND has_table_privilege('{reader}','{table}','SELECT')
                     AND NOT has_table_privilege('{reader}','{table}','INSERT,UPDATE,DELETE')
                     AND NOT has_table_privilege('{partial}','{table}','SELECT,INSERT')
                 """))!);
         }
         await Query($"REVOKE {writer} FROM {member}");
+        Assert.False((bool)(await Query($"SELECT has_table_privilege('{member}','cp6_quote_v1.active_acceptances','DELETE')"))!);
         Assert.False((bool)(await Query($"SELECT has_table_privilege('{member}','cp6_quote_v1.customer_decisions','SELECT,INSERT')"))!);
     }
 }
