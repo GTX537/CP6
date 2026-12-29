@@ -67,13 +67,40 @@ public class ErpPermissionAttributeTests
         [("POST", "{id:guid}/documents/{documentId:guid}/download")] = "document.read"
     };
 
+    private static readonly Dictionary<(string Verb, string Template), string> QuoteAcceptance = new()
+    {
+        [("POST", "{id:guid}/customer-evidence/query")] = "customer.evidence.read",
+        [("POST", "{id:guid}/versions/{versionNo:long}/customer-decision-preview")] = "customer.decide",
+        [("POST", "{id:guid}/versions/{versionNo:long}/customer-decisions")] = "customer.decide",
+        [("POST", "{id:guid}/versions/{versionNo:long}/customer-decisions/check")] = "command.read",
+        [("POST", "{id:guid}/readiness/query")] = "query"
+    };
+
+    [Fact]
+    public void WP0411A2_Customer_decision_routes_are_guarded_individually()
+    {
+        var type = Assert.Single(ErpControllers, t => t.Name == "QuoteAcceptanceController");
+        var seen = new HashSet<(string, string)>();
+        foreach (var method in ActionMethods(type))
+        {
+            var action = QuoteDocumentAction(type, method);
+            Assert.NotNull(action);
+            Assert.Equal(("erp-quotation", action), ReadPermission(method));
+            var route = Assert.Single(method.GetCustomAttributes<HttpMethodAttribute>());
+            Assert.True(seen.Add((route.HttpMethods.Single(), route.Template!)));
+        }
+        Assert.True(seen.SetEquals(QuoteAcceptance.Keys));
+    }
+
     private static string? QuoteDocumentAction(Type type, MethodInfo method)
     {
-        if (type != typeof(QuoteIssueController) || !type.GetCustomAttributes<RouteAttribute>()
+        var actions = type == typeof(QuoteIssueController) ? QuoteDocuments :
+            type.Name == "QuoteAcceptanceController" ? QuoteAcceptance : null;
+        if (actions == null || !type.GetCustomAttributes<RouteAttribute>()
             .Select(r => r.Template).SequenceEqual(["api/main/v1/quotations"])) return null;
         var routes = method.GetCustomAttributes<HttpMethodAttribute>()
             .SelectMany(r => r.HttpMethods.Select(verb => (verb, r.Template))).ToArray();
-        return routes is [(var verb, { } template)] ? QuoteDocuments.GetValueOrDefault((verb, template)) : null;
+        return routes is [(var verb, { } template)] ? actions.GetValueOrDefault((verb, template)) : null;
     }
 
     [Fact]

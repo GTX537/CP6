@@ -88,6 +88,11 @@ internal sealed class FormalQuoteStoreV1(CP6Context db, Guid environment, string
         Decode(await Rows().Where(row => row.Root == id && row.Outcome == "COMMITTED")
             .OrderByDescending(row => row.Revision).FirstOrDefaultAsync(ct));
 
+    // 工作稿可在原版签发后继续修订。只有实际封存才递增版号，重放的 NO_CHANGE 不参与选版。
+    internal async Task<Original?> LatestSeal(Guid id, CancellationToken ct) =>
+        Decode(await Rows().Where(row => row.Root == id && row.Action == "SEAL" && row.Outcome == "COMMITTED")
+            .OrderByDescending(row => row.Version).FirstOrDefaultAsync(ct));
+
     // 同一封存版之后的增量构成本稿。只认解封并核对过的业务原件，不把接收、应用或查询人算成编辑者。
     internal async Task<Guid[]> Editors(QuoteStateV1 state, Guid submitter, CancellationToken ct)
     {

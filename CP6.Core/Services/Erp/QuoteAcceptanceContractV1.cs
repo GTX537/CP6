@@ -1,0 +1,50 @@
+using System.Text.Json.Serialization;
+using CP6.Core.EFDbContext;
+using Npgsql;
+
+namespace CP6.Core.Services.Erp;
+
+// I08 只按可信主体和证据编号定位，不能拿报价方期望的答复充当客户证据。
+// hold 时在原生事务内保护原件、代表权与代次至提交。复读只核已持门，不补锁、不访问网络。
+public interface IQuoteCustomerEvidenceV1
+{
+    Task<QuoteEvidenceObservationV1?> ReadAsync(CP6Context context, NpgsqlTransaction transaction,
+        QuoteEvidenceLookupV1 request, bool hold, CancellationToken ct);
+}
+
+public sealed record QuoteEvidenceLookupV1(Guid Tenant, Guid EnvironmentId, Guid Actor, Guid QuoteId, long VersionNo, Guid EvidenceId);
+public sealed record QuoteEvidenceObservationV1(QuoteCustomerEvidenceV1 Evidence, bool Authorized, bool HeldUntilCommit,
+    DateTimeOffset ExpiresAt, string AuthorityVersion);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record QuoteEvidenceBasisV1(string Legal, Guid Customer, QuotePublicDocumentV1 Document, string CommercialContentDigest);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record QuoteCustomerEvidenceV1(QuoteRefV1 Reference, QuoteEvidenceBasisV1 Basis, Guid CustomerActor,
+    string Action, string Coverage, [property: JsonRequired] bool Amended, DateTimeOffset OccurredAt, DateTimeOffset ReceivedAt);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record QuoteEvidenceQueryV1(long VersionNo, Guid EvidenceId);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record QuoteEvidenceReadV1(QuoteCustomerEvidenceV1 Evidence, string ControlTag, DateTimeOffset ExpiresAt, string Proof);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record QuoteAcceptancePreviewInputV1(QuoteEvidenceReadV1 Read, Guid? MappingRenewalId = null);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record QuoteAcceptanceInputV1(Guid PlanId, QuoteCustomerEvidenceV1 Evidence, Guid? MappingRenewalId = null);
+
+public sealed record QuoteAcceptancePlanV1(Guid QuoteId, long VersionNo, string ControlTag,
+    QuoteAcceptanceInputV1 Request, DateTimeOffset ExpiresAt);
+public sealed record QuoteAcceptanceFactV1(Guid DecisionId, long Revision, string Status, QuoteRefV1 Evidence, string Digest);
+public sealed record QuoteAcceptanceReceiptV1(Guid QuoteId, long VersionNo, Guid CommandKey, string IfMatch,
+    QuoteAcceptanceInputV1 Request, string Status, string ControlTag, Guid DecisionId, string DecisionDigest,
+    QuoteAcceptanceFactV1 Fact, DateTimeOffset RecordedAt, Guid RecordedBy, Guid UseKey, string ReceiptHash);
+public sealed record QuoteAcceptanceAttemptV1(Guid QuoteId, long VersionNo, Guid CommandKey, string IfMatch, QuoteAcceptanceInputV1 Request);
+public sealed record QuoteAcceptanceCheckV1(string Knowledge, QuoteAcceptanceReceiptV1? Result, string? Reason = null,
+    QuoteAcceptanceAttemptV1? Attempt = null);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record QuoteCurrentQueryV1(long VersionNo);
+public sealed record QuoteCurrentReadV1(Guid QuoteId, long VersionNo, string Knowledge, string? Status = null,
+    string? ControlTag = null, QuoteAcceptanceFactV1? Fact = null, DateTimeOffset? ObservedAt = null, string? Proof = null);

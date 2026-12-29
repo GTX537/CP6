@@ -62,7 +62,7 @@ const reasons: Record<string, string> = {
   QUOTE_COMMAND_INVALID: '请求无效，请重新读取报价并核对预览',
   QUOTE_TEMPLATE_CHANGED: '模板已变更，请重新生成预览',
   QUOTE_PREVIEW_CHANGED: '预览已变更，请重新核对',
-  QUOTE_PREVIEW_EXPIRED: '预览已过期，请重新生成',
+  QUOTE_PREVIEW_EXPIRED: '预览已过期，请稍后再次核对',
   QUOTE_ISSUE_PLAN_EXPIRED: '预览已过期，原请求无法签发，可再次核对后结束',
   QUOTE_ISSUE_SUPERSEDED: '该版已签发或已被取代，原请求无法签发，可再次核对后结束',
   QUOTE_STALE: '报价版本或状态已改变，请读取签发历史',

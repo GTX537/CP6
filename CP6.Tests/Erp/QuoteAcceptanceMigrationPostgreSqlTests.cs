@@ -1,0 +1,107 @@
+using CP6.Core.Services.Common;
+using CP6.Tests.Platform;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Npgsql;
+
+namespace CP6.Tests.Erp;
+
+[Collection("TenantManagementPostgres")]
+public sealed class QuoteAcceptanceMigrationPostgreSqlTests(TenantManagementPostgresFixture server)
+{
+    [CurrentPermissionPostgresFact]
+    public async Task WP0411A2_Migration_preserves_history_and_intersects_direct_grants()
+    {
+        const string target = "20270106110000_QuoteAcceptanceFactV1";
+        var tenant = new TenantContext { CurrentTenantId = Guid.NewGuid() };
+        await using var installed = server.Context(tenant);
+        Assert.Contains(target, installed.Database.GetMigrations());
+        var database = await server.CreateIsolatedDatabaseAsync(installed.Database.GetMigrations().TakeWhile(id => id != target).Last());
+        await using var db = server.ContextForDatabase(database, tenant);
+        await using var connection = await server.LocalCluster.OpenOwnerAsync(database);
+        async Task<object?> Query(string sql)
+        {
+            await using var command = new NpgsqlCommand(sql, connection);
+            return await command.ExecuteScalarAsync();
+        }
+        var writer = "qa_write_" + Guid.NewGuid().ToString("N");
+        var member = "qa_member_" + Guid.NewGuid().ToString("N");
+        var reader = "qa_read_" + Guid.NewGuid().ToString("N");
+        var partial = "qa_partial_" + Guid.NewGuid().ToString("N");
+        await Query($"""
+            CREATE ROLE {writer} NOLOGIN;
+            CREATE ROLE {reader} NOLOGIN;
+            CREATE ROLE {member} LOGIN INHERIT;
+            CREATE ROLE {partial} NOLOGIN;
+            GRANT {writer} TO {member};
+            GRANT USAGE ON SCHEMA cp6_main_owner_v1,cp6_quote_v1,main_bp TO {writer},{reader},{partial};
+            GRANT SELECT,INSERT ON cp6_main_owner_v1.operations,cp6_quote_v1.controls,main_bp.use_receipts TO {writer};
+            GRANT SELECT ON cp6_quote_v1.issued_documents TO {writer};
+            GRANT SELECT ON cp6_main_owner_v1.operations,cp6_quote_v1.controls,cp6_quote_v1.issued_documents,main_bp.use_receipts TO {reader};
+            GRANT SELECT,INSERT ON cp6_quote_v1.controls,cp6_main_owner_v1.operations TO {partial};
+            ALTER DEFAULT PRIVILEGES IN SCHEMA cp6_quote_v1 GRANT SELECT,UPDATE ON TABLES TO {partial};
+
+            INSERT INTO cp6_quote_v1.bindings SELECT gen_random_uuid(),gen_random_uuid(),'L',gen_random_uuid(),
+                n::text,'INTAKE',gen_random_uuid(),convert_to(n::text,'UTF8') FROM generate_series(1,3) n;
+            INSERT INTO cp6_quote_v1.claims SELECT tenant_id,quote_id,legal,'MAIN_INTAKE',gen_random_uuid(),offer,kind
+                FROM cp6_quote_v1.bindings;
+            INSERT INTO cp6_quote_v1.seals SELECT tenant_id,quote_id,1,repeat('a',64),gen_random_uuid(),creation,original
+                FROM cp6_quote_v1.bindings;
+            INSERT INTO cp6_quote_v1.controls SELECT tenant_id,quote_id,1,1,'DRAFT',original FROM cp6_quote_v1.seals;
+            INSERT INTO cp6_quote_v1.controls SELECT tenant_id,quote_id,1,2,'ISSUED',original FROM cp6_quote_v1.seals;
+            INSERT INTO cp6_quote_v1.selections SELECT tenant_id,quote_id,1,gen_random_uuid(),original FROM cp6_quote_v1.bindings;
+            INSERT INTO cp6_quote_v1.outbox SELECT tenant_id,quote_id,1,'event',1,1,'a','b',original FROM cp6_quote_v1.bindings;
+            INSERT INTO cp6_quote_v1.deliveries(tenant_id,event_id) SELECT tenant_id,event_id FROM cp6_quote_v1.outbox;
+            INSERT INTO cp6_quote_v1.document_plans
+                SELECT tenant_id,gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),quote_id,
+                    1,1,NULL,original,octet_length(original),encode(sha256(original),'hex'),now(),original,'REFERENCED'
+                FROM cp6_quote_v1.seals;
+            INSERT INTO cp6_quote_v1.issued_documents
+                SELECT tenant_id,environment_id,actor_id,gen_random_uuid(),quote_id,1,2,gen_random_uuid(),plan_id,
+                    gen_random_uuid(),original,payload FROM cp6_quote_v1.document_plans;
+            INSERT INTO cp6_main_owner_v1.operations
+                (tenant_id,owner,operation_id,actor_id,contract,state,input_bytes,input_sha256,result_bytes,object_ids,audit_json)
+                SELECT tenant_id,'Main.Erp.QuoteIssue.v1',command_key,actor_id,'QTN-ISSUE/1','COMMITTED',
+                    original,encode(sha256(original),'hex'),original,ARRAY[quote_id],jsonb_build_object()
+                FROM cp6_quote_v1.issued_documents;
+            """);
+        async Task<string[]> Originals()
+        {
+            var hashes = new List<string>();
+            foreach (var name in new[] { "bindings", "claims", "selections", "seals", "controls", "outbox",
+                "deliveries", "document_plans", "issued_documents", "operations" })
+            {
+                var schema = name == "operations" ? "cp6_main_owner_v1" : "cp6_quote_v1";
+                var values = (string[])(await Query($"""
+                    SELECT ARRAY(SELECT encode(sha256(convert_to(to_jsonb(o)::text,'UTF8')),'hex')
+                        FROM {schema}.{name} o ORDER BY 1)
+                    """))!;
+                Assert.True(values.Length >= 3);
+                hashes.AddRange(values);
+            }
+            return hashes.ToArray();
+        }
+        var before = await Originals();
+        await db.GetService<IMigrator>().MigrateAsync(target);
+        Assert.Equal(before, await Originals());
+        foreach (var name in new[] { "acceptance_plans", "customer_decisions", "acceptance_facts", "active_acceptances" })
+        {
+            var table = "cp6_quote_v1." + name;
+            Assert.False((bool)(await Query($"SELECT has_table_privilege('{partial}','{table}','SELECT,UPDATE')"))!);
+            Assert.Equal(0L, await Query($"""
+                SELECT count(*) FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
+                WHERE c.oid='{table}'::regclass AND a.grantee IN (0,'{member}'::regrole,'{partial}'::regrole)
+                """));
+            Assert.True((bool)(await Query($"""
+                SELECT has_table_privilege('{member}','{table}','SELECT') AND has_table_privilege('{member}','{table}','INSERT')
+                    AND NOT has_table_privilege('{member}','{table}','UPDATE,DELETE,TRUNCATE')
+                    AND has_table_privilege('{reader}','{table}','SELECT')
+                    AND NOT has_table_privilege('{reader}','{table}','INSERT,UPDATE,DELETE')
+                    AND NOT has_table_privilege('{partial}','{table}','SELECT,INSERT')
+                """))!);
+        }
+        await Query($"REVOKE {writer} FROM {member}");
+        Assert.False((bool)(await Query($"SELECT has_table_privilege('{member}','cp6_quote_v1.customer_decisions','SELECT,INSERT')"))!);
+    }
+}

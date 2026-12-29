@@ -181,8 +181,21 @@ internal sealed partial class QuoteIssueStoreV1(CP6Context db, Guid environment,
     {
         if (draft is not { Status: "DRAFT", Revision: 1 } || await Control(draft.QuoteId, draft.VersionNo, false, ct) != draft)
             throw Invalid("QUOTE_STALE", 412);
-        var next = draft with { Status = "ISSUED", Revision = 2, ETag = ControlTag(draft.QuoteId, draft.VersionNo, 2) };
-        var bytes = Seal($"control/{next.QuoteId:D}/{next.VersionNo}/2", next);
+        return await AppendControl(draft, "ISSUED", ct);
+    }
+
+    internal async Task<QuoteControlV1> AppendAccepted(QuoteControlV1 issued, CancellationToken ct)
+    {
+        if (issued is not { Status: "ISSUED", Revision: 2 } || await Control(issued.QuoteId, issued.VersionNo, false, ct) != issued)
+            throw Invalid("QUOTE_STALE", 412);
+        return await AppendControl(issued, "ACCEPTED", ct);
+    }
+
+    private async Task<QuoteControlV1> AppendControl(QuoteControlV1 current, string status, CancellationToken ct)
+    {
+        var revision = checked(current.Revision + 1);
+        var next = current with { Status = status, Revision = revision, ETag = ControlTag(current.QuoteId, current.VersionNo, revision) };
+        var bytes = Seal($"control/{next.QuoteId:D}/{next.VersionNo}/{revision}", next);
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_quote_v1.controls(tenant_id,quote_id,version_no,revision,status,original)
             VALUES({Tenant},{next.QuoteId},{next.VersionNo},{next.Revision},{next.Status},{bytes})
