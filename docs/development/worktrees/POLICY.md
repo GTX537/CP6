@@ -1,11 +1,11 @@
 # CP6 分支与工作区统一规则
 
-2026-10-20，WGOV-20261020，用户授权。此页是四仓共同执行规范，[registry.json](registry.json)是固定目录和容量配置，[REGISTRY.md](REGISTRY.md)提供实际命令。席位调整见[两机决定](../decisions/DECISION-20261216-two-host.md)。
+2026-10-20，WGOV-20261020，用户授权。此页是四仓共同执行规范，[registry.json](registry.json)是固定目录和容量配置，[REGISTRY.md](REGISTRY.md)提供实际命令。席位调整见[两机决定](../decisions/DECISION-20261216-two-host.md)、[本机开发决定](../decisions/DECISION-20261224-local-only.md)和[第三席位试行决定](../decisions/DECISION-20261229-third-seat-trial.md)。
 
 ## 配额和任务
 
-- 经 origin 核实的 GTX537/CP6、CP6.CRM、CP6.Platform、CP6.AI-Handoff 各保留一个主目录。四仓跨主机合计最多 4 个开发席位和 2 个集成席位，文档、总控和 Handoff 同样计入。本机上限 2 开发 + 1 复核，复核席为 INTEGRATION-2。固定席位有用途和 COORD 负责人，实时任务负责人由开工记录指定。
-- `DUAL_LANE_SERIAL` 由 DEV-1、DEV-3、DEV-4 承担 Main，DEV-2 承担 CRM，每线一次一卡。仅在 CRM 线无可开工卡时，总控才可经 `bind` 将 DEV-2 借给 Main 并记日志。借位后 Main 最多 4 卡并行（等于开发席位数）。主副总控在开工前对照两端占用、卡号与资源。一卡只占一个开发席位，并行各卡的互斥资源（`exclusive_resources`）不得重叠。
+- 经 origin 核实的 GTX537/CP6、CP6.CRM、CP6.Platform、CP6.AI-Handoff 各保留一个主目录。四仓跨主机合计最多 4 个开发席位和 2 个集成席位，文档、总控和 Handoff 同样计入。本机上限 3 开发 + 1 复核（试行期 2026-12-29 至 2027-01-05，退回后为 2 开发 + 1 复核），复核席为 INTEGRATION-2。固定席位有用途和 COORD 负责人，实时任务负责人由开工记录指定。
+- `DUAL_LANE_SERIAL` 由 DEV-1、DEV-3、DEV-4 承担 Main，DEV-2 承担 CRM，每线一次一卡。试行期本机 Main 用 DEV-3、DEV-4，每席一次一卡，DEV-3 只派与其他在途卡没有同文件、同互斥资源的卡。仅在 CRM 线无可开工卡时，总控才可经 `bind` 将 DEV-2 借给 Main 并记日志。借位后 Main 并行卡数不超过本机开发席位数，试行期最多 3 卡。主副总控在开工前对照两端占用、卡号与资源。一卡只占一个开发席位，并行各卡的互斥资源（`exclusive_resources`）不得重叠。
 - 先查看状态，优先复用，满额排队。新对话、重试、修复、评审或任务拆分均不构成新增 worktree、clone、源码副本的理由。只读审查用 `git show/diff`。跨仓替换使用 `bind`：旧席位安全释放并正常移除后才为对应仓库创建新席位，不能在错误仓库工作。
 - 超额必须先向用户说明必要性、预计占用、期限和回收条件并取得明确授权；本脚本默认不提供绕过开关。正常额度内分配/复用/收尾直接执行，无须重复询问。例外临时席位由总控登记授权并管理，结束后正常 `git worktree remove`，不得长期转为额外固定席位。
 - 按[单卡计划](../planning/20261117-card-execution.md)合卡时登记全部卡号，逐卡串行验收。其余每任务/仓库优先一个功能分支 `codex/<任务编号小写>`，修复和验证继续原分支。创建前查已登记任务、本地/远端分支及PR；不得为小修复/进度记录增设分支，更不得在main混入业务工作。确需临时分支先登记所属原任务、保存位置和同轮收尾条件。
@@ -28,7 +28,7 @@
 
 ## Linux 迁移与运行边界
 
-Windows DEV-4 复用原 Windows DEV-1 工作树，不新建。Windows INTEGRATION-2 复用原 Windows INTEGRATION-1 目录，计入集成配额。两机优先交叉复核，复核席不得复核本席刚交付的卡。DEV-1 和 INTEGRATION-1 只在 Linux 登记。DEV-2 当前由 Windows 派发，Linux 保留登记；变更活动主机按[登记说明](REGISTRY.md#活动主机与跨主机配额)单独切换。
+Windows DEV-4 复用原 Windows DEV-1 工作树，不新建。Windows INTEGRATION-2 复用原 Windows INTEGRATION-1 目录，计入集成配额。两机优先交叉复核，复核席不得复核本席刚交付的卡。DEV-1 和 INTEGRATION-1 只在 Linux 登记。DEV-2 当前由 Windows 派发，DEV-3 试行期由 Windows 派发，Linux 均保留登记；变更活动主机按[登记说明](REGISTRY.md#活动主机与跨主机配额)单独切换。
 
 本机 Windows 与服务器 `cp6dev` 按[两机决定](../decisions/DECISION-20261216-two-host.md#两机长期联合开发)长期联合开发。两机 Codex 长期使用 `danger-full-access`，操作范围以派工卡为准。Linux 席位按[长期运行方式](LINUX.md#长期运行方式)执行方案 B，遵守本页的登记、配额与并发规则。
 

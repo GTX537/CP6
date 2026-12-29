@@ -124,8 +124,10 @@ def load(path, *, platform=None, home=None, windows_root=None):
         limit = limits[f'{kind}_worktrees']
         if count > limit:
             raise ValueError(f'QUOTA: 固定 {kind} 席位登记 {count} 个，四仓上限 {limit} 个')
-    if windows_development > 2:
-        raise ValueError('QUOTA: Windows 最多同时启用 2 个开发席位')
+    # 第三个 Windows 开发席位仅限试行的 DEV-3，活动主机改回 linux 后上限恢复为 2。
+    windows_limit = 3 if active_platforms.get('DEV-3') == 'windows' else 2
+    if windows_development > windows_limit:
+        raise ValueError(f'QUOTA: Windows 最多同时启用 {windows_limit} 个开发席位')
     validate_seat_ids(all_slots)
     validate_seat_ids(platform_slots.get('linux', ()), LINUX_SEATS)
     validate_windows_paths(platforms.get('windows', {}))
@@ -133,10 +135,10 @@ def load(path, *, platform=None, home=None, windows_root=None):
     linux_slots = linux.get('slots', [])
     if 'linux_runtime' in linux or any('port_range' in slot for slot in linux_slots):
         validate_ports(linux_slots)
-    # 旧 Windows 席位可以尚未分配端口。DEV-4 及已开始登记端口的席位必须完整校验。
+    # 旧 Windows 席位可以尚未分配端口。DEV-3、DEV-4 及已开始登记端口的席位必须完整校验。
     windows_slots = platform_slots.get('windows', {}).values()
     validate_ports((slot for slot in windows_slots
-                    if slot['id'] == 'DEV-4' or {'port_range', 'pg_port', 'proxy_port'}.intersection(slot)),
+                    if slot['id'] in ('DEV-3', 'DEV-4') or {'port_range', 'pg_port', 'proxy_port'}.intersection(slot)),
                    windows=True)
     validate_cross_platform_ports(windows_slots, linux_slots)
 

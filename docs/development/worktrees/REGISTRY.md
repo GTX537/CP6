@@ -10,6 +10,7 @@
 | Handoff主目录 | `D:/CP6.AI-Handoff` | COORD |
 | DEV-2，CRM 线 | `D:/CP6-worktrees/dev-2`，端口 55471–55479，PG 55471，代理 55472；实时绑定以 `status` 为准 | COORD |
 | DEV-4，Main 线 | `D:/CP6-worktrees/wave17-dispatch-20261018`，端口 55950–55999，PG 55950，代理 55951 | COORD |
+| DEV-3，Main 线，试行期 2026-12-29 至 2027-01-05 | `D:/CP6-worktrees/dev-3`，端口 55850–55899，PG 55850，代理 55851 | COORD |
 | INTEGRATION-2，复核 | `D:/CP6-worktrees/s02-00-20261012`，端口 55500–55519，PG 55500，代理 55501 | COORD |
 
 上表列出 Windows 登记路径。是否可派工取决于活动主机映射，保留路径不授予派工权。登记 schema 3 按平台选择路径。Windows 的 `@windows/` 以登记文件所在卷为根，`@home/` 以当前用户家目录为根。Windows 操作方式和既有 schema 2 状态记录继续有效。
@@ -24,20 +25,20 @@ INTEGRATION-2 仅在 Windows 登记为固定集成席位，复用原 Windows INT
 | Handoff 主目录 | `~/CP6.AI-Handoff` |
 | DEV-1，Main 线 | `~/CP6-worktrees/dev-1` |
 | DEV-2，CRM 线 | `~/CP6-worktrees/dev-2` |
-| DEV-3，Main 线 | `/home/cp6/CP6-worktrees/dev-3` |
+| DEV-3，Main 线，试行期由 Windows 派发 | `/home/cp6/CP6-worktrees/dev-3` |
 | INTEGRATION-1 | `~/CP6-worktrees/integration-1` |
 
 Linux 席位长期采用[方案 B](LINUX.md#长期运行方式)，端口仍以 [Linux 登记](LINUX.md#登记和端口)为准。
 
 ## 活动主机与跨主机配额
 
-四仓跨主机合计最多 4 个开发席位和 2 个集成席位。本机上限 2 开发 + 1 复核，复核席为 INTEGRATION-2。主副总控共同核对两端占用，禁止一卡多席。[两机决定](../decisions/DECISION-20261216-two-host.md)
+四仓跨主机合计最多 4 个开发席位和 2 个集成席位。本机上限 3 开发 + 1 复核（试行期 2026-12-29 至 2027-01-05，退回后为 2 开发 + 1 复核），复核席为 INTEGRATION-2。主副总控共同核对两端占用，禁止一卡多席。[两机决定](../decisions/DECISION-20261216-two-host.md)、[试行决定](../decisions/DECISION-20261229-third-seat-trial.md)
 
-`DUAL_LANE_SERIAL` 下 Main 用 DEV-1、DEV-3、DEV-4，CRM 用 DEV-2，每线一次一卡。仅在 CRM 线无可开工卡时，总控才可经 `bind` 将 DEV-2 借给 Main 并记日志。借位后 Main 最多 4 卡并行（等于开发席位数）。一卡只占一个开发席位，并行各卡的互斥资源（`exclusive_resources`）不得重叠。实际写入任务须经 `start` 领取。跨主机续接已暂缓的原分支时，按[交接步骤](LINUX.md#跨主机续接暂缓任务)使用 `handoff` 和 `start --continue-from`。满额排队，超额按[统一政策](POLICY.md)申请。
+`DUAL_LANE_SERIAL` 下 Main 用 DEV-1、DEV-3、DEV-4，CRM 用 DEV-2，每线一次一卡。试行期本机 Main 用 DEV-3、DEV-4，每席一次一卡，DEV-3 只派与其他在途卡没有同文件、同互斥资源的卡。仅在 CRM 线无可开工卡时，总控才可经 `bind` 将 DEV-2 借给 Main 并记日志。借位后 Main 并行卡数不超过本机开发席位数，试行期最多 3 卡。一卡只占一个开发席位，并行各卡的互斥资源（`exclusive_resources`）不得重叠。实际写入任务须经 `start` 领取。跨主机续接已暂缓的原分支时，按[交接步骤](LINUX.md#跨主机续接暂缓任务)使用 `handoff` 和 `start --continue-from`。满额排队，超额按[统一政策](POLICY.md)申请。
 
-schema 3 的顶层 `active_platforms` 为每个固定席位指定唯一的活动主机，值使用小写 `windows` 或 `linux`。DEV-1、DEV-3 和 INTEGRATION-1 只在 Linux 登记，DEV-4 只在 Windows 登记。DEV-2 在两端保留路径，活动主机为 `windows`。旧登记缺少整个 `active_platforms` 时按 `windows` 处理，以保留既有 Windows 席位并避免 Linux 自动取得席位。映射须覆盖全部固定席位，且席位须在其活动主机上有路径登记，缺项或无效值返回 `ACTIVE_PLATFORM_CONFIG`。
+schema 3 的顶层 `active_platforms` 为每个固定席位指定唯一的活动主机，值使用小写 `windows` 或 `linux`。DEV-1 和 INTEGRATION-1 只在 Linux 登记，DEV-4 和 INTEGRATION-2 只在 Windows 登记。DEV-2、DEV-3 在两端保留路径，活动主机为 `windows`。Windows 默认最多启用 2 个开发席位，仅当 DEV-3 的活动主机为 `windows` 时允许 3 个，改回 `linux` 即恢复原上限。旧登记缺少整个 `active_platforms` 时按 `windows` 处理，以保留既有 Windows 席位并避免 Linux 自动取得席位。映射须覆盖全部固定席位，且席位须在其活动主机上有路径登记，缺项或无效值返回 `ACTIVE_PLATFORM_CONFIG`。
 
-加载时核对两端所有已登记的端口，含非活动主机。不同席位的闭区间不能相交，共用端点也算重叠。同一编号在两端的区间须相同或一端完全包含另一端，实际只用活动主机登记的区间、PG 和代理端口。Windows 旧席位可以尚未分配端口；DEV-4 和已配端口的席位必须完整登记，Windows 区间不得包含 5432。
+加载时核对两端所有已登记的端口，含非活动主机。不同席位的闭区间不能相交，共用端点也算重叠。同一编号在两端的区间须相同或一端完全包含另一端，实际只用活动主机登记的区间、PG 和代理端口。Windows 旧席位可以尚未分配端口；DEV-3、DEV-4 和已配端口的席位必须完整登记，Windows 区间不得包含 5432。
 
 `start` 和 `bind` 使用指定的席位编号，`resume`、`record-pr`、`finish` 和 `handoff` 从已有任务取得编号，`resume --to-slot` 和 `handoff` 另核对接收席位。各入口先查全局 `active_platforms`。未知编号（如 DEV-5）返回 `SLOT`。已登记但活动主机在另一端时，即使没有本机路径也返回 `ACTIVE_PLATFORM`。Linux 上请求 DEV-4 即属此例。Windows 已退役的 DEV-1 和 INTEGRATION-1 仍在 Linux 活动，因此在 Windows 上请求这两个编号也返回 `ACTIVE_PLATFORM`。只有在活动主机上才继续核对本机席位状态与路径。
 
@@ -50,7 +51,7 @@ DEV-4 和 INTEGRATION-2 分别复用原 Windows DEV-1 和 INTEGRATION-1 的 CP6 
 ## 开工、状态、收尾
 
 ```powershell
-# 按活动主机选用。本机 DEV-2、DEV-4 和 INTEGRATION-2 用 manage.ps1，服务器席位用 manage.sh。
+# 按活动主机选用。本机 DEV-2、DEV-3、DEV-4 和 INTEGRATION-2 用 manage.ps1，服务器席位用 manage.sh。
 # 每次开工先看实时占用、Git目录、改动和进程
 & D:/CP6/tools/worktrees/manage.ps1 status
 & D:/CP6/tools/worktrees/manage.ps1 status --capacity
