@@ -122,7 +122,8 @@ internal sealed record IqcProfessionalRequestV1(string Action, Guid Task, Return
 
 internal sealed record IqcProfessionalCutV1(Guid Tenant, Guid Environment, Guid Actor, IDbContextTransaction Transaction,
     string InputDigest, EngineeringSourceRefV1 Authority, Guid? ContentAuthor, Guid? ContentApprover,
-    bool EvaluationUsable, string? NormalizedValue, UomProfileRefV1? NormalizedUnit);
+    bool EvaluationUsable, string? NormalizedValue, UomProfileRefV1? NormalizedUnit,
+    string? WithdrawalState = null);
 
 internal sealed record IqcFrozenTaskV1(Guid Id, Guid Actor, Guid Receipt, Guid Part, Guid Environment,
     ReturnStockWireSourceV1 Source, string Site, string Quantity, ReturnStockCodeV1 Unit, string ScopeTag,

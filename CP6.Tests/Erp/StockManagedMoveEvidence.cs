@@ -72,7 +72,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         private static async Task<ManagedCase> PrepareMoveAsync(MoveFixture fixture, StockPostingAuthorityV1 original,
             MoveClaim? claims = null, bool isolate = false, bool metered = false,
             StockMoveTransitV1[]? transit = null, StockPostingAuthorityV1? dispatched = null,
-            IqcInspectionOwnerV1? inspection = null)
+            IqcInspectionOwnerV1? inspection = null, Func<ManagedSource, StockPostingAuthorityV1, Task>? transfer = null)
         {
             var h = fixture.H;
             var db = h.Db;
@@ -105,13 +105,19 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 var move = new MoveCase(claims.A, claims.B, selection, claims.Inputs, quantity, plan.Intent);
                 roster = new(claims.A, new(claims.A, move, null));
                 signed = await roster.Sign();
-                var native = roster.Live.F;
-                var uses = new List<JsonElement>();
-                foreach (var input in claims.Inputs) uses.Add(await native.Call("use", input));
-                var batch = move.Batch([.. uses]);
-                var prepared = await native.Call("usePrepare", batch);
-                Assert.Equal(prepared.GetProperty("groupDigest").GetString(),
-                    (await native.Call("useProtect", batch)).GetProperty("groupDigest").GetString());
+                if (transfer != null)
+                    await transfer(new ManagedSource(quantity, inspection ?? iqc, registration, roster.At(db).Authority)
+                        { Signed = signed }, plan);
+                else
+                {
+                    var native = roster.Live.F;
+                    var uses = new List<JsonElement>();
+                    foreach (var input in claims.Inputs) uses.Add(await native.Call("use", input));
+                    var batch = move.Batch([.. uses]);
+                    var prepared = await native.Call("usePrepare", batch);
+                    Assert.Equal(prepared.GetProperty("groupDigest").GetString(),
+                        (await native.Call("useProtect", batch)).GetProperty("groupDigest").GetString());
+                }
                 SourceUnknown(move);
                 grants = await actor.ExecuteAsync(OperationsOwnerV1.Stock, "query", false, async (reader, ct) =>
                 {

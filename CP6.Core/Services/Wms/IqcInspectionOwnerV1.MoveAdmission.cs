@@ -85,7 +85,7 @@ public sealed partial class IqcInspectionOwnerV1
             if (inspections[i] == null) RequireMoveQuality(leaves[i], policies[i]);
         // 先按采购原件裁决需检段，再独立核对计划质态，避免把待检误报为锁计划不明。
         move?.RequireReleased();
-        move?.HoldQualityWindow(policies);
+        move?.HoldQualityWindow(policies, inspections.Select(i => i != null).ToArray());
 
         var evidence = leaves.Select((leaf, i) => new StockMoveAdmissionV1.QualityBasis(
             leaf.Source.StockRoot.RootId, leaf.Source.Leaf.Part.Id, inspections[i]?.Check.Task.Id, leaf.Original.PolicyRef,
@@ -168,8 +168,10 @@ public sealed partial class IqcInspectionOwnerV1
               WHERE tenant_id={db.CurrentTenantId} AND environment_id={environment} AND mode='REAL'
                 AND cp6_pur_gr_v1.committed_tuple(xmin))={catalog}
             """).SingleOrDefaultAsync(ct);
-        if (now == default || policies.Any(p => now < p.Evidence.Commercial.ValidFrom || now >= p.Evidence.Commercial.ValidTo ||
-            now < p.Selection.Context!.Binding.Scope.From || now >= p.Selection.Context.Binding.Scope.Until))
+        // 只有已通过实际检验、应用和本次普通使用准入的根，才不再受采购商业截止时间限制。
+        if (now == default || policies.Where((p, i) => now < p.Evidence.Commercial.ValidFrom ||
+            inspections[i] == null && now >= p.Evidence.Commercial.ValidTo ||
+            now < p.Selection.Context!.Binding.Scope.From || now >= p.Selection.Context.Binding.Scope.Until).Any())
             throw Invalid("STOCK_MOVE_QUALITY_UNPROVEN", 409);
     }
 }

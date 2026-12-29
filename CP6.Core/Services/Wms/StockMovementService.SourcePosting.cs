@@ -144,7 +144,8 @@ public partial class StockMovementService
     }
 
     internal async Task<ReturnStockResponseV1> PostSourceWithinOwnerAsync(OperationsAccessV1 parent,IStockQuantitySourceV1 provider,
-        ReturnStockPlanRefV1 intent,Guid command,CancellationToken ct, StockIqcUseV1? purchaseQuality = null)
+        ReturnStockPlanRefV1 intent,Guid command,CancellationToken ct, StockIqcUseV1? purchaseQuality = null,
+        Transfer.TransferManagedMoveV1? preparedMove = null)
     {
         if (command==Guid.Empty) throw Error("VALIDATION_FAILED",400);
         StockPostingAuthorityV1? observed=null;
@@ -166,6 +167,9 @@ public partial class StockMovementService
         StockMoveBatchV1? move=null;
         var registered=observed!.Manifest.PostingKind is "MOVE" or "TRANSIT_DISPATCH" or "TRANSIT_RECEIVE"
             ? provider as IStockMoveOwnerV1 : null;
+        if (preparedMove != null && (registered == null || preparedMove.Intent != intent ||
+            preparedMove.ExecuteOperationId != command || StockMoveBatchV1.PlanDigest(observed) != preparedMove.SelectionDigest))
+            throw Error("TRANSFER_INSTRUCTION_CONFLICT",409);
         if(registered!=null)
         {
             OperationsOwnerV1.RequireStockRoot(_db,parent);
@@ -177,6 +181,8 @@ public partial class StockMovementService
             if(purchaseQuality!=null) throw StockProfileRegistryV1.Unproven();
             await RequirePlanRead(await StockPostingDisclosureV1.StockReader(access,ct),observed!,ct);
             move=await StockMoveBatchV1.LocateAsync(_db,parent,access,registered,observed!,observedAddress!,Existing,ct);
+            if (preparedMove != null && CapacityOccupancyStoreV1.GroupDigest(move.Capacity.Proof) != preparedMove.CapacityDigest)
+                throw Error("CAPACITY_RULE_CHANGED",409);
             move.BindCommand(command);
             var held=await HoldMoveCoreAsync(parent,provider,intent,registered.Purchase,ct,move);
             if(move.Recorded!=null) return move.Recorded;

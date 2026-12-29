@@ -190,15 +190,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 input.ExpectedClaimRevision, l.Spans, "ALLOCATED"))).ToArray();
 
         private static async Task<StockPostingAuthorityV1> MovePlanAsync(MoveFixture f, MoveRow[] rows,
-            MoveClaim? claims = null, string kind = "MOVE", FulfilmentRefV1? transit = null, string reason = "真实采购逐段移动")
+            MoveClaim? claims = null, string kind = "MOVE", FulfilmentRefV1? transit = null, string reason = "真实采购逐段移动",
+            FulfilmentRefV1? instruction = null, bool sharedTen = false)
         {
             var h = f.H;
             var id = Guid.NewGuid();
             var producer = "TRANSFER";
-            var execution = claims?.Inputs[0].ExecutionIdentity.Id ?? id.ToString("D");
+            var execution = instruction?.Id ?? claims?.Inputs[0].ExecutionIdentity.Id ?? id.ToString("D");
             FulfilmentRefV1 RefFor(string name) => SimulatedDisposition.Reference(producer, name);
             var wire = new ReturnStockWireSourceV1(producer, "APPROVED", execution, "1", execution, "1");
-            var authority = claims?.Inputs[0].SourceDecisionRef ?? RefFor(execution);
+            var authority = instruction ?? claims?.Inputs[0].SourceDecisionRef ?? RefFor(execution);
             var use = new ReturnStockUseV1("MOVE", rows[0].Birth.Dimensions.OriginPurposeRef, null, null);
             var facts = new List<StockPostingLineAuthorityV1>();
             var lines = new List<object>();
@@ -210,7 +211,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             foreach (var row in rows)
             {
                 var lineId = Guid.NewGuid().ToString("D");
-                var allowance = RefFor(lineId);
+                var allowance = RefFor(sharedTen ? execution : lineId);
                 var quantity = Text(row.Spans.Sum(Size));
                 var unit = row.Birth.Unit;
                 var selected = row.Claims ?? [];
@@ -225,7 +226,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 parts.Add(new(lineId, wire, new(producer, lineId, kind), quantity, unit, quantity, unit,
                     allowance, StockPostingBusinessV1.Line(line)));
                 var places = new[] { row.From, row.To }.OfType<StockPostingPlaceAuthorityV1>().ToArray();
-                facts.Add(row.Birth with { LineKey = lineId, Ceiling = quantity, Allowance = allowance, Use = use,
+                facts.Add(row.Birth with { LineKey = lineId, Ceiling = sharedTen ? "10" : quantity, Allowance = allowance, Use = use,
                     Claims = selected, Places = places, Capacity = [] });
                 foreach (var p in places) endpoints.Add((p.Warehouse, p.Location, row.Birth.ProductCode, row.Birth.LotCode));
             }

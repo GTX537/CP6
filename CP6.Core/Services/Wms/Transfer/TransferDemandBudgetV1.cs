@@ -291,6 +291,15 @@ internal sealed partial class TransferDemandBudgetV1
             WHERE environment_id=@e AND sandbox_id=@s AND tenant_id=@t AND id=@id
             """,("id",binding),("revision",revision));await cmd.ExecuteNonQueryAsync(ct);return "CLOSED";
     }
+    internal async Task<long> Complete(string key, Guid binding, Guid request, Guid line, CancellationToken ct)
+    {
+        Require(key);
+        var original = await ReadBinding(binding, ct);
+        if (original is not { State: "ACTIVE" } || original.Key != key || original.Request != request || original.Line != line)
+            throw Error("SOURCE_BUDGET_CONFLICT");
+        // 请求仍占整行，扣用的准确子段随同一版本回执保存。关闭才缩减绑定。
+        return await Advance(key, ct);
+    }
     internal async Task<string?> ReadState(string key, Guid binding, CancellationToken ct=default)
     {
         Require(key);var original=await ReadBinding(binding,ct);return original?.Key==key?original.State:null;

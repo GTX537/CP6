@@ -32,11 +32,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             PrepareQualityMoves(two, false, probes);
 
         private async Task<QualityMove[]> PrepareQualityMoves(bool two, bool waivable, IInterceptor[] probes,
-            bool receivedOnly = false)
+            bool receivedOnly = false, bool expiredCommercial = false, string? database = null)
         {
-            var leaves = await SubmitMeasuredBatch(await server.CreateIsolatedDatabaseAsync(), two ? "100" : "40", true,
+            var leaves = await SubmitMeasuredBatch(database ?? await server.CreateIsolatedDatabaseAsync(), two ? "100" : "40", true,
                 (h, owner) => new StockIqcResultSourceV1(h.Db, owner, ScopeFence(h)), null, probes, two ? "40" : null,
-                waivable, currentMove: true);
+                waivable, currentMove: !expiredCommercial);
             var first = leaves[0];
             await GrantAcceptance(first);
             var receipt = await first.Purchase.Gr.ReadReceiptAsync(first.Task.Receipt, default);
@@ -94,7 +94,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
                 CommandEventData data, InterceptionResult<DbDataReader> result, CancellationToken ct = default)
             {
-                // 前面各切点均在有效期内。模拟最终授权等待跨过 12 小时的采购依据，其他证明仍有效。
+                // 前面各切点均在有效期内。模拟最终授权等待跨过 12 小时的质量政策，移动证明仍有效。
                 const string clock = "SELECT pg_catalog.clock_timestamp() AS \"Value\"";
                 if (Final && command.CommandText.Contains(clock))
                 {

@@ -26,6 +26,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var approved = await Approve(leaf, await Freeze(leaf, "WITHDRAW", [new("0", "40", "PENDING")]));
             var row = m.Row(await TargetAsync(fixture, "IQC-W"), "5", "9");
             var c = await m.Prepare(row);
+            if (moveFirst)
+            {
+                // 有效撤回正在办结时不再允许移动抢先。模拟审批已过期后，迟到的旧决定仍需拒绝。
+                await NoChangeAsync(c);
+                leaf.Evidence.WithdrawalState = "EXPIRED";
+            }
             var db = c.H.Db;
             await using var peer = PeerContext(leaf, moveFirst ? [] : [stop]);
             await using var observer = PeerContext(leaf);

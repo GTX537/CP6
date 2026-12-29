@@ -373,6 +373,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             internal bool ChangeFinalOnce;
             internal bool ChangedReviewAuthority;
             internal bool ChangedDecisionAuthority;
+            internal string? WithdrawalState;
             internal string? RevokedAction;
             internal bool ChangedMethod;
             internal bool HideDisposition;
@@ -406,6 +407,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 Assert.Same(h.Db, db);
                 Assert.Equal(ScopeEnvironment, environment);
                 Assert.Equal(source, request.Program);
+                if (request.Action == "MOVE_WITHDRAWAL")
+                    return Task.FromResult<IqcProfessionalCutV1?>(new(h.Tenant, environment, actor, db.Database.CurrentTransaction!,
+                        request.InputDigest, source, h.User, AdditionalReader, true, null, null, WithdrawalState));
                 if (request.Action == RevokedAction)
                     return Task.FromResult<IqcProfessionalCutV1?>(new(h.Tenant, environment, actor, db.Database.CurrentTransaction!,
                         request.InputDigest, source, h.User, AdditionalReader, false, null, null));
