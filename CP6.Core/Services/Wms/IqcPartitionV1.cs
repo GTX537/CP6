@@ -18,6 +18,8 @@ internal static class IqcPartitionV1
         var ranges = task.Context.CanonicalRanges;
         var changes = input.Partition.OrderBy(s => Quantity(s.From)).ToArray();
         var original = history.Current?.Decision;
+        if (task.Cycle != null && history.LastDecision == null && input.Kind != "FULL_SNAPSHOT")
+            throw Error("NEW_SCOPE_REQUIRES_FULL_SNAPSHOT");
         if (input.Kind == "TRANSFER")
         {
             if (original != null || input.Successor is not { Length: 64 } successor ||
@@ -110,6 +112,7 @@ internal static class IqcPartitionV1
             if (group.Any(s => s.Slot.MemberRange != range)) throw Error("IQC_MEMBER_UNPROVEN");
             var fail = group.Any(entry =>
             {
+                if (IqcObservationStateV1.HasRetestFailure(entry)) return true;
                 var episodes = snapshot.Episodes.Where(e => e.BaseSlotId == entry.Slot.Id).ToArray();
                 if (episodes.Length == 0) return entry.History.Any(m => m.Evaluation == "FAIL");
                 return episodes.Any(e => snapshot.Rulings.LastOrDefault(r => r.EpisodeId == e.Id &&

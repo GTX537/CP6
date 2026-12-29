@@ -1,4 +1,5 @@
 using System.Text.Json;
+using CP6.Core.Services.Erp;
 using CP6.Core.Services.Wms;
 using Microsoft.AspNetCore.Mvc;
 
@@ -68,6 +69,12 @@ public partial class QcInspectionController
     [HttpPost(DispositionRoute + "/decisions")]
     [RequestSizeLimit(2 * 1024 * 1024)]
     public Task<IActionResult> DecideDisposition([FromServices] IqcInspectionOwnerV1 owner, Guid task, JsonElement input,
-        CancellationToken ct) => PurchaseResult(async () => Ok(await owner.DecideAsync(PurchaseKey(), task,
-            PurchaseTag(), PurchaseInput<IqcDecideInputV1>(input), ct)));
+        CancellationToken ct) => ReassessmentResult(async () =>
+    {
+        try { return Ok(await owner.DecideAsync(PurchaseKey(), task, PurchaseTag(), PurchaseInput<IqcDecideInputV1>(input), ct)); }
+        catch (OrderPriceCorrectionException e) when (e.Status == 403 && e.Message == "IQC_PROFESSIONAL_AUTHORITY_REVOKED")
+        {
+            return StatusCode(403, new { code = e.Message });
+        }
+    });
 }

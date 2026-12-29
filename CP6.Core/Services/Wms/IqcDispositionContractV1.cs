@@ -30,13 +30,14 @@ public sealed record IqcPacketV1(Guid Id, Guid TaskId, Guid Author, long TaskRev
     string SnapshotRef, string ScopeTag, string BasisDigest, long DirectoryRevision, string DirectoryDigest,
     string FamilyHeadDigest, string UseDigest, EngineeringSourceRefV1? Previous, IqcSegmentV1[] Partition,
     QualityRangeV1[] DeclaredRanges, string? Successor, EngineeringSourceRefV1 Authority, string Digest,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IqcTransferScopeV1? Transfer = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IqcTransferScopeV1? Transfer = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? ResultSetHead = null);
 
 public sealed record IqcLegV1(string State, Guid? Key, Guid? ApplicationId);
 public sealed record IqcDispositionViewV1(Guid TaskId, long TaskRevision, long Revision, string Etag, string State,
     IqcPacketV1? Packet, EngineeringSourceRefV1? CurrentDisposition, IqcDecisionV1? LastDecision, IqcLegV1 Gr,
     IqcLegV1 Stock, string? Available, int Uses, int Impacts, QualityRangeV1[] Ranges,
-    GoodsReceiptLineScopeV1? CorrectedScope, string? ReviewReason);
+    GoodsReceiptLineScopeV1? CorrectedScope, string? ReviewReason, long ResultSetHead);
 
 public sealed record IqcDecisionV1(EngineeringSourceRefV1 Reference, long Sequence, string Stream, string Epoch,
     EngineeringSourceRefV1? Previous, IqcSegmentV1[] Partition, Guid GrKey, Guid StockKey,
@@ -67,6 +68,9 @@ internal sealed class IqcDispositionHistoryV1(IqcDispositionEventV1[] entries)
             ? item : null;
     internal IqcDispositionEventV1? Find(Guid decision) => entries.SingleOrDefault(e => e.Decision?.Reference.Id == decision);
     internal long Revision => Latest?.Revision ?? 0;
+    // 同一任务的初始结果集为 1。每次失效重开推进一次，冻结、审核和签发只推进处置事件序号。
+    internal long ResultSetHead => 1L + entries.LongCount(e => e.State == "REOPEN");
+    internal long? DirectoryRevision => entries.LastOrDefault(e => e.DirectoryRevision != null)?.DirectoryRevision;
     internal string State => Latest?.State ?? "NONE";
     internal IqcPacketV1? Packet => Latest?.Packet;
     internal IqcDecisionV1? LastDecision => entries.LastOrDefault(e => e.Decision != null)?.Decision;

@@ -53,7 +53,16 @@ public sealed partial class QualityPolicyOwnerV1
         if ((await store.Directory(cut.Key, null, ct))?.Digest != context.DirectoryDigest)
             throw Error("STALE_FAMILY_PROOF", 409);
         var head = cut.Heads.SingleOrDefault(h => h.FamilyId == context.FamilyId) ?? throw Error("FAMILY_CURRENT_UNAVAILABLE");
-        if (!Normalize(head.Ranges).SequenceEqual(Normalize(context.CanonicalRanges)) ||
+        if (task.Cycle != null && head.Revision > 0 && cut.Revision == task.Context.DirectoryRevision)
+        {
+            // 作废时已经推进过屏障。只有第一次签发才把开放义务收窄到重评后的规范坐标。
+            if (Digest(head) != task.Cycle.HeadDigest || head.State != "OPEN" || head.Disposition != null ||
+                head.Obligations is not [{ Kind: "SOURCE_REASSESS", State: "OPEN" } pending] ||
+                !Normalize(pending.Ranges).SequenceEqual(Normalize(head.Ranges)) ||
+                !Covers(head.Ranges, context.CanonicalRanges) || decision == null || withdrawal || transfer != null)
+                throw Error("FAMILY_PROOF_INCOMPLETE");
+        }
+        else if (!Normalize(head.Ranges).SequenceEqual(Normalize(context.CanonicalRanges)) ||
             head.State is not ("OPEN" or "DISPOSED") || head.Obligations.Any(o => o.State == "TRANSFERRED"))
             throw Error("FAMILY_PROOF_INCOMPLETE");
         var cause = authority;
@@ -81,7 +90,7 @@ public sealed partial class QualityPolicyOwnerV1
         {
             var closed = decision?.Partition.Where(s => s.Quality is "ACCEPTED" or "REJECTED")
                 .Select(s => s.Range).ToArray() ?? [];
-            var open = IqcPartitionV1.Except(head.Ranges, closed);
+            var open = IqcPartitionV1.Except(context.CanonicalRanges, closed);
             var obligations = new List<QualityFamilyObligationV1>();
             // 旧版本保留在原 Cut。当前头按原坐标拆分，避免把 H/P 与已完成段重复计量。
             if (closed.Length != 0)
@@ -90,6 +99,7 @@ public sealed partial class QualityPolicyOwnerV1
             if (open.Length != 0)
                 obligations.Add(new($"{request:D}/open", "REINSPECTION", "OPEN", open, cause, null, []));
             var updated = head with { Revision = checked(head.Revision + 1), PreviousDigest = Digest(head), Cause = cause,
+                Ranges = task.Cycle == null ? head.Ranges : context.CanonicalRanges,
                 State = open.Length == 0 ? "DISPOSED" : "OPEN", Disposition = withdrawal ? null : decision?.Reference,
                 Obligations = obligations.ToArray() };
             changes = [updated];
@@ -101,6 +111,12 @@ public sealed partial class QualityPolicyOwnerV1
             authority, cut.MembershipProof, changes, cut.LegacyBackfill);
         await store.Append(replacement, access.ActorId, IqcQualityNoticeV1.Owner, request.ToString("D"), Digest(input),
             MainOwnerOperationJournalV1.Encode(authority), ct);
+        if (task.Cycle != null)
+            access.AtCommit(async t =>
+            {
+                if ((await store.Directory(cut.Key, null, t))?.Digest != Digest(replacement))
+                    throw Error("STALE_FAMILY_PROOF", 409);
+            });
         return replacement.Revision;
     }
 }

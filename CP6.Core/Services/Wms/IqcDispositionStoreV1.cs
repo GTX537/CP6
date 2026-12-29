@@ -18,9 +18,21 @@ internal sealed class IqcDispositionStoreV1(CP6Context db, Guid environment)
             ORDER BY revision
             """).ToArrayAsync(ct);
         var items = originals.Select(IqcInspectionStoreV1.Decode<IqcDispositionEventV1>).ToArray();
-        if (items.Where((e, i) => e.Revision != i + 1L || e.TaskId != task).Any() ||
-            items.Where(e => e.Decision != null).Where((e, i) => e.Decision!.Sequence != i + 1L).Any())
-            throw Unknown();
+        if (items.Where((e, i) => e.Revision != i + 1L || e.TaskId != task).Any()) throw Unknown();
+        var decisions = items.Select(e => e.Decision).OfType<IqcDecisionV1>().ToArray();
+        IqcDecisionV1? previous = null;
+        if (decisions.Length > 0 && (decisions[0].Sequence != 1 || decisions[0].Previous != null))
+        {
+            var row = await new IqcInspectionStoreV1(db, environment).TaskAsync(task, ct) ?? throw Unknown();
+            previous = IqcInspectionStoreV1.Decode<IqcFrozenTaskV1>(row).Cycle?.Previous ?? throw Unknown();
+        }
+        foreach (var decision in decisions)
+        {
+            if (decision.Sequence != (previous?.Sequence ?? 0) + 1 || decision.Previous != previous?.Reference ||
+                previous != null && (decision.Stream != previous.Stream || decision.Epoch != previous.Epoch))
+                throw Unknown();
+            previous = decision;
+        }
         return new(items);
     }
 
@@ -60,6 +72,23 @@ internal sealed class IqcDispositionStoreV1(CP6Context db, Guid environment)
           AND environment_id={environment} AND decision_id={decision}
           AND writer_xid IS DISTINCT FROM pg_catalog.pg_current_xact_id_if_assigned()
         """).SingleOrDefaultAsync(ct);
+
+    // 保存点回滚可撤掉任意一条写入。终检要求本事务确实留下该版决定和两份准确原包。
+    internal Task<bool> WrittenPair(IqcDispositionEventV1 item, IqcQualityNoticeV1.Pair pair, CancellationToken ct)
+    {
+        var decision = pair.Decision;
+        var digest = IqcEvidenceV1.Digest(item);
+        return db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS(SELECT FROM cp6_wms_iqc_v1.dispositions d
+                JOIN cp6_wms_iqc_v1.deliveries g USING(tenant_id,environment_id,task_id,decision_id)
+                JOIN cp6_wms_iqc_v1.deliveries s USING(tenant_id,environment_id,task_id,decision_id)
+                WHERE d.tenant_id={db.CurrentTenantId} AND d.environment_id={environment} AND d.task_id={item.TaskId}
+                  AND d.id={item.Id} AND d.decision_id={decision.Reference.Id} AND d.digest={digest}
+                  AND d.writer_xid=pg_current_xact_id_if_assigned() AND g.writer_xid=d.writer_xid AND s.writer_xid=d.writer_xid
+                  AND g.leg='GR' AND g.message_id={decision.GrKey} AND g.body={pair.Gr}
+                  AND s.leg='STOCK' AND s.message_id={decision.StockKey} AND s.body={pair.Stock}) AS "Value"
+            """).SingleAsync(ct);
+    }
 
     internal async Task<IqcEffectUseV1[]> Uses(Guid task, CancellationToken ct)
     {

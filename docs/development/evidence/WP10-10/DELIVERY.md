@@ -2,6 +2,8 @@
 
 本轮 DEV-4 从 `d2c612bf623cee29c9448aacef4b4b0d391c660c` 续接甲段。核实主线 `c4f0c253019638ee31037ff2994c4d5cf9d78bcf`。证据根为 `D:/CP6-test-artifacts/WP10-10/b1-20261229T014405Z/`。本节覆盖甲段报告所说的乙一段交接，甲段原记录和后继表保留。
 
+2026-12-29 接合主线 `fd39299006646ef2431049080ea435aa0a0e357c`（#1571），保留后继周期与撤回核查，未作废且已应用的合格段沿用原移动准入，作废后的跨任务库存应用与移动仍受 [WP09-14 库存接收交接](../WP09-14/DELIVERY.md#库存接收交接) 所列限制，证据见 `D:/CP6-test-artifacts/WP10-10/joinb1-20261229T041730Z/`。
+
 ## 现场指令、准备与执行
 
 [决定入口](../../../../CP6.WebApi/Controllers/Wms/TransferManagedRequestController.cs) 的同一封闭正文增加 ISSUE、PREPARE、EXECUTE 三个动作值。StageId 必填，Lines 为空。正文不接收预留、计划、价款、完成量或回执。首次提交仍以正文 OperationId 和请求头 Idempotency-Key 的同一 UUID 为准。修订、强标签和内容摘要来自当前请求。签发返回固定的 PrepareOperationId 与 ExecuteOperationId，未明或断线按各自原号走 GET operations，禁止改用其他编号。缺少来源登记时不能签发。

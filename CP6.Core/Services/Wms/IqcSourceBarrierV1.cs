@@ -43,8 +43,10 @@ internal static class IqcSourceBarrierV1
         foreach (var root in roots) await inspections.HoldTask(root.Task.Part, ct);
         foreach (var (task, key) in roots)
         {
+            if ((await inspections.LeafAsync(receipt.Id, task.Part, ct))?.Digest != IqcEvidenceV1.Digest(task))
+                throw Error("IQC_SOURCE_LINK_UNKNOWN", 503);
             var history = await dispositions.Read(task.Id, ct);
-            if (history.Latest == null) throw Error("IQC_SOURCE_LINK_UNKNOWN", 503);
+            if (history.Latest == null && task.Cycle == null) throw Error("IQC_SOURCE_LINK_UNKNOWN", 503);
             var row = await store.Directory(key, null, ct) ?? throw Error("FAMILY_CURRENT_UNAVAILABLE");
             var cut = QualityPolicyStoreV1.Decode<QualityFamilyCutV1>(row.Body, row.Digest);
             var head = cut.Heads.SingleOrDefault(h => h.FamilyId == task.Context.FamilyId);

@@ -84,8 +84,13 @@ public sealed record IqcEpisodeV1(Guid Id, Guid BaseSlotId, Guid Author, string 
 public sealed record IqcRulingV1(Guid EpisodeId, Guid Reviewer, string InputDigest, EngineeringSourceRefV1 Approval,
     string Outcome, EngineeringSourceRefV1[] ConsideredMeasurements, Guid[] Reviews, EngineeringSourceRefV1? InvalidityProof);
 
+// 复测失败不混入基础槽的版本链。按原任务、组和子槽追溯，后继周期不能改写其复核状态。
+public sealed record IqcRetestFailureV1(Guid TaskId, Guid EpisodeId, Guid SlotId, EngineeringSourceRefV1 Measurement,
+    Guid? Review, string ReviewDisposition);
+
 public sealed record IqcSlotEntryV1(IqcSlotV1 Slot, IqcSampleV1? Sample, long HeadRevision, IqcMeasurementV1? Head,
-    IqcMeasurementV1[] History, IqcMeasurementReviewV1[] Reviews, IqcMeasurementReviewV1? CurrentReview);
+    IqcMeasurementV1[] History, IqcMeasurementReviewV1[] Reviews, IqcMeasurementReviewV1? CurrentReview,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IqcRetestFailureV1[]? RetestFailures = null);
 
 public sealed record IqcObservationSnapshotV1(Guid TaskId, long Revision, int TotalSlots, int VerifiedSlots,
     string State, IqcSlotEntryV1[] SlotEntries, IqcEpisodeV1[] Episodes, IqcRulingV1[] Rulings,
@@ -123,7 +128,8 @@ internal sealed record IqcProfessionalCutV1(Guid Tenant, Guid Environment, Guid 
 internal sealed record IqcFrozenTaskV1(Guid Id, Guid Actor, Guid Receipt, Guid Part, Guid Environment,
     ReturnStockWireSourceV1 Source, string Site, string Quantity, ReturnStockCodeV1 Unit, string ScopeTag,
     Guid StockOperation, Guid StockRoot, FulfilmentRefV1 InboundRequest, QualityTaskContextV1 Context,
-    QualityPolicyResolutionV1 Policy, IqcObservationProgramV1 Program, IqcSlotV1[] BaseSlots);
+    QualityPolicyResolutionV1 Policy, IqcObservationProgramV1 Program, IqcSlotV1[] BaseSlots,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IqcCycleV1? Cycle = null);
 
 internal sealed record IqcObservationEventV1(IqcSampleV1? Sample = null, IqcMeasurementV1? Measurement = null,
     IqcMeasurementReviewV1? Review = null, IqcEpisodeV1? Episode = null, IqcSlotV1[]? Slots = null,

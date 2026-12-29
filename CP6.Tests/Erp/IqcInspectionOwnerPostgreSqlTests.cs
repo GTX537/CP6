@@ -374,6 +374,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             internal bool ChangedReviewAuthority;
             internal bool ChangedDecisionAuthority;
             internal string? WithdrawalState;
+            internal string? RevokedAction;
+            internal bool ChangedMethod;
             internal bool HideDisposition;
             internal Guid? AdditionalReader;
             private bool pendingFinal;
@@ -393,7 +395,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                     pendingFinal = true;
                 }
                 return Task.FromResult<IqcProgramCutV1?>(new(h.Tenant, environment, actor, db.Database.CurrentTransaction!,
-                    new(program, policy.Plan!, [new(requirement.RequirementId, source, requirement.StandardDocument, ["LABEL"], 1,
+                    new(program, policy.Plan!, [new(requirement.RequirementId,
+                        ChangedMethod ? source with { Version = "SIMULATED-METHOD" } : source, requirement.StandardDocument, ["LABEL"], 1,
                         "CATEGORICAL_SET", null, null, false, null, false, ["MATCH", "MISMATCH"], ["MATCH"],
                         new(source, "ALL_NEW_PASS_WITH_APPROVED_RETEST", 2, 1))])));
             }
@@ -407,6 +410,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 if (request.Action == "MOVE_WITHDRAWAL")
                     return Task.FromResult<IqcProfessionalCutV1?>(new(h.Tenant, environment, actor, db.Database.CurrentTransaction!,
                         request.InputDigest, source, h.User, AdditionalReader, true, null, null, WithdrawalState));
+                if (request.Action == RevokedAction)
+                    return Task.FromResult<IqcProfessionalCutV1?>(new(h.Tenant, environment, actor, db.Database.CurrentTransaction!,
+                        request.InputDigest, source, h.User, AdditionalReader, false, null, null));
                 if (request.Action is "REVIEW_PACKET" or "DECIDE" or "FINAL_CURRENT" or "REASSESS_APPROVED" or "REASSESS_VERIFY")
                     return Task.FromResult<IqcProfessionalCutV1?>(new(h.Tenant, environment, actor, db.Database.CurrentTransaction!,
                         request.InputDigest, source, h.User, AdditionalReader, !ChangedDecisionAuthority, null, null));
