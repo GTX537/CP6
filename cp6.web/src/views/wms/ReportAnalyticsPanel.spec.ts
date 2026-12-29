@@ -66,6 +66,27 @@ describe('固定库存报表的真实序列化样本', () => {
     const id = warehouse.data.operationId.toUpperCase()
     expect(validPage(original,id)).toBe(true)
     const snapshot = warehouse.data
+    expect(snapshot.analysis.months[0]?.returns).toBe('100.00000000')
+    const inbound = snapshot.evidence.find(e => e.position === 'LOCATION' && e.kind === 'MOVEMENT')
+    expect(inbound).toMatchObject({owner:'WMS-IN-01',occurrence:{producer:'WMS-IN-01',kind:'RECEIPT',sourceKind:'RMA_RECEIPT'}})
+    const inboundIndex = snapshot.evidence.indexOf(inbound!)
+    for (const field of ['schema','kind','mode','producer','occurrenceDigest','effectDigest','sourceKind']) {
+      for (const value of [undefined,null,'']) {
+        const invalid = structuredClone(snapshot) as unknown as ReportPage
+        const occurrence = invalid.evidence[inboundIndex]!.occurrence!
+        if (value === undefined) Reflect.deleteProperty(occurrence,field)
+        else Reflect.set(occurrence,field,value)
+        expect(validPage(invalid,id)).toBe(false)
+      }
+    }
+    for (const patch of [{sourceKind:'OTHER'},{producer:'OTHER'},{kind:'SHIP'}]) {
+      const invalid = structuredClone(snapshot) as unknown as ReportPage
+      Object.assign(invalid.evidence[inboundIndex]!.occurrence!,patch)
+      expect(validPage(invalid,id)).toBe(false)
+    }
+    const wrongOwner = structuredClone(snapshot)
+    wrongOwner.evidence[inboundIndex]!.owner = 'WMS-STOCK-01'
+    expect(validPage(wrongOwner,id)).toBe(false)
     for (const field of ['sourceCut','sourceDigest','algorithm','period','idleDays','bridge','ranges','months','abc']) {
       const altered = structuredClone(snapshot)
       Reflect.deleteProperty(altered.analysis,field)
@@ -78,12 +99,39 @@ describe('固定库存报表的真实序列化样本', () => {
     await view.get('[data-test=lookup]').setValue(id)
     await view.findAll('form')[1]!.trigger('submit')
     await vi.waitFor(() => expect(view.find('[data-test=analysis]').exists()).toBe(true))
-    expect(view.text()).toContain('100.00000000')
+    const cells = view.get('[data-test=analysis] table tbody tr').findAll('td')
+    expect(cells[3]!.text()).toBe('100.00000000')
+    expect(cells[4]!.text()).toBe('100.00000000')
     expect(view.text()).toContain('END_CUMULATIVE_LE_V1')
     expect(view.text()).toContain('原始库龄与呆滞')
     expect(view.text()).toContain('没有完整且有权读取的桥接事件切点')
     await view.get('[data-test=definition]').setValue('WAREHOUSE_ANALYTICS/2')
     expect(view.find('[data-test=analysis]').exists()).toBe(false)
+  })
+  it('WP1045 退货来源不明只影响其中退货列', async () => {
+    const page = structuredClone(warehouse.data) as unknown as ReportPage
+    const reason = 'RETURN_SOURCE_UNKNOWN'
+    const month = page.analysis!.months[0]!
+    month.returns = null
+    month.reason = reason
+    page.reasons.push(reason)
+    page.analysis!.reasons.push(reason)
+    for (const leg of page.evidence) delete leg.occurrence
+    expect(validPage(page,page.operationId)).toBe(true)
+    for (const patch of [{returns:'0.00000000'},{inbound:null},{closing:null}]) {
+      const invalid = structuredClone(page)
+      Object.assign(invalid.analysis!.months[0]!,patch)
+      expect(validPage(invalid,page.operationId)).toBe(false)
+    }
+    api.read.mockResolvedValueOnce(receipt(page))
+    await view.get('[data-test=lookup]').setValue(page.operationId)
+    await view.findAll('form')[1]!.trigger('submit')
+    await vi.waitFor(() => expect(view.find('[data-test=analysis]').exists()).toBe(true))
+    const cells = view.get('[data-test=analysis] table tbody tr').findAll('td')
+    expect(cells[3]!.text()).toBe('100.00000000')
+    expect(cells[4]!.text()).toBe('未知')
+    expect(cells[8]!.text()).toBe('100.00000000')
+    expect(cells[9]!.text()).toBe('入库来源未确认，无法确定退货数量')
   })
   it.each(leaves(warehouse.data.analysis).map(path => ({ field:path.join('.'),path })))('WP1045 分析叶子改动不得通过 $field', async ({path}) => {
     const altered = structuredClone(warehouse)

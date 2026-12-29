@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using CP6.Core.EFDbContext;
 using CP6.Core.Services.Common;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
@@ -100,7 +101,25 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public Task WP1045_month_abc_age_transfer_and_original_export() => PhysicalReport(true);
 
-    private async Task PhysicalReport(bool analytics)
+    [CurrentPermissionPostgresFact]
+    public Task WP1045_original_known_excludes_february_pool_from_january_abc() => PhysicalReport(true,"ORIGINAL_KNOWN");
+
+    [CurrentPermissionPostgresFact]
+    public Task WP1045_restated_excludes_february_pool_from_january_abc() => PhysicalReport(true,"RESTATED");
+
+    // 仅批准隔离用例的三池重述用途，不虚构历史限制原件。
+    private sealed class MonthEndUse(Harness h, Guid[] pools, StockRequestedUseV1 use) : IStockRestrictionCutSourceV1
+    {
+        public Task<bool> CanUseAsync(CP6Context db,OperationsAccessV1 reader,StockRequestedUseV1 requested,Guid[] ids,
+            CancellationToken ct) => Task.FromResult(db.CurrentTenantId == h.Tenant && reader.ActorId == h.User &&
+                reader.OwnsContext(db) && ids.SequenceEqual(pools) && requested == use);
+        public Task<bool> CanDiscloseAsync(CP6Context db,OperationsAccessV1 reader,StockNativeSourceHeadV1 head,
+            CancellationToken ct) => Task.FromResult(false);
+        public Task<StockRestrictionCoverageV1[]> ReadAsync(CP6Context db,OperationsAccessV1 reader,
+            StockAvailabilityQuestionV1 question,StockCommittedCutV1 cut,CancellationToken ct) => Task.FromResult<StockRestrictionCoverageV1[]>([]);
+    }
+
+    private async Task PhysicalReport(bool analytics,string? history = null)
     {
         await using var h = await Seed();
         var f = await PhysicalReturnSetup(h, originalRoot:false, quantity:100m);
@@ -172,8 +191,61 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             return posted.Result;
         }
 
-        var root = Assert.Single((await Post("RECEIPT","100",here)).Roots).RootId;
         var external = new {kind="EXTERNAL",custodyReceiptRef=Ref("external")};
+        if (history != null)
+        {
+            var february = new DateTimeOffset(2025,2,1,0,0,0,TimeSpan.Zero);
+            var cutoff = february.AddTicks(-1);
+            var pools = new List<Guid>();
+            foreach (var (code,shipped) in new[] { ("A","80"),("B","20"),("C",null) })
+            {
+                product = code;
+                dimensions = dimensions with { ProductRef = Ref(code) };
+                expected = [];
+                at = shipped == null ? february : february.AddDays(-2);
+                var received = await Post("RECEIPT","100",here);
+                pools.Add(Assert.Single(received.PoolVersions).PoolId);
+                if (shipped != null)
+                {
+                    at = february.AddDays(-1);
+                    await Post("SHIP",shipped,external,new ReturnStockSpanV1(Assert.Single(received.Roots).RootId,"0",shipped));
+                }
+            }
+            var ids = pools.Order().ToArray();
+            var use = new StockRequestedUseV1("MOVE",dimensions.OriginPurposeRef,null,null);
+            var reader = new StockOperationsService(h.Db,owner,null,new MonthEndUse(h,ids,use));
+            var calendar = Microsoft.Extensions.Options.Options.Create(new AnalyticsCalendarsV1 {
+                Sites = [new(h.Tenant,await PhysicalSite(h,"W01"),"UTC","UTC/1")] });
+            var service = new ReportAnalyticsOwnerV1(h.Db,owner,reader,calendar);
+            var request = ReportInput(ids[0]) with { PoolIds = ids, Definition = "WAREHOUSE_ANALYTICS/2" };
+            if (history == "ORIGINAL_KNOWN")
+            {
+                var original = await service.CreateAsync(Guid.NewGuid(),request);
+                Assert.Equal("100.00000000",original.Analysis!.Months.Single(m => m.Product == "C").Closing);
+                request = request with { OriginalOperationId = original.OperationId };
+            }
+            else
+            {
+                var cut = await reader.CaptureSourceCutAsync(new(Guid.NewGuid(),ids,use,Evaluation:"EFFECTIVE_RESTATED",EffectiveAt:cutoff));
+                request = request with { Context = await service.UseAsync(cut.Manifest.CutId,ids[0]) };
+            }
+            var january = await service.CreateAsync(Guid.NewGuid(),request with { Mode = history, AsOf = cutoff });
+            var analysis = january.Analysis!;
+            var empty = Assert.Single(analysis.Months,m => m.Product == "C");
+            Assert.All(new[] {empty.Opening,empty.Inbound,empty.Outbound,empty.Closing,empty.Returns,empty.TransferNet,empty.Adjustment},
+                n => Assert.Equal("0.00000000",n));
+            Assert.Null(empty.Reason);
+            Assert.DoesNotContain(analysis.Abc,a => a.Product == "C");
+            var ranked = analysis.Abc.Where(a => a.Metric == "QUANTITY").ToArray();
+            Assert.Equal(["A","B"],ranked.Select(a => a.Product));
+            Assert.Equal(["80.00000000","20.00000000"],ranked.Select(a => a.Score));
+            Assert.All(ranked,a => Assert.Equal("100.00000000",a.Denominator));
+            Assert.Equal([1,2],ranked.Select(a => a.Rank));
+            Assert.Equal(["A","C"],ranked.Select(a => a.Grade));
+            Assert.DoesNotContain("INCOMPLETE_DENOMINATOR",analysis.Reasons);
+            return;
+        }
+        var root = Assert.Single((await Post("RECEIPT","100",here)).Roots).RootId;
         if (analytics)
         {
             foreach (var (start,end) in new[] { ("0","10"),("10","20"),("20","30") })
@@ -212,6 +284,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         {
             var metrics = await AtMonthEnd(first);
             var month = Assert.Single(metrics.GetProperty("months").EnumerateArray());
+            Assert.Equal("0.00000000",month.GetProperty("returns").GetString());
             Assert.Equal(new[] { "0.00000000","100.00000000","30.00000000","70.00000000" },
                 new[] { "opening","inbound","outbound","closing" }.Select(k => month.GetProperty(k).GetString()));
             Assert.Equal(2,metrics.GetProperty("abc").GetArrayLength());

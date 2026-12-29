@@ -44,7 +44,8 @@ public sealed record AnalyticsEvidenceV1(Guid PoolId, string Kind, string Owner,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ReportOccurrenceV2? Occurrence = null);
 
 public sealed record ReportOccurrenceV2(string Schema, string Kind, string Mode, string Producer,
-    string OccurrenceDigest, string EffectDigest);
+    string OccurrenceDigest, string EffectDigest,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SourceKind = null);
 
 public sealed record AnalyticsCardV1(string Metric, string Warehouse, Guid? SiteId, string? LocalDate,
     string? CalendarRevision, int? Count, int? Unresolved, string? Reason, string? MembershipDigest);

@@ -1,5 +1,6 @@
 using System.Numerics;
 using CP6.Core.Services.Wms;
+using CP6.Core.Services.Wms.StockKernel;
 using Xunit;
 using static CP6.Core.Services.Wms.ReportAnalyticsMetricsV2;
 
@@ -10,6 +11,54 @@ public sealed class ReportAnalyticsMetricsTests
     private static readonly Partition Each = new("SELF", null, "EA","1");
     private static Issue Line(string product, int units, string occurrence = "one", Partition? group = null) =>
         new(new("Products",product),product,group ?? Each,"Provider",occurrence,units * new BigInteger(100_000_000));
+
+    [Fact]
+    public void WP1045_incomplete_abc_orders_by_product_without_disclosing_score()
+    {
+        var masked = Rank([Line("B",40),Line("B",40,"two"),Line("A",20)],false);
+        Assert.Equal(["A","B","A","B"],masked.Select(a => a.ProductId));
+        Assert.All(masked,a => { Assert.Null(a.Score); Assert.Null(a.Rank); Assert.Null(a.Grade); });
+    }
+
+    [Theory]
+    [InlineData("SOURCE")]
+    [InlineData("EXTERNAL")]
+    public void WP1045_missing_positive_source_only_obscures_returns(string opposite)
+    {
+        var at = new DateTimeOffset(2025,1,30,12,0,0,TimeSpan.Zero);
+        var pool = Guid.NewGuid();
+        var root = Guid.NewGuid();
+        var original = Guid.NewGuid();
+        var reference = new FulfilmentRefV1("Products","A","1",new string('a',64));
+        var unit = new ReturnStockCodeV1("EA","1");
+        var dimensions = new ReturnStockDimensionsV1(Guid.NewGuid(),reference,new("NOT_APPLICABLE",null,reference),
+            new("SELF",reference),unit,unit,unit,new("NOT_TRACKED",null,null,reference),null,null);
+        var birth = new StockSourceRootV1(root,dimensions,reference,original,"WMS-IN-01","1");
+        var row = new AnalyticsRowV1(pool,"W","L","A","","SELF",null,"EA","1","LOCATION",null,"10.00000000",
+            null,null,"NOT_EVALUATED",null,null,null,null,null);
+        var inbound = new AnalyticsEvidenceV1(pool,"MOVEMENT",birth.OriginalOwner,original.ToString("D"),"1","digest",
+            "schema","domain","in","other",null,"LOCATION","10",at,[new(root,"0","10")],LineKey:"1");
+        var counter = inbound with { LegId="other",OppositeLegId="in",Position=opposite,SignedQuantity="-10" };
+        var manifest = new StockSourceManifestV1(Guid.NewGuid(),pool,[pool],null,null,"CURRENT",null,"schema","domain",
+            at,[],"COMPLETE",null,1,50,"digest");
+        var calendar = new Dictionary<string,AnalyticsCalendarV1?> { ["W"]=new(Guid.NewGuid(),dimensions.SiteId,"UTC","1") };
+        var health = Bridge(new(Guid.NewGuid(),Guid.NewGuid(),["W"],at.AddDays(-30),at),null);
+        WarehouseAnalysisV2 Analyze(AnalyticsRowV1[] rows,AnalyticsEvidenceV1 leg) =>
+            Calculate(at,manifest,[new(pool,"ROOT",Root:birth)],new(rows,[],[leg,counter],[]),calendar,true,health);
+
+        var analysis = Analyze([row],inbound);
+        var month = Assert.Single(analysis.Months);
+        Assert.Null(month.Returns);
+        Assert.Equal("RETURN_SOURCE_UNKNOWN",month.Reason);
+        Assert.Contains("RETURN_SOURCE_UNKNOWN",analysis.Reasons);
+        Assert.Equal("10.00000000",month.Inbound);
+        Assert.Equal("10.00000000",month.Closing);
+        Assert.DoesNotContain("INCOMPLETE_DENOMINATOR",analysis.Reasons);
+        var missing = row with { PoolId=Guid.NewGuid(),Quantity=null,QuantityReason="STOCK_BOOK_UNPROVEN" };
+        Assert.Contains("INCOMPLETE_DENOMINATOR",Analyze([row,missing],inbound).Reasons);
+        var proven = inbound with { Occurrence=new("STK-SOURCE-EXECUTION-1","RETURN","REAL","Provider","event","effect") };
+        Assert.Equal("10.00000000",Assert.Single(Analyze([row],proven).Months).Returns);
+    }
 
     [Fact]
     public void WP1045_rank_complete_population_ties_occurrences_and_partitions()

@@ -9,7 +9,42 @@ namespace CP6.Core.Services.Wms;
 public sealed partial class ReportAnalyticsOwnerV1
 {
     private sealed record OccurrenceRow(Guid Movement, string Owner, Guid Original, string Line, string Digest,
-        string? Schema, string? Kind, string? Mode, string? Producer, string? Occurrence, string? Effect);
+        string? Schema, string? Kind, string? Mode, string? Producer, string? Occurrence, string? Effect, string? SourceKind);
+
+    private Task<bool> CanReadReturnPlans(CancellationToken ct) => db.Database.SqlQueryRaw<bool>("""
+        SELECT has_column_privilege('cp6_stock_return_v1.plans','tenant_id','SELECT')
+           AND has_column_privilege('cp6_stock_return_v1.plans','plan_id','SELECT')
+           AND has_column_privilege('cp6_stock_return_v1.plans','body','SELECT') AS "Value"
+        """).SingleAsync(ct);
+
+    // 退货适配器把原清单存入计划。执行与库存腿一同提交，只有该执行在原切点可见时才可引用计划。
+    private async Task<OccurrenceRow[]> ReturnOccurrences(Scope scope,Guid cutId,Guid[] ids,CancellationToken ct)
+    {
+        if (ids.Length == 0 || !await CanReadReturnPlans(ct)) return [];
+        return await db.Database.SqlQuery<OccurrenceRow>($"""
+            SELECT l.movement_id AS "Movement",l.terminal_owner AS "Owner",l.terminal_id AS "Original",
+                   l.line_key AS "Line",e.result_digest AS "Digest",p.manifest->>'schema' AS "Schema",
+                   p.manifest->>'postingKind' AS "Kind",split_part(p.manifest->'scope'->>'targetKey',':',2) AS "Mode",
+                   p.leaf->>'producer' AS "Producer",p.leaf->>'occurrenceKey' AS "Occurrence",p.leaf->>'effectKey' AS "Effect",
+                   p.manifest->'parent'->>'sourceKind' AS "SourceKind"
+            FROM cp6_stock_posting_v1.source_cuts c
+            JOIN cp6_stock_posting_v1.legs l USING(tenant_id)
+            JOIN cp6_stock_posting_v1.executions e USING(tenant_id,terminal_owner,terminal_id)
+            JOIN cp6_stock_return_v1.plans r ON (r.tenant_id,r.plan_id)=(l.tenant_id,l.terminal_id)
+            CROSS JOIN LATERAL (SELECT convert_from(l.body,'UTF8')::jsonb->'leaf' AS leaf,
+                convert_from(r.body,'UTF8')::jsonb->'preparation'->'executionManifest' AS manifest) p
+            WHERE c.tenant_id={db.CurrentTenantId} AND c.actor_id={scope.Report.ActorId} AND c.cut_id={cutId}
+              AND l.movement_id=ANY({ids}) AND l.terminal_owner='WMS-IN-01' AND e.write_kind='POSTING'
+              AND e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+              AND pg_visible_in_snapshot(e.writer_xid,c.stock_snapshot)
+              AND split_part(p.manifest->'scope'->>'targetKey',':',1)={scope.Environment.ToString("D")}
+              AND p.manifest->'parent'->>'producer'=e.producer AND e.producer='WMS-IN-01'
+              AND p.manifest->'parent'->>'executionKey'=e.execution_key
+              AND p.manifest->'parent'->>'sourceKind'='RMA_RECEIPT'
+              AND p.manifest->>'postingKind' IN ('RECEIPT','RETURN')
+              AND p.leaf->>'producer'=e.producer AND p.leaf->>'effectKey'='RECEIVE'
+            """).ToArrayAsync(ct);
+    }
 
     // 切点未内嵌发生叶子。只按已披露的库位流水取该切点可见的同一原账，不以执行号或流水条数替代业务发生。
     private async Task BindOccurrences(Scope scope,StockSourceManifestV1 source,Projection data,CancellationToken ct)
@@ -21,7 +56,8 @@ public sealed partial class ReportAnalyticsOwnerV1
             SELECT l.movement_id AS "Movement",l.terminal_owner AS "Owner",l.terminal_id AS "Original",
                    l.line_key AS "Line",e.result_digest AS "Digest",p.intent->'manifest'->>'schema' AS "Schema",
                    p.intent->'manifest'->>'postingKind' AS "Kind",p.intent->>'mode' AS "Mode",
-                   p.leaf->>'producer' AS "Producer",p.leaf->>'occurrenceKey' AS "Occurrence",p.leaf->>'effectKey' AS "Effect"
+                   p.leaf->>'producer' AS "Producer",p.leaf->>'occurrenceKey' AS "Occurrence",p.leaf->>'effectKey' AS "Effect",
+                   NULL::text AS "SourceKind"
             FROM cp6_stock_posting_v1.source_cuts c
             JOIN cp6_stock_posting_v1.legs l USING(tenant_id)
             JOIN cp6_stock_posting_v1.executions e USING(tenant_id,terminal_owner,terminal_id)
@@ -34,6 +70,9 @@ public sealed partial class ReportAnalyticsOwnerV1
               AND pg_visible_in_snapshot(e.writer_xid,c.stock_snapshot)
               AND p.intent->>'environment'={scope.Environment.ToString("D")}
             """).ToDictionaryAsync(r => r.Movement,ct);
+        var inbound = data.Evidence.Where(e => e is { Owner:"WMS-IN-01", MovementId:not null, ReversesLegId:null })
+            .Select(e => e.MovementId!.Value).ToArray();
+        foreach (var row in await ReturnOccurrences(scope,source.CutId,inbound,ct)) rows.Add(row.Movement,row);
         for (var i=0;i<data.Evidence.Length;i++)
         {
             var e = data.Evidence[i];
@@ -46,7 +85,7 @@ public sealed partial class ReportAnalyticsOwnerV1
             var occurrence = Guid.TryParse(r.Occurrence,out var key) ? key.ToString("D") : r.Occurrence;
             data.Evidence[i] = e with { Occurrence = new(r.Schema,r.Kind,r.Mode,r.Producer,
                 StockPlanContractV1.Digest("WAREHOUSE-OCCURRENCE/1",new { r.Producer,occurrence }),
-                StockPlanContractV1.Digest("WAREHOUSE-EFFECT/1",new { r.Producer,occurrence,r.Effect })) };
+                StockPlanContractV1.Digest("WAREHOUSE-EFFECT/1",new { r.Producer,occurrence,r.Effect }),r.SourceKind) };
         }
     }
 
@@ -80,12 +119,21 @@ public sealed partial class ReportAnalyticsOwnerV1
         var source = bridge != null && !historical && full ? await bridge.CaptureAsync(db,window,ct) : null;
         var health = ReportAnalyticsMetricsV2.Bridge(window,source);
         var result = ReportAnalyticsMetricsV2.Calculate(at,cut.Manifest,cut.Facts,data,policies,full,health);
-        await CheckAnalysis(scope,result,ct);
+        await CheckAnalysis(scope,result,data,ct);
         return result;
     }
 
-    private async Task CheckAnalysis(Scope scope,WarehouseAnalysisV2 analysis,CancellationToken ct)
+    private async Task CheckAnalysis(Scope scope,WarehouseAnalysisV2 analysis,Projection data,CancellationToken ct)
     {
+        if (data.Evidence.Any(e => e.Occurrence?.SourceKind == "RMA_RECEIPT"))
+        {
+            async Task CheckPlanAccess(CancellationToken token)
+            {
+                if (!await CanReadReturnPlans(token)) throw Hidden();
+            }
+            await CheckPlanAccess(ct);
+            scope.Report.AtCommit(CheckPlanAccess);
+        }
         if (analysis.Calendars.Any(c => c.SiteId.HasValue))
             (await scope.Report.SourceAsync(OperationsOwnerV1.PhysicalSite,ct)).RequirePhysicalSiteSourceAccess(db);
         foreach (var site in analysis.Calendars)

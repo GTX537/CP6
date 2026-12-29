@@ -59,14 +59,19 @@ internal static partial class ReportAnalyticsMetricsV2
             var frequency = partition == null;
             var invalid = population.Any(i => i.Net.Sign < 0);
             var known = complete && !invalid;
-            var ordered = population.GroupBy(i => i.Product).Select(g => new
+            var scores = population.GroupBy(i => i.Product).Select(g => new
             {
                 Product = g.Key, Code = g.First().Code,
                 Score = frequency ? new BigInteger(g.Where(i => i.Net.Sign > 0)
                     .Select(i => (i.Producer,i.Occurrence)).Distinct().Count()) :
                     g.Aggregate(BigInteger.Zero,(sum,i) => sum+i.Net)
-            }).OrderByDescending(i => i.Score).ThenBy(i => i.Product.Owner,StringComparer.Ordinal)
-                .ThenBy(i => i.Product.Id,StringComparer.Ordinal).ToArray();
+            });
+            // 缺分母时不能从行序推断被隐藏的得分。
+            var ordered = (complete
+                ? scores.OrderByDescending(i => i.Score).ThenBy(i => i.Product.Owner,StringComparer.Ordinal)
+                    .ThenBy(i => i.Product.Id,StringComparer.Ordinal)
+                : scores.OrderBy(i => i.Product.Id,StringComparer.Ordinal).ThenBy(i => i.Product.Owner,StringComparer.Ordinal))
+                .ToArray();
             string Write(BigInteger n) => frequency ? n.ToString(CultureInfo.InvariantCulture) : Format(n,38);
             var total = ordered.Aggregate(BigInteger.Zero,(sum,i) => sum+i.Score);
             BigInteger cumulative = 0;

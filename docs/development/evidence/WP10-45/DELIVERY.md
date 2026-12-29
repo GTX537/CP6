@@ -20,10 +20,11 @@ DEV-3 在 codex/wp10-45 的本地实现，基线 db4df64a8768a9d5cc97b3a13918a5a
 
 |指标|时点、版本、分母及缺证|
 |---|---|
-|共同范围|WAREHOUSE_ANALYTICS/2 下 REQUESTED_POOLS 为完整请求池集合，最多 200 池，库存原明细超过 100000 走 REPORT_LIMIT。Stock 用 WMS-STOCK-QUERY-1、STK-SOURCE-CUT/1、原 cutId、内容摘要、各池向量及当前用途。ORIGINAL_KNOWN 用原向量筛有效腿，RESTATED 取较晚知识的有效重述。只在来源页齐全后计算。页面每页最多 100 个位置、100 条依据和 100 段，合计和排序先于分页。|
+|共同范围|WAREHOUSE_ANALYTICS/2 下 REQUESTED_POOLS 为完整请求池集合，最多 200 池。库存原明细上限为 20000（StockSourceFactsV1.Limit），Stock 超限返回 STOCK_SOURCE_LIMIT，报表登记按 REPORT_LIMIT 处理。100000 只用于桥事件和运营卡单头。Stock 用 WMS-STOCK-QUERY-1、STK-SOURCE-CUT/1、原 cutId、内容摘要、各池向量及当前用途。ORIGINAL_KNOWN 用原向量筛有效腿，RESTATED 取较晚知识的有效重述。只在来源页齐全后计算。页面每页最多 100 个位置、100 条依据和 100 段，合计和排序先于分页。|
 |月报|SITE_MONTH_TO_DATE 按各仓实际时区与日历修订，从当地月首零点到业务截止，次月零点归下月。按池保产品、货主、基本单位和版本。期初加本期入库，减本期出库，再加有符号调整，核对期末。调拨净额和退货是解释列，不能再加一次。历史缺控制不填今日分配、Free 或估值。差异保原因与原腿。|
+|其中退货|只计当月正向、非更正的库位腿。已证实的 RETURN 计退货。客户退货无原流水时，WMS-IN-01 按 RECEIPT 收货，须核原计划的 RMA_RECEIPT 来源、执行键、发生叶和过账类型。普通收货不计退货，冲正单列调整，退货不进入出库发生。正向腿缺少可核实的过账原件时，该池退货为未知，原因 RETURN_SOURCE_UNKNOWN，保留可核实的入库合计和期末。|
 |实际发生|仅匹配本租户、主体、环境、同一 pg_snapshot 可见的已提交库位流水，核原 Owner、原号、行号和结果摘要。STK-SOURCE-EXECUTION-1 的 REAL SHIP、CONSUME 按 Producer 和原发生键去重，保留发生及效果摘要，拆腿不重复计次。排除 DEMO、MOVE、预留、冲销份额和仅在途调拨。真实退货另列。原账关系缺失不取绝对值，不能对可见子集排名。|
-|ABC|数量按货主类别、货主编码、基本单位、版本分区，频次跨单位。按得分降序，再按产品所属方及稳定编号以 ordinal 排序，不用数量破同频。END_CUMULATIVE_LE_V1 用放大八位的整数交叉比较，末项累计不超过 80% 属 A、不超过 95% 属 B，其余 C。零分 NO_ACTIVITY，零分母 NO_DATA，负净或缺证无名次。|
+|ABC|数量按货主类别、货主编码、基本单位、版本分区，频次跨单位。完整时按得分降序，再按产品所属方及稳定编号以 ordinal 排序，不用数量破同频。分母不完整时按产品编号、所属方排列，隐藏得分和名次。业务截止前无任何账腿且数量已证为零的池保留全零月报行，不参与产品和分组完整性判断。数量未知的池仍使分母不完整。END_CUMULATIVE_LE_V1 用放大八位的整数交叉比较，末项累计不超过 80% 属 A、不超过 95% 属 B，其余 C。零分 NO_ACTIVITY，零分母 NO_DATA，负净或缺证无名次。|
 |库龄、停留和呆滞|从有效库位腿和逐段冲正还原 Root 半开区间。按原根和池核唯一位置与数量守恒，缺原入管、未来异常单列。ORIGINAL_RECEIPT 从首次入管算 0–30、31–60、61–90、超过 90 天。LOCATION_DWELL 单独按进入当前位置算。PHYSICAL_HANDLING、DEMAND_CONSUMPTION 各以原入管与该段最后适用活动较晚者为基准，站点日差达到 90 天入选。其他根、其他范围的活动不刷新本段。|
 |桥健康|仅 CURRENT，UTC 创建窗口为 [库存观察前 30 天，库存观察)，INT-OPS/1 的独立状态切点。运输和应用分别按窗口内完整去重事件集，业务按业务键集合和无矛盾的完整回执。仅 SUCCESS 计业务成功，SKIPPED、COMPENSATED 不算。FAILED 单独计队列，待处理、在途、死信、应用未知分开。最近 10 条样本不当分母。未提供或不完整时相应轴为 UNKNOWN。只读接口没有重放、补偿或跳转。|
 |其他卡与金额|OPS-CARDS-1 继承仓库完整单头和各站点当地日期，待审批是未结盘点子集。卡片读权或日历缺失逐项标原因。未采用 Finance 估值时金额与币种均为空，数量证据独立。跨来源只声明 NATIVE_FRONTIERS_ONLY。|
@@ -46,6 +47,7 @@ ReportAnalyticsOwnerV1.cs 的 Run、RequireMembers、Disclose、CheckRequest、A
 |身份与组织|cp6_authentication_v1.identity_admission_revisions、cp6_scope_authorization_v1.environment、cp6_operations_owner_v1.department_mappings SELECT。Sys 用户、租户、角色、用户角色、菜单、角色菜单、菜单动作、角色动作、数据范围、字段权限、部门表见下方实际名单。部门范围在非本人且非全域时按健康部门递归和对象映射筛选。|
 |业务与主数据|OperationsOwnerV1.GraphTableNames 返回的业务表在写事务按 SHARE ROW EXCLUSIVE、读事务按 SHARE，主数据 SHARE，按固定顺序。隔离成员组有 SELECT 和 UPDATE 以满足表锁。public."Space_Site" 同样按 SHARE。实际 SQL 不用这些权限调账。|
 |Stock|cp6_stock_return_v1.movement_sequences、cp6_stock_posting_v1 的 executions、pool_writes、root_legs、root_identities、legs、line_effects、action_results、results、control_ranges、claim_spends 读取。cp6_stock_posting_v1.source_cuts 与 cp6_main_owner_v1.operations SELECT、INSERT。前者不变触发器只针对修改、删除、截断，本卡不调用。未新增 SQL 函数。专业来源替身没有生产数据库权限。|
+|退货过账依据|仅对已披露的 WMS-IN-01 流水，按租户与原计划号读取 cp6_stock_return_v1.plans 的 tenant_id、plan_id、body 三列。用 has_column_privilege 核 SELECT，按原库存快照核已提交的 POSTING 执行，并排除本事务。缺读权时新计算不补发生依据。已含该依据的快照在发布、回读、导出及下载时重核读权和提交终检，撤权同 404。隔离用例只给测试组授权，未改变生产授权。|
 
 实测模型映射的 public 表名如下，取自成员用例的 WP1045_ACL 输出。测试在取锁前切换普通成员会话，授权均给继承组，分别核回读和撤组。
 
@@ -59,6 +61,7 @@ ReportAnalyticsOwnerV1.cs 的 Run、RequireMembers、Disclose、CheckRequest、A
 |---|---|
 |本人、租户与请求|身份戳、本地原件和报表定义随请求保存。UUID 按值比较。validInput 在两侧先核必需键、非空值、显式 null、用途四字段与时间精度，再比较完整正文。|
 |返回快照|unpack 对整个服务端 data 核响应摘要，validPage 验操作号、原请求、切点、状态、行数和当前页。新定义要求 analysis，包括来源摘要、时点、阈值、分母语义、日期、区间及桥各轴。缺字段、空摘要、错误来源、矛盾状态或不合法数值不采纳。权威数量算法不在页面重写。|
+|退货依据与月报|WMS-IN-01 的 occurrence 必须来自正向非更正库位腿。逐项核 schema、kind、mode、producer、sourceKind 及两个摘要，缺失、空值、错来源或类型不符均拒收。缺证时可不带 occurrence。若月报原因是 RETURN_SOURCE_UNKNOWN，则退货须为 null，分析原因须包含该码，其他数量须为有效值。|
 |跨页|只允许 offset、nextCursor、本页 rows、evidence、analysis.ranges 随页变化。其余结构按原件比较。切换报表内容、时间模式、时间、库存池、原号、用途或身份同步作废在途显示。|
 |导出与下载|validExport 逐项比对快照、格式、摘要、行数、字节数、到期时间。缺字段不认成功。下载校验字节数和散列。|
 |草稿入口|手填池号、选入本页、切换定义或口径、修改截止或原报告、核对用途、恢复草稿、待查、身份重置统一由 useReportAnalytics 的 watch、invalidate、fillDraft、replaceable 和 clearRecord 管理。保留未决编号，另一个资源的草稿不被替换。|
@@ -85,9 +88,10 @@ ReportAnalyticsOwnerV1.cs 的 Run、RequireMembers、Disclose、CheckRequest、A
 |AC01|月结，发布前后核库存流水条数，原向量同源。接口只读桥窗口，无补偿、预留、检验和库存写入。|
 |AC02|月结实账 100−30=70，成员用原号回读历史，Free 和金额保持未知。|
 |AC03|月结及 WP1044_physical_100，调出、调入、在途、消耗和负调整分开。调拨后合计 50，故障副本区间重复不计为真实存量。|
-|AC04|成员按上海时区 23:59:59.999 纳 100，次月 00:00 新入 10 排除，原向量仍是 100，较晚重述为 95。月结联验两个站点日历。|
+|AC04|成员按上海时区 23:59:59.999 纳 100，次月 00:00 新入 10 排除。两种历史口径的入库和其中退货均为 100，原向量期末 100，较晚重述调整 −5、期末 95。月结联验两个站点日历，普通收货退货列为 0。|
 |AC05|rank_complete_population_ties_occurrences_and_partitions 校验 800/150/50 与 80/95/100 分界。月结单品 100% 得 C，页面提示末项规则。R1 保留另一个 Owner 的独立算法。|
 |AC06|月结以一次原发生拆三笔实际过账。rank_complete 校验 8/1/1、同频量反序、EA/KG 和货主与版本隔离。zero_negative_or_masked_never_rank、exact_correction_excludes_cancelled_shares_once 检查异常和冲销。|
+|AC04、AC06 历史月末|WP1045_original_known_excludes_february_pool_from_january_abc 和 WP1045_restated_excludes_february_pool_from_january_abc 分别按原向量和重述核对。2 月 1 日才收货的丙池在 1 月月末为零，甲、乙出库 80 和 20，分母 100，依次为 A 和 C。incomplete_abc_orders_by_product 检查缺证排序，missing_positive_source 检查来源未知、数量不明和明确退回。|
 |AC07|four_age_buckets 和 root_activity_ranges 分别核另一根昨天活动、同根拆段移动，搬动与消费两种阈值互不覆盖。只有有效实物腿进入活动。|
 |AC08|four_age_buckets_100_and_foreign_root_movement 逐段核 10/45/75/120 天各 10/20/30/40。库龄段按池带回其单位，不做混合合计。|
 |AC09|成员排除边界后新根。original_age_boundaries 和 root_activity_ranges 核未知、未来、四桶并存且余量守恒。|
@@ -115,9 +119,27 @@ ReportAnalyticsOwnerV1.cs 的 Run、RequireMembers、Disclose、CheckRequest、A
 |WP14-08|跨域撤权、结果未知、迟到与恢复。|
 |WP14-09|旧写者兼容、迁移与回退演练。|
 
-SLOT 建议如需采用按 WP10-28 的独立决策执行。桥生产完整业务回执和财务历史估值没有在本轮接入，未证明已有专卡承接全部接线，不把模拟结果登记为生产采用。
+SLOT 建议如需采用按 WP10-28 的独立决策执行。销售出库（SHIP）、生产消耗（CONSUME）、桥的完整业务回执和财务历史估值均未接入生产来源。隔离用例由专业来源替身提供出库、消耗依据，实际执行库存过账。尚未证明已有专卡承接全部接线。
 
-## 本机验证记录
+### 复核后续项
+
+1. 经在途的两步调拨已计入出入库量，但调拨净额未识别 TRANSIT_DISPATCH、TRANSIT_RECEIVE。业务入口接入前须补算两腿净额并验证守恒。
+2. 采购收货后移库，只选货架池时，报表缺少原收货池的入管证据，库龄显示“来源未知”。可同时选入原收货池。后续提示应明确区分池未选入与原件缺日期。
+3. 盘盈新建库存根时，现有实现以盘点日作为原入管日。生产盘盈来源接入前须确认该日期口径。
+
+## DEV-4 第一轮返工验证
+
+证据根为 D:/CP6-test-artifacts/WP10-45/r1-20261229T190218Z/。在指定接合头 c6b9b575 上改动。每步单独经 heavy-guard.ps1 串行执行，十项目 Release /m:2，后端测试使用 --no-build、--jobs 1、900 秒组限和 55952–55961 端口。
+
+|证据|实际结果|
+|---|---|
+|build-red、unit-red、pg-red、ui-red|先加用例，构建成功。算法 3 项复现缺来源时误记为 0 或 10、缺证按得分排序。隔离库 3 项复现两种历史模式的 80、20 得分均为空和退货 100 误记为 0。页面按名称筛选 2 项，复现退货 0 和缺少原因译文。|
+|build-candidate、unit、pg|候选构建 316 条警告、0 错误，改动文件无编译警告。ReportAnalyticsMetricsTests 20/20、WP1045 开头的 PostgreSQL 用例 5/5，均无跳过。成员用例撤去计划列读权后，含退货依据的历史快照与不存在同体，重新重述仍有入库 100、期末 95，仅退货未知。|
+|sample.json、ui、ui-r3、ui-types|reportWarehouseSample.json 取自 pg-run/results/p001.trx 的 WP1045_SAMPLE，逐字核对序列化正文。ReportAnalyticsPanel 619/619、ReportAnalyticsR3 31/31，vue-tsc --build 退出 0。用真实返回检查入库和退货各 100，模拟缺证返回检查列值和原因。|
+
+隔离库实际执行库存过账、RMA 收货与冲正、两种历史发布、权限切换和导出。出库审批、用途、日历、专业限制、桥和页面网络仍用测试资料。本轮未接生产来源，未做真实库操作、浏览器端到端、全量回归或接合后验证。原卡其余证据见下节。
+
+## 原卡本机验证记录
 
 证据根为 D:/CP6-test-artifacts/WP10-45/exec-20261229T163404Z/。每一步独立经 heavy-guard.ps1，HEAVY_WAIT 为 14400 秒。构建前和起库前核两盘余量。十项目清单在 WP1045.slnx。首次使用本地包缓存和空离线源，后两次使用 --no-restore。测试由 eng/development/run-cp6-tests.py 执行，PG18 隔离库，Release、--jobs 1、--no-build、--timeout-seconds 900。范围为 DEV-3 的 55850–55859 或 55860–55869。各次运行的筛选和实测见对应名称加 -run 的 partitions.json、summary.json、logs 及 results 下的 TRX。构建及前端命令退出见同名 json 和 log。
 
@@ -126,7 +148,7 @@ SLOT 建议如需采用按 WP10-28 的独立决策执行。桥生产完整业务
 |build-red、pg-red、ui-red|十项目 Release /m:2 成功。仅运行新增后端月结用例，p001.test.log 第 6 行为 REPORT_DEFINITION_CHANGED。单项前端红态 ui-red.log 第 12 行缺报表定义选择器，其余用例按名称过滤。|
 |build-candidate|十项目 Release /m:2 通过，316 条警告、0 错误，修改文件无编译警告。|
 |pg-analysis|2 条中月结通过。成员用例在建组时失败，日志第 6 行为 3F000。原因是测试误列了本隔离库不安装且原生报表不使用的 cp6_tenancy_v1。保留失败记录。|
-|build-fixture1、pg-member1|仅去掉测试夹具中该模式与函数的授权。第 1 次测试修订重编通过，239 条警告、0 错误。只补测失败的成员用例，1/1 通过。页面合法样本 reportWarehouseSample.json 来自该次 TRX 内 WP1045_SAMPLE。|
+|build-fixture1、pg-member1|仅去掉测试夹具中该模式与函数的授权。第 1 次测试修订重编通过，239 条警告、0 错误。只补测失败的成员用例，1/1 通过。原卡页面样本取自该次 TRX 内 WP1045_SAMPLE，返工后已更新。|
 |unit|29/29，新指标算法、WmsReportCenterServiceTests、StockDwellServiceTests 和 WP1044_formula_prefix。使用 build-candidate。后续修改未改变这些算法或旧服务的输入，复用本次结果。|
 |pg-regression、pg-recovery、pg-legacy|分别 7/7、10/10、4/4。现有固定报表、切点、恢复与撤权回归，原报表真实 HTTP、旧读和导出、库龄精度与范围。均使用 build-fixture1。|
 |ui、ui-types|Vitest --maxWorkers=1 的 ReportAnalyticsPanel、ReportAnalyticsR3、ReportCenterOwner 共 658/658。vue-tsc --build cp6.web/tsconfig.json 退出 0。|

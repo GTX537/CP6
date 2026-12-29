@@ -39,7 +39,7 @@ interface Evidence extends SourceRef {
   reversesLegId: Nullable; position: Nullable; signedQuantity: Nullable; effectiveAt: Nullable
   ranges: Array<{ rootId: string; from: string; to: string }>
   rootId: Nullable; account: Nullable; lineKey: Nullable; movementId: Nullable; executionKey: Nullable
-  occurrence?: { schema: string; kind: string; mode: string; producer: string; occurrenceDigest: string; effectDigest: string }
+  occurrence?: { schema: string; kind: string; mode: string; producer: string; occurrenceDigest: string; effectDigest: string; sourceKind?: string }
   nativeHead: { nativeRef: SourceRef; schema: string; digestDomain: string; stream: string; frontier: string } | null
   claim: { claimId: string; revision: string; granted: string; unbacked: string; reservedUnallocated: string
     allocatedUnpicked: string; pickedNotIssued: string; consumedNet: string; releasedNet: string } | null
@@ -132,7 +132,11 @@ function validSource(e: Evidence) {
   if (!has(e,'rootId account lineKey movementId executionKey nativeHead claim')) return false
   const o = e.occurrence
   if (o !== undefined && (!has(o,'schema kind mode producer occurrenceDigest effectDigest') ||
-      e.kind !== 'MOVEMENT' || e.owner !== 'WMS-STOCK-01' || !uuid(e.movementId) || e.position !== 'LOCATION' ||
+      e.kind !== 'MOVEMENT' || !uuid(e.movementId) || e.position !== 'LOCATION' ||
+      (e.owner === 'WMS-IN-01'
+        ? !has(o,'sourceKind') || o.sourceKind !== 'RMA_RECEIPT' || o.producer !== 'WMS-IN-01' ||
+          !['RECEIPT','RETURN'].includes(o.kind) || e.reversesLegId !== null || !quantity(e.signedQuantity) || Number(e.signedQuantity) <= 0
+        : e.owner !== 'WMS-STOCK-01' || o.sourceKind !== undefined) ||
       o.schema !== 'STK-SOURCE-EXECUTION-1' || !['REAL','DEMO'].includes(o.mode) || !nonempty(o.producer) ||
       !['RECEIPT','SHIP','CONSUME','MOVE','RETURN','TRANSIT_DISPATCH','TRANSIT_RECEIVE','ADJUSTMENT'].includes(o.kind) ||
       !hex(o.occurrenceDigest) || !hex(o.effectDigest))) return false
@@ -259,7 +263,10 @@ function validAnalysis(a: WarehouseAnalysis | undefined, page: ReportPage) {
     a.months.every(m => has(m,'poolId warehouse product owner ownerCode unit unitVersion opening inbound outbound adjustment closing transferNet returns reason') &&
       nonempty(m.warehouse) && nonempty(m.product) && nonempty(m.owner) && [m.unit,m.unitVersion,m.ownerCode].every(textOrNull) &&
       a.calendars.some(c => c.warehouse === m.warehouse) && textOrNull(m.reason) &&
-      [m.opening,m.inbound,m.outbound,m.adjustment,m.closing,m.transferNet,m.returns].every(m.reason ? q : quantity)) &&
+      (m.reason === 'RETURN_SOURCE_UNKNOWN'
+        ? m.returns === null && a.reasons.includes(m.reason) &&
+          [m.opening,m.inbound,m.outbound,m.adjustment,m.closing,m.transferNet].every(quantity)
+        : [m.opening,m.inbound,m.outbound,m.adjustment,m.closing,m.transferNet,m.returns].every(m.reason ? q : quantity))) &&
     a.abc.every(r => has(r,'metric productOwner productId product owner ownerCode unit unitVersion score cumulative denominator rank grade state') &&
       [r.productOwner,r.productId,r.product].every(nonempty) && textOrNull(r.ownerCode) &&
       (r.metric === 'FREQUENCY' ? r.owner === null && r.unit === null && r.unitVersion === null :

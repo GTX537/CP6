@@ -208,7 +208,7 @@ public sealed partial class ReportAnalyticsOwnerV1(CP6Context db, OperationsOwne
         if (Hash(source.Manifest) != Hash(saved.Source)) throw Hidden();
         await CheckCards(scope, saved.Operations, ct);
         if (saved.Intent.Request.Definition == ReportAnalyticsMetricsV2.DefinitionV2)
-            await CheckAnalysis(scope,saved.Analysis ?? throw Hidden(),ct);
+            await CheckAnalysis(scope,saved.Analysis ?? throw Hidden(),saved.Data,ct);
         return saved;
     }
 

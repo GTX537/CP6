@@ -58,15 +58,23 @@ internal static partial class ReportAnalyticsMetricsV2
             : new ReportCalendarV2(p.Key,null,null,null,null,"SITE_DATE_UNAVAILABLE")).ToArray();
         var roots = facts.Where(f => f.Root != null).ToLookup(f => f.PoolId,f => f.Root!);
         var all = data.Evidence.Where(e => e.Kind == "MOVEMENT").ToDictionary(e => e.LegId!,StringComparer.Ordinal);
-        var locations = all.Values.Where(e => e.Position == "LOCATION").ToLookup(e => e.PoolId);
+        var movements = all.Values.ToLookup(e => e.PoolId);
         var reversals = all.Values.Where(e => e.ReversesLegId != null).ToLookup(e => e.ReversesLegId!);
         foreach (var row in rows)
         {
             var pool = row.PoolId;
+            // 投影已按业务截止筛腿并核过账面。此时尚未发生的零池没有产品和单位依据，也不占分母。
+            if (!movements.Contains(pool) && row.QuantityReason == null && row.Quantity is { } quantity && Units(quantity).IsZero)
+            {
+                var zero = Format(0,38);
+                months.Add(new(pool,row.Warehouse,row.Product,row.Owner,row.OwnerCode,row.Unit,row.UnitVersion,
+                    zero,zero,zero,zero,zero,zero,zero,null));
+                continue;
+            }
             var zone = sites[pool] is { } site ? TimeZoneInfo.FindSystemTimeZoneById(site.TimeZone) : null;
             var day = zone == null ? default : TimeZoneInfo.ConvertTime(at,zone);
             var origin = roots[pool].ToDictionary(r => r.RootId);
-            var selected = locations[pool].ToArray();
+            var selected = movements[pool].Where(e => e.Position == "LOCATION").ToArray();
             var relevant = selected.SelectMany(e => e.Ranges).Select(s => s.RootId).ToHashSet();
             var product = Identity(origin.Values.Where(r => relevant.Contains(r.RootId)).ToArray());
             var group = row.Owner == "UNKNOWN" || row.Unit == null || row.UnitVersion == null ? null :
@@ -75,6 +83,7 @@ internal static partial class ReportAnalyticsMetricsV2
             if (group == null || product == null || reason != null) complete = false;
             if (product != null && group != null) issues.Add(new(product,row.Product,group,"","",0));
             BigInteger opening = 0, inbound = 0, outbound = 0, adjustment = 0, transfer = 0, returns = 0;
+            var returnsKnown = true;
             if (row.Quantity == null) badRanges.Add(pool);
             foreach (var leg in selected)
             {
@@ -92,7 +101,12 @@ internal static partial class ReportAnalyticsMetricsV2
                     else if (signed.Sign < 0) outbound -= signed;
                     else inbound += signed;
                     if (!correction && (opposite?.Position == "LOCATION" || source?.Kind == "MOVE")) transfer += signed;
-                    if (!correction && signed > 0 && (source?.Kind == "RETURN" || opposite?.Position == "EXTERNAL")) returns += signed;
+                    if (!correction && signed > 0)
+                    {
+                        if (source == null) returnsKnown = false;
+                        else if (source.Kind == "RETURN" ||
+                            source is { Kind:"RECEIPT", Producer:"WMS-IN-01", SourceKind:"RMA_RECEIPT" }) returns += signed;
+                    }
                 }
                 else if (when <= at) opening += signed;
 
@@ -135,8 +149,11 @@ internal static partial class ReportAnalyticsMetricsV2
                 reasons.Add(reason);
             }
             string? Value(BigInteger n) => reason == null ? Format(n,38) : null;
+            var returnsReason = returnsKnown ? null : "RETURN_SOURCE_UNKNOWN";
+            if (returnsReason != null) reasons.Add(returnsReason);
             months.Add(new(pool,row.Warehouse,row.Product,row.Owner,row.OwnerCode,row.Unit,row.UnitVersion,
-                Value(opening),Value(inbound),Value(outbound),Value(adjustment),row.Quantity,Value(transfer),Value(returns),reason));
+                Value(opening),Value(inbound),Value(outbound),Value(adjustment),row.Quantity,Value(transfer),
+                returnsKnown ? Value(returns) : null,reason ?? returnsReason));
         }
         var ranges = Ranges(activity,sites,at,IdleDays,out var duplicates);
         badRanges.UnionWith(duplicates);

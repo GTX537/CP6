@@ -114,6 +114,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 cp6_stock_posting_v1.pool_writes,cp6_stock_posting_v1.root_legs,cp6_stock_posting_v1.root_identities,
                 cp6_stock_posting_v1.legs,cp6_stock_posting_v1.line_effects,cp6_stock_posting_v1.action_results,
                 cp6_stock_posting_v1.results,cp6_stock_posting_v1.control_ranges,cp6_stock_posting_v1.claim_spends TO {group};
+            GRANT SELECT(tenant_id,plan_id,body) ON cp6_stock_return_v1.plans TO {group};
             GRANT SELECT,INSERT ON cp6_main_owner_v1.operations,cp6_stock_posting_v1.source_cuts TO {group};
             """;
         await h.Db.Database.ExecuteSqlRawAsync(sql);
@@ -149,6 +150,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var revised = await reports.CreateAsync(Guid.NewGuid(),original with { Mode = "RESTATED",OriginalOperationId=null });
             Assert.Equal("100.00000000",Assert.Single(known.Analysis!.Months).Closing);
             Assert.Equal("95.00000000",Assert.Single(revised.Analysis!.Months).Closing);
+            foreach (var report in new[] { known,revised })
+            {
+                var month = Assert.Single(report.Analysis!.Months);
+                Assert.Equal("100.00000000",month.Inbound);
+                Assert.Equal("100.00000000",month.Returns);
+                Assert.Null(month.Reason);
+                Assert.Equal("0.00000000",month.Outbound);
+                Assert.Equal(2,report.Analysis.Abc.Length);
+                Assert.All(report.Analysis.Abc,a => Assert.Equal("NO_DATA",a.State));
+            }
             Assert.Equal("-5.00000000",Assert.Single(revised.Analysis.Months).Adjustment);
             Assert.Equal("2025-11-30",Assert.Single(revised.Analysis.Calendars).Day);
             Assert.Null(revised.Rows[0].Free);
@@ -174,6 +185,20 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 Assert.Equal(await ReportMissingBody(missing),await ReportMissingBody(denied));
             }
             controls.Revoked = false;
+            await Leave();
+            var withdrawPlan = $"REVOKE SELECT(tenant_id,plan_id,body) ON cp6_stock_return_v1.plans FROM {group}";
+            await h.Db.Database.ExecuteSqlRawAsync(withdrawPlan);
+            await Enter();
+            var hidden = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => reports.ReadAsync(known.OperationId));
+            Assert.Equal(404,hidden.Status);
+            Assert.Equal(await ReportMissingBody(missing),await ReportMissingBody(hidden));
+            var unproven = await reports.CreateAsync(Guid.NewGuid(),original with { Mode="RESTATED",OriginalOperationId=null });
+            var uncertain = Assert.Single(unproven.Analysis!.Months);
+            Assert.Null(uncertain.Returns);
+            Assert.Equal("RETURN_SOURCE_UNKNOWN",uncertain.Reason);
+            Assert.Contains(uncertain.Reason,unproven.Reasons);
+            Assert.Equal("100.00000000",uncertain.Inbound);
+            Assert.Equal("95.00000000",uncertain.Closing);
             await Leave();
             var revoke = $"REVOKE {group} FROM {member}";
             await h.Db.Database.ExecuteSqlRawAsync(revoke);

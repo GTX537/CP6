@@ -55,6 +55,7 @@ export const analyticsMessages = {
     BRIDGE_CUT_UNAVAILABLE: '没有完整且有权读取的桥接事件切点',
     BRIDGE_RESULT_UNAVAILABLE: '缺少完整的业务回执',
     ORIGINAL_RECEIPT_UNKNOWN: '部分原根缺少入管日期',
+    RETURN_SOURCE_UNKNOWN: '入库来源未确认，无法确定退货数量',
     FUTURE_ANOMALY: '部分原根的入管日期在未来',
     ACTIVITY_UNKNOWN: '部分活动缺少可核实的业务时间或位置',
   },
