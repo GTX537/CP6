@@ -268,7 +268,8 @@ public sealed partial class IqcInspectionOwnerV1
 
     private async Task<PreparedReassessment> PrepareReassessment(OperationsAccessV1 reader, OperationsOwnerV1.Authority gate,
         ScopeAuthorizationLeaseV1 lease, Guid id, string? action, IqcReassessmentInputV1? input, CancellationToken ct,
-        Func<CancellationToken, Task>? qualify = null, bool familyWriter = false, long? activeDirectory = null)
+        Func<CancellationToken, Task>? qualify = null, bool familyWriter = false, long? activeDirectory = null,
+        StockKernel.StockPostingSourceCutV1? participant = null)
     {
         RequireTaskScope(gate);
         var task = TaskFrom(await Store.TaskAsync(id, ct) ?? throw Hidden());
@@ -283,7 +284,7 @@ public sealed partial class IqcInspectionOwnerV1
         if (root.Cycle != null || task.Part != root.Part || task.Receipt != root.Receipt || task.StockRoot != root.StockRoot ||
             task.Environment != root.Environment || task.InboundRequest != root.InboundRequest ||
             !GoodsReceiptProviderV1.MatchesPurchaseSource(root.Source, task.Source)) throw Hidden();
-        var corrected = await inbound.HoldReassessmentAsync(held, root, ct);
+        var corrected = await inbound.HoldReassessmentAsync(held, root, ct, participant);
         await EngineeringBaselineSourceFenceV1.Begin(db, ct);
         var snapshot = (await View(reader, task, observed, ct)).Snapshot;
         var history = await ReadDispositionHistory(reader, task, ct);

@@ -322,6 +322,12 @@ public sealed partial class GoodsReceiptProviderV1 : IInboundReceiptSourceV1
         Action<Func<CancellationToken, Task>> atCommit, CancellationToken ct)
     {
         var (receipt, grant, facts) = await DisclosePostedFacts(held, actor, atCommit, ct);
+        if (held is StockLeafAdmission stock)
+        {
+            var posted = ValidatePostedGrant(receipt, grant, facts.Where(f => f.Kind != "VOID").ToArray());
+            if ((await TraceAdmissionScope(posted, facts, stock.Part, actor, ct)).Last != null) throw Hidden();
+            return posted;
+        }
         return ValidatePostedGrant(receipt, grant, facts);
     }
 

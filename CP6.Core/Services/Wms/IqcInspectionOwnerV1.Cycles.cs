@@ -89,14 +89,15 @@ public sealed partial class IqcInspectionOwnerV1
     // 先在采购前缀和专业证明阶段参加，再取目录、政策头以及同一个 Part 锁。此后只核已持原件。
     private async Task<QualityPolicyOwnerV1.EnlistedPurchaseAdmission> HoldCycle(OperationsAccessV1 reader,
         OperationsOwnerV1.Authority gate, ScopeAuthorizationLeaseV1 lease, IqcFrozenTaskV1 task, string action,
-        bool writer, Func<CancellationToken, Task> qualify, CancellationToken ct)
+        bool writer, Func<CancellationToken, Task> qualify, CancellationToken ct,
+        StockKernel.StockPostingSourceCutV1? participant = null)
     {
         var cycle = task.Cycle ?? throw Hidden();
         var approval = cycle.Approval;
         var history = await ReadDispositionHistory(reader, task, ct);
         if (history.Latest?.Cause == "SOURCE_CORRECTION") throw Invalid("IQC_CYCLE_CHANGED", 409);
         var ready = await PrepareReassessment(reader, gate, lease, approval.TaskId, "VERIFY", null, ct, qualify,
-            writer, history.DirectoryRevision ?? task.Context.DirectoryRevision);
+            writer, history.DirectoryRevision ?? task.Context.DirectoryRevision, participant);
         var approved = await RequireApproved(ready, approval.TaskId, approval.Revision, approval.ContentDigest, ct,
             deciding: action == "DECIDE");
         var expected = IqcCycleStoreV1.Successor(ready.Task, approved, ready.Admission.Evidence.Commercial, task.Id, task.Actor);

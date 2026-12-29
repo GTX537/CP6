@@ -46,48 +46,15 @@ public sealed partial class GoodsReceiptProviderV1
         Action<Func<CancellationToken, Task>> atCommit, CancellationToken ct)
     {
         var (receipt, grant, facts) = await DisclosePostedFacts(held, held.Actor, atCommit, ct);
-        if (professional is not IGoodsReceiptAdmissionProfessionalSourceV1 source ||
-            await db.Database.SqlQuery<bool>($"""
-                SELECT EXISTS(SELECT FROM cp6_pur_gr_v1.facts WHERE tenant_id={db.CurrentTenantId}
-                    AND root_id={receipt.Id} AND writer_xid=pg_catalog.pg_current_xact_id_if_assigned()) AS "Value"
-                """).SingleAsync(ct)) throw Hidden();
-        var initial = facts.Where(f => f.Kind != "VOID").ToArray();
-        var posted = ValidatePostedGrant(receipt, grant, initial);
-        var original = View(receipt, initial);
-        var leaf = PostedLeaves(posted, original).SingleOrDefault(l => l.Part.Id == part) ?? throw Hidden();
-        var maxima = grant.Manifest.Parts.ToDictionary(p => Guid.Parse(p.ClientLineKey), p => Quantity(p.BaseQuantity));
-        var previous = original.Scope;
-        long version = 1;
-        long changedAt = 0;
-        GoodsReceiptLineScopeV1? prior = null;
-        FulfilmentRefV1? correction = null;
-        foreach (var fact in facts.Where(f => f.Kind == "VOID"))
-        {
-            var saved = Read<StoredVoid>(fact.Body);
-            if (fact.Revision != ++version || !Reference(saved.Correction) ||
-                !await source.CanReadReceiptEvidenceForAdmissionAsync(db, held.Actor, saved.Correction, ct)) throw Hidden();
-            var next = ValidateVoid(receipt, previous, saved.Scope, maxima);
-            if (Hash(next) != Hash(saved.Scope)) throw Hidden();
-            var old = previous.Single(s => s.PartId == part);
-            if (Hash(old) != Hash(next.Single(s => s.PartId == part)))
-            {
-                prior = old;
-                correction = saved.Correction;
-                changedAt = version;
-            }
-            previous = next;
-        }
-        var current = previous.Single(s => s.PartId == part);
-        if (prior == null || correction == null || current.Effective.Length == 0 || current.Excluded.Length == 0 ||
-            leaf.Amount.Quality != "PENDING" || !Reference(grant.Reference)) throw Hidden();
+        if (professional is not IGoodsReceiptAdmissionProfessionalSourceV1 source) throw Hidden();
+        var posted = ValidatePostedGrant(receipt, grant, facts.Where(f => f.Kind != "VOID").ToArray());
+        var traced = await TraceAdmissionScope(posted, facts, part, held.Actor, ct);
+        var range = traced.Last ?? throw Hidden();
+        if (range.Current.Effective.Length == 0 || range.Current.Excluded.Length == 0) throw Hidden();
+        var leaf = traced.Leaf;
         var basis = await source.HoldQualitySourceForAdmissionAsync(db, held.Actor, receipt, leaf.Part, ct);
         if (basis == null || basis.Part != part || ValidateQualityLeaf(receipt, leaf.Part, basis, receipt.Environment, "REAL") == null)
             throw Hidden();
-        // 整单仍逐版验到最新。本叶的批准锚定最后改变它的那版原件，其他叶后来的更正不改变其槽号和证明。
-        var prefix = facts.Where(f => f.Kind != "VOID" || f.Revision <= changedAt).ToArray();
-        var range = new GoodsReceiptRangeResolutionV1(receipt.Id, part, original.BusinessVersion, changedAt, changedAt,
-            original.ScopeTag, View(receipt, prefix).ScopeTag, grant.Reference, correction, prior, current, leaf.Amount,
-            leaf.Part.Source, posted.Stock.OperationId, Hash(new { receipt.IntentHash, grant.StockPlan, posted.Stock, facts = prefix }));
         return new(posted, range, basis);
     }
 }
