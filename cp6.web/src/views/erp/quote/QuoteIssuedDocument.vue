@@ -9,6 +9,11 @@
     </template>
     <template v-else-if="plan && !published && !historical">
       <p>{{ t('签发后将登记这份报价文件。签发不代表客户接受。') }}</p>
+      <label>{{ t('关系续证编号（仅受理来源，原证明过期时请先续证再填写）') }}
+        <input v-model.trim="renewal" data-issue-renewal :disabled="busy">
+      </label>
+      <QuoteMappingRenewal :head="head" :body="head.body" :disabled="busy" :selected="renewal"
+        stage="ISSUE" :target="id(plan.planId) ?? ''" @select="renewal = $event" />
       <button type="button" data-issue :disabled="busy" @click="issue">{{ t('签发报价单') }}</button>
     </template>
     <button type="button" data-issue-history :disabled="busy" @click="history">{{ t('查询签发历史') }}</button>
@@ -27,6 +32,7 @@ import { AUTH_EVENT } from '@/auth/identity'
 import http from '@/api/http'
 import type { QuoteReceipt, QuoteReply } from './formalQuoteContract'
 import { id } from './formalQuoteChecks'
+import QuoteMappingRenewal from './QuoteMappingRenewal.vue'
 import { acceptsIssue, issueMatches, issuePrefix, quoteOwner, sameIssue, samePrevious, useQuoteIdentity,
   validCatalog, validIssuePending, validPlan, validPublic } from './quoteDocument'
 import type { Catalog, IssueCheck, Issued, IssueInput, IssuePending, Preview, PublicDocument } from './quoteDocument'
@@ -46,6 +52,7 @@ const pending = ref<IssuePending>()
 type Published = Pick<PublicDocument, 'documentId' | 'issuedAt' | 'sha256' | 'byteLength'>
 const published = ref<Published>()
 const busy = ref(false)
+const renewal = ref('')
 const visible = ref(false)
 const message = ref('')
 const checked = ref(false)
@@ -59,6 +66,7 @@ const lockError = '页面锁不可用，请在支持页面锁的安全浏览器�
 const unknown = '签发结果未确认，请保留原编号并查回'
 const unavailable = '正式文件暂不可用，请稍后按原编号重新下载'
 const reasons: Record<string, string> = {
+  OWNER_PARTICIPANT_UNPROVEN: '请核对客户关系，证明已过期时请先续证再填写续证编号',
   QUOTE_COMMAND_INVALID: '请求无效，请重新读取报价并核对预览',
   QUOTE_TEMPLATE_CHANGED: '模板已变更，请重新生成预览',
   QUOTE_PREVIEW_CHANGED: '预览已变更，请重新核对',
@@ -92,6 +100,7 @@ function sameRecord(i?: IssuePending) {
   return false
 }
 function sync() {
+  renewal.value = ''
   generation++
   pending.value = published.value = undefined
   checked.value = terminal.value = conflict.value = busy.value = false
@@ -155,7 +164,7 @@ async function send(i: IssuePending, seq: number, first: boolean) {
     if (!current(seq) || !sameRecord(i)) return
     const f = failure(error)
     message.value = f ? reason(f.code) : unknown
-    if (first && f && [400, 409, 412, 422].includes(f.status) && f.data.noEffectProven === true &&
+    if (first && f && ([400, 409, 412, 422].includes(f.status) || f.status === 503 && f.code === 'OWNER_PARTICIPANT_UNPROVEN') && f.data.noEffectProven === true &&
         Object.hasOwn(f.data, 'commandKey') && id(f.data.commandKey) === id(i.key)) {
       clear(i)
       if (!Object.hasOwn(reasons, f.code)) message.value = '签发未生效，请重新核对来源和预览'
@@ -166,6 +175,8 @@ async function send(i: IssuePending, seq: number, first: boolean) {
 }
 function issue() {
   const p = props.plan
+  const proof = id(renewal.value)
+  if (renewal.value && !proof) { message.value = '请填写有效的关系续证编号'; return }
   if (props.historical || !p || !validPlan(p, p) || pending.value || published.value) return
   return run(seq => lock(seq, async () => {
     if (!sameRecord()) return
@@ -181,7 +192,7 @@ function issue() {
         !samePrevious(p.request.previousPlanId, data.latest.request.previousPlanId) ||
         !sameIssue(inputOf(p), inputOf(data.latest))) { message.value = reason('QUOTE_PREVIEW_CHANGED'); return }
     const i: IssuePending = { quoteId: root(), versionNo: props.number, controlTag: p.controlTag,
-      key: crypto.randomUUID(), stamp: owner.value, input: inputOf(p), sent: true, status: 'UNKNOWN' }
+      key: crypto.randomUUID(), stamp: owner.value, input: { ...inputOf(p), ...(proof ? { mappingRenewalId: proof } : {}) }, sent: true, status: 'UNKNOWN' }
     localStorage.setItem(slot(), JSON.stringify(i))
     pending.value = i
     await send(i, seq, true)

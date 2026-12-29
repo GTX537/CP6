@@ -82,7 +82,7 @@ internal sealed partial class BpUseParticipant
             """).SingleOrDefaultAsync(ct)) throw BpUseScopeGate.Unproven();
 
         var id = identity.Id;
-        if (command.MappingRenewalId is { } renewal && (renewal == Guid.Empty || source == null || command.Action != "ACCEPT"))
+        if (command.MappingRenewalId is { } renewal && (renewal == Guid.Empty || source == null || command.Action is not ("ACCEPT" or "ISSUE")))
             throw BpUseScopeGate.Unproven();
         BusinessPartnerWorkspaceV1.UsePartner? preparedPartner = null;
         BpUseSourceRef[]? dependencies = null;
@@ -105,7 +105,7 @@ internal sealed partial class BpUseParticipant
             if (origin.Quote != state.QuoteId || origin.Tenant != tenant || origin.Environment != state.EnvironmentId ||
                 origin.Legal != legal || origin.Customer != id || origin.Offer != state.Body.OfferKey ||
                 state.Sources?.CustomerKey is not { Length: > 0 } code) throw BpUseScopeGate.Unproven();
-            mapping = await workspace.HoldQuoteMapping(access, tx, source, code, validation, ct, command.MappingRenewalId, HoldPartner);
+            mapping = await workspace.HoldQuoteMapping(access, tx, source, code, validation, ct, command.MappingRenewalId, HoldPartner, action);
         }
         if (preparedPartner == null) await HoldPartner();
         var partner = preparedPartner!;

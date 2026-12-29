@@ -21,7 +21,8 @@ namespace CP6.Tests.Erp;
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     private static FormalQuoteOwnerV1 DirectOwner(Harness h, DirectQuote f, IQuoteFinanceContextV1? finance = null,
-        QuoteIntake? source = null, IQuoteCustomerEvidenceV1? evidence = null, FxPublicationOwnerV1? rates = null)
+        QuoteIntake? source = null, IQuoteCustomerEvidenceV1? evidence = null, FxPublicationOwnerV1? rates = null,
+        IQuoteAcceptanceAssessmentV1? assessments = null)
     {
         var q = f.Quote;
         var authority = new OperationsOwnerV1(h.Db, new OperationsHttp { HttpContext = h.Http },
@@ -33,7 +34,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         return new(h.Db, authority, scope, new("REAL"), RealEngineering(h, q.Clock), approval, q.Protection, q.Clock,
             q.Host, est, partners: source == null ? UseWorkspace(h, h.Db, q.Protection, ScopeEnvironment.ToString("D"))
                 : MappingService(h, h.Db, q.Protection, source.Mapping), financeContext: finance, intake: source?.Service,
-            customerEvidence: evidence, rates: rates);
+            customerEvidence: evidence, rates: rates, assessments: assessments);
     }
 
     private static async Task<BusinessPartnerWorkspaceV1.HttpResult> PrepareCorrection(Harness h, DirectQuote f,
@@ -523,6 +524,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         internal Guid? DisableVoter;
         internal Action? Late;
         internal DateTimeOffset? FinalClock;
+        internal bool BeforeFirstUse;
         internal int ClockReads;
         internal List<string> Order { get; } = [];
 
@@ -530,7 +532,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             CommandEventData data, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
         {
             // 只替换两侧暂写后的最后一次取时，保留真实授权、原件查回和提交边界。
-            if (Inserts > 0 && FinalClock is { } at && cmd.CommandText.Contains("SELECT pg_catalog.clock_timestamp() AS \"Value\""))
+            if ((Inserts > 0 || BeforeFirstUse) && FinalClock is { } at && cmd.CommandText.Contains("SELECT pg_catalog.clock_timestamp() AS \"Value\""))
             {
                 ClockReads++;
                 var parameter = cmd.CreateParameter();

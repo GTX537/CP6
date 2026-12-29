@@ -174,7 +174,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
     private static async Task<DemoQuote> FormalService(Harness harness, EstimateSheetPriceFixture? estimate = null,
         QuoteFixture? registered = null, bool real = false, DirectCustomer? direct = null, DirectFx? fx = null,
-        DirectPath path = DirectPath.Standard, QuoteIntake? intake = null, EngineeringQuoteConditionV1[]? conditions = null)
+        DirectPath path = DirectPath.Standard, QuoteIntake? intake = null, EngineeringQuoteConditionV1[]? conditions = null,
+        bool overnight = false)
     {
         var fixture = registered ?? (estimate == null ? await ServiceQuote(harness) : await QuoteWithEstimatePolicy(harness));
         var original = fixture.Query.Subject;
@@ -205,6 +206,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var authority = new OperationsOwnerV1(harness.Db, new OperationsHttp { HttpContext = harness.Http },
             _ => Task.FromResult(harness.User), catalog.Capture);
         var (body, sources) = FormalQuoteRulesTests.Service(original.Product, fixture.Clock.Now);
+        if (overnight)
+        {
+            var line = sources.Lines.Single();
+            var through = fixture.Clock.Now.AddDays(2);
+            sources = sources with { ValidUntil = through, Lines = [line with { Price = line.Price! with { ValidUntil = through } }] };
+        }
         if (direct != null)
         {
             var customer = new QuoteRefV1("Main.BP", direct.Id, direct.Identity.Version, direct.Identity.Digest, "QUOTE_READ");
@@ -262,7 +269,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 harness.Tenant, ScopeEnvironment, mode, body.LegalEntityKey, original.QuoteId, body.OfferKey, operation,
                 harness.User, Digest(body.ManualOriginReason), body.Customer!.Id,
                 path == DirectPath.Deadline ? DateTimeOffset.UtcNow.AddSeconds(16) :
-                    DateTimeOffset.FromUnixTimeMilliseconds(fixture.Clock.Now.AddHours(1).ToUnixTimeMilliseconds()));
+                DateTimeOffset.FromUnixTimeMilliseconds(fixture.Clock.Now.AddHours(overnight ? 48 : 1).ToUnixTimeMilliseconds()));
         if (path == DirectPath.Intake)
             host.Origin = host.Origin! with { Kind = "INTAKE", IntakeId = Guid.NewGuid().ToString("D"), AccountId = Guid.NewGuid() };
         if (intake != null) host.Origin = intake.Bind(host.Origin!);
@@ -280,7 +287,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     private static async Task<QuoteFixture> QuoteWithEstimatePolicy(Harness harness, bool realWithRegisteredScope = false,
-        bool allowsNoEstimate = false)
+        bool allowsNoEstimate = false, bool overnight = false)
     {
         if (!realWithRegisteredScope) await RegisterScope(harness);
         await GrantEngineering(harness);
@@ -305,12 +312,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var owner = realWithRegisteredScope ? RealEngineering(harness, clock) : QuoteOwner(harness, clock);
         var product = mapping.Candidate.BusinessRef!;
         var policy = new EngineeringQuotePolicyV1("PRICE-L", "SERVICE", product, mapping.Candidate.EngineeringRef,
-            mapping.Reference, clock.Now.AddDays(-1), clock.Now.AddDays(1), allowsNoEstimate, null, null);
+            mapping.Reference, clock.Now.AddDays(-1), clock.Now.AddDays(overnight ? 3 : 1), allowsNoEstimate, null, null);
         var published = await owner.SubmitAsync(new(Guid.NewGuid(), null, "必须引用估算的模拟服务", Policy: policy));
         var subject = new EngineeringQuoteSubjectV1(harness.Tenant, ScopeEnvironment, "PRICE-L", Guid.NewGuid(),
             "EST-OFFER", "CUSTOMER", Guid.NewGuid(), 1m, "EA", new(2027, 5, 1), new string('a', 64), product,
             "SERVICE", "STANDARD_FORMAL", true);
-        var finding = new EngineeringQuoteFindingV1(subject, published.Reference, clock.Now.AddHours(2),
+        var finding = new EngineeringQuoteFindingV1(subject, published.Reference, clock.Now.AddHours(overnight ? 48 : 2),
             "NOT_APPLICABLE", null, null);
         var command = new EngineeringQuoteSubmissionV1(Guid.NewGuid(), null, "模拟服务", Finding: finding);
         return new(owner, new(subject, harness.User, "SEAL", "QTN-EST", published.Reference, null!), command, policy, clock);
@@ -650,33 +657,47 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     [CurrentPermissionPostgresFact]
-    public async Task FormalQuote_ticket_alone_expires_at_apply_and_seal_commit()
+    public async Task FormalQuote_ticket_alone_expires_after_save_but_sources_must_remain_current()
     {
         var probe = new QuoteRootCounter();
         await using var h = await Seed(probe);
         var demo = await FormalService(h);
-        var decided = await demo.Decide(await demo.Submit());
-        var start = demo.Clock.Now;
-        var expired = start.AddMinutes(10);
-        Assert.True(expired < demo.Host.Sources.Lines.Single().Price!.ValidUntil);
-        probe.AfterAppend = () => demo.Clock.Now = expired;
+        var line = demo.Host.Sources.Lines.Single();
+        var priceEnd = demo.Clock.Now.AddMinutes(45);
+        demo.Host.Sources = demo.Host.Sources with { Lines = [line with { Price = line.Price! with { ValidUntil = priceEnd } }] };
+        var ticket = await demo.Owner.SelectAsync(demo.Root, demo.Created.ETag, demo.Body);
+        demo.Clock.Now = ticket.ExpiresAt;
+        var late = demo.Command(demo.Created, "SAVE") with { Body = demo.Body, Context = ticket.Context };
         Assert.Equal("QUOTE_CONTEXT_STALE", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+            demo.Owner.ExecuteAsync(late))).Message);
+        Assert.Equal(demo.Created.ETag, (await demo.Owner.ReadAsync(demo.Root)).ETag);
+        var saved = await demo.Save();
+        var expired = saved.State.SelectionExpiresAt!.Value;
+        demo.Clock.Now = expired;
+        var review = await demo.Owner.ExecuteAsync(demo.Command(saved, "SUBMIT") with { Engineering = demo.Technical });
+        var decided = await demo.Decide(review);
+        var originals = demo.Host.Sources;
+        demo.Host.Sources = originals with { CustomerDisplay = "批准期间客户资料已变" };
+        Assert.Equal("QUOTE_SOURCE_STALE", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
             demo.Apply(decided))).Message);
+        demo.Host.Sources = originals;
+        demo.Host.Enabled = false;
+        Assert.Equal(404, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => demo.Apply(decided))).Status);
+        demo.Host.Enabled = true;
         Assert.Equal(decided.ETag, (await demo.Owner.ReadAsync(demo.Root)).ETag);
-        probe.AfterAppend = null;
-        demo.Clock.Now = start;
         var applied = await demo.Apply(decided);
         var seal = demo.Command(applied, "SEAL");
-        probe.AfterAppend = () => demo.Clock.Now = expired;
-        Assert.Equal("QUOTE_CONTEXT_STALE", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+        probe.AfterAppend = () => demo.Clock.Now = priceEnd;
+        Assert.Equal("QUOTE_OWNER_PRICE_MISMATCH", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
             demo.Owner.ExecuteAsync(seal))).Message);
+        Assert.True(demo.Clock.Now < originals.ValidUntil);
+        demo.Clock.Now = expired;
         Assert.Equal(applied.ETag, (await demo.Owner.ReadAsync(demo.Root)).ETag);
         Assert.Equal(404, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
             demo.Owner.RecoverAsync(seal.OperationId))).Status);
         probe.AfterAppend = null;
-        demo.Clock.Now = start;
         var sealedVersion = await demo.Owner.ExecuteAsync(seal);
-        demo.Clock.Now = expired;
+        Assert.Equal(expired, sealedVersion.State.SelectionExpiresAt);
         Assert.Equal(sealedVersion.ETag, (await demo.Owner.ExecuteAsync(seal)).ETag);
     }
 
