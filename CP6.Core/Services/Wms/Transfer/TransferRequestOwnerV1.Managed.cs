@@ -42,20 +42,21 @@ public sealed partial class TransferRequestOwnerV1
 
     private async Task ManagedVisible(OperationsAccessV1 a, TransferManagedViewV1 view, CancellationToken ct)
     {
+        await CheckManagedVisibility(a, view, ct);
+        a.AtCommit(t => CheckManagedVisibility(a, view, t));
+    }
+
+    private async Task CheckManagedVisibility(OperationsAccessV1 a, TransferManagedViewV1 view, CancellationToken ct)
+    {
         if (view.Deployment != EnvironmentStore().Deployment()) throw HiddenManaged();
         var pools = view.Lines.SelectMany(l => l.StockRows).Distinct().ToArray();
         var locations = view.Lines.SelectMany(l => new[] { l.Route.Origin.LocationId,
             l.Route.Destination.LocationId, l.Route.Transit.LocationId }).Distinct().ToArray();
         var reader = await a.SourceAsync(OperationsOwnerV1.Stock, ct);
-        async Task Check(CancellationToken t)
-        {
-            await a.RequireReplenishPlanningDocument(view.CreatorId, view.DepartmentId, t);
-            if (await a.TransferLocations().CountAsync(x => locations.Contains(x.Id), t) != locations.Length)
-                throw HiddenManaged();
-            await StockQuantityControlV1.RequireReadablePools(reader, pools, t);
-        }
-        await Check(ct);
-        a.AtCommit(Check);
+        await a.RequireReplenishPlanningDocument(view.CreatorId, view.DepartmentId, ct);
+        if (await a.TransferLocations().CountAsync(x => locations.Contains(x.Id), ct) != locations.Length)
+            throw HiddenManaged();
+        await StockQuantityControlV1.RequireReadablePools(reader, pools, ct);
     }
 
     private async Task<TransferManagedResultV1> ManagedOriginal(OperationsAccessV1 a, Journal.Original? saved,
@@ -109,7 +110,11 @@ public sealed partial class TransferRequestOwnerV1
             throw Error("TRANSFER_LINES_INVALID", 400);
         var ordered = Inputs(c.Lines.Select(l => l.Request).ToArray());
         var byKey = c.Lines.ToDictionary(l => l.Request.ClientLineKey, StringComparer.Ordinal);
-        c = c with { Lines = ordered.Select(l => byKey[l.ClientLineKey]).ToArray() };
+        c = c with { Lines = ordered.Select(l =>
+        {
+            var line = byKey[l.ClientLineKey];
+            return line with { Route = CanonicalManagedRoute(line.Route) };
+        }).ToArray() };
         // 命令号是日志槽的键。创建正文去掉该键后用于同一主体和草稿的别名核对。
         return WriteManaged(c.OperationId, "add", c.DraftKey, new { Action = "CREATE", Command = c with { OperationId = Guid.Empty } },
             (a, registration, _, t) => CreateManagedDraft(a, registration, c, t), ct);

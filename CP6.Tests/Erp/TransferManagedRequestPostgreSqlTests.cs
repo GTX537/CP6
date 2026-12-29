@@ -310,6 +310,183 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await ManagedFailure("TRANSFER_NOT_FOUND", () => o.CreateManagedAsync(f.Command with { Reason = "不同正文" }));
     }
 
+    [TenantManagementPostgresTheory]
+    [InlineData("wms-transfer-request", false)]
+    [InlineData("wms-stock", false)]
+    [InlineData("stock-scope", false)]
+    [InlineData("stock-scope", true)]
+    public async Task WP1010_managed_approver_read_access_is_required_for_allocation_and_commit(string revoked, bool atCommit)
+    {
+        var hook = new StartWriteHook();
+        var read = new CommandHook();
+        await using var h = await Seed(hook, read);
+        var f = await ManagedSetup(h);
+        var db = h.Db;
+        const int role = 73;
+        db.Sys_Roles.Add(new() { RoleId = role, RoleName = "独立调拨批准人" });
+        foreach (var grant in await db.Sys_RoleActions.AsNoTracking().Where(x => x.RoleId == 72).ToArrayAsync())
+            db.Sys_RoleActions.Add(new() { RoleId = role, MenuId = grant.MenuId, ActionCode = grant.ActionCode });
+        foreach (var scope in await db.Sys_RoleDataScopes.AsNoTracking().Where(x => x.RoleId == 72).ToArrayAsync())
+            db.Sys_RoleDataScopes.Add(new() { RoleId = role, ResourceKey = scope.ResourceKey, ScopeType = scope.ScopeType });
+        db.WmsRoleScopes.Add(new() { RoleId = role, WarehouseCd = "TR1", AreaCd = "*" });
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        Assert.Equal(1, await db.Sys_Users.Where(x => x.Id == f.Native.Reviewer.User)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.RoleId, role)));
+
+        var owner = f.Service(h);
+        var v = await ApprovedManaged(owner, f);
+        var cmd = ManagedCommand(v, null, SelectRange(v, 0, 0, 20));
+        var stockScope = db.Sys_RoleDataScopes.Where(x => x.RoleId == role && x.ResourceKey == "wms-stock");
+        var injected = false;
+        int? menu = null;
+        if (atCommit)
+        {
+            // 等日志已写入，再在批准人的库存权限复读处收窄范围，避免仅由公共租约变化挡住。
+            var journal = false;
+            hook.Before = command =>
+            {
+                journal |= command.CommandText.Contains("INSERT INTO cp6_main_owner_v1.operations", StringComparison.Ordinal);
+                return Task.CompletedTask;
+            };
+            read.Before = async command =>
+            {
+                if (!journal || !command.Parameters.Contains("field_subject") || !command.Parameters.Contains("field_resource")
+                    || !Equals(command.Parameters["field_subject"].Value, f.Native.Reviewer.User)
+                    || !Equals(command.Parameters["field_resource"].Value, "wms-stock")) return;
+                read.Before = null;
+                await using var revoke = command.Connection!.CreateCommand();
+                revoke.Transaction = command.Transaction;
+                revoke.CommandText = """
+                    UPDATE public."Sys_RoleDataScope" SET "ScopeType"=1
+                    WHERE "TenantId"=@tenant AND "RoleId"=73 AND "ResourceKey"='wms-stock'
+                    """;
+                revoke.Parameters.Add(new NpgsqlParameter("tenant", h.Tenant));
+                Assert.Equal(1, await revoke.ExecuteNonQueryAsync());
+                injected = true;
+            };
+        }
+        else if (revoked == "stock-scope")
+            Assert.Equal(1, await stockScope.ExecuteUpdateAsync(s => s.SetProperty(x => x.ScopeType, 1)));
+        else
+        {
+            menu = await db.Sys_Menus.Where(x => x.MenuKey == revoked).Select(x => x.MenuId).SingleAsync();
+            Assert.Equal(1, await db.Sys_RoleActions.Where(x => x.RoleId == role && x.MenuId == menu && x.ActionCode == "query")
+                .ExecuteDeleteAsync());
+        }
+        if (!atCommit) await ManagedFailure("TRANSFER_NOT_FOUND", () => f.Approver.ReadManagedAsync(v.Id));
+        await ManagedFailure("TRANSFER_NOT_FOUND", () => owner.DecideManagedAsync(v.Id, "ALLOCATE", cmd));
+        hook.Before = null;
+        Assert.Equal(atCommit, injected);
+        var unchanged = await owner.ReadManagedAsync(v.Id);
+        Assert.Equal(v.Revision, unchanged.Revision);
+        Assert.Empty(unchanged.Stages);
+        Assert.False(await db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS(SELECT FROM cp6_main_owner_v1.operations
+                WHERE tenant_id={h.Tenant} AND operation_id={cmd.OperationId}) AS "Value"
+            """).SingleAsync());
+        await ManagedFailure("TRANSFER_NOT_FOUND", () => owner.ManagedOperationAsync(cmd.OperationId));
+        if (menu is int id)
+        {
+            db.Sys_RoleActions.Add(new() { RoleId = role, MenuId = id, ActionCode = "query" });
+            await db.SaveChangesAsync();
+            db.ChangeTracker.Clear();
+        }
+        else if (!atCommit)
+            Assert.Equal(1, await stockScope.ExecuteUpdateAsync(s => s.SetProperty(x => x.ScopeType, 5)));
+        Assert.Equal(v.Id, (await f.Approver.ReadManagedAsync(v.Id)).Id);
+        var retried = await owner.DecideManagedAsync(v.Id, "ALLOCATE", cmd);
+        Assert.Single(retried.Request.Stages);
+        Assert.Equal(TransferJson(retried), TransferJson(await owner.ManagedOperationAsync(cmd.OperationId)));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1010_managed_unit_id_value_is_stable_across_issuer_creation_and_alias_replay()
+    {
+        await using var h = await Seed();
+        var f = await ManagedSetup(h);
+        var owner = f.Service(h);
+        var line = f.Command.Lines.Single();
+        var route = line.Route;
+        var unit = route.Origin.Unit;
+        TransferManagedCreateV1 WithUnit(InventoryCodeRefV1 u) => f.Command with
+        {
+            Lines = [line with { Route = route with
+            {
+                Origin = route.Origin with { Unit = u }, Destination = route.Destination with { Unit = u },
+                Transit = route.Transit with { Unit = u }
+            } }]
+        };
+        var upper = WithUnit(unit with { Id = unit.Id.ToUpperInvariant() });
+        Assert.NotEqual(unit.Id, upper.Lines[0].Route.Origin.Unit.Id);
+        var changed = new[] { unit with { Id = Guid.NewGuid().ToString("D") }, unit with { Version = unit.Version + "0" },
+            unit with { Id = Guid.Parse(unit.Id).ToString("N") }, unit with { Id = " " + unit.Id } };
+        foreach (var other in changed)
+            await ManagedFailure("TRANSFER_COORDINATE_MISMATCH", () => owner.CreateManagedAsync(WithUnit(other)));
+        var created = await owner.CreateManagedAsync(upper);
+        Assert.Equal(route, created.Request.Lines.Single().Route);
+        var rule = f.Rules.Rules[route.SourceRef.Id];
+        f.Rules.Rules[route.SourceRef.Id] = rule with { Route = upper.Lines[0].Route };
+        await owner.DecideManagedAsync(created.Request.Id, "SUBMIT", ManagedCommand(created.Request));
+        var alias = f.Command with { OperationId = Guid.NewGuid() };
+        foreach (var replay in new[] { f.Command, alias, upper with { OperationId = alias.OperationId } })
+            Assert.Equal(TransferJson(created), TransferJson(await owner.CreateManagedAsync(replay)));
+        Assert.Equal(TransferJson(created), TransferJson(await owner.ManagedOperationAsync(alias.OperationId)));
+        foreach (var other in changed)
+        {
+            await ManagedFailure("ORIGINAL_OPERATION_INPUT_CONFLICT", () => owner.CreateManagedAsync(WithUnit(other)));
+            await ManagedFailure("TRANSFER_DRAFT_CONFLICT", () =>
+                owner.CreateManagedAsync(WithUnit(other) with { OperationId = Guid.NewGuid() }));
+        }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1010_managed_concurrent_demands_only_one_can_allocate_the_same_root_range()
+    {
+        await using var h = await Seed();
+        var f = await ManagedSetup(h);
+        var first = f.Service(h);
+        var a = await ApprovedManaged(first, f);
+        var line = f.Command.Lines.Single();
+        var source = line.Route.SourceRef;
+        var route = line.Route with { SourceRef = source with { Id = Guid.NewGuid() } };
+        f.Rules.Rules.Add(route.SourceRef.Id, f.Rules.Rules[source.Id] with { Route = route });
+        var b = await ApprovedManaged(first, f with { Command = f.Command with
+        {
+            OperationId = Guid.NewGuid(), DraftKey = "并发的另一需求", Lines = [line with { Route = route }]
+        } });
+        await using var other = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+        await h.Db.Database.OpenConnectionAsync();
+        await other.Database.OpenConnectionAsync();
+        Assert.NotEqual(((NpgsqlConnection)h.Db.Database.GetDbConnection()).ProcessID,
+            ((NpgsqlConnection)other.Database.GetDbConnection()).ProcessID);
+        var second = f.Service(h with { Db = other });
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task<bool> Allocate(TransferRequestOwnerV1 owner, TransferManagedViewV1 view)
+        {
+            var cmd = ManagedCommand(view, null, SelectRange(view, 0, 0, 20));
+            await start.Task;
+            try
+            {
+                var result = await owner.DecideManagedAsync(view.Id, "ALLOCATE", cmd);
+                Assert.Equal("20.00000000", result.Request.Allocated);
+                return true;
+            }
+            catch (OrderPriceCorrectionException ex) when (ex.Status == 409 && ex.Message == "TRANSFER_REQUEST_RANGE_UNAVAILABLE")
+            {
+                await ManagedFailure("TRANSFER_NOT_FOUND", () => owner.ManagedOperationAsync(cmd.OperationId));
+                return false;
+            }
+        }
+        var both = Task.WhenAll(Allocate(first, a), Allocate(second, b));
+        start.SetResult();
+        Assert.Single(await both, won => won);
+        var stage = Assert.Single((await first.ReadManagedAsync(a.Id)).Stages.Concat((await second.ReadManagedAsync(b.Id)).Stages));
+        var piece = Assert.Single(stage.Lines);
+        Assert.Equal(route.Origin.RootId, piece.RootId);
+        Assert.Equal(("50.00000000", "70.00000000"), (piece.RootFrom, piece.RootTo));
+    }
+
     [CurrentPermissionPostgresFact]
     public async Task WP1010_managed_exact_etags_source_rollback_and_revoked_approval()
     {

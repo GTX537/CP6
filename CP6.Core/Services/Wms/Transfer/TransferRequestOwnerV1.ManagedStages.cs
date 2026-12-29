@@ -1,5 +1,4 @@
 using CP6.Core.Services.Integration;
-using Microsoft.EntityFrameworkCore;
 using static CP6.Core.Services.Wms.Transfer.TransferEnvironmentStoreV1;
 using Store = CP6.Core.Services.Wms.Transfer.TransferRequestStoreV1;
 
@@ -51,12 +50,10 @@ public sealed partial class TransferRequestOwnerV1
             throw Error("TRANSFER_APPROVAL_REQUIRED", 409);
         async Task Check(CancellationToken t)
         {
-            var authority = await owner.TransferApprovalAuthorityAsync(approved.ActorId, t);
-            var access = new OperationsAccessV1(db, owner, authority);
-            await access.RequireReplenishPlanningDocument(v.CreatorId, v.DepartmentId, t);
-            var ids = v.Lines.SelectMany(l => new[] { l.Route.Origin.LocationId, l.Route.Destination.LocationId,
-                l.Route.Transit.LocationId }).Distinct().ToArray();
-            if (await access.TransferLocations().CountAsync(x => ids.Contains(x.Id), t) != ids.Length) throw HiddenManaged();
+            await owner.TransferApprovalAuthorityAsync(approved.ActorId, t);
+            var access = await owner.ManagedTransferApproverReadAsync(approved.ActorId, t);
+            await access.RequireManagedTransferScope(t);
+            await CheckManagedVisibility(access, v, t);
         }
         await Check(ct);
         a.AtCommit(Check);

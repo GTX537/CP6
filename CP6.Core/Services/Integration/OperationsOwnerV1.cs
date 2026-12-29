@@ -147,6 +147,17 @@ public sealed partial class OperationsOwnerV1
             ? AuthorityCoreAsync(resource, action, actor, true, ct) : throw new OrderPriceCorrectionException("ACTION_FORBIDDEN", 403);
     internal Task<Authority> TransferApprovalAuthorityAsync(Guid actor, CancellationToken ct)
         => AuthorityCoreAsync(TransferRequest, "approve", actor, true, ct);
+    internal async Task<OperationsAccessV1> ManagedTransferApproverReadAsync(Guid actor, CancellationToken ct)
+    {
+        // 只从已保存的批准取主体。关联库存也必须用该主体查询，不能回落到当前分配人。
+        var request = await AuthorityCoreAsync(TransferRequest, "query", actor, true, ct);
+        return new OperationsAccessV1(db, this, request, storedSubjectSource: ReadStock);
+
+        Task<Authority> ReadStock(string resource, string action, CancellationToken token) =>
+            resource == Stock && action == "query"
+                ? AuthorityCoreAsync(Stock, "query", actor, true, token)
+                : throw new OrderPriceCorrectionException("ACTION_FORBIDDEN", 403);
+    }
     private async Task<Authority> AuthorityCoreAsync(string resource,string action,Guid subject,bool storedDecision,CancellationToken ct,
         CP6Context? organizationContext=null)
     {

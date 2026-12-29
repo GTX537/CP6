@@ -11,6 +11,24 @@ namespace CP6.Core.Services.Wms.Transfer;
 public sealed partial class TransferRequestOwnerV1
 {
     private const string Zero = "0.00000000";
+    private static InventoryCodeRefV1 CanonicalManagedUnit(InventoryCodeRefV1 unit)
+    {
+        // 只折叠 D 形 UUID 的大小写。其他写法保留原文，仍由原有的坐标和重放检查拒绝。
+        if (unit.Id is not { Length: 36 } text || !Guid.TryParseExact(text, "D", out var id)) return unit;
+        var canonical = id.ToString("D");
+        return string.Equals(text, canonical, StringComparison.OrdinalIgnoreCase) ? unit with { Id = canonical } : unit;
+    }
+
+    private static TransferManagedRouteV1 CanonicalManagedRoute(TransferManagedRouteV1 route)
+    {
+        static TransferCoordinateV1 Normalize(TransferCoordinateV1 point) =>
+            point is { Unit: { } unit } ? point with { Unit = CanonicalManagedUnit(unit) } : point;
+        return route with
+        {
+            Origin = Normalize(route.Origin), Destination = Normalize(route.Destination), Transit = Normalize(route.Transit)
+        };
+    }
+
     private static bool ManagedDigest(string? value) => value is { Length: 64 }
         && value.All(c => c is >= 'a' and <= 'f' or >= '0' and <= '9');
     private static void ManagedReference(EngineeringSourceRefV1? r)
@@ -30,7 +48,8 @@ public sealed partial class TransferRequestOwnerV1
             || !rule.StockRows.Contains(rule.Route.StockId) || rule.StockRows.Contains(Guid.Empty)
             || rule.StockRows.Distinct().Count() != rule.StockRows.Length) throw HiddenManaged();
         ManagedReference(rule.Route.SourceRef);
-        return OperationsOwnerV1.Freeze(rule);
+        var frozen = OperationsOwnerV1.Freeze(rule);
+        return frozen.Kind == "LOCAL" ? frozen with { Route = CanonicalManagedRoute(frozen.Route) } : frozen;
     }
 
     private async Task ValidateManagedRules(OperationsAccessV1 a, TransferEnvironmentRegistrationV1 registration,
@@ -86,7 +105,8 @@ public sealed partial class TransferRequestOwnerV1
         }
         if (rules.DistinctBy(r => r.Route.SourceRef.Id).Count() != rules.Count) throw Error("SOURCE_BUDGET_CONFLICT", 409);
         var resolved = await Resolve(a, registration, lines.Select(l => l.Request).ToArray(), request, "1", previous, ct);
-        if (resolved.Any(l => l.Product.BaseUomRef != resolved[0].Product.BaseUomRef)) throw Error("TRANSFER_MIXED_UNIT", 422);
+        var baseUnit = CanonicalManagedUnit(resolved[0].Product.BaseUomRef);
+        if (resolved.Any(l => CanonicalManagedUnit(l.Product.BaseUomRef) != baseUnit)) throw Error("TRANSFER_MIXED_UNIT", 422);
         var transitSites = await Sites(a, EnvironmentStore(), rules.Select(r => r.Route.Transit.WarehouseId), ct);
         var reader = await a.SourceAsync(OperationsOwnerV1.Stock, ct);
         var pools = rules.SelectMany(r => r.StockRows).Distinct().ToArray();
@@ -98,7 +118,7 @@ public sealed partial class TransferRequestOwnerV1
             var r = rules[i].Route;
             var transit = transitSites[r.Transit.WarehouseId];
             if (l.SourceSiteRef.Id != r.Origin.SiteId || l.DestinationSiteRef.Id != r.Destination.SiteId
-                || transit.Id != r.Transit.SiteId || r.Origin.Unit != l.Product.BaseUomRef || rules[i].Quantity != l.BaseQuantity
+                || transit.Id != r.Transit.SiteId || r.Origin.Unit != baseUnit || rules[i].Quantity != l.BaseQuantity
                 || !await (from location in a.TransferLocations()
                     join wh in db.Warehouses.AsNoTracking() on location.WarehouseCd equals wh.WarehouseCd
                     where !wh.IsDeleted && !location.IsBlocked && location.Id == r.Transit.LocationId
