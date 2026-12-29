@@ -529,10 +529,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Reserve("30", "40"));
             restrictions.Change("45", "50");
             var (grant, guard, identity) = await ReserveBeforeCorrection(fixture, restrictions, pool, "30", "40");
+            var reserved = Assert.Single(grant.Pools);
+            Assert.Equal(pool, reserved.PoolId);
+            var revision = long.Parse(reserved.Revision, System.Globalization.CultureInfo.InvariantCulture);
             Assert.Equal(2, (await fixture.Author.DispositionAsync(task.Id, default)).Uses);
             var decision = (await fixture.Author.DispositionAsync(task.Id, default)).LastDecision!;
             var issued = await ConsumeApprovedSegment(fixture, guard, identity, grant, decision);
             Assert.Equal("SUCCEEDED", issued.Status);
+            var consumed = Assert.Single(issued.Result!.PoolVersions);
+            Assert.Equal(pool, consumed.PoolId);
+            Assert.True(long.Parse(consumed.Revision, System.Globalization.CultureInfo.InvariantCulture) > revision);
             Assert.Equal(3, (await fixture.Author.DispositionAsync(task.Id, default)).Uses);
             await Decide(fixture, await Approve(fixture, await Freeze(fixture, split:
                 [new("0", "25", "HOLD"), new("25", "60", "ACCEPTED"), new("60", "100", "PENDING")])));

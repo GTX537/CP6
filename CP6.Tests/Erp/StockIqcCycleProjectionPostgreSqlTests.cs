@@ -39,6 +39,98 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
 
         [CurrentPermissionPostgresFact]
+        public async Task Wp1064_history_cut_requires_every_location_of_the_same_root()
+        {
+            var move = Assert.Single(await QualityMoves(false));
+            await using var fixture = move.Fixture;
+            var h = fixture.H;
+            var db = h.Db;
+            var origin = await StockPool(move.Leaf);
+            var b = await TargetAsync(fixture, "IQC-B");
+            var c = await TargetAsync(fixture, "IQC-C");
+            var source = move.Line.Places.Single().Location;
+            await db.Locations.Where(l => l.Id == source || l.Id == b.Location || l.Id == c.Location)
+                .ExecuteUpdateAsync(set => set.SetProperty(l => l.AreaCd, l => l.Id == c.Location ? "C" : "A"));
+            var first = await (await move.Prepare(move.Row(b, "0", "4"))).Post();
+            var second = await (await move.Prepare(move.Row(c, "5", "8"))).Post();
+            Assert.Equal("SUCCEEDED", first.Status);
+            Assert.Equal("SUCCEEDED", second.Status);
+            Assert.NotEqual(first.OperationId, second.OperationId);
+            var pool = await db.Stocks.Where(s => s.LocationCd == "IQC-B").Select(s => s.Id).SingleAsync();
+            var controls = new SimulatedOtherRestrictions(h, pool, move.Root);
+            controls.Change("1", "2");
+            var reads = new StockOperationsService(db, move.Leaf.Authority, null,
+                new StockIqcRestrictionsV1(move.Leaf.Author, controls));
+            var request = new StockSourceCutRequestV1(Guid.NewGuid(), [pool], controls.Use);
+            var saved = await reads.CaptureSourceCutAsync(request);
+            var csv = await reads.ExportSourceCutAsync(request.CutId, pool);
+            Assert.Equal("3.00000000", saved.Facts.Single(f => f.Pool != null).Pool!.Availability.FreeForNewClaim);
+            Assert.Contains(saved.Facts, f => f.Restriction is { Kind: "Recall", Spans.Length: 1 });
+
+            var grants = db.WmsRoleScopes.Where(g => g.RoleId == 72);
+            Assert.True(await grants.ExecuteUpdateAsync(set => set.SetProperty(g => g.AreaCd, "A")) > 0);
+            var visible = (await reads.SearchAsync(new())).Items.Select(s => s.Id).ToHashSet();
+            Assert.True(visible.SetEquals([origin, pool]));
+            async Task<byte[]> Hidden(Func<Task> read) =>
+                await StockOwnerErrorBody(await Assert.ThrowsAsync<OrderPriceCorrectionException>(read));
+            var absent = await Hidden(() => reads.ReadSourceCutAsync(Guid.NewGuid(), pool));
+            Assert.Equal(absent, await Hidden(() => reads.AvailabilityAsync(pool)));
+            Assert.Equal(absent, await Hidden(() => reads.ReadSourceCutAsync(request.CutId, pool)));
+            Assert.Equal(absent, await Hidden(() => reads.CaptureSourceCutAsync(request)));
+            Assert.Equal(absent, await Hidden(() => reads.ExportSourceCutAsync(request.CutId, pool)));
+            Assert.Equal(absent, await Hidden(() => reads.CaptureSourceCutAsync(request with { PageSize = 1 })));
+
+            await grants.ExecuteUpdateAsync(set => set.SetProperty(g => g.AreaCd, "*"));
+            foreach (var restored in new[] { await reads.ReadSourceCutAsync(request.CutId, pool),
+                         await reads.CaptureSourceCutAsync(request) })
+            {
+                Assert.Equal(saved.Digest, restored.Digest);
+                Assert.Equal(saved.Manifest.ContentDigest, restored.Manifest.ContentDigest);
+                Assert.Equal(JsonSerializer.SerializeToUtf8Bytes(saved.Facts), JsonSerializer.SerializeToUtf8Bytes(restored.Facts));
+            }
+            Assert.Equal(csv, await reads.ExportSourceCutAsync(request.CutId, pool));
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp1064_reassessment_denial_blocks_the_leaf_but_preserves_the_original_cut()
+        {
+            await using var first = await CycleSource();
+            await EnableCycleStock(first);
+            var next = await SignStockCycle(first, P80);
+            Assert.Equal("APPLIED", (await ApplyIssued(next)).State);
+            var h = first.Purchase.H;
+            var pool = await StockPool(first);
+            var controls = new SimulatedOtherRestrictions(h, pool, first.Task.StockRoot);
+            var reads = new StockOperationsService(h.Db, first.Authority, null,
+                new StockIqcRestrictionsV1(first.Author, controls));
+            static StockAvailabilityV1 Quantity(StockSourcePageV1 page) =>
+                page.Facts.Single(f => f.Pool != null).Pool!.Availability;
+            Task<StockSourcePageV1> Capture() => reads.CaptureSourceCutAsync(new(Guid.NewGuid(), [pool], controls.Use));
+            var saved = await Capture();
+            Assert.Equal("70.00000000", Quantity(saved).FreeForNewClaim);
+            first.Evidence.RevokedAction = "REASSESS_VERIFY";
+            var live = await reads.AvailabilityAsync(pool);
+            var denied = await Capture();
+            Assert.Equal(("COMPLETE", "100.00000000", "0.00000000"), (live.Status, live.BlockedUnion, live.FreeForNewClaim));
+            Assert.Equal(live, Quantity(denied));
+            var original = await reads.ReadSourceCutAsync(saved.Manifest.CutId, pool);
+            Assert.Equal(saved.Digest, original.Digest);
+            Assert.Equal(Quantity(saved), Quantity(original));
+
+            first.Evidence.RequireFirstNew = true;
+            Assert.Equal("UNKNOWN", (await reads.AvailabilityAsync(pool)).Status);
+            Assert.Null(Quantity(await Capture()).FreeForNewClaim);
+            first.Evidence.RequireFirstNew = false;
+            first.Evidence.HideDisposition = true;
+            Assert.Equal(404, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => reads.AvailabilityAsync(pool))).Status);
+            Assert.Equal(404, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Capture())).Status);
+            first.Evidence.HideDisposition = false;
+            first.Evidence.RevokedAction = null;
+            Assert.Equal("70.00000000", (await reads.AvailabilityAsync(pool)).FreeForNewClaim);
+            Assert.Equal(denied.Digest, (await reads.ReadSourceCutAsync(denied.Manifest.CutId, pool)).Digest);
+        }
+
+        [CurrentPermissionPostgresFact]
         public async Task Wp1064_unsigned_middle_is_not_a_position_and_reopen_never_releases()
         {
             await using var first = await CycleSource();

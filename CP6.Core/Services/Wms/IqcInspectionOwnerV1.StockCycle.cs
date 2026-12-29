@@ -87,7 +87,7 @@ public sealed partial class IqcInspectionOwnerV1
         purchase.ReadStockScopeAsync(reader, root, cut, ct);
 
     // 只读重建批准所依据的本叶原件和复用选择，不取得写租约或登记目录。
-    private async Task<bool> CurrentStockApproval(OperationsAccessV1 reader, StockIqcChainV1 chain,
+    private async Task<bool?> CurrentStockApproval(OperationsAccessV1 reader, StockIqcChainV1 chain,
         PurchaseQualityBasisV1 commercial, string sourceDigest, IqcObservationProgramV1 program, CancellationToken ct)
     {
         var task = chain.Latest;
@@ -97,19 +97,20 @@ public sealed partial class IqcInspectionOwnerV1
         if (approved == null || approved.Receipt != cycle.Approval || approved.Authority != cycle.Authority ||
             approved.Basis.SourceDigest != sourceDigest || approved.Approver == null || approved.Approver == approved.Author ||
             IqcEvidenceV1.Digest(IqcCycleStoreV1.Successor(prior, approved, commercial, task.Id, task.Actor)) !=
-            IqcEvidenceV1.Digest(task)) return false;
+            IqcEvidenceV1.Digest(task)) return null;
         var basis = approved.Basis;
         var snapshot = (await Store.Read(prior, ct)).Snapshot();
-        if (snapshot.Digest != basis.Snapshot.Digest) return false;
+        if (snapshot.Digest != basis.Snapshot.Digest) return null;
         var rule = await HoldReuse(reader, prior, cycle.Range, snapshot, program, task.Policy, task.BaseSlots, ct);
-        if (rule.Rule != cycle.Rule || !rule.RequireNew.Order().SequenceEqual(basis.RequireNew)) return false;
+        if (rule.Rule != cycle.Rule || !rule.RequireNew.Order().SequenceEqual(basis.RequireNew)) return null;
         var permission = await HoldAction(reader, Request(prior, "REASSESS_VERIFY", null, null,
             [rule.Rule, program.Reference, ..VerifiedEvidence(snapshot)], approved.Authority,
             new { stamp = approved.Input.BasisDigest, input = (IqcReassessmentInputV1?)null, previous = approved.Receipt,
                 author = (Guid?)approved.Author, approver = approved.Approver }, approved.Author), ct);
         await IqcCycleStoreV1.CheckTime(db, cycle, ct);
         reader.AtCommit(t => IqcCycleStoreV1.CheckTime(db, cycle, t));
-        return permission.EvaluationUsable && permission.Authority == approved.Authority &&
-            permission.ContentAuthor == approved.Author && permission.ContentApprover == approved.Approver;
+        if (permission.Authority != approved.Authority || permission.ContentAuthor != approved.Author ||
+            permission.ContentApprover != approved.Approver) return null;
+        return permission.EvaluationUsable;
     }
 }

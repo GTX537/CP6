@@ -32,11 +32,16 @@ internal sealed class StockIqcRestrictionsV1(IqcInspectionOwnerV1 iqc, IStockRes
             return await controls.CanDiscloseAsync(db, reader, source, ct);
         if (source.Schema != Schema || source.DigestDomain != Schema || !reader.OwnsContext(db)) return false;
         if (source.NativeRef.Id == "PENDING") return true;
+        // 旧切点的关联池只覆盖同笔流水。按原任务找回库存根，多个周期共用一份历史池检查。
+        var roots = new HashSet<Guid>();
         foreach (var value in source.NativeRef.Id.Split('/'))
         {
             if (!Guid.TryParseExact(value, "D", out var task)) return false;
-            await iqc.StockHistoryAsync(db, reader, task, ct);
+            var history = await iqc.StockHistoryAsync(db, reader, task, ct);
+            roots.Add(history.Task.StockRoot);
         }
+        await StockIqcStoreV1.RequireReadableHistory(db, reader, roots.ToArray(),
+            await StockCommittedCutV1.Capture(db, ct), ct);
         return true;
     }
 

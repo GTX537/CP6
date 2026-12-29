@@ -79,8 +79,9 @@ public sealed partial class IqcInspectionOwnerV1
             if (!MatchesCurrent(task, basis.Selection, program, proof.Last?.ScopeTag ?? proof.Leaf.ScopeTag,
                 posted.Operation, posted.Root.RootId, posted.Request))
                 return null;
-            if (task.Cycle != null && !await CurrentStockApproval(reader, chain, basis.Commercial, basis.SourceDigest, program, ct))
-                return null;
+            var approval = task.Cycle == null ? true :
+                await CurrentStockApproval(reader, chain, basis.Commercial, basis.SourceDigest, program, ct);
+            if (approval == null) return null;
             var head = basis.Family.Heads.SingleOrDefault(h => h.FamilyId == context.FamilyId);
             var accepted = decision.Partition.Where(s => s.Quality == "ACCEPTED").Select(s => s.Range).ToArray();
             if (head == null || accepted.Length != 0 &&
@@ -89,7 +90,8 @@ public sealed partial class IqcInspectionOwnerV1
             var request = DispositionRequest(task, snapshot, "FINAL_CURRENT", packet, review, decision.Reference);
             var permission = await HoldAction(reader, request, ct);
             if (!MatchesDisposition(entry, snapshot, head, permission)) return null;
-            return permission.EvaluationUsable;
+            // 重评明确拒绝时仍须核完决定依据和读权，只有两份依据都齐全才能判定失效。
+            return approval.Value && permission.EvaluationUsable;
         }
         catch (OrderPriceCorrectionException error) when (error.Status is 400 or 409 or 412 or 422 ||
             error.Message == "OWNER_PROTOCOL_NOT_READY")
