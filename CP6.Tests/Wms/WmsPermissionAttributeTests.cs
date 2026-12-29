@@ -102,7 +102,7 @@ public class WmsPermissionAttributeTests
             nameof(TaskAnalyticsController), nameof(TelemetryController), nameof(ToolActualUsageController), nameof(ToolApplicationControllerV2),
             nameof(ToolDispositionApprovalController), nameof(ToolDispositionController), nameof(ToolInstanceController),
             nameof(ToolMaintenanceController), nameof(ToolRegistrationController), nameof(TransferEnvironmentController),
-            nameof(TransferRequestController), nameof(TransferSourcesController), nameof(VmiController),
+            nameof(TransferManagedRequestController), nameof(TransferRequestController), nameof(TransferSourcesController), nameof(VmiController),
             nameof(WarehouseClockController), nameof(WarehouseController), nameof(WarehouseDraftController),
             nameof(WcsTaskController), nameof(WmsDashboardController), nameof(WmsFeatureFlagChangesController),
             nameof(WmsFeatureFlagsController),

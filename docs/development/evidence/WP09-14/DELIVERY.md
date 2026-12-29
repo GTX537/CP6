@@ -48,7 +48,7 @@
 
 写入口沿用 Scope/IAM、PO、适用的 RFQ、PR、到货、GR、库存地址、IN 来源与请求、工程和专业证据、目录 36、政策头 40、任务 41。观察更正和签发直接预取目录写锁。源更正在采购根下同向持 36、40、41，不在任务锁后回取采购前缀。原任务与后继共用 Part 锁登记。批准和来源只读已提交原件。最终授权之后按同一数据库时点核商业与专业范围的交集。
 
-前滚迁移 20270104110000_PurchaseInspectionSuccessorCycleV1 仅在既有 IQC 表增加后继原件约束和决定唯一索引。Core 身份目录同步，旧行不改写，无新增表、函数、触发器或 GRANT。部署前由本机主总控核对真实组权限，本卡没有读取生产授权。
+前滚迁移 20270105110000_PurchaseInspectionSuccessorCycleV1 仅在既有 IQC 表增加后继原件约束和决定唯一索引。Core 身份目录同步，旧行不改写，无新增表、函数、触发器或 GRANT。部署前由本机主总控核对真实组权限，本卡没有读取生产授权。
 
 ### 普通组部署核对
 
@@ -210,3 +210,5 @@ task-definitions.json 中直接依赖 WP09-14 的只有 WP07-07。WP14-04、WP09
 verify-final.ps1 逐项核对各组 summary.json、TRX、过滤条件及源码和程序集。定稿去重 18 条全部通过，无跳过，见 cases.txt、verified-results.txt。未跑无关组、全量、前端构建或生产最小组。权限按代码静态核对，见 permission-references.txt。处置类型声明按 IqcDispositionContractV1.cs 第 29–40 行补齐。
 
 收尾时本机 origin/main 前进到 90ab2785b683b7c90673d7309b4a880c78301821，新增 20270105100000_TransferManagedRequestV1。本轮 8 个文件与主线增量没有重叠，整卡在 Core 身份目录和 OwnerPermissionRoutes.cs 两处重叠。见 target-drift.txt。未接合新主线，采用前由主控安排接合及复核。
+
+2026-12-29 在候选 `bba793ad8` 上接合正式调拨甲段主线 `90ab2785b`，保留双方权限路由，将本卡迁移由 `20270104110000` 顺延为 `20270105110000`，迁移内容不变，原生成器重出的 Core 身份目录仅在 `20270105100000` 后追加本卡一条，证据见 `D:/CP6-test-artifacts/WP09-14/join3-20261229T015917Z/`。

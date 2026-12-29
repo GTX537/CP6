@@ -10,6 +10,15 @@ namespace CP6.Core.Services.Integration;
 
 internal sealed partial class OperationsAccessV1
 {
+    internal Func<CancellationToken, Task>? TransferFinalCheck { get; set; }
+
+    internal async Task RequireManagedTransferScope(CancellationToken ct)
+    {
+        if (authority.Scope is 2 or 3 or 4 && (await TransferDepartments(ct)).Departments.Length == 0
+            || !await TransferLocations().AnyAsync(ct))
+            throw new OrderPriceCorrectionException("TRANSFER_NOT_FOUND", 404);
+    }
+
     internal IQueryable<TransferRequestHeadV1> TransferRequests()
     {
         var rows = TransferRequestStoreV1.Heads(db);

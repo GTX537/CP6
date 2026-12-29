@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 
 namespace CP6.Persistence.PostgreSql.Migrations.Core;
 
-[DbContext(typeof(CP6Context)), Migration("20270104110000_PurchaseInspectionSuccessorCycleV1")]
+[DbContext(typeof(CP6Context)), Migration("20270105110000_PurchaseInspectionSuccessorCycleV1")]
 public sealed class PurchaseInspectionSuccessorCycleV1 : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder) => migrationBuilder.Sql("""

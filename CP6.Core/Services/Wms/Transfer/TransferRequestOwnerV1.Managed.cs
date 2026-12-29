@@ -1,0 +1,171 @@
+using System.Text.Json;
+using CP6.Core.Services.Erp;
+using CP6.Core.Services.Integration;
+using CP6.Core.Services.Mes;
+using CP6.Core.Services.Sys;
+using CP6.Core.Services.Wms.StockKernel;
+using Microsoft.EntityFrameworkCore;
+using static CP6.Core.Services.Wms.Transfer.TransferEnvironmentStoreV1;
+using static CP6.Core.Services.Wms.Transfer.TransferManagedStoreV1;
+using Journal = CP6.Core.Services.Integration.MainOwnerOperationJournalV1;
+
+namespace CP6.Core.Services.Wms.Transfer;
+
+public sealed partial class TransferRequestOwnerV1
+{
+    // 上限取有十份占用实测的最大档。超过时拒绝整个请求，不在服务内拆出第二次执行。
+    internal const int ManagedLineLimit = 50;
+    internal ITransferManagedRulesV1? ManagedRules { get; init; }
+
+    private static OrderPriceCorrectionException HiddenManaged() => Error("TRANSFER_NOT_FOUND", 404);
+
+    private async Task<T> Managed<T>(bool write,
+        Func<OperationsAccessV1, TransferEnvironmentRegistrationV1, TransferManagedStoreV1, CancellationToken, Task<T>> body,
+        CancellationToken ct)
+    {
+        Task<T> Attempt() => Authority.ExecuteAsync(OperationsOwnerV1.TransferRequest, "query", write, async (a, t) =>
+        {
+            await a.RequireManagedTransferScope(t);
+            var registration = await EnvironmentStore().Acquire(a, t);
+            return await body(a, registration, new(db, registration.Original.Deployment), t);
+        }, ct, managedTransfer: write);
+        try { return write ? await StockProfileExecutorV1.RetryPosting(Attempt, ct) : await Attempt(); }
+        catch (OrderPriceCorrectionException ex) when (ex.Status is 401 or 403 or 404 &&
+            ex.Message is not ("TRANSFER_INDEPENDENT_APPROVER_REQUIRED" or "TRANSFER_INDEPENDENT_CONFIRMATION_REQUIRED"))
+        { throw HiddenManaged(); }
+        catch (ScopeAuthorizationExceptionV1 ex) when (ex.Message is "SCOPE_AUTHORITY_CHANGED" or "SCOPE_MAPPING_DISABLED")
+        { throw HiddenManaged(); }
+        catch (InvalidOperationException ex) when (ex.Message is "SOURCE_BUDGET_CONFLICT" or "TRANSFER_SOURCE_STALE"
+            or "TRANSFER_SOURCE_IDENTITY_CONFLICT" or "TRANSFER_SOURCE_VERSION_CONFLICT" or "TRANSFER_SOURCE_NOT_OPEN")
+        { throw Error(ex.Message, 409); }
+    }
+
+    private async Task ManagedVisible(OperationsAccessV1 a, TransferManagedViewV1 view, CancellationToken ct)
+    {
+        await CheckManagedVisibility(a, view, ct);
+        a.AtCommit(t => CheckManagedVisibility(a, view, t));
+    }
+
+    private async Task CheckManagedVisibility(OperationsAccessV1 a, TransferManagedViewV1 view, CancellationToken ct)
+    {
+        if (view.Deployment != EnvironmentStore().Deployment()) throw HiddenManaged();
+        var pools = view.Lines.SelectMany(l => l.StockRows).Distinct().ToArray();
+        var locations = view.Lines.SelectMany(l => new[] { l.Route.Origin.LocationId,
+            l.Route.Destination.LocationId, l.Route.Transit.LocationId }).Distinct().ToArray();
+        var reader = await a.SourceAsync(OperationsOwnerV1.Stock, ct);
+        await a.RequireReplenishPlanningDocument(view.CreatorId, view.DepartmentId, ct);
+        if (await a.TransferLocations().CountAsync(x => locations.Contains(x.Id), ct) != locations.Length)
+            throw HiddenManaged();
+        await StockQuantityControlV1.RequireReadablePools(reader, pools, ct);
+    }
+
+    private async Task<TransferManagedResultV1> ManagedOriginal(OperationsAccessV1 a, Journal.Original? saved,
+        byte[]? input, bool alias, CancellationToken ct)
+    {
+        if (saved == null || saved.Actor != a.ActorId || saved.Contract != JournalContract || saved.State != "COMMITTED")
+            throw HiddenManaged();
+        var result = JsonSerializer.Deserialize<TransferManagedResultV1>(saved.Result)!;
+        if (saved.Objects is not [var id] || id != result.Request.Id ||
+            !await new TransferManagedStoreV1(db, EnvironmentStore().Deployment()).Committed(result, ct))
+            throw HiddenManaged();
+        await ManagedVisible(a, result.Request, ct);
+        if (input != null && !Journal.Matches(saved, input))
+            throw Error(alias ? "TRANSFER_DRAFT_CONFLICT" : "ORIGINAL_OPERATION_INPUT_CONFLICT", 409);
+        return result;
+    }
+
+    public Task<TransferManagedViewV1> ReadManagedAsync(Guid id, CancellationToken ct = default) =>
+        Managed(false, async (a, _, store, t) =>
+        {
+            var view = await store.Current(id, t);
+            await ManagedVisible(a, view, t);
+            return view;
+        }, ct);
+
+    public Task<TransferManagedResultV1> ManagedOperationAsync(Guid operation, CancellationToken ct = default) =>
+        Managed(false, async (a, _, _, t) =>
+        {
+            var saved = await new Journal(db).ReadCommitted(JournalOwner, operation, t);
+            return await ManagedOriginal(a, saved, null, false, t);
+        }, ct);
+
+    public Task<MatEvidence> ReadManagedMatLinkAsync(Guid source, CancellationToken ct = default) =>
+        Managed(false, async (a, registration, _, t) =>
+        {
+            var rule = await CurrentManagedRule(a, registration, source, t);
+            if (rule.Kind is not ("WO" or "MATERIAL_OBLIGATION" or "MAT_ISSUE" or "MAT_RETURN")
+                || rule.MatLink is not { Ref.Owner: "MES_MAT" } link || string.IsNullOrWhiteSpace(link.Ref.Id)
+                || string.IsNullOrWhiteSpace(link.Ref.Version) || !ManagedDigest(link.Digest)) throw HiddenManaged();
+            await StockQuantityControlV1.RequireReadablePools(await a.SourceAsync(OperationsOwnerV1.Stock, t), rule.StockRows, t);
+            await ValidateManagedRules(a, registration, [rule], t);
+            return link;
+        }, ct);
+
+    public Task<TransferManagedResultV1> CreateManagedAsync(TransferManagedCreateV1 input, CancellationToken ct = default)
+    {
+        Command(input.OperationId, input.Reason);
+        var c = OperationsOwnerV1.Freeze(input);
+        if (string.IsNullOrWhiteSpace(c.DraftKey) || c.DraftKey.Length > 200) throw Error("TRANSFER_DRAFT_KEY_INVALID", 400);
+        if (c.Lines is not { Length: > 0 and <= ManagedLineLimit } || c.Lines.Any(l => l?.Request == null || l.Route == null))
+            throw Error("TRANSFER_LINES_INVALID", 400);
+        var ordered = Inputs(c.Lines.Select(l => l.Request).ToArray());
+        var byKey = c.Lines.ToDictionary(l => l.Request.ClientLineKey, StringComparer.Ordinal);
+        c = c with { Lines = ordered.Select(l =>
+        {
+            var line = byKey[l.ClientLineKey];
+            return line with { Route = CanonicalManagedRoute(line.Route) };
+        }).ToArray() };
+        // 命令号是日志槽的键。创建正文去掉该键后用于同一主体和草稿的别名核对。
+        return WriteManaged(c.OperationId, "add", c.DraftKey, new { Action = "CREATE", Command = c with { OperationId = Guid.Empty } },
+            (a, registration, _, t) => CreateManagedDraft(a, registration, c, t), ct);
+    }
+
+    public Task<TransferManagedResultV1> DecideManagedAsync(Guid id, string action, TransferManagedDecisionV1 input,
+        CancellationToken ct = default)
+    {
+        Command(input.OperationId, input.Reason);
+        var permission = action switch
+        {
+            "SUBMIT" => "submit", "APPROVE" or "REJECT" => "approve",
+            "ALLOCATE" or "MARK_UNKNOWN" => "managed-stage", "STOP" or "STOP_STAGE" => "managed-stop",
+            "NO_EFFECT" => "managed-confirm", _ => throw Error("TRANSFER_ACTION_INVALID", 400)
+        };
+        var c = OperationsOwnerV1.Freeze(input);
+        if (c.Lines == null || c.Lines.Length > ManagedLineLimit || c.Lines.Any(l => l == null)
+            || (action == "ALLOCATE") != (c.Lines.Length > 0)
+            || (action is "STOP_STAGE" or "MARK_UNKNOWN" or "NO_EFFECT") != c.StageId.HasValue)
+            throw Error("TRANSFER_COMMAND_INVALID", 400);
+        c = c with { Lines = c.Lines.OrderBy(l => l.RequestLineId).ThenBy(l => l.RequestFrom, StringComparer.Ordinal)
+            .ThenBy(l => l.StockId).ToArray() };
+        return WriteManaged(c.OperationId, permission, null, new { Action = action, Id = id, Command = c },
+            (a, registration, store, t) => ChangeManaged(a, registration, store, id, action, c, t), ct);
+    }
+
+    private Task<TransferManagedResultV1> WriteManaged(Guid operation, string permission, string? draft, object command,
+        Func<OperationsAccessV1, TransferEnvironmentRegistrationV1, TransferManagedStoreV1, CancellationToken, Task<TransferManagedViewV1>> change,
+        CancellationToken ct)
+    {
+        var bytes = Journal.Encode(command);
+        if (bytes.Length > 2 * 1024 * 1024) throw Error("TRANSFER_BODY_TOO_LARGE", 413);
+        return Managed(true, async (a, registration, store, t) =>
+        {
+            await store.LockCommand(operation, a.ActorId, draft, t);
+            var journal = new Journal(db);
+            if (await journal.ReadCommitted(JournalOwner, operation, t) is { } original)
+                return await ManagedOriginal(a, original, bytes, false, t);
+            TransferManagedResultV1 result;
+            if (draft != null && await store.Creation(a.ActorId, draft, t) is { } first)
+                result = await ManagedOriginal(a, await journal.ReadCommitted(JournalOwner, first, t), bytes, true, t);
+            else
+            {
+                await a.ActionAsync(OperationsOwnerV1.TransferRequest, permission, t);
+                var view = await change(a, registration, store, t);
+                result = new(operation, view);
+                await store.Append(result, t);
+            }
+            await journal.Store(JournalOwner, JournalContract, operation, a.ActorId, bytes, result, [result.Request.Id],
+                new { permission, result.Request.Revision, originalOperation = result.OperationId }, t);
+            return result;
+        }, ct);
+    }
+}

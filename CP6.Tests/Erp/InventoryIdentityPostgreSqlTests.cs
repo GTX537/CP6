@@ -15,7 +15,8 @@ namespace CP6.Tests.Erp;
 
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
-    private static OperationsOwnerV1 InventoryIdentityAuthority(Harness h,Func<CancellationToken,Task<Guid>>? actor=null)
+    private static OperationsOwnerV1 InventoryIdentityAuthority(Harness h,Func<CancellationToken,Task<Guid>>? actor=null,
+        bool managed=false)
     {
         var catalog=new AuthorizationCatalogStoreV1();
         foreach(var key in new[]{"wms-inventory-identity","erp-business-partner","plm-engineering-baseline","plm-engineering-iteration","plm-configuration-rule","quality-specification","plm-controlled-document","file-content","plm-engineering-revision","plm-engineering-product","space-site","uom-profile","plm-engineering-bom","plm-engineering-routing","plm-tool-specification","erp-plate-mold","mes-machine","mes-work-center","product","plm-requirement-set","plm-engineering-requirement"})
@@ -30,6 +31,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
         foreach (var key in new[] { "wms-transfer-environment", "wms-transfer-source" }) { catalog.RegisterScope(key, key, [5], 5); catalog.RegisterFields(key, []); }
         catalog.RegisterScope("wms-transfer-request", "调拨请求", [1,2,3,4,5], 5); catalog.RegisterFields("wms-transfer-request", []);
+        if (managed)
+        {
+            catalog.RegisterScope("wms-stock", "wms-stock", [1,2,3,4,5], 1);
+            catalog.RegisterFields("wms-stock", [new("UnitPrice", "UnitPrice")]);
+        }
         catalog.Seal();return new(h.Db,new OperationsHttp{HttpContext=h.Http},actor??(_=>Task.FromResult(h.User)),catalog.Capture);
     }
     private static InventoryIdentityOwnerV1 InventoryIdentity(Harness h, ContentStore? files = null)
