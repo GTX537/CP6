@@ -15,6 +15,7 @@ public sealed partial class FormalQuoteOwnerV1
         FormalQuoteStoreV1 Store, QuoteIssueStoreV1 Offers)
     {
         internal Guid? LockedNewCommand { get; set; }
+        internal ScopeAuthorizationSnapshotV1? ScopeSnapshot { get; init; }
         internal bool HiddenPreviewCollision { get; set; }
     }
 
@@ -54,7 +55,7 @@ public sealed partial class FormalQuoteOwnerV1
                     else if (intent != IntentAccess.None) await RequireIntentRead(access, token);
                     else await RequireDisclosure(access, null, token);
                     session = new(access, validation, new(db, scope.EnvironmentId, Mode, protection),
-                        new(db, scope.EnvironmentId, Mode, protection));
+                        new(db, scope.EnvironmentId, Mode, protection)) { ScopeSnapshot = lease.Snapshot };
                     return await execute(session, token);
                 }, ct, write: intent != IntentAccess.Read);
             }

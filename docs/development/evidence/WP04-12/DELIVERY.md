@@ -194,3 +194,80 @@
 |WP02-10、WP02-13（含 13b）→ WP04-12|已消费共同事务、可信身份、原件及审计。此段无外部业务消息，丙随订单核持久交付。|
 |WP04-11、WP04-14 → WP04-12|已使用封版、原接受及更正事实。Sales 草稿和稳定行、实际无订单持续证明待 Sales 接入，不能据 Q34 推断已建单。|
 |WP04-12 → WP04-16、WP14-02、03、06、08、09|逐边责任沿用上文“直接依赖边”。重新从 task-definitions.json 反查一致，未提前解锁。|
+
+## 乙三｜Q23 报价转单可分配预览
+
+基线 `096fd137f414df639e31e4a82980c34ba5174fe3`，已含乙一 #1606、乙二 #1609。新入口为 `POST /api/main/v1/quotations/{id}/versions/{versionNo}/order-source-preview`。本段只冻结计划。生产尚无报价来源的 Sales 建单资格提供方。其余门通过后仍返回 503 `QUOTE_SALES_CREATION_UNPROVEN`，由销售订单负责人补接。隔离测试显式提供的证明不能用于生产。未新增迁移、角色授权、订单、占量、BP 用途、估算用途或消息，未改旧报价工厂、Sales 来源白名单或页面。
+
+### 输入、结果和后续办理
+
+- 使用单个 UUID D 形 `Idempotency-Key`。可选 `If-Match` 按控制强标签核对，拒绝意图和 Fact 条件头。封闭正文为 `orderIntentId`、`salesOrganization`、可选 `expectedPlanId`。组织代码须对应当前租户启用的销售部门映射及健康组织树。租户、环境、主体、原行、单位、数量及价格均从受保护上下文和原件读取。
+- 首次预览不传旧计划号。指定旧计划时只核同一经办人、准确意图和版本，依据改变会拒绝，不能静默改段。要采用变动后的依据，经办人须核清原结果，再显式发起新预览。每份计划有独立 `planId`，同一空档可同时预览。返回 `commandKey`、`action`、`intent` 和 `preview`。后者列组织、币种、集合修订、按行单价、数量、净额、税、含税额、净额尾差和升序半开区间的净税。十进制保持字符串。历史及新回执均标 `requiresRevalidation=true`。
+- Q25 和同号同体为历史查回。共用乙二的命令地址、保护封套、实收头、方法、路由、完整正文和审计。新增可空属性为空时不序列化。已提交的计划按原账重放，历史披露核实原件、准确意图与当时全计划。异义且可披露返回 409。撤销新写资格不会让已提交历史变成未登记。原人失去回执读权、对象或子键不可见时统一 404，禁止据此换号。
+- 采用仍归丙段。旧 `AppendAllocation` 不能直接消费携带销售资格的 Q23 计划。丙段须持同一事务的全部共同门，精确比对全向量、计划和销售原件，再与真实订单及采用清单一次提交。只按旧余额、只看预览号或以历史查回代替当前核准均不可用。
+
+|当前状态或变化|办理人和出路|
+|---|---|
+|可读 PREPARED，依据完整|有预览、准备和销售资格的经办人发起 Q23。本人查 Q25，读者查 Q34。计划不改变准备状态。|
+|缺建单证明、临时不可用或锁未证|销售负责人接入正式证明，相关来源负责人恢复共同门。原意图保留，可办其他独立业务。已证本次回滚才能原号同体再试。|
+|销售方答复不符合资格|仅在销售证明主体准确、有效且受保护时返回 409 `QUOTE_SALES_CREATION_DENIED`。由销售订单负责人核实该意图的建单条件。证明过期返回 412，未核实证明返回 503，都不记成确定拒绝。|
+|争议、换证、停用、审批或来源变化、跨日过期|对应负责人核证、处理争议或重新审批，报价经办人核对有效接受版。依据恢复后重新预览，原决定和旧计划可追溯。换版或改行改量用新业务引用。|
+|部门、菜单、字段或身份变化|权限管理员复核。不可读时不披露存在性，恢复当前读权后原人查原号。权限版本变化须重新预览。|
+|另一行占用、整份释放、余量不足、整批或段数限制|经办人重核全账，不自动替换，按原行和单位重新准备或显式重新预览。已释放历史仍入戳。只阻断该报价不完备的核对。|
+|CANCELLED、COMMITTED、在途或未知|停止新预览，查 Q34、本人 Q25 和销售原结果。取消后的新需求另立意图。未明交销售与报价负责人核实，不释放坐标。|
+|提交回包丢失、断线、未观察到|保留编号、正文与条件头，原人查 Q25。仍未明时由报价负责人核实命令原件、账与审计，不覆盖原请求。|
+
+### 锁序、原件和失效
+
+1. Q23 经 `OfferRun` 取得身份、可信范围、普通披露和报价意图读权。预读本人原号，缺号时先保护审批人，取得 `offer-command` 后复查。先核目标版、组织及意图子键。已命中走原披露，跨域碰撞复用乙二保存点。新写再查独立 `order-source.preview`、`order-source.prepare`、订单读写和字段。菜单 204 仅登记预览动作，默认不授角色。
+2. 新预览与 Q28 共用 `CurrentAcceptanceBasis` 和 `ProtectAcceptance`。核签发件、文档、接受原决定、原用途、原计划和完整更正前驱。依次为伙伴命令、要约业务范围、适用受理和 BP 法人门、映射与反向认领、伙伴和身份、运营图及适用工程和 EST 取证、原审批复算、评估及当前客户证据、报价根。持根后复验已持来源、最新封版、控制和接受指针，核事实、争议、采用清单、意图及七表。Q23 不创建封版，不取新封版槽。
+3. 以准确版的订单、回执、分配和来源摘要双向比对采用清单。错位拒绝，不叠加两边数量。报价账仍重放全部历史，按原版核释放证明。按每条原行最左空档计算，单行最多 200 段，整批不可拆。依次固化根和工作头修订、控制、封版摘要、意图修订和摘要、有效 Fact、审批决定流与应用回执、政策、IAM 和范围快照、BP 与来源、逐行 EST 水位、接受复核摘要、采用清单修订与摘要、分配集合及含释放的逐笔戳。新计划另绑定经办人、销售组织及映射部门、计划摘要和销售证明。
+4. 最后取得 Sales 同连接保护。预览与命令、审计同事务追加，复读计划原件和七表、命令、控制及销售证明。最终授权等待之后按数据库时点整体复核有效期。40001 整笔重试，提交未明不出回滚证明。Q25 走乙二原顺序和历史读门，只增销售读范围与计划比对，不取新销售资格、不执行新交易。
+
+### Q23 与原号查回的逐入口权限
+
+以下为应用运行要求。每个涉及的模式均需 USAGE，函数均需 EXECUTE。各行按实际分支叠加。未改实授，部署前仍由对应负责人核实。普通成员测试通过组继承，覆盖直报路径；没有用该组推断最小授权。
+
+|入口及阶段|对象、锁和权限|
+|---|---|
+|Q23、Q25，认证之前|Program.cs 3907 起，PrivacyRestoreAdmissionMiddlewareV1 查询 pg_catalog.pg_database 的 oid、datname，执行 current_database()、shobj_description(oid,text)。普通库到此为止。带恢复标记才读 cp6_privacy_disposition_v1.restore_admission，调用 inet_server_addr、inet_server_port，独立控制库另核认证根、cp6_scope_authorization_v1.environment、cp6_privacy_disposition_v1.restore_epoch、restore_outcomes，持至响应完成。恢复角色单独配置，普通业务角色不授。|
+|两入口，登录和会话|沿用乙二宿主路径。public 的 Sys_Users、Sys_Tenants、Sys_TenantSsoConfigs、Sys_RefreshTokens、带会话族时的 Sys_BrowserSessions 和 cp6_authentication_v1.access_sessions、session_evidence、interactions 逐表 SELECT。设备分支另查 device_versions、device_policy_versions、shared_windows 和设备目录。TenantMiddleware、CSRF、改密门、Authorize、RequirePermission 仍适用。public.Sys_OperLogs 尝试 INSERT。两入口均非 Space，不写 Space_AuditEvent，本次预览表约束不调用 cp6_cp936_length_v1。|
+|两入口，身份与围栏|cp6_authentication_v1.acquire → cp6_platform_admin_guard_v1.acquire，含后者模式 USAGE 和 root 的 SELECT、UPDATE(revision)。[身份与范围](../WP04-11/DELIVERY.md#身份与范围)中的角色、角色成员、菜单、字段权限、数据范围和健康部门树各表 SELECT。cp6_authentication_v1.identity_admission_revisions 读 tenant_id、object_key、revision，cp6_order_owner_v1.department_mappings 读 tenant_id、code、department_id、enabled。健康树用 pg_catalog.bpcharsend、convert_from。cp6_scope_authorization_v1.environment 只读，fences 需 SELECT 和 UPDATE 支持 FOR UPDATE。writers_ready 内查 pg_trigger，调用 current_setting、unnest、format、to_regclass。|
+|两入口，原件读取|cp6_main_owner_v1.operations 的租户、Owner、操作、主体、合同、输入、摘要、状态、对象、结果与审计 SELECT。cp6_quote_v1.bindings、claims、seals、controls、acceptance_plans、customer_decisions、acceptance_facts、active_acceptances、correction_plans 及乙一七表 SELECT。七表逐行转 JSON 核对所有列。原件与锁调用 pg_current_snapshot、pg_current_xact_id_if_assigned、pg_backend_pid、current_setting、set_config、hashtextextended、pg_advisory_xact_lock、pg_advisory_xact_lock_shared、clock_timestamp、count，读 pg_locks、pg_stat_xact_all_tables。投影用 to_jsonb、jsonb_each、jsonb_array_elements、jsonb_build_object。|
+|Q25 及 Q23 原号重放|原人 command.read、query、price.read、source.read、order-source.read、报价范围及金额和单价读权。有估算另核 costbasis.read 和 EST 查询、范围、金额。销售订单 erp-order.query 和 order 的单价、金额读权，按已存组织重新核映射和范围。受理仅走 [历史披露](../WP04-11/DELIVERY.md#受理续证和有条件的工程来源)，不因原号重放重新登记用途。命中别类原号按其自身披露权限核对，沿用乙二及 [签发原件](../WP04-41/DELIVERY.md#丙段普通角色权限清单)。|
+|Q23 新预览，资格和签发|以上读权另加 order-source.preview、order-source.prepare、document.read、customer.evidence.read 和 erp-order.add，销售字段 UnitPrice、Amount 读写交集。销售组织按请求的业务代码核真实映射，不从报价据点推导。cp6_quote_v1.document_plans、issued_documents 和 main_bp.use_receipts SELECT。I08 和更正后适用的 I18 需同连接保护；原件责任方另核其权限。Sales 提供方未接入，无订单表写权需求。|
+|Q23 新预览，BP 与 EST|[完整准入](../WP04-11/DELIVERY.md#历史用途和完整准入)及[条件来源逐表清单](../WP04-11/DELIVERY.md#受理续证和有条件的工程来源)按 Q28 分支。main_bp.scopes、use_writer_scopes、bases、base_grants、option_values、public.M_Base 均 SELECT 和 FOR SHARE，需要 UPDATE，分别可用 revision、primary_writer、base_cd、base_cd、code 与 M_Base 锁列权限。public.M_Staff SELECT 并复验行版本。读伙伴 heads、profile_revisions、relations，调用 main_bp.lock_use_scope、use_scope_held、use_scope_key、use_guards_ready 及 cp6_business_partner_identity_v1.payload。公开伙伴主表、身份表、财务和工程来源各 SHARE 或 SHARE ROW EXCLUSIVE 表锁需相应表级 UPDATE。运营图按 [WP04-41 运营图](../WP04-41/DELIVERY.md#丙段普通角色权限清单) 第 269–277 行逐表 UPDATE 取锁，单纯取锁不要求额外 SELECT。EST 有引用时查 cp6_estimate_price_v2.estimate_drafts、versions、calculation_runs、usages、controls、usage_corrections，按原件复核，不追加使用。|
+|Q23 受理、财务与审批增量|仅受理来源读 erp_integration.ic_inbox_v1、ic_slot_v1、ic_handoff_v1、ic_request_v1、ic_decision_v1、ic_intake_v1、ic_command_v1、ic_execution_v1、ic_result_v1 和 cp6_quote_v1.outbox。main_bp.mapping_slots、mapping_reverse_claims、mapping_use_guards、mapping_authorities 需 SELECT、UPDATE(tenant_id) 支持 FOR SHARE；映射版本、观察、身份、决定、事件和指定 mapping_renewals 只读。原接受使用续证时另核 customer.decide。不发布。财务依赖的 SHARE NOWAIT 亦需表级 UPDATE，bank_proof 内调 bank_material，汇率适用 gate、pin_context。审批 decisions、submissions 和 ready 逐层调用按 [WP04-41 间接路径](../WP04-41/DELIVERY.md#五条路径的函数视图和间接调用)，覆盖 decision、tasks、start、intake、binding、workflow_authoring 各模式，核 pg_trigger 和 to_regprocedure。|
+|Q23 追加及内层|仅 INSERT cp6_quote_v1.order_previews 的 tenant_id、quote_id、intent_id、intent_revision、plan_id、set_revision、plan_digest 和 cp6_main_owner_v1.operations 的计划与命令原件。调用 jsonb_populate_recordset。authority_gate 经 cp6_authentication_v1.before_change 及两层 acquire。延迟触发 cp6_location_rule_review_control_v1.command_complete、cp6_controlled_document_v1.availability_complete、cp6_requirement_impact_v1.complete，按 Owner 分流。内层 JSON、二进制和外键检查见 [提交和间接调用](../WP04-11/DELIVERY.md#提交和间接调用)。已安装触发器由数据库调用。无配额集合、订单、用途和 outbox 写入。|
+
+### 原 AC 与依赖边
+
+|原验收或依赖|覆盖和剩余出口|
+|---|---|
+|一报价合法分给多单，无重叠超量|本段仅证意图与计划不占量、全账补集和变化失效。丙段 Q24/I10 须复验资格、并发争用、同事务真实多单不超占。|
+|确认不二扣|本段未确认，丁段与 WP04-16 复核既有占用转换。|
+|取消未知不能释放|预览无释放权，未知、取消中、取消未知仍保占。丁段以 I11 验实际整单取消与未知结果。|
+|不按机会一单去重，不以部分释放冒充 I11|本段按准确意图和原行，不复用旧工厂。丙段核销售来源唯一，丁段核全量释放及页面。|
+|WP02-10、WP02-13 及余卡 WP02-13b|使用当前授权、外层共同事务、原号和审计。丙段随真实销售效果补持久交付。|
+|WP04-11、WP04-14|消费签发、接受、证据更正和采用清单。正式 Sales 证明、稳定行、新用途和同事务建单留丙。|
+|WP04-16、WP14-02、WP14-03、WP14-06、WP14-08、WP14-09|沿用本文件“直接依赖边”逐卡分工，分别保留确认、CRM 交接、多单计划、财务、撤权及恢复、旧写者与前滚验证。不解锁下游。|
+
+### 乙三验收与验证复用
+
+证据根为 `D:/CP6-test-artifacts/WP04-12/b3-20261230T183300Z/`，分组、退出码及逐项结果见 steps.log、test-list.txt、verified-tests.txt 和各组 results 下全部 TRX。每步经 WP0412-B3 重锁，Release 十项目 /m:2，构建后释放编译服务。单席串行，PostgreSQL 18 隔离库，端口区间 55850–55854，测试使用 --no-build、--jobs 1。T 指 [Q23 数据库用例](../../../../CP6.Tests/Erp/QuoteOrderPreviewPostgreSqlTests.cs)，U 指 [分配计算用例](../../../../CP6.Tests/Erp/FormalQuoteAllocationTests.cs)，新增前缀均为 WP0412B3_。
+
+|组|实测和原件|
+|---|---|
+|红态|red-routes 只跑新增动作断言，因路由不存在失败。red-denial 的 T:D6 只在销售方明确拒绝时失败，预期 409、实得 503。两组日志见各自 logs/p001.test.log 第 3–10 行。|
+|构建|red-build 通过。green-build 遇到 CS0833，审批与来源两个属性同名，改为 Approval 与 Pricing 后 candidate-build 通过。新增 D5、D6 后 probe-build 通过。分开校验销售证明与资格后 final-build 为 316 条警告、0 个错误。没有因测试写错而重编。|
+|preview-first|4 项通过。T:C1 双连接同空档各存一份计划，未提交不可见、无占量或订单、维持两份既有 BP 用途。新旧命令碰撞和撤写留读。T:D1 换证、旧计划失效、换证后另批直接准备、审批人失权。T:D2 缺完整门、证据和资格变化、审计失败整笔回滚。T:D3 普通组成员先切角色，Kestrel 实际 HTTP 核封闭输入、大写 UUID、原号字节、no-store、子键和字段撤销同体，以及缺 Sales 提供方的 503。|
+|preview-unit|26 项通过，含两套 ERP 权限清单和 5 项新增计算及原件核对。U:C2 验 0.335 × 3 得 0.34、0.33、0.33，中段复用仍 0.33。U:C3 同品不同原行、整批、200/201 段。U:C4 另一行改变和整份释放后，等额余额仍不匹配。另两项核跨 Owner 错主体、错版本字段、缺失和采用目录缺侧或重复。|
+|preview-last|2 项通过。T:D4 序列化失败后整笔重试、提交回包丢失查回、取消后不得使用。T:D5 错对象、弱标签、星号、列表和重复头，销售部门停用再启仍失效，另一连接抢先撤回来源后拒绝签发。|
+|qualified|final-build 后复验修改所及的销售证明判断和拒绝提示。p001 为 U 的销售证明用例，p002 为 T:D2、D5、D6，4 项通过，覆盖有效明确拒绝 409、过期 412、缺证及错 Owner 503，均无孤儿。前组其余输入与实际分支未变，复用通过原件。|
+|recovery、ledger|final-build 下 QuoteIssuePostgreSqlTests.Recovery 3 项和 QuoteAllocationStorePostgreSqlTests 4 项通过。覆盖旧原号、按版披露、范围变化、普通组及撤组、同根双序与保存点、双连接和损坏历史。|
+|current、decision|同一产物定向跑 QuoteAcceptanceRacePostgreSqlTests 8 项通过。包括双标签更正、丢提交回包、采用链回滚、普通成员、撤回和证据未证、过期、换版及客户冻结。|
+|intent-read、intent-history|同一产物复验乙二 B1–B4、D1、D2、D4 和 Source 共 8 项。包括新旧命令域碰撞、未提交隔离和审计回滚、提交未知与撤权、旧封套、版本更替、受理期限和普通成员 HTTP。|
+
+成功组共 59 次通过，按用例去重 56 项，零失败、零跳过。qualified 重验的 D2、D5、销售证明用例只各计一次。两份预期失败的红态和一次编译错误单列，不计入通过。各 TRX 汇总在 counts.txt。preview-unit 有一个旧权限用例名称被脱敏，按全组 26 项均执行且通过核数。原算法仅将结果类型公开以便返回，未变算术与旧迁移沿用甲段及乙一 A1、C1、C2 证据。
+
+已按影响选取接受竞态 8/32 和原意图 8/13，其他 24 项接受竞态和 5 项原意图未在本轮运行，不计通过。来源和外部决定使用原隔离夹具，模拟 Sales 证明仅在测试中接入。C2–C4 使用构造的数量、占用和释放历史，未执行真实释放。HTTP 为 Kestrel、隔离主体及权限适配器，Owner、数据库和成员组为实测，未跑完整 Program 登录链或生产最小权限组。无正式 Sales 建单、确认、取消、迁移、真实 CRM 采用、页面、全量、远端 Actions、推送或部署。

@@ -15,14 +15,17 @@ public sealed record QuoteIntentCancelInputV1(string Reason);
 public sealed record QuoteOrderIntentReadV1(Guid QuoteId, long VersionNo, Guid OrderIntentId, long Revision,
     string State, string ETag, string ClientIntentRef, QuoteIntentLineV1[] Lines);
 
-public sealed record QuoteIntentCommandV1(Guid CommandKey, string Action, QuoteOrderIntentReadV1 Intent);
+public sealed record QuoteIntentCommandV1(Guid CommandKey, string Action, QuoteOrderIntentReadV1 Intent,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] QuoteOrderSourcePreviewV1? Preview = null);
 
 internal sealed record QuoteIntentAttemptV1(Guid QuoteId, long? VersionNo, Guid? IntentId, Guid CommandKey,
-    string? IfMatch, string? IntentIfMatch, QuoteOrderIntentInputV1? Prepare, QuoteIntentCancelInputV1? Cancel)
+    string? IfMatch, string? IntentIfMatch, QuoteOrderIntentInputV1? Prepare, QuoteIntentCancelInputV1? Cancel,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] QuoteOrderSourcePreviewInputV1? Preview = null)
 {
-    internal string Action => IntentId.HasValue ? "CANCEL_INTENT" : "PREPARE_INTENT";
+    internal string Action => Preview != null ? "ORDER_SOURCE_PREVIEW" : IntentId.HasValue ? "CANCEL_INTENT" : "PREPARE_INTENT";
     internal string Route => $"/api/main/v1/quotations/{QuoteId:D}/" + (IntentId.HasValue
-        ? $"order-intents/{IntentId:D}/cancel" : $"versions/{VersionNo}/order-intents");
+        ? $"order-intents/{IntentId:D}/cancel" : Preview != null
+            ? $"versions/{VersionNo}/order-source-preview" : $"versions/{VersionNo}/order-intents");
 }
 
 internal sealed record QuoteIntentSubjectV1(Guid Tenant, Guid Environment, Guid QuoteId, Guid IntentId,
