@@ -130,6 +130,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await db.MigrateAsync();
         Assert.Equal("20270110110000_SpacePublicationDeliveryV1", (await db.GetAppliedMigrationsAsync()).Last());
         Assert.Equal(before, await Originals());
+        Assert.True(await db.SqlQueryRaw<bool>("""
+            SELECT indisvalid AND indisready AND indrelid='cp6_main_owner_v1.operations'::regclass AS "Value"
+            FROM pg_index WHERE indexrelid='cp6_main_owner_v1.space_delivery_history'::regclass
+            """).SingleAsync());
         foreach (var table in new[] { "deliveries", "delivery_attempts" })
         {
             var name = "cp6_space_publication_v1." + table;
@@ -278,13 +282,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             {
                 Assert.Null(await native.LookupDeliveryAsync(f.Input.SiteId, f.Input.ModelId, f.Input.VersionId,
                     seal.PublicationId, body.TargetId, "staged", null, default));
-                Assert.Equal(0, await f.H.Db.Database.SqlQueryRaw<int>("""
-                    SELECT count(*)::int AS "Value" FROM cp6_space_publication_v1.delivery_attempts
-                    """).SingleAsync());
+                Assert.Equal("0/0/0", await DeliveryCounts(f));
                 ++probes;
             }
             await Invisible();
             await tx.SaveAsync("after_attempt");
+            // 在子事务内真实写入待执行的日志。释放保存点也不能让它成为已提交登记。
+            Assert.Equal(1, await cmd.ExecuteNonQueryAsync());
+            await Invisible();
             await tx.ReleaseAsync("after_attempt");
             await Invisible();
             await tx.RollbackAsync("before_slot");
@@ -293,7 +298,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var problem = await Assert.ThrowsAsync<SpaceProblemException>(() =>
             f.Service.PrepareDeliveryAsync(seal.PublicationId, "staged", body, default));
         Assert.Equal(503, problem.StatusCode);
-        Assert.Equal(3, probes);
+        Assert.Equal(4, probes);
         Assert.Equal(0, await f.H.Db.Database.SqlQueryRaw<int>("""
             SELECT ((SELECT count(*) FROM cp6_space_publication_v1.deliveries) +
                 (SELECT count(*) FROM cp6_space_publication_v1.delivery_attempts) +

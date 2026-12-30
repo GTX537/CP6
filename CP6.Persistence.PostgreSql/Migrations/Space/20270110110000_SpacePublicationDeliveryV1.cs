@@ -71,6 +71,11 @@ public sealed class SpacePublicationDeliveryV1 : Migration
         DO $acl$
         DECLARE rel text; r record; recipient text; cols text;
         BEGIN
+          -- 归档缺行时没有尝试号可查。只索引交付日志的租户、发布与目标，兼容单独安装 Space 的库。
+          IF to_regclass('cp6_main_owner_v1.operations') IS NOT NULL THEN
+            CREATE INDEX space_delivery_history ON cp6_main_owner_v1.operations
+                (tenant_id,(object_ids[4]),(object_ids[5])) WHERE owner='Main.Space.SourceDeliver.v1';
+          END IF;
           FOR r IN SELECT DISTINCT a.grantee FROM pg_proc p,LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
             WHERE p.oid='cp6_space_publication_v1.require_delivery()'::regprocedure AND a.grantee<>p.proowner
           LOOP

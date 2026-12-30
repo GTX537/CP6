@@ -48,16 +48,30 @@ public sealed partial class SpacePublicationParticipant
     private sealed record FrozenTarget(Guid Delivery, byte[] Raw, string Sha, byte[] Snapshot, byte[] Metadata);
     private sealed record SnapshotProof(SpaceTargetPrecheckV1 Cut, SpaceTargetDefinitionV1 Definition);
     private sealed record ImageProof(string SnapshotDigest, string ContentDigest);
+    private sealed record SealIntentProof([property: JsonPropertyName("binding")] PublicationApprovalBinding Binding,
+        PublicationDecisionRef SourceDecisionRef);
 
     private async Task<DeliverySource> FrozenSourceAsync(Guid site, Guid model, Guid version, Guid publication,
-        Guid target, CancellationToken ct)
+        Guid target, CancellationToken ct, bool registered = false)
     {
         var seal = await ReadSealAsync(site, model, version, ct);
-        if (seal == null || seal.Publication != publication) throw Hidden();
+        if (seal == null || seal.Publication != publication) throw registered ? Unavailable() : Hidden();
+        // 新请求先核对封存的唯一目标。错误子键不能借另一个目标的原件故障探知登记状态。
+        if (!registered && await db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS(SELECT FROM cp6_space_publication_v1.targets
+                WHERE tenant_id={Tenant} AND publication_id={publication} AND target_id<>{target}
+                    AND recorded_xact IS DISTINCT FROM pg_current_xact_id_if_assigned()) AS "Value"
+            """).SingleAsync(ct)) throw Hidden();
         var result = await VerifyOriginalAsync(seal, ct);
+        var proof = Decode<SealIntentProof>(seal.Intent);
         var approval = Decode<PublicationApproval>(seal.Approval);
-        if (approval.Binding?.Targets is not [var basis] || basis == null) throw Unavailable();
-        if (basis.TargetId != target) throw Hidden();
+        var binding = proof.Binding;
+        if (binding?.Targets is not [var basis] || basis == null || binding.Identity == null || binding.Frontier == null ||
+            binding.TenantId != Tenant || binding.SiteId != site || binding.ModelId != model ||
+            binding.Identity.VersionId != version || binding.Identity.PublicationId != publication ||
+            proof.SourceDecisionRef == null || approval.Decision != proof.SourceDecisionRef ||
+            !Encode(binding).AsSpan().SequenceEqual(Encode(approval.Binding))) throw Unavailable();
+        if (basis.TargetId != target) throw registered ? Unavailable() : Hidden();
         var stored = await db.Database.SqlQuery<FrozenTarget>($"""
             SELECT o.delivery_id AS "Delivery",t.raw AS "Raw",t.raw_sha AS "Sha",
                 t.snapshot AS "Snapshot",t.metadata AS "Metadata"
@@ -68,7 +82,10 @@ public sealed partial class SpacePublicationParticipant
             """).SingleOrDefaultAsync(ct) ?? throw Unavailable();
         var metadata = Decode<ImageProof>(stored.Metadata);
         var snapshot = Decode<SnapshotProof>(stored.Snapshot);
-        if (metadata.SnapshotDigest != Digest(stored.Snapshot) ||
+        var snapshotDigest = Digest(stored.Snapshot);
+        if (metadata.SnapshotDigest != snapshotDigest ||
+            binding.SourceIntentDigest != ApprovalIntentDigest(binding.Identity, binding.Frontier, basis,
+                snapshotDigest, result.ManifestDigest, result.MemberManifestDigest) ||
             snapshot.Cut is not { State: "READY", Action: "ADOPT", Members: { Length: > 0 } } cut ||
             cut.OperationId == Guid.Empty || cut.WarehouseId == Guid.Empty || stored.Delivery == Guid.Empty ||
             cut.TargetId != target || !SpaceAdoptionWireV1.Hash(cut.CutDigest) || cut.CutDigest != basis.CutDigest ||
