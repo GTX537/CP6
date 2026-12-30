@@ -22,6 +22,10 @@ public sealed partial class SpacePublicationFreezeService
     private static SpaceProblemException DeliveryProblem(OrderPriceCorrectionException error) => error.Status switch
     {
         403 or 404 => Hidden(),
+        503 when error.Message == "TECHNICAL_RETRY" => new(error.Message, 503,
+            "本次操作已回滚，请保留原编号和原请求重试。", recoveryAction: "retry-same-request", retryable: true),
+        412 when error.Message == "RECOVERY_VERSION_STALE" => new(error.Message, 412,
+            "尝试修订或可办步骤已变更，请重新核对交付进度。", recoveryAction: "lookup-original"),
         409 when error.Message == "SOURCE_DELIVERY_AUTHORIZATION_INVALID" => new(error.Message, 409,
             "交付授权已失效，请重新授权后再办理。", recoveryAction: "reauthorize"),
         412 when error.Message == "SOURCE_DELIVERY_REVISION_STALE" => new(error.Message, 412,
@@ -44,13 +48,14 @@ public sealed partial class SpacePublicationFreezeService
     };
 
     private Task<T> DeliveryReadAsync<T>(Guid id, bool byDeliveryId,
-        Func<SpacePublicationParticipant, SpaceModel, SpaceModelVersion, Task<T>> read, CancellationToken ct) =>
+        Func<SpacePublicationParticipant, SpaceModel, SpaceModelVersion, Task<T>> read, CancellationToken ct,
+        bool beforeDeliveryWrite = false) =>
         RunAsync(id, false, async (_, native, model, version) =>
         {
             try { return await read(native, model, version); }
             catch (OrderPriceCorrectionException error) { throw DeliveryProblem(error); }
             catch (JsonException) { throw DeliveryUnavailable(); }
-        }, ct, publication: !byDeliveryId, delivery: byDeliveryId, seal: true);
+        }, ct, publication: !byDeliveryId, delivery: byDeliveryId, seal: true, beforeDeliveryWrite: beforeDeliveryWrite);
 
     public Task<PublicationDeliveryResult> DeliveryAsync(Guid id, CancellationToken ct) =>
         DeliveryReadAsync(id, true, (native, model, version) =>
@@ -79,7 +84,7 @@ public sealed partial class SpacePublicationFreezeService
                 request.TargetId, key, request, ct);
             if (prior == null) await native.RequireAsync(execution.ActorId, true, ct, seal: true);
             return (model.SiteId, model.Id, Version: version.Id, Prior: prior);
-        }, ct);
+        }, ct, beforeDeliveryWrite: true);
         if (start.Prior != null) return start.Prior;
         if (request.ExpectedPublicationDigest is not { Length: 64 } ||
             !request.ExpectedPublicationDigest.All(char.IsAsciiHexDigitLower) ||

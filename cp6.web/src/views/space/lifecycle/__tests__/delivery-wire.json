@@ -1,0 +1,32 @@
+{
+  "publicationId": "aaaaaaaa-aaaa-4aaa-8aaa-000000000003",
+  "targetId": "aaaaaaaa-aaaa-4aaa-8aaa-000000000004",
+  "deliveryId": "aaaaaaaa-aaaa-4aaa-8aaa-000000000005",
+  "attemptId": "aaaaaaaa-aaaa-4aaa-8aaa-000000000007",
+  "attemptRevision": 1,
+  "operationKey": "aaaaaaaa-aaaa-4aaa-8aaa-000000000010",
+  "requestDigest": "a5f631edc54d7d61f30743077fbbaa41ef1fbac5d468e8c17ddb8ac0acc0ed60",
+  "intentDigest": "2222222222222222222222222222222222222222222222222222222222222222",
+  "consumerLocator": {
+    "warehouseId": "aaaaaaaa-aaaa-4aaa-8aaa-000000000009",
+    "operationId": "aaaaaaaa-aaaa-4aaa-8aaa-000000000008",
+    "precheckId": "aaaaaaaa-aaaa-4aaa-8aaa-000000000011",
+    "alias": "space:aaaaaaaa-aaaa-4aaa-8aaa-000000000003"
+  },
+  "storageLocator": "cp6_space_publication_v1.deliveries/aaaaaaaa-aaaa-4aaa-8aaa-000000000012/aaaaaaaa-aaaa-4aaa-8aaa-000000000005",
+  "raw": "Zml4ZWQ=",
+  "rawSha": "992a93455c71fedd36ac9bbc439952c041cf61445958472af479269b8d873513",
+  "byteLength": 5,
+  "contentDigest": "3333333333333333333333333333333333333333333333333333333333333333",
+  "semanticDigest": "4444444444444444444444444444444444444444444444444444444444444444",
+  "transportState": "HOLD_OWNER_GATE",
+  "operationKind": "SOURCE_DELIVER",
+  "targetKey": "source-delivery:aaaaaaaa-aaaa-4aaa-8aaa-000000000003:aaaaaaaa-aaaa-4aaa-8aaa-000000000004",
+  "expectedAttemptRevision": 1,
+  "wmsResult": null,
+  "wmsAdoption": "UNKNOWN",
+  "errorCode": null,
+  "originalResultAvailable": false,
+  "allowedSteps": [],
+  "semanticVersion": "wms-intent-v1"
+}

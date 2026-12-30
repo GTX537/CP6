@@ -34,6 +34,7 @@ const labels = {
   conflict: ['封存意图冲突，请核对原件后重新预览。', 'Conflicting intent. Review the original and preview again.'],
   keyConflict: ['编号与请求冲突，请按原编号查回核对。', 'Request conflict. Look up the original number.'],
   restricted: ['访问受限或找不到记录，请核对读取权限。', 'Access restricted or record not found. Check read access.'],
+  signIn: ['登录已失效，请重新登录后再查原编号。', 'Sign in again to check the original request.'],
   stale: ['内容或预览已变化，请刷新版本后重新预览。', 'The preview or content changed. Refresh and preview again.'],
   frozen: ['版本已冻结，请查阅原件。', 'Version frozen. Check the original.'],
   unresolved: ['存在结果未知的内容修改，请先核实。', 'Resolve outstanding edits first.'],

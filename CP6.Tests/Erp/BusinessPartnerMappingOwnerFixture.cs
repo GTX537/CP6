@@ -129,12 +129,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             corrections[account] = (review, trust);
         }
 
-        internal static async Task<MappingOwnerFixture> Start(Guid tenant, string legal = OrderPriceCorrectionPostgreSqlTests.MappingLegal)
+        internal static async Task<MappingOwnerFixture> Start(Guid tenant, string legal = OrderPriceCorrectionPostgreSqlTests.MappingLegal,
+            int port = 0)
         {
             var fixture = new MappingOwnerFixture(tenant, legal);
             var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { EnvironmentName = "Development", Args = [] });
             builder.Logging.ClearProviders();
-            builder.WebHost.ConfigureKestrel(server => server.Listen(IPAddress.Loopback, 0));
+            builder.WebHost.ConfigureKestrel(server => server.Listen(IPAddress.Loopback, port));
             fixture.bridge = builder.Build();
             fixture.bridge.MapPost("/internal/crm/v1/account-identities/read", (HttpContext ctx) => fixture.Read(ctx, "ACCOUNT_IDENTITY"));
             fixture.bridge.MapPost("/internal/crm/v1/account-erp-mapping-projections/read", (HttpContext ctx) => fixture.Read(ctx, "CRM_PROJECTION"));
