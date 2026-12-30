@@ -19,6 +19,28 @@ public sealed partial class BusinessPartnerWorkspaceV1
     private sealed record RenewalAttempt(BpMappingRenewalV1? Original, RenewalPlan? Plan);
     private sealed record RenewalEnvelope(BpMappingRenewalV1 Proof, MappingAccount Observation);
 
+    // 对外只回显原请求坐标和可选用的证明，不披露签认材料、范围或其他主体的记录。
+    private static HttpResult RenewalReceipt(BpMappingRenewalV1 proof)
+    {
+        var command = proof.Binding.Command;
+        return new(new
+        {
+            command.CommandId, command.LegalEntityKey, command.AccountId, command.BpId,
+            mappingRevision = Revision(command.Revision), command.SemanticHash, proof.ProofId, proof.ExpiresAt
+        });
+    }
+
+    public async Task<HttpResult> RenewMapping(JsonElement body, string? commandId, CancellationToken ct)
+    {
+        var fields = Exact(body, "legalEntityKey", "accountId", "bpId", "mappingRevision", "semanticHash");
+        var command = new BpMappingRenewalCommandV1(ParseId(commandId), LegalKey(Token(fields["legalEntityKey"], 64)),
+            Uuid(fields["accountId"]), Uuid(fields["bpId"]), Version(fields["mappingRevision"]), Digest(fields["semanticHash"]));
+        return RenewalReceipt(await RenewMappingAsync(command, ct));
+    }
+
+    public async Task<HttpResult> ReadMappingRenewal(string? legal, string commandId, CancellationToken ct) =>
+        RenewalReceipt(await RecoverMappingRenewalAsync(LegalKey(legal), ParseId(commandId), ct));
+
     internal Task<BpMappingRenewalV1> RecoverMappingRenewalAsync(string legal, Guid commandId, CancellationToken ct = default) =>
         RenewalDisclosure(() => owner.ExecuteAsync(Resource, CommandRead, false, async (access, token) =>
         {

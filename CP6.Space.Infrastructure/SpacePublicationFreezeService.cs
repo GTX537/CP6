@@ -116,7 +116,7 @@ public sealed partial class SpacePublicationFreezeService(SpaceContext space, IS
 
     private async Task<T> RunAsync<T>(Guid id, bool write,
         Func<IServiceProvider, SpacePublicationParticipant, SpaceModel, SpaceModelVersion, Task<T>> body, CancellationToken ct,
-        bool publication = false, bool seal = false)
+        bool publication = false, bool seal = false, bool delivery = false)
     {
         if (execution.IsExternal || execution.ActorId == Guid.Empty || execution.TenantId == Guid.Empty ||
             execution.TenantId != space.CurrentTenantId) throw Hidden();
@@ -135,7 +135,8 @@ public sealed partial class SpacePublicationFreezeService(SpaceContext space, IS
                 await using var enlist = await core.Database.UseTransactionAsync(tx.GetDbTransaction(), ct);
                 var native = services.GetRequiredService<SpacePublicationParticipant>();
                 await native.RequireAsync(execution.ActorId, write, ct);
-                var versionId = publication ? await native.VersionForPublicationAsync(id, ct) : id;
+                var versionId = delivery ? await native.VersionForDeliveryAsync(id, ct) :
+                    publication ? await native.VersionForPublicationAsync(id, ct) : id;
                 var pair = await (from v in space.Versions.AsNoTracking()
                     join m in space.Models.AsNoTracking() on v.ModelId equals m.Id
                     where v.Id == versionId && v.TenantId == execution.TenantId && m.TenantId == execution.TenantId

@@ -68,7 +68,7 @@ public sealed partial class CommercialIntakeService
         // 停止沿用原封版金额。过期、失效的旧价格不需要重新取得前向资格。
         var stopping = stopTo != null;
         if (stopping && (issue || accept || (stopFrom, stopTo) is not
-            (("ISSUED", "REJECTED") or ("DRAFT" or "ISSUED" or "ACCEPTED" or "WITHDRAWN", "WITHDRAWN"))))
+            (("WITHDRAWN", "ACCEPTED") or ("ISSUED", "REJECTED") or ("DRAFT" or "ISSUED" or "ACCEPTED" or "WITHDRAWN", "WITHDRAWN"))))
             throw Failure("CONTRACT_INVALID");
         var totals = stopping ? state.Version?.Content.Totals ?? throw Failure("ORIGINAL_UNPROVEN")
             : FormalQuoteRulesV1.Calculate(state.Body, prices, at);

@@ -3813,6 +3813,7 @@
     "20270106100000_TransferManagedMoveV1",
     "20270106110000_QuoteAcceptanceFactV1",
     "20270107100000_QuoteDecisionStopV1",
+    "20270108100000_QuoteAcceptanceCorrectionV1",
     "20270110100000_GoodsReceiptResumeIndexV1"
   ]
 }

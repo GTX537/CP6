@@ -60,6 +60,7 @@ export function useReportAnalytics() {
     'wms-report-center:analytics.aggregate','wms-report-center:analytics.evidence'].every(k => permissions.has(k)))
   const historical = computed(() => permissions.has('wms-report-center:analytics.history'))
   const canExport = computed(() => permissions.has('wms-report-center:export'))
+  const definition = ref<AnalyticsRequest['definition']>('STOCK_POSITION/1')
   const poolText = ref(''), mode = ref<Mode>('CURRENT'), when = ref(''), previous = ref(''), cut = ref('')
   const lookup = ref(''), busy = ref(false), notice = ref(''), recovery = ref<Recovery>('check')
   const pending = shallowRef<Pending | null>(null), context = shallowRef<UseContext | null>(null)
@@ -100,6 +101,7 @@ export function useReportAnalytics() {
     other = null
     unreadable.value = false
     recovery.value = 'check'
+    definition.value = 'STOCK_POSITION/1'
     poolText.value = cut.value = previous.value = when.value = lookup.value = ''
     context.value = null
     invalidate()
@@ -123,7 +125,7 @@ export function useReportAnalytics() {
     if (!validContext(context.value,normalize(cut.value),pools.value)) context.value = null
     invalidate()
   }, {flush:'sync'})
-  watch([mode,when,previous],invalidate,{flush:'sync'})
+  watch([definition,mode,when,previous],invalidate,{flush:'sync'})
 
   // 活动编号、另一份草稿和待查列表一次写入。清空后只留随机版本，识别另一页已办完的情形。
   function save(operation: Pending | null, state: Recovery, companion: Companion | null, list: Pending[]) {
@@ -264,6 +266,7 @@ export function useReportAnalytics() {
   function fillDraft(op: Pending) {
     if (op.resource === 'reports') {
       const body = op.body
+      definition.value = body.definition
       mode.value = body.mode
       poolText.value = body.poolIds.join(', ')
       cut.value = body.context?.cutId ?? ''
@@ -343,7 +346,7 @@ export function useReportAnalytics() {
       ? originalTime && Date.parse(originalTime) === selected.getTime() ? originalTime : selected.toISOString()
       : null
     return {
-      definition: 'STOCK_POSITION/1', mode: mode.value, poolIds: pools.value,
+      definition: definition.value, mode: mode.value, poolIds: pools.value,
       asOf: mode.value === 'CURRENT' ? null : asOf,
       originalOperationId: mode.value === 'ORIGINAL_KNOWN' ? normalize(previous.value) : null, context: context.value,
     }
@@ -504,6 +507,7 @@ export function useReportAnalytics() {
       if (!op || !canDefer.value) return
       clearRecord([...waiting.value,op])
       if (op.resource === 'reports') {
+        definition.value = 'STOCK_POSITION/1'
         mode.value = 'CURRENT'
         poolText.value = cut.value = previous.value = when.value = ''
         context.value = null
@@ -661,7 +665,7 @@ export function useReportAnalytics() {
     window.removeEventListener(AUTH_EVENT, identity)
     window.removeEventListener('storage', storageChanged)
   })
-  return { ready,restore,canDefer,defer,waiting,recheck,canRead,poolText,mode,when,previous,cut,lookup,context,notice,busy,pending,page,file,recovery,
+  return { ready,restore,canDefer,defer,waiting,recheck,canRead,definition,poolText,mode,when,previous,cut,lookup,context,notice,busy,pending,page,file,recovery,
     allowed,historical,canExport,editable,mayRecover,canResolve,resolveRegistration,
     selectContext,create,recover,open,turn,generate,download,reason }
 }
