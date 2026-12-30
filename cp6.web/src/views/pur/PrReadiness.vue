@@ -6,7 +6,7 @@
           <span v-if="report">{{ t('第') }} {{ report.businessRevision }} {{ t('版') }}</span>
         </h3>
         <p v-if="report">{{ report.legalEntityKey }} · {{ report.siteKey }} · {{ report.requestDate }} ·
-          {{ t(report.sourceKind === 'PLAN' ? '计划来源' : '人工来源') }}</p>
+          {{ t(report.sourceKind === 'PLAN' ? '计划来源' : report.sourceKind === 'RESTRUCTURE' ? '拆合来源' : '人工来源') }}</p>
       </div>
       <button type="button" data-test="refresh-readiness" :disabled="loading" @click="load">
         {{ t(loading ? '正在核对' : '刷新申请') }}
@@ -21,6 +21,8 @@
         <strong>{{ t(report.canSubmit ? '可校验送审' : '尚不能送审') }}</strong>
         <ul><li v-for="code in report.blockers" :key="code">{{ reason(code) }}</li></ul>
       </div>
+      <PrMovement v-if="report.rowVersion" :pr-id="report.prId" :revision="report.businessRevision"
+        :row-version="report.rowVersion" :state="report.documentState" />
       <PrDecision :pr-id="report.prId" :revision="report.businessRevision" :row-version="report.rowVersion" />
       <PrRevision :pr-id="report.prId" :revision="report.businessRevision" :row-version="report.rowVersion"
         :issues="report.lines.flatMap(l => l.blockers.map(code => ({ prLineId:l.prLineId, code })))" />
@@ -86,6 +88,7 @@ import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import http from '@/api/http'
 import PrRevision from './PrRevision.vue'
 import PrDecision from './PrDecision.vue'
+import PrMovement from './PrMovement.vue'
 import { reviewReasons } from './prRevision'
 
 interface Source {
@@ -100,7 +103,7 @@ interface Line {
   blockers: string[]
 }
 interface Report {
-  prId: string; prNo: string; businessRevision: string; documentState: string; approval: string; sourceKind: 'PLAN' | 'MANUAL'
+  prId: string; prNo: string; businessRevision: string; documentState: string; approval: string; sourceKind: 'PLAN' | 'MANUAL' | 'RESTRUCTURE'
   legalEntityKey: string; siteKey: string; requestDate: string; rowVersion?: string; canSubmit: boolean; blockers: string[]; lines: Line[]; asOf: string
 }
 
@@ -154,7 +157,7 @@ function present(value: unknown) { return typeof value === 'string' && value.tri
 function quantity(value: unknown) { return typeof value === 'string' && /^\d{1,13}\.\d{8}$/.test(value) }
 function valid(result: Report, id: string) {
   if (!result || uuid(result.prId) !== id || !present(result.prNo) || !/^[1-9]\d*$/.test(result.businessRevision)
-    || typeof result.canSubmit !== 'boolean' || !['PLAN', 'MANUAL'].includes(result.sourceKind)
+    || typeof result.canSubmit !== 'boolean' || !['PLAN', 'MANUAL', 'RESTRUCTURE'].includes(result.sourceKind)
     || !Array.isArray(result.blockers) || result.canSubmit !== !result.blockers.length || !result.blockers.every(present)
     || !Array.isArray(result.lines) || !result.lines.length) return false
   const ids = new Set<string>()

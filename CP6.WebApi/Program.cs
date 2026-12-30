@@ -2776,6 +2776,7 @@ using (var scope = app.Services.CreateScope())
     CP6.WebApi.Seed.PurPermissionSeed.EnsureSeeded(db);
     CP6.WebApi.Seed.PurPermissionSeed.EnsureRfqRevisionActions(db);
     CP6.WebApi.Seed.PurPermissionSeed.EnsureGoodsReceiptProviderActions(db);
+    CP6.WebApi.Seed.PurPermissionSeed.EnsurePrMovementActions(db);
 
     // 逐租户登记 Plan/Pub 动作并授权管理员角色，含独立的计划策略冻结动作。
     // 真相源 docs/seeds/planpub-permission-keys.md §六 次硬前置②；须置于 Plan 菜单 + 731/732 MenuKey 之后（RoleAction 挂锚定 MenuId 731/732/113/112，Pub 112/113 :1008 全局回填已就位）。Attachment 三端点组件豁免不入种子。

@@ -78,7 +78,11 @@ public sealed partial class PurchaseRequestSourceOwner
             SELECT r.body AS "Body",r.digest::text AS "Digest",
               coalesce(c.subject,h.creator) AS "Creator",coalesce(c.recorded_at,h.created_at) AS "Created"
             FROM cp6_main_owner_v1.pr_revisions r JOIN cp6_main_owner_v1.pr_heads h USING(tenant_id,pr_id)
-            LEFT JOIN cp6_main_owner_v1.pr_changes c ON c.tenant_id=r.tenant_id AND c.pr_id=r.pr_id AND c.revision=r.revision AND c.kind='REVISE'
+            LEFT JOIN LATERAL (
+              SELECT subject,recorded_at FROM cp6_main_owner_v1.pr_changes c WHERE c.tenant_id=r.tenant_id AND c.pr_id=r.pr_id
+                AND ((c.revision=r.revision AND c.kind='REVISE') OR (c.revision=r.revision-1 AND c.kind IN ('RESTRUCTURE','CANCEL','CANCEL_LINE')))
+              ORDER BY c.revision DESC LIMIT 1
+            ) c ON true
             WHERE r.tenant_id={Tenant} AND r.pr_id={pr} AND r.revision={n}
             """).SingleOrDefaultAsync(t) ?? throw Error("NOT_FOUND",404);
         var data = JsonSerializer.Deserialize<Dictionary<string,JsonElement>>(row.Body)!;
@@ -143,8 +147,9 @@ public sealed partial class PurchaseRequestSourceOwner
         if (h.Revision>1 && ApprovalSource!=null)
             separated.UnionWith(await db.Database.SqlQuery<Guid>($"""
                 SELECT subject AS "Value" FROM cp6_main_owner_v1.pr_changes
-                WHERE tenant_id={Tenant} AND pr_id={f.Pr} AND kind='REVISE' AND revision<={h.Revision}
-                  AND revision>COALESCE((SELECT max(revision) FROM cp6_main_owner_v1.pr_application_receipts
+                WHERE tenant_id={Tenant} AND pr_id={f.Pr} AND kind IN ('REVISE','CANCEL_LINE','RESTRUCTURE')
+                  AND revision+CASE WHEN kind='REVISE' THEN 0 ELSE 1 END<={h.Revision}
+                  AND revision+CASE WHEN kind='REVISE' THEN 0 ELSE 1 END>COALESCE((SELECT max(revision) FROM cp6_main_owner_v1.pr_application_receipts
                     WHERE tenant_id={Tenant} AND pr_id={f.Pr} AND decision='APPROVED' AND application='APPLIED'),0)
                 """).ToArrayAsync(ct));
         var request=new PrApprovalRequest(Tenant,a.Environment,f.Pr,starter??a.Actor.UserId,h.Creator,Binding(f.Pr,h.Revision,h.Body).Subject,lines,
@@ -201,7 +206,7 @@ public sealed partial class PurchaseRequestSourceOwner
     }
 
     private async Task<Appraisal> Review(Access a,Frame f,CancellationToken ct) =>
-        await Assess(a,f,await Options(f.Grant,ct),f.Head.Kind=="PLAN" ? await CheckPlanRegistry(a,f.Grant,f.Pr,ct) : null,ct);
+        await Assess(a,f,await Options(f.Grant,ct),f.Head.Kind=="MANUAL" ? null : await CheckPlanRegistry(a,f.Grant,f.Pr,ct),ct);
 
     internal Task<JsonElement> Validation(Guid pr,bool context,CancellationToken ct) => Run(null,false,async (a,t) =>
     {
@@ -222,7 +227,11 @@ public sealed partial class PurchaseRequestSourceOwner
                 actions=canSubmit ? new[]{"SUBMIT"} : [],asOf=Now(clock.GetUtcNow()) });
         }
         return Element(new { prId=pr,subject.BusinessRevision,rowVersion,subject.ContentDigest,documentState=f.Head.State,
-            canSubmit, validForSubmit=canSubmit, validForRestructure=false,validForConversion=false,check.Blockers,check.Warnings,
+            canSubmit,validForSubmit=canSubmit,validForRestructure=Movable(f) && f.Grant.Draft && Can(a,"restructure")
+                && Can(a,"source.read") && Can(a,"history.read") && a.FieldDecision.Fields["Request"].CanWrite
+                && a.FieldDecision.Fields["Source"].CanWrite && !check.Blockers.Any(b=>b.StartsWith("SOURCE_",StringComparison.Ordinal)
+                    || b.StartsWith("SHARE_",StringComparison.Ordinal) || b is "ESTIMATE_STALE" or "SUPPLIER_STALE" or "DATE_UNKNOWN"),
+            validForConversion=false,check.Blockers,check.Warnings,
             issues=check.Lines.SelectMany(l=>l.GetProperty("blockers").EnumerateArray().Select(code=>new { prLineId=l.GetProperty("prLineId"),code })),
             sourceLedgerDigest=check.Ledger,checkedAt=Now(clock.GetUtcNow()),isExecutionPermit=false });
     },ct);

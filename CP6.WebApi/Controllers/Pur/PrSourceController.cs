@@ -40,7 +40,11 @@ public sealed class PrSourceController : ControllerBase
     [HttpGet("/api/pur/pr/v1/commands/{commandId:guid}")]
     public Task<IActionResult> Original(Guid commandId, CancellationToken ct, [FromQuery] Guid? prId=null) =>
         prId is { } pr
-            ? Reply(async () => PrIntakeWire.Element(new { kind="COMMAND",result=await Owner.ChangeOriginal(pr,commandId,ct) }),hideUnreadable:true)
+            ? Reply(async () =>
+            {
+                var result=await Owner.ChangeOriginal(pr,commandId,ct);
+                return PrIntakeWire.Element(new { kind=result.TryGetProperty("headResults",out _)?"RESTRUCTURE":"COMMAND",result });
+            },hideUnreadable:true)
             : Reply(async () => PrIntakeWire.Element(new { kind="COMMAND",result=await Owner.ByCommand(commandId,null,ct) }));
 
     [HttpGet("/api/pur/pr/v1/requests/{prId:guid}/revisions/{revision}")]
@@ -58,6 +62,22 @@ public sealed class PrSourceController : ControllerBase
     [HttpGet("/api/pur/pr/v1/requests/{prId:guid}/approval-view")]
     public Task<IActionResult> ApprovalView(Guid prId,CancellationToken ct) =>
         Reply(()=>Owner.ApprovalView(prId,ct),hideUnreadable:true);
+
+    [HttpPost("/api/pur/pr/v1/requests/{prId:guid}/restructure/preview")]
+    public Task<IActionResult> Preview(Guid prId,[FromBody] JsonElement body,CancellationToken ct) =>
+        Reply(()=>Owner.Preview(prId,body,ct),hideUnreadable:true);
+
+    [HttpPost("/api/pur/pr/v1/requests/{prId:guid}/restructure/confirm")]
+    public Task<IActionResult> Confirm(Guid prId,[FromBody] JsonElement body,CancellationToken ct) =>
+        Reply(()=>Owner.Confirm(prId,Request.Headers["Idempotency-Key"].ToString(),body,ct),hideUnreadable:true,movement:true);
+
+    [HttpPost("/api/pur/pr/v1/requests/{prId:guid}/cancel")]
+    public Task<IActionResult> Cancel(Guid prId,[FromBody] JsonElement body,CancellationToken ct) =>
+        Reply(()=>Owner.Cancel(prId,Request.Headers["Idempotency-Key"].ToString(),body,ct),hideUnreadable:true,movement:true);
+
+    [HttpGet("/api/pur/pr/v1/requests/{prId:guid}/source-ledger")]
+    public Task<IActionResult> SourceLedger(Guid prId,CancellationToken ct) =>
+        Reply(()=>Owner.SourceLedger(prId,ct),hideUnreadable:true);
 
     [HttpPost("/api/pur/pr/v1/requests/{prId:guid}/withdraw")]
     public Task<IActionResult> Withdraw(Guid prId,[FromBody] JsonElement body,CancellationToken ct) =>
@@ -77,7 +97,12 @@ public sealed class PrSourceController : ControllerBase
 
     [HttpPost("/api/pur/pr/v1/requests/{prId:guid}/commands/{commandId:guid}/check")]
     public Task<IActionResult> Check(Guid prId,Guid commandId,[FromBody] JsonElement body,CancellationToken ct) =>
-        Reply(()=>body.ValueKind==JsonValueKind.Object && body.TryGetProperty("blockedReceiptId",out _)
+        Reply(()=>body.ValueKind==JsonValueKind.Object && body.TryGetProperty("previewToken",out _)
+            ? Owner.Confirm(prId,commandId.ToString("D"),body,ct,true)
+            : body.ValueKind==JsonValueKind.Object && body.TryGetProperty("expectedRowVersion",out _)
+                && !body.TryGetProperty("content",out _) && !body.TryGetProperty("policyLocator",out _)
+            ? Owner.Cancel(prId,commandId.ToString("D"),body,ct,true)
+            : body.ValueKind==JsonValueKind.Object && body.TryGetProperty("blockedReceiptId",out _)
             ? Owner.VoidRound(prId,commandId.ToString("D"),Request.Headers.IfMatch.ToString(),body,ct,true)
             : Request.Headers.ContainsKey("If-Match")
             ? Owner.Withdraw(prId,commandId.ToString("D"),Request.Headers.IfMatch.ToString(),body,ct,true)
@@ -174,13 +199,15 @@ public sealed class PrSourceController : ControllerBase
         return await body(new(tenant,issuer,client,jti,DateTimeOffset.FromUnixTimeSeconds(expires)));
     },created);
 
-    private async Task<IActionResult> Reply(Func<Task<JsonElement>> work, bool created = false, bool hideUnreadable = false, bool complete = false, bool machine = false)
+    private async Task<IActionResult> Reply(Func<Task<JsonElement>> work, bool created = false, bool hideUnreadable = false, bool complete = false, bool machine = false, bool movement = false)
     {
         Response.Headers.CacheControl="no-store";
         try
         {
             var result = await work();
-            var status = machine ? Response.StatusCode : created && result.GetProperty("outcome").GetString() is "UNKNOWN" or "PENDING" ? 202
+            var command=movement && result.TryGetProperty("headResults",out _) ? result.GetProperty("command") : result;
+            var status = machine ? Response.StatusCode : (created || movement) && command.GetProperty("outcome").GetString() is "UNKNOWN" or "PENDING" ? 202
+                : created && command.TryGetProperty("effect",out var effect) && effect.GetString() is "CANCELLED" or "LINES_CANCELLED" or "SHARES_RELEASED" ? 200
                 : created && !result.GetProperty("replayed").GetBoolean() ? 201 : 200;
             return new JsonResult(result) { StatusCode = status };
         }

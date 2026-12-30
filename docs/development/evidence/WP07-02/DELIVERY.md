@@ -249,3 +249,96 @@ DEV-2 的 WP07-02x 从 `7f45bb27e43d2619c988540127c930a5d9b1846f` 接续，仅�
 升版阻断后重放同一回执，申请仍为 SUBMITTED，业务版本和控制值未变。作废后，若 v2 仅允许 BOX，原 EA 申请仍报 SOURCE_POLICY_MISMATCH。隔离样本补登记 v2 的可用 EA 选项后，修订再送成功，新轮引用 v2，原送审字节不变。只升版号也须另起一轮。驳回、撤回和作废不要求原采购政策仍为现行版。
 
 现行版由原送审人在该租户、法人和基地的政策登记证明，不能从历史选项推断。未接入真实政策维护和 OA 服务，未验证生产授权行的维护与切换时序。未改迁移或页面，未跑页面及全量回归。作废后页面提示、同版再送与 OA 版本查询、超时驳回及撤权后查回仍按前次复核留待后续处理。原验收出口不变。
+
+## 丙段 · 拆分合并、取消和来源账
+
+DEV-4 从 Main `aba658b36543105820b8e8cfeced9be968a4a1e4` 开工，已含乙二 #1600。只办理已登记来源的采购申请。拆合、取消和来源读各自登记，角色须另授。原建单、计划分配、OA 决定、旧审批回执、采购订单和旧 DTO 均不改写。本段不创建采购订单，不配置实际审批方、计划返还方和跨 Owner 无效果证明方。
+
+### 验收和操作出路
+
+|原验收|可办理的状态与结果|阻断时的出路和证据|
+|---|---|---|
+|005|旧缺料、工单沿原数据范围查历史。只有来源单号时不据此创建 Grant。|来源负责人补齐登记与批准原件再办。A1、A3 核旧合同、可见旧单和不可读子键。|
+|019、022、049|DRAFT、REJECTED、APPROVED 且参与叶全为 F。经办人提交全部源头、行、目标和每份分配。预览留规范输入输出、主体、有效授权摘要、到期和控制，目标新号为空。|法人、站点、申请人、部门、物料、用途、技术、单位、估价及硬日期不兼容，按字段路径更正。换算不能精确表示则调整分配。到期、换版、异体、已耗须分别查原号或重新预览。B1–B4、C1–C2。|
+|020、021、024、051、054、057|确认按预览分配。父仅留历史。保留头增加修订转 DRAFT/STALE，新头 DRAFT/NOT_SUBMITTED，合并原头 SUPERSEDED_BY_MERGE/STALE。重启、丢回包、同号和原号查询均回同一目标映射。|新头按原根回读计划原件和现行登记，有权人重新送审。原轮仅供核对，旧批复不得替代新批准。N01 的第二次送审冻结版本 2，N08 的 MERGE-A、MERGE-B 原业务版本分别为 4、2。B1、B2、C3。|
+|023、043 份额侧|每个根单独验证 A=F+P+E+U+R+B。父叶不再计入，复拆合并不新增根。来源不完整、权属重复或执行原件冲突时不返回虚假的零余额。|P/U/B 由原效果责任人核对。完整无效果且需求有效时只解除保护，另组必须用新意图。B 需要阻断前状态。C2、C3、D2、D3。|
+|012、N05|有 E 直接 409，交 PO Owner 正式处置，不改原单。无 E 有 P/U/B 则 202，保留原修订。无占用人工来源由本 Owner 同笔确认返还。纯 CANCEL_LINE 走同一判定。|待办由原人按原编号继续，等采购执行、后台处理和来源占用三路证明及必要的返还确认。缺证明不释放。计划来源无接收确认时报告 SOURCE_RETURN_UNCONFIRMED。D1–D4。|
+|审批在途、迟到、断线、换人|送审中先按乙二撤回或核实决定，阻断轮按原回执作废。已取消、已合并、已关闭只查历史。|角色恢复后由原人按原编号查询。原人离岗且无接办登记时，交采购和 IAM 负责人恢复授权核对，不替其他主体重放。C4、D1、乙二回归。|
+
+### 逐入口权限和事务
+
+下表所有模式需 USAGE，读表需 SELECT，函数需 EXECUTE。未标模式的 pr_ 表、operations、immutable() 均属 cp6_main_owner_v1。普通读和原号核对不取业务写锁。服务在本机 PostgreSQL Serializable 外层事务中运行，拒绝嵌套业务提交。序列化失败从头重试，其他未知提交只按原编号查回。
+
+|入口、角色|宿主、原件与锁序|
+|---|---|
+|所有 HTTP，认证前|Program.cs 的 PrivacyRestoreAdmissionMiddlewareV1 需要 pg_catalog.pg_database、current_database()、shobj_description(oid,text)。有恢复标记时另查 cp6_privacy_disposition_v1.restore_admission、inet_server_addr()、inet_server_port()。独立恢复连接调用 cp6_authentication_v1.acquire() → cp6_platform_admin_guard_v1.acquire()，在 root 上需 UPDATE(revision)，读取 cp6_scope_authorization_v1.environment、cp6_privacy_disposition_v1.restore_epoch、restore_outcomes。仅恢复身份持此附加权限。失败在域入口之前返回 503。|
+|人工登录和公共读门|public.Sys_Users、Sys_Tenants、Sys_TenantSsoConfigs、Sys_RefreshTokens、Sys_BrowserSessions，cp6_authentication_v1.access_sessions、session_evidence、interactions、identity_admission_revisions。读 public.Sys_Roles、Sys_UserRole、Sys_Dept、Sys_Menus、Sys_MenuAction、Sys_RoleMenus、Sys_RoleAction、Sys_RoleDataScope、Sys_RoleFieldPerm。写调用两层 acquire，读对平台 root 取 FOR SHARE，需 UPDATE(revision)。pr_installations 固定环境，pr_access_for 由定义者对 pr_access 按法人站点 FOR SHARE。query、菜单、部门、法人、站点和 Request/Source/Result 当前读权不可缺。核 pr_heads、pr_slots、pr_revisions，拆合新头另核 pr_movement_heads。末检当前人和最早期限。非 Space，不走 Space_AuditEvent、cp6_cp936_length_v1、job_inputs 或空间 fences。POST 宿主操作日志另需 INSERT public.Sys_OperLogs。|
+|GET source-ledger，来源读者|另需 source.read、history.read。按相关根展开全部责任申请并逐头复用读门。读 pr_assignments、pr_roots、pr_shares、pr_lineage_edges、pr_returns、pr_claims、pr_outbox、pr_po_dispositions、cp6_po_v1.portions。核历史占用与处置另读 pr_cancel_work、pr_cancel_results、pr_changes，用 convert_from 和 jsonb_array_elements 核纯行取消的准确行。无权同体 404，证据不全的集合为 null。只按当前有效叶计量。|
+|POST restructure/preview，经办人|来源读门加 restructure、can_draft、Request/Source 写权。不存在登记头时只对有原数据范围的旧单读 public.Pur_PurchaseRequest。读 pr_lines、当前根和来源账，pr_options_for、pr_registry_for 由定义者在 pr_manual_options、pr_source_registry 取 FOR SHARE，须有内层对应 UPDATE。审批来源可用时另读 pr_changes、pr_application_receipts。只 INSERT pr_previews、pr_preview_control。|
+|POST restructure/confirm，经办人|先咨询锁 pg_advisory_xact_lock(hashtextextended(...)) 锁命令，核 pr_changes、operations 和本人。重验全部来源和预览。一次按排序去重的根、份额、头 FOR UPDATE，需 pr_roots.UPDATE(root_id)、pr_shares.UPDATE(version,state)、pr_heads.UPDATE(control_version,business_revision,approval,document_state)。首写条件 UPDATE pr_preview_control(consumed_by)，之后 INSERT pr_changes、pr_heads、pr_revisions、pr_lines、pr_shares、pr_assignments、pr_outbox、pr_movement_heads、pr_lineage_edges、operations。分号需 pr_numbers 的 SELECT、INSERT、UPDATE(last_number)。所有输出、原批准引用与审计同交。无控制流反向取锁。|
+|POST cancel、纯 CANCEL_LINE，取消人|来源读门加 cancel、can_draft、Request/Source 写权。配置责任方时先在写事务外观察，再核原命令，按同序取根、份额、头锁，核当前 Claim、PO 份额、执行回执和处置。缺实际证明提供方时不模拟。读写 pr_cancel_work、pr_cancel_results、pr_returns 需 SELECT、INSERT。其余写 pr_heads、pr_shares、pr_revisions、pr_lines、pr_assignments、pr_changes、pr_outbox、pr_movement_heads、operations，列权限同确认。无真实转换组可锁，不向 PO 发取消。|
+|GET commands、POST check，原人|按申请和命令读 pr_changes、operations、pr_movement_heads、pr_cancel_results，核本人和所有相关头，确认过的预览不再校验到期。未命中时核对按上面对应入口读取当前前提，绝不消费预览、分号或追加待办。NOT_OBSERVED 不证明未生效。|
+|历史、送审和 OA 应用|原读门及原动作不变，沿乙二的提交、应用、撤回和作废锁序。新头无建单槽，按拆合记录查来源。有效叶排除 SUPERSEDED。技术、来源和现行政策按每条实际来源复核。审批应用先流再根、份额、头。旧决定不批准新修订。|
+|前滚与约束|Core 20270119100000，先查直接 ACL 交集，版本读者、纯成员和 PUBLIC 不直接获授原件。六张追加表的不可变触发器调用原 immutable()，无内层业务表。控制只授 consumed_by 更新。内置 clock_timestamp、JSON、聚合、array_position、类型转换和咨询锁按 pg_catalog 默认权限。精确触发器检查未扩宽，PO 白名单只针对 cp6_po_v1 及既有旧 PO 保护。|
+
+
+|下一环节|另需权限和原件|
+|---|---|
+|内部 RFQ 读、计划 Claim、PO 随单参加者|沿原可信主体验证。计划身份还需 pr_route_for、pr_credential_until，由定义者读 pr_planning_routes、crm_identity 服务令牌登记及原 PLAN 槽。新占用核 pr_heads、pr_revisions、pr_slots、pr_assignments、pr_lines、pr_roots、pr_shares 的已提交事实。cp6_pur_gr_v1.committed_tuple(xid) 读取 pg_current_xact_id_if_assigned、age、pg_xact_status，无内层业务表。前滚排除内置角色，仅给上述七表和 operations 的直接共同读者该函数 EXECUTE 和模式 USAGE。核当前来源登记和每个目标份额，读 pr_claims、pr_outbox、pr_options_for、pr_registry_for。真实审批轮另读 pr_submissions、pr_decision_streams、pr_decision_inbox、pr_application_receipts、operations。写按 convert、can_claim 和 Source 写权，需 UPDATE pr_shares(state,version)、INSERT pr_claims；延迟触发器 pr_claim_deadline 调用 clock_timestamp。P→E 保持原事务，原保护查询 FOR SHARE OF c,s,h 需对应 UPDATE，执行另 INSERT pr_outbox。只读取已登记旧效果时不追加新占用，也不重新批准旧版。|
+
+### 页面和恢复判定
+
+PrView 保留原列表和详情入口，只有 sourcePrId 且无旧 prNo 时在 PrReadiness 内显示已登记操作。来源读和历史读同时开启才能看来源账，拆合与取消各自还需专权。拆分按份额填原单保留及新单数量，合并录入其余申请标识，明确预览后再确认。页面现提供一次拆为两头及多单并到一个新头，后端可接受多个拆分目标。更多拆分可从新头继续。已取消行按纯行请求从修订接口办理，网页提供整单取消。审批作废、原轮查询与旧单仍沿原入口。
+
+|比较对象|核对内容|缺字段处理|
+|---|---|---|
+|原始修订、拆合预览|原申请、租户与环境、版号、控制值、完整修订字节和摘要。预览核目标头、投影、逐根平衡、非执行许可、到期、摘要。|修订不完整不带入编辑区，预览不符不确认。|
+|取消、拆合原命令|按身份和申请保存原号原文、源版本、目标键与身份。写前取页面锁后再读当前版，回包后原号复核。|主键或必需字段无自有属性、空值、非有限数、目标缺失均不清原号。|
+|首答、原号查询和核对|确认后逐头核目标键、版本状态、申请号和标识，取消核本申请和版本。重入只查询，查到原结果才由只读 check 比对原文。|两边同时缺或单侧缺均拒绝。UNKNOWN、PENDING、NOT_OBSERVED 不当成功。|
+|来源账|原申请、当前版、覆盖级别、各桶、叶身份、父级及原件引用。|缺证不补零，不能把 null 显示成空账。|
+
+草稿变化入口为拆分、合并、取消、编辑数量、其他申请、原因和放弃。open、invalidate、clear 统一作废旧预览；仅在明确提交时生成新号。换单、版本或控制变化、换身份、撤权、卸载和标签页同步均作废在途响应。刷新、只读核对不依赖页面锁。存储、页面锁、查询不可用各自提示。按原号继续前须有明确重试入口。
+
+|答复|首次办理|此前发送未明后再办|
+|---|---|---|
+|登记前 400、422，来源变化|清本次编号，按原因改稿|保留，查原号|
+|409 异体、可能已登记|保留，查原号|保留，查原号|
+|409 已执行|结束这次取消，交 PO 处置|保留原编号并查处置|
+|503 TECHNICAL_RETRY|保留，同号同体重试|保留，同号同体重试|
+|临时不可用、断线、权限变化|保留，恢复网络或权限再查|保留，恢复网络或权限再查|
+|404|首次明确被拒绝，停止本次办理|保留，不证无效果|
+|410 到期、412 换版|清新号，刷新后重预览|保留。本人选结束时，锁内两次未观察到登记，且原文核对确认失效才清除|
+|202 待办或未知|保留，待办等凭证后同号继续，未知只查|同左|
+|成功和完整无效果|比对原号结果后清除|比对原文和原号结果后清除|
+
+### 余项和依赖边
+
+直接前置 S01-02、S01-05、S02-00、WP02-10、WP02-13 及拆出的 WP02-13b、WP07-01、WP07-04、WP12-07、WP12-19 已交付。提供者以既有来源接入、当前权限、事务原件、OA 与采购单合同为准。丁段接 AC025–035、037–038、040 的 PO 侧、043 新组、045、048–050 的转换侧、055–056 和 N01 批准份额只转一次、重复投递不重转的真实联验。审批生产登记、真实 PO 和跨 Owner 屏障、计划返还确认及乙二未证运行门继续保留。没有在本段为实际生产注册放行实现。
+
+|task-definitions.json 中依赖 WP07-02 的下游|后续验收|
+|---|---|
+|WP14-04|采购来料、供应商及质量链，含实际转换和到货。|
+|WP14-06|财务原件、退货及正式处置。|
+|WP14-08|跨域权限撤回、未明、迟到与恢复。|
+|WP14-09|PostgreSQL 旧写者切换、存量迁移及回归。|
+
+
+### 隔离验证与复用
+
+证据目录 `D:/CP6-test-artifacts/WP07-02/c-20261230T174752Z/`。各步命令、起止、锁和标准输出分别见同名 args、time、log 文件，数据库结果见组内 results/p001.trx。构建按 release.slnx 十项目 Release、/m:2、结束 shutdown。测试走 --no-build、--jobs 1，单组上限 900 秒，隔离 PostgreSQL 18 使用本席位端口 55952–55999。每步仅持一次 heavy-guard。未跑全量和线上环境。
+
+|范围|最终采用的证据|结果或复用依据|
+|---|---|---|
+|前滚、旧合同、精确路由及读门|green-a、forward-acl、ledger-green、ledger-hidden|A1–A3 及路由。收紧 ACL 后重跑前滚和逐组权限。来源账追加历史引用后重跑普通角色及隐藏分支。|
+|拆合与多头恢复|green-b|B1–B4。审批申请、份额和命令为真实服务，隔离审批和计划提供者。第二版批准后走真实询价保护并回滚，改回原审批号拒绝。重启以重新创建 Owner 验证，未重启生产服务器。|
+|并发、精度、故障|green-c、ledger-green|C1–C4。双连接同号与异号、反序竞争、过期、换版、撤权、来源停用、二次拆合、40001 和未提交批准。只读账调整后再验 C3。|
+|取消与待办|green-d、ledger-green、ledger-hidden|D1–D4。重验 D1–D3。D2 的 E60/U40 为隔离状态注入，不冒充真实 PO，缺原件返回 UNPROVEN。D3 的三路证明和接收人为测试替身，归还、解除和历史查询走真实 Owner。|
+|目录及权限|directory-acl、reg-perm|两条 Core 身份目录检查、14 条采购权限和种子用例。最终收紧 ACL 后目录未扩大受信函数授权。|
+|既有回归|reg-claim、reg-rfq-po、reg-PrReadiness-0、reg-PrDecision-0、reg-PrSourceRecovery-0、reg-PrRevision-0/4/8、reg-PrRevisionRenewal-0/4|各为 3、4、2、2、4、9、6 条。最后一次后端改动仅在 GET 来源账追加历史引用，其他业务路径、目录和权限无变，不重复运行。去重后以上共 62 条后端检查。|
+|构建及失败记录|build-ledger-green，前序日志单独保留|最后十项目构建 0 错误。red、ui-red 是原基线缺表、路由和按钮。build-first 为测试中的同名 Manual 冲突，改用完整名称。catalog-gen 为环境外键缺目标列，修后 catalog-gen2 生成目录。red-staged 保存点内暂存批准被误认，修后 green-c 拒绝。reg-directory 提示内置组多得 EXECUTE，catalog-gen3 定位后改直授条件，directory-acl 复验。ledger-red 证明无效果收口的处置引用缺失，修后 ledger-green 通过。|
+
+前滚权限调整只改变数据库角色授权，不修改服务行为。第一轮同组成功证据在服务或测试实质变化后由绿态记录取代，不叠加计数。真实生产的计划授权、OA 审批链、执行和后台联合屏障及真实 PO 正式处置均未在此环境联验。没有运行 GitHub Actions、部署、真实库迁移或发包。
+
+页面使用已有隔离修订原件和模拟 HTTP 回包。第一次 ui-first 在四个文件通过 108 条；此后仅修改拆合与详情，ui-ledger-green 在 PrMovement.spec.ts 和 PrReadiness.spec.ts 通过 32 条，另两份未改的修订和审批用例复用首轮。ui-ledger-red 定向筛出原占用解除后页面漏显记录，1 条红态，其余 20 条被筛除，不计通过。修后显示历史占用和处置编号。types-green 的反例中 UUID 推断过窄，改为接口字符串声明。types-final、types-ledger 通过。browser-green 在本地 55997 端口隔离装载实际申请组件，使用 gstack 所带 Playwright 和临时 Chrome，1280 与 390 像素检查拆分输入、切换取消、清理原因、组件宽度及浏览器异常，截图见 movement-1280.png、movement-390.png。后续只新增账内历史占用编号，此分支以组件测试复验。浏览器未连接真实身份、服务端或业务库，未做生产端到端验收。
+
+本次前滚只给直接持有既有业务原件的角色增量权限。目录先后验证中，reg-directory 暴露旧迁移为 pg_read_all_data 直授表读权的影响。最终按业务表和 operations 的直接共同权限过滤，排除内置角色。forward-acl 检查角色原件，directory-acl 对照目录和依赖。收紧权限后的服务算法、HTTP 合同和原业务角色未变化，green-b、green-c、green-d 中未涉及后续账页展示的通过项继续采用。账页补验在最后构建上执行，ledger-green 覆盖 A2、C3、D1、D3，ledger-hidden 覆盖 A3、D2。隔离组的真实批准、取消和执行模拟边界按上表认定。未经生产提供方证明时 P/U/B 留待办，不能当作成功。
