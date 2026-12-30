@@ -38,8 +38,34 @@ public sealed class PrSourceController : ControllerBase
     public Task<IActionResult> Create([FromBody] JsonElement body, CancellationToken ct) => Reply(() => Owner.CreateManual(body,ct), true);
 
     [HttpGet("/api/pur/pr/v1/commands/{commandId:guid}")]
-    public Task<IActionResult> Original(Guid commandId, CancellationToken ct) => Reply(async () =>
-        PrIntakeWire.Element(new { kind = "COMMAND", result = await Owner.ByCommand(commandId,null,ct) }));
+    public Task<IActionResult> Original(Guid commandId, CancellationToken ct, [FromQuery] Guid? prId=null) =>
+        prId is { } pr
+            ? Reply(async () => PrIntakeWire.Element(new { kind="COMMAND",result=await Owner.ChangeOriginal(pr,commandId,ct) }),hideUnreadable:true)
+            : Reply(async () => PrIntakeWire.Element(new { kind="COMMAND",result=await Owner.ByCommand(commandId,null,ct) }));
+
+    [HttpGet("/api/pur/pr/v1/requests/{prId:guid}/revisions/{revision}")]
+    public Task<IActionResult> Revision(Guid prId,string revision,CancellationToken ct) =>
+        Reply(()=>Owner.Revision(prId,revision,ct),hideUnreadable:true,complete:true);
+
+    [HttpGet("/api/pur/pr/v1/requests/{prId:guid}/validation")]
+    public Task<IActionResult> Validation(Guid prId,CancellationToken ct) =>
+        Reply(()=>Owner.Validation(prId,false,ct),hideUnreadable:true);
+
+    [HttpGet("/api/pur/pr/v1/requests/{prId:guid}/approval-context")]
+    public Task<IActionResult> ApprovalContext(Guid prId,CancellationToken ct) =>
+        Reply(()=>Owner.Validation(prId,true,ct),hideUnreadable:true);
+
+    [HttpPost("/api/pur/pr/v1/requests/{prId:guid}/revisions")]
+    public Task<IActionResult> Revise(Guid prId,[FromBody] JsonElement body,CancellationToken ct) =>
+        Reply(()=>Owner.Change(prId,Request.Headers["Idempotency-Key"].ToString(),body,false,ct),true,true);
+
+    [HttpPost("/api/pur/pr/v1/requests/{prId:guid}/submit")]
+    public Task<IActionResult> Submit(Guid prId,[FromBody] JsonElement body,CancellationToken ct) =>
+        Reply(()=>Owner.Change(prId,Request.Headers["Idempotency-Key"].ToString(),body,true,ct),true,true);
+
+    [HttpPost("/api/pur/pr/v1/requests/{prId:guid}/commands/{commandId:guid}/check")]
+    public Task<IActionResult> Check(Guid prId,Guid commandId,[FromBody] JsonElement body,CancellationToken ct) =>
+        Reply(()=>Owner.Change(prId,commandId.ToString("D"),body,body.ValueKind==JsonValueKind.Object && body.TryGetProperty("policyLocator",out _),ct,true),hideUnreadable:true);
 
     [HttpGet("/api/pur/pr/v1/requests/{prId:guid}")]
     public Task<IActionResult> Draft(Guid prId, CancellationToken ct) =>
@@ -97,7 +123,7 @@ public sealed class PrSourceController : ControllerBase
         return await body(new(tenant,issuer,client,jti,DateTimeOffset.FromUnixTimeSeconds(expires)));
     },created);
 
-    private async Task<IActionResult> Reply(Func<Task<JsonElement>> work, bool created = false, bool hideUnreadable = false)
+    private async Task<IActionResult> Reply(Func<Task<JsonElement>> work, bool created = false, bool hideUnreadable = false, bool complete = false)
     {
         try
         {
@@ -105,6 +131,14 @@ public sealed class PrSourceController : ControllerBase
             var status = created && result.GetProperty("outcome").GetString() is "UNKNOWN" or "PENDING" ? 202
                 : created && !result.GetProperty("replayed").GetBoolean() ? 201 : 200;
             return new JsonResult(result) { StatusCode = status };
+        }
+        catch (OrderPriceCorrectionException e) when (complete && e.Message=="FIELD_READ_FORBIDDEN")
+        { return Failure(e.Message,403); }
+        catch (OrderPriceCorrectionException e) when (e.InnerException is PrVersionConflict)
+        {
+            var conflict=(PrVersionConflict)e.InnerException;
+            return StatusCode(412,new { code="VERSION_CHANGED",status=412,title="申请已变更，请核对差异后刷新",
+                currentRowVersion=conflict.Current,differences=conflict.Differences });
         }
         // 查询原件时用固定正文，不把对象是否存在、权限分支或每次不同的追踪号带给调用者。
         catch (Exception e) when (hideUnreadable && e is OrderPriceCorrectionException { Status: 403 or 404 }

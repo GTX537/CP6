@@ -118,7 +118,7 @@ internal static class PrIntakeWire
     internal static PrDraftLine PlanLine(PrPlanIntakeCommand c) => new(c.SourceAllocationRootKey, c.ItemKey, c.Quantity,
         c.UomCode, c.RequiredDate, c.RequiredDateConstraint, c.TechnicalBasis, c.Estimate, null, c.Purpose);
 
-    private static void ValidateLine(PrDraftLine line, string site, string path)
+    internal static void ValidateLine(PrDraftLine line, string site, string path)
     {
         Key(line.ItemKey); Key(line.Purpose); Need(line.ItemKey.Length <= 40 && line.Purpose.Length <= 100);
         Quantity(line.Quantity); Uom(line.UomCode); Ref(line.SuggestedSupplierRef);

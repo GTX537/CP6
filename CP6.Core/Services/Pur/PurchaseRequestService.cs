@@ -224,8 +224,17 @@ public partial class PurchaseRequestService : IPurchaseRequestService
         // 不 SaveChanges
     }
 
+    private static Guid LegacySubject(string value) => Guid.TryParse(value,out var id) ? id : Guid.Empty;
+
     private async Task<PurchaseRequest> LoadCallbackTargetAsync(string prNo)
     {
+        // 来源申请没有旧流程的版本绑定，不能由单号回调推定已批准。
+        if (_db.Database.IsNpgsql() && (prNo.StartsWith("PR3-",StringComparison.Ordinal) || Guid.TryParse(prNo,out _))
+            && await _db.Database.SqlQuery<bool>($"""
+                SELECT EXISTS(SELECT FROM cp6_main_owner_v1.pr_heads
+                  WHERE tenant_id={_db.CurrentTenantId} AND (pr_no={prNo} OR pr_id={LegacySubject(prNo)})) AS "Value"
+                """).SingleAsync())
+            throw new InvalidOperationException("UNVERIFIED_LEGACY");
         var tracked = _db.ChangeTracker.Entries<PurchaseRequest>()
             .FirstOrDefault(x => x.Entity.PrNo == prNo && !x.Entity.IsDeleted);
         if (tracked != null && tracked.State != EntityState.Unchanged) return tracked.Entity;

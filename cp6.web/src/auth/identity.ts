@@ -10,6 +10,7 @@ export const QUALITY_POLICY_RECOVERY_KEY = 'cp6-quality-policy-originals-v1'
 export const SPACE_FREEZE_RECOVERY_KEY = 'cp6-space-freeze-v1'
 export const SHEET_PRICE_RECOVERY_PREFIX = 'cp6-sheet-price-original-v1:'
 export const FIN_RATE_RECOVERY_PREFIX = 'cp6-fin-rate-command:'
+export const PR_CHANGE_RECOVERY_PREFIX = 'cp6.pr.change.v1/'
 export const FIN_PERIOD_RECOVERY_KEY = 'cp6-fin-period-command-v1'
 const profileKeys = ['cp6_authed', 'cp6_mustChangePwd', 'cp6_isPlatformAdmin', 'userName', 'nickName', 'menus']
 
@@ -151,6 +152,13 @@ export function clearProfile(): void {
 }
 
 export function newEpoch(): string {
+  // 退出后旧登录周期不能续办，清除该身份在各申请下暂存的原文。
+  if (localStorage.getItem(AUTH_EPOCH)) {
+    const previous = PR_CHANGE_RECOVERY_PREFIX + identityStamp() + '/'
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith(previous)) localStorage.removeItem(key)
+    }
+  }
   const epoch = crypto.randomUUID()
   localStorage.setItem(AUTH_EPOCH, epoch)
   clearProfile()
