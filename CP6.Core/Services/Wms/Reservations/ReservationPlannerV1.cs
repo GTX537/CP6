@@ -110,14 +110,18 @@ internal static class ReservationPlannerV1
             var order=Warehouses(s,e,route,now);
             if(quality!=null)await quality.Hold(r,pool,ct);
             var gathered=await Collect(db,access,source,action,pool,e,route,now,dependencies,ct,quality);
-            (candidates,selected,block)=Choose(gathered,action,s,route,order,input.ManualSelection);
-            if(selected.Sum(Size)<Qty(action.Quantity) && route.Fallback=="AFTER_INSUFFICIENT" && input.ManualSelection==null)
+            (candidates,selected,block)=Choose(gathered,action,s,route,order,input.ManualSelection,quality);
+            if((selected.Sum(Size)<Qty(action.Quantity) || block==CrossRoot) &&
+               route.Fallback=="AFTER_INSUFFICIENT" && input.ManualSelection==null)
             {
                 order=order.Concat(route.FallbackWarehouses.Where(s.WarehouseIds.Contains)).Distinct().ToArray();
-                (candidates,selected,block)=Choose(gathered,action,s,route,order,null);
+                (candidates,selected,block)=Choose(gathered,action,s,route,order,null,quality);
             }
-            if(quality!=null && selected.Any(x=>quality.Inspected(x.RootId)) &&
-                selected.Select(x=>x.RootId).Distinct().Skip(1).Any())block="STOCK_QUALITY_NOT_RELEASED";
+            if(input.ManualSelection==null && selected.Sum(Size)<Qty(action.Quantity) &&
+                gathered.Any(x=>x.Reason==Unknown && order.Contains(x.Eligibility.Warehouse)))
+                throw Error(Unknown,409);
+            if(block==null && quality?.Batch is {} batch && selected.Length!=0 && quality.Inspected(selected[0].RootId))
+                await batch.Select(selected[0].RootId,ct);
             var dependency=RouteDependency(s,e,route,order);
             decision=new(Owner,"route/"+action.Id.ToString("D"),route.SelectorRevision,dependency.Digest);
             dependencies.Add(dependency);
@@ -151,12 +155,23 @@ internal static class ReservationPlannerV1
         foreach(var member in pool.Members)
         {
             var amounts=book.Single(b=>b.Id==member.RowId);
-            var facts=await StockAvailabilityProjectionV1.Inspect(db,access,new(member.RowId,use.Action,use.PurposeRef.Id,use),
-                new(cut!,amounts.Physical,amounts.Allocated),quality is null ? source : quality,ct);
-            if(facts.Availability.Status!="COMPLETE" || facts.Restrictions.Any(x=>!Ref(x.CompleteSource)))
-                throw Error("STOCK_RESTRICTION_COVERAGE_UNKNOWN",409);
+            var question=new StockAvailabilityQuestionV1(member.RowId,use.Action,use.PurposeRef.Id,use);
+            var bookAmounts=new StockCommittedCutV1.PoolAmounts(cut!,amounts.Physical,amounts.Allocated);
+            var purchase=quality?.PurchaseRow(member.RowId)==true;
+            var facts=await StockAvailabilityProjectionV1.Inspect(db,access,question,bookAmounts,purchase?quality:source,ct);
+            // Inspect 先核实物、账面及保护段，只有采购限制缺证可按根排除，账实不符仍整池拒绝。
+            if(facts.Availability.Status!="COMPLETE" && !(purchase && facts.Availability.Reason==Unknown) ||
+                facts.Restrictions.Any(x=>!Ref(x.CompleteSource)))throw Error(Unknown,409);
+            var legacy=facts;
+            if(quality?.Mixed(member.RowId)==true)
+            {
+                legacy=await StockAvailabilityProjectionV1.Inspect(db,access,question,bookAmounts,source,ct);
+                if(legacy.Availability.Status!="COMPLETE" || legacy.Restrictions.Any(x=>!Ref(x.CompleteSource)))
+                    throw Error(Unknown,409);
+            }
+            var dependenciesForRow=ReferenceEquals(legacy,facts)?facts.Restrictions:[..facts.Restrictions,..legacy.Restrictions];
             dependencies.Add(new("ELIGIBILITY",member.RowId.ToString("D"),member.Revision,
-                Hash("RSV-ELIGIBILITY-1",new {facts.Slices,restrictions=facts.Restrictions.OrderBy(x=>x.Kind)
+                Hash("RSV-ELIGIBILITY-1",new {facts.Slices,restrictions=dependenciesForRow.OrderBy(x=>x.Kind)
                     .Select(x=>new {x.Kind,x.CompleteSource,x.Blocked,x.NativeHead}),
                     gates=e.Eligibility.Where(x=>x.Row==member.RowId).Distinct().OrderBy(x=>x.Root)})));
             foreach(var slice in facts.Slices)
@@ -174,6 +189,8 @@ internal static class ReservationPlannerV1
                     p.ReceivedAt==null || p.ExpiryKnowledge is not ("KNOWN" or "NOT_APPLICABLE") ||
                     (p.ExpiryKnowledge=="KNOWN")!=(p.ExpiryAt!=null))throw Error("CANDIDATE_EVIDENCE_UNKNOWN",409);
                 var inspected=quality?.Inspected(p.Root)==true;
+                var restrictions=inspected?facts.Restrictions:legacy.Restrictions;
+                var unknown=inspected && (restrictions.Length==0 || quality!.Unproven(p.Root));
                 var active=slice.Controls;
                 var usable=action.Kind==Allocate
                     ? active.Length==1 && active[0].SubjectId==action.ClaimId && active[0].State=="RESERVED"
@@ -182,7 +199,8 @@ internal static class ReservationPlannerV1
                     member.Blocked?"MASTER_BLOCKED":!inspected && p.Quality!="ACCEPTED"?"QUALITY_BLOCKED":
                     p.ExpiryAt is {} end && (end<=now || (end-s.NeedAt).TotalSeconds<route.MinimumShelfSeconds)?"EXPIRED":
                     !usable?"STOCK_RANGE_UNAVAILABLE":null;
-                var spans=facts.Restrictions.SelectMany(x=>x.Blocked).Where(x=>Overlap(x,slice.Span)).ToArray();
+                var spans=restrictions.Where(x=>!unknown || x.Kind!=StockRestrictionKindV1.Quality)
+                    .SelectMany(x=>x.Blocked).Where(x=>Overlap(x,slice.Span)).ToArray();
                 var start=Qty(slice.Span.From);
                 var stop=Qty(slice.Span.To);
                 var points=spans.SelectMany(x=>new[]{Qty(x.From),Qty(x.To)}).Where(x=>x>start && x<stop)
@@ -190,8 +208,8 @@ internal static class ReservationPlannerV1
                 for(int i=1;i<points.Length;i++)
                 {
                     var segment=new ReturnStockSpanV1(p.Root,Text(points[i-1]),Text(points[i]));
-                    var reason=reasons??(spans.Any(x=>Overlap(x,segment))?"STOCK_RANGE_RESTRICTED":null);
-                    var gate=inspected ? p with { Quality=facts.Restrictions.Single(x=>x.Kind==StockRestrictionKindV1.Quality)
+                    var reason=reasons??(spans.Any(x=>Overlap(x,segment))?"STOCK_RANGE_RESTRICTED":unknown?Unknown:null);
+                    var gate=inspected ? p with { Quality=unknown || restrictions.Single(x=>x.Kind==StockRestrictionKindV1.Quality)
                         .Blocked.Any(x=>Overlap(x,segment))?"PENDING":"ACCEPTED" } : p;
                     result.Add(new(gate,segment,reason));
                 }
@@ -201,8 +219,11 @@ internal static class ReservationPlannerV1
         return result.ToArray();
     }
 
+    private const string CrossRoot="CROSS_ROOT_NOT_SUPPORTED";
+    private const string Unknown="STOCK_RESTRICTION_COVERAGE_UNKNOWN";
+
     private static (RsvCandidate[],ReturnStockSpanV1[],string?) Choose(Slice[] stock,RsvAction action,RsvSource s,
-        RsvRoute policy,Guid[] order,ReturnStockSpanV1[]? manual)
+        RsvRoute policy,Guid[] order,ReturnStockSpanV1[]? manual,ReservationPurchaseQualityV1? quality)
     {
         var sorted=stock.Where(x=>order.Contains(x.Eligibility.Warehouse)).OrderBy(x=>Array.IndexOf(order,x.Eligibility.Warehouse))
             .ThenBy(x=>policy.Method=="FEFO"?x.Eligibility.ExpiryAt??DateTimeOffset.MaxValue:x.Eligibility.ReceivedAt)
@@ -216,6 +237,23 @@ internal static class ReservationPlannerV1
         var groups=sorted.Where(x=>x.Reason==null).GroupBy(x=>(singleWh?x.Eligibility.Warehouse:Guid.Empty,
             singleLot?x.Eligibility.LotId:null)).ToArray();
         List<ReturnStockSpanV1> chosen=[];
+        bool NeedsMultipleRoots() => quality!=null && chosen.Any(x=>quality.Inspected(x.RootId)) &&
+            chosen.Any(x=>x.RootId!=chosen[0].RootId);
+
+        List<ReturnStockSpanV1> Take(IEnumerable<Slice> group)
+        {
+            var take=new List<ReturnStockSpanV1>();
+            var remaining=qty;
+            foreach(var x in group)
+            {
+                var n=Math.Min(Size(x.Span),remaining);
+                if(x.Eligibility.Serial && (Size(x.Span)!=1 || n!=1))continue;
+                take.Add(x.Span with {To=Text(Qty(x.Span.From)+n)});
+                remaining-=n;
+                if(remaining==0)break;
+            }
+            return take;
+        }
         if(manual!=null)
         {
             if(manual.Length is 0 or >2000 || manual.Any(x=>x==null || x.RootId==Guid.Empty || Size(x)<=0))throw Invalid("manualSelection");
@@ -224,6 +262,7 @@ internal static class ReservationPlannerV1
                 if(chosen.Any(y=>Overlap(x,y)))throw Invalid("manualSelection");
                 chosen.Add(new(x.RootId,Text(Qty(x.From)),Text(Qty(x.To))));
             }
+            if(sorted.Any(x=>x.Reason==Unknown && chosen.Any(span=>Overlap(x.Span,span))))throw Error(Unknown,409);
             if(!groups.Any(group=>chosen.All(span=>group.Any(x=>x.Span.RootId==span.RootId &&
                 Qty(x.Span.From)<=Qty(span.From) && Qty(x.Span.To)>=Qty(span.To) && (!x.Eligibility.Serial || Size(span)==1)))))
                 throw Error("MANUAL_SELECTION_INVALID");
@@ -233,22 +272,21 @@ internal static class ReservationPlannerV1
         {
             foreach(var group in groups)
             {
-                var take=new List<ReturnStockSpanV1>();
-                var remaining=qty;
-                foreach(var x in group)
-                {
-                    var n=Math.Min(Size(x.Span),remaining);
-                    if(x.Eligibility.Serial && (Size(x.Span)!=1 || n!=1))continue;
-                    take.Add(x.Span with {To=Text(Qty(x.Span.From)+n)});
-                    remaining-=n;
-                    if(remaining==0)break;
-                }
-                if(remaining==0 || chosen.Count==0 && qty-remaining>=minimum)chosen=take;
-                if(remaining==0)break;
+                var take=Take(group);
+                var total=take.Sum(Size);
+                if(total==qty || chosen.Count==0 && total>=minimum)chosen=take;
+                if(total==qty)break;
+            }
+            // 只在原自动选择需要跨采购根时重选。组内仍按原先后，不能跨仓或批号拼凑。
+            if(NeedsMultipleRoots())
+            {
+                var single=groups.SelectMany(group=>group.GroupBy(x=>x.Span.RootId))
+                    .Select(Take).FirstOrDefault(take=>take.Sum(Size)==qty);
+                if(single!=null)chosen=single;
             }
         }
         var blocked=chosen.Sum(Size)<minimum?sorted.FirstOrDefault(x=>x.Reason!=null)?.Reason??
-            (singleLot?"SINGLE_LOT_UNSATISFIED":"INSUFFICIENT_ELIGIBLE"):null;
+            (singleLot?"SINGLE_LOT_UNSATISFIED":"INSUFFICIENT_ELIGIBLE"):NeedsMultipleRoots()?CrossRoot:null;
         var candidates=sorted.Select(x=>{
             var p=x.Eligibility;
             var n=chosen.Where(y=>Overlap(y,x.Span)).Sum(Size);

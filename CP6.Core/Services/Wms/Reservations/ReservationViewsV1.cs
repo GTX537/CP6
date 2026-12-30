@@ -301,7 +301,7 @@ internal sealed partial class ReservationSessionV1
             if(!quality.Inspected(span.RootId) && proof?.Quality!="ACCEPTED")reasons.Add("QUALITY_BLOCKED");
             if(proof?.TechnicalUseAllowed!=true || proof.Purpose!=use.PurposeRef)reasons.Add("TECH_USE_BLOCKED");
             var question=new StockAvailabilityQuestionV1(row.RowId,use.Action,use.PurposeRef.Id,use);
-            var restrictions=await quality.ReadAsync(db,access,question,cut,ct);
+            var restrictions=await quality.Current(span.RootId,question,cut,ct);
             if(restrictions.Length!=Enum.GetValues<StockRestrictionKindV1>().Length ||
                 !restrictions.Select(c=>c.Kind).ToHashSet().SetEquals(Enum.GetValues<StockRestrictionKindV1>()) ||
                 restrictions.Any(c=>c.Cut!=cut || c.Question!=question || !Ref(c.CompleteSource)))reasons.Add("SOURCE_UNKNOWN");

@@ -6,6 +6,7 @@ using CP6.Core.Services.Sys;
 using CP6.Core.Services.Wms;
 using CP6.Core.Services.Wms.StockKernel;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace CP6.Tests.Erp;
 
@@ -14,20 +15,22 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     public sealed partial class PurchaseReceiptAdmissionPostgreSqlTests
     {
         // 两个实物根共用批号和库位。由采购原件指定库存批号，不在过账后改库存行。
-        private async Task<DecisionFixture[]> SharedLotBoxes()
+        private async Task<DecisionFixture[]> SharedLotBoxes(params IInterceptor[] probes)
         {
             var commit = new IqcLostCommitReply();
             QualityFixture professional = null!;
             var purchase = await CreatePurchaseFixture(await server.CreateIsolatedDatabaseAsync(), "14", null,
-                async h => professional = await fixtures.QualitySetup(h), null, false, true, [commit], "4", 12);
+                async h => professional = await fixtures.QualitySetup(h), null, false, true, [commit, .. probes], "4", 12);
             var h = purchase.H;
             foreach (var action in new[] { "query", "add", "edit", "judge", "cancel" })
                 await EngineeringAction(h, "wms-qc-inspection", action);
             var policy = await PrepareIqcPolicy(h, professional, "3");
+            var commercialEnd = DateTimeOffset.UtcNow.AddHours(1);
+            Assert.True(commercialEnd < policy.Terms.Until);
             purchase.Professional.IqcEvidence = basis =>
             {
                 var mapped = policy.FreezeLeaf(basis);
-                return mapped with { Commercial = mapped.Commercial with { ValidTo = policy.Terms.Until } };
+                return mapped with { Commercial = mapped.Commercial with { ValidTo = commercialEnd } };
             };
             await ActivateIqcPolicy(h, professional, policy, purchase.Gr);
             var authority = IqcAuthority(h);

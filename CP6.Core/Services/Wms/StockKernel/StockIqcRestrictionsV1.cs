@@ -56,7 +56,7 @@ internal sealed class StockIqcRestrictionsV1(IqcInspectionOwnerV1 iqc, IStockRes
     // 预留写事务只能消费本次已取锁的参加者，不能直接使用快照读取端口。
     internal async Task<StockRestrictionCoverageV1[]> ReadCoverage(CP6Context db, OperationsAccessV1 reader,
         StockAvailabilityQuestionV1 question, StockCommittedCutV1 cut, IqcInspectionOwnerV1.ReservationBatch? held,
-        CancellationToken ct)
+        CancellationToken ct, Guid? reservationRoot = null)
     {
         if (!reader.OwnsContext(db) || (held == null &&
             db.Database.CurrentTransaction?.GetDbTransaction().IsolationLevel != IsolationLevel.Serializable)) return [];
@@ -70,7 +70,18 @@ internal sealed class StockIqcRestrictionsV1(IqcInspectionOwnerV1 iqc, IStockRes
         var roots = groups.Select(group => group.Key).ToArray();
         var pending = await StockQuantityControlV1.PendingPurchaseRoots(db, cut)
             .Where(root => roots.Contains(root)).Distinct().ToArrayAsync(ct);
-        if (pending.Length != roots.Length) return [];
+        if (reservationRoot is { } requested)
+        {
+            if (!pending.Contains(requested)) return [];
+            groups = groups.Where(g => g.Key == requested).ToArray();
+        }
+        else if (held != null)
+        {
+            // 同行免检货由原预留来源核对，不能把采购决定当成它的质量依据。
+            groups = groups.Where(g => pending.Contains(g.Key)).ToArray();
+            if (groups.Length == 0) return [];
+        }
+        else if (pending.Length != roots.Length) return [];
         var blocked = new List<ReturnStockSpanV1>();
         var tasks = new List<Guid>();
         var heads = new List<object>();
@@ -81,7 +92,8 @@ internal sealed class StockIqcRestrictionsV1(IqcInspectionOwnerV1 iqc, IStockRes
             var proof = held == null ? await StockIqcChainV1.Resolve(db, reader, iqc, root, cut, ct)
                 : await held.Resolve(root, cut, ct);
             if (proof.State == StockIqcStateV1.Unreadable) throw StockBirthDisclosureV1.Hidden();
-            if (proof.State == StockIqcStateV1.Missing) return [];
+            if (proof.State == StockIqcStateV1.Missing && held == null) return [];
+            if (held != null && held.Unknown.Contains(root)) heads.Add(new { root, state = "UNKNOWN" });
             if (proof.Chain is { } chain)
             {
                 tasks.AddRange(chain.Tasks.Select(t => t.Id));

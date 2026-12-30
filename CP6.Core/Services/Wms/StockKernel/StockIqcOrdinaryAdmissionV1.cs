@@ -1,5 +1,6 @@
 using System.Data;
 using CP6.Core.EFDbContext;
+using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Mes;
 using CP6.Core.Services.Plm;
@@ -17,7 +18,7 @@ public sealed partial class IqcInspectionOwnerV1
     internal sealed record ReservationBatch(
         Func<Guid, StockCommittedCutV1, CancellationToken, Task<StockIqcResolutionV1>> Resolve,
         Func<OperationsAccessV1, StockPostingSourceCutV1, Guid, ReturnStockUseV1, CancellationToken, Task<StockGuard>> Begin,
-        ReturnStockSpanV1[] Selected)
+        ReturnStockSpanV1[] Selected, IReadOnlySet<Guid> Unknown, Func<Guid, CancellationToken, Task> Select)
     {
         internal void RequireEffect(ReturnStockSpanV1[] actual)
         {
@@ -68,6 +69,7 @@ public sealed partial class IqcInspectionOwnerV1
         }
 
         var proofs = new Dictionary<Guid, StockIqcResolutionV1>();
+        var unknown = roots.ToHashSet();
         var candidates = new List<CommercialCheck>();
         foreach (var receipt in receipts)
         {
@@ -75,11 +77,11 @@ public sealed partial class IqcInspectionOwnerV1
             var originals = new List<GrAcceptanceSourceV1>();
             foreach (var task in anchors.Values.Where(a => a.Receipt == receipt.Receipt).OrderBy(a => a.Part))
             {
-                var chain = await StockChainAsync(reader, task, cut, ct);
                 var root = task.StockRoot;
-                var proof = await Application(chain, cut, ct);
+                var proof = await Observe(task, cut, ct);
                 proofs.Add(root, proof);
                 if (proof.State != StockIqcStateV1.Current) continue;
+                var chain = proof.Chain!;
                 var entry = chain.History.Current!;
                 var gr = await Dispositions.Delivery(chain.Latest.Id, entry.Decision!.GrKey, ct) ?? throw Hidden();
                 originals.Add(CommercialOriginal(chain.Latest, chain.History, entry, gr).Source);
@@ -103,114 +105,188 @@ public sealed partial class IqcInspectionOwnerV1
         var selected = spans.Select(s => s.RootId).Distinct().ToArray();
         if (selected.Any(roots.Contains) && selected.Length != 1) throw StockIqcChainV1.Conflict();
         QualityStockAdmissionV1? writer = null;
+        var windows = new Dictionary<Guid, (DateTimeOffset From, DateTimeOffset Until)>();
         for (var i = 0; i < checks.Length; i++)
         {
             var b = checks[i];
             var task = b.Task;
-            var chain = proofs[task.StockRoot].Chain!;
-            if (b.Trace is { } trace)
+            try
             {
-                if (chain.Tasks.Skip(1).Any(t => !trace.Changes.Any(c =>
-                    IqcEvidenceV1.Digest(c) == IqcEvidenceV1.Digest(t.Cycle!.Range)))) throw StockIqcChainV1.Conflict();
-                proofs[task.StockRoot] = proofs[task.StockRoot] with { Scope = trace };
+                var chain = proofs[task.StockRoot].Chain!;
+                if (b.Trace is { } trace)
+                {
+                    if (chain.Tasks.Skip(1).Any(t => !trace.Changes.Any(c =>
+                        IqcEvidenceV1.Digest(c) == IqcEvidenceV1.Digest(t.Cycle!.Range)))) throw StockIqcChainV1.Conflict();
+                    proofs[task.StockRoot] = proofs[task.StockRoot] with { Scope = trace };
+                }
+                if (b.Reassessment is { } corrected)
+                {
+                    var cycle = task.Cycle ?? throw Hidden();
+                    var pending = await PlanReassessment(reader, gate, lease, cycle.Approval.TaskId,
+                        "VERIFY", null, ct, null, false, corrected.History.DirectoryRevision ?? throw Hidden(), null, corrected);
+                    if (pending.Part != task.Part) throw Hidden();
+                    prior[i] = pending;
+                    plans[i] = pending.Policy;
+                }
+                else
+                {
+                    if (task.Cycle != null) throw StockIqcChainV1.Conflict();
+                    plans[i] = await quality.PlanUnchangedCommercial(reader, b.Held, ct);
+                }
             }
-            if (b.Reassessment is { } corrected)
+            catch (OrderPriceCorrectionException e) when (MissingBasis(e))
             {
-                var cycle = task.Cycle ?? throw Hidden();
-                var pending = await PlanReassessment(reader, gate, lease, cycle.Approval.TaskId,
-                    "VERIFY", null, ct, null, false, corrected.History.DirectoryRevision ?? throw Hidden(), null, corrected);
-                if (pending.Part != task.Part) throw Hidden();
-                prior[i] = pending;
-                plans[i] = pending.Policy;
-            }
-            else
-            {
-                if (task.Cycle != null) throw StockIqcChainV1.Conflict();
-                plans[i] = await quality.PlanUnchangedCommercial(reader, b.Held, ct);
+                proofs[task.StockRoot] = proofs[task.StockRoot] with { State = StockIqcStateV1.Missing };
             }
         }
         for (var i = 0; i < checks.Length; i++)
         {
             var b = checks[i];
             var task = b.Task;
+            if (proofs[task.StockRoot].State != StockIqcStateV1.Current) continue;
             var decision = b.Entry.Decision!;
-            if (plans[i].Resolution.Mode != "REQUIRED") throw StockIqcChainV1.Conflict();
-            programs[i] = await HoldProgram(reader, b.Held, plans[i].Resolution, ct);
-            object intent = decision.Reference;
-            if (address != null && selected.Contains(task.StockRoot))
+            try
             {
-                var notice = proofs[task.StockRoot].Chain!.Head!;
-                var action = address.WriteKind == "CLAIM_ALLOCATE" ? "ALLOCATE" : "RESERVE";
-                var effect = StockIqcUseV1.Ordinary(task, decision, command!.Value, action);
-                var physical = StockIqcUseV1.Local(spans);
-                var accepted = proofs[task.StockRoot].Application!.AcceptedOnHand();
-                if (accepted.Length == 0 || !Covers(accepted, physical)) throw StockIqcChainV1.Conflict();
-                var local = notice.Scale.InspectionForUse(task, physical);
-                intent = new { effect, local, businessDigest = address.BusinessDigest };
-                writer = await quality.HoldIqcStockWriterAsync(reader, effect, local, ct);
-                if (writer.Disposition != decision.Reference) throw StockIqcChainV1.Conflict();
+                if (plans[i].Resolution.Mode != "REQUIRED") throw StockIqcChainV1.Conflict();
+                programs[i] = await HoldProgram(reader, b.Held, plans[i].Resolution, ct);
+                object intent = decision.Reference;
+                if (address != null && selected.Contains(task.StockRoot))
+                {
+                    var notice = proofs[task.StockRoot].Chain!.Head!;
+                    var action = address.WriteKind == "CLAIM_ALLOCATE" ? "ALLOCATE" : "RESERVE";
+                    var effect = StockIqcUseV1.Ordinary(task, decision, command!.Value, action);
+                    var physical = StockIqcUseV1.Local(spans);
+                    var accepted = proofs[task.StockRoot].Application!.AcceptedOnHand();
+                    if (accepted.Length == 0 || !Covers(accepted, physical)) throw StockIqcChainV1.Conflict();
+                    var local = notice.Scale.InspectionForUse(task, physical);
+                    intent = new { effect, local, businessDigest = address.BusinessDigest };
+                    writer = await quality.HoldIqcStockWriterAsync(reader, effect, local, ct);
+                    if (writer.Disposition != decision.Reference) throw StockIqcChainV1.Conflict();
+                }
+                permissions[i] = await HoldAction(reader, DispositionRequest(task, b.Snapshot, "FINAL_CURRENT",
+                    b.Entry.Packet, b.Entry.Review, intent), ct);
             }
-            permissions[i] = await HoldAction(reader, DispositionRequest(task, b.Snapshot, "FINAL_CURRENT",
-                b.Entry.Packet, b.Entry.Review, intent), ct);
+            catch (OrderPriceCorrectionException e) when (MissingBasis(e))
+            {
+                proofs[task.StockRoot] = proofs[task.StockRoot] with { State = StockIqcStateV1.Missing };
+            }
         }
 
-        var policies = plans.Length == 0 ? [] : await quality.HoldPlannedPolicies(plans, false, ct);
+        var readyIndices = Enumerable.Range(0, checks.Length)
+            .Where(i => proofs[checks[i].Task.StockRoot].State == StockIqcStateV1.Current).ToArray();
+        var policies = readyIndices.Length == 0 ? [] :
+            await quality.HoldPlannedPolicies(readyIndices.Select(i => plans[i]).ToArray(), false, ct);
         foreach (var part in anchors.Values.Select(t => t.Part).Distinct().Order()) await Store.HoldTask(part, ct);
-        for (var i = 0; i < checks.Length; i++)
+        for (var position = 0; position < readyIndices.Length; position++)
         {
+            var i = readyIndices[position];
             var b = checks[i];
             var task = b.Task;
-            var admission = policies[i];
-            if (prior[i] is { } pending)
+            var admission = policies[position];
+            try
             {
-                var ready = await pending.Confirm(ct);
-                await VerifyCycle(task, b.Reassessment!.History, ready, false, ct);
-                if (!MatchesCurrent(task, admission.Selection, programs[i], b.Trace!.Last!.ScopeTag,
-                    b.Held.StockOperation, b.Held.StockRoot.RootId, b.Held.InboundRequest)) throw StockIqcChainV1.Conflict();
+                if (prior[i] is { } pending)
+                {
+                    var ready = await pending.Confirm(ct);
+                    await VerifyCycle(task, b.Reassessment!.History, ready, false, ct);
+                    if (!MatchesCurrent(task, admission.Selection, programs[i], b.Trace!.Last!.ScopeTag,
+                        b.Held.StockOperation, b.Held.StockRoot.RootId, b.Held.InboundRequest)) throw StockIqcChainV1.Conflict();
+                }
+                else RequireCurrent(task, b.Held, admission, programs[i]);
+                var head = admission.Family.Heads.SingleOrDefault(h => h.FamilyId == task.Context.FamilyId);
+                if (head == null || !MatchesDisposition(b.Entry, b.Snapshot, head, permissions[i])) throw StockIqcChainV1.Conflict();
+                var ranges = b.Entry.Decision!.Partition.Where(s => s.Quality == "ACCEPTED").Select(s => s.Range).ToArray();
+                if (ranges.Length > 0 && !QualityPolicyOwnerV1.AllowsOrdinaryUse(admission.Family, task.Context.FamilyId,
+                    b.Entry.Decision.Reference, ranges, true)) throw StockIqcChainV1.Conflict();
+                unknown.Remove(task.StockRoot);
+                if (!permissions[i].EvaluationUsable)
+                {
+                    proofs[task.StockRoot] = proofs[task.StockRoot] with { State = StockIqcStateV1.Inactive };
+                    continue;
+                }
+                // 首检已应用后只核商业起日。更正后的重检窗已经包含该次商业依据的起止日。
+                var policy = admission.Selection.Context!.Binding.Scope;
+                var commercial = admission.Evidence.Commercial;
+                var from = commercial.ValidFrom > policy.From ? commercial.ValidFrom : policy.From;
+                var until = policy.Until;
+                if (task.Cycle is { } cycle)
+                {
+                    if (cycle.From > from) from = cycle.From;
+                    if (cycle.Until < until) until = cycle.Until;
+                }
+                windows.Add(task.StockRoot, (from, until));
             }
-            else RequireCurrent(task, b.Held, admission, programs[i]);
-            var head = admission.Family.Heads.SingleOrDefault(h => h.FamilyId == task.Context.FamilyId);
-            if (head == null || !MatchesDisposition(b.Entry, b.Snapshot, head, permissions[i])) throw StockIqcChainV1.Conflict();
-            var ranges = b.Entry.Decision!.Partition.Where(s => s.Quality == "ACCEPTED").Select(s => s.Range).ToArray();
-            if (ranges.Length > 0 && !QualityPolicyOwnerV1.AllowsOrdinaryUse(admission.Family, task.Context.FamilyId,
-                b.Entry.Decision.Reference, ranges, true)) throw StockIqcChainV1.Conflict();
-            if (!permissions[i].EvaluationUsable)
-                proofs[task.StockRoot] = proofs[task.StockRoot] with { State = StockIqcStateV1.Inactive };
-            await RecheckAtCommit(reader, gate, b, ct);
+            catch (OrderPriceCorrectionException e) when (MissingBasis(e))
+            {
+                proofs[task.StockRoot] = proofs[task.StockRoot] with { State = StockIqcStateV1.Missing };
+            }
         }
 
-        // 复用库存根事务最后一次授权等待之后的整体有效期检查。普通预留没有移动的商业期限例外。
-        var windows = policies.Select(p => (p.Selection.Context!.Binding.Scope.From, p.Selection.Context.Binding.Scope.Until))
-            .Concat(policies.Select(p => (p.Evidence.Commercial.ValidFrom, p.Evidence.Commercial.ValidTo)))
-            .Concat(checks.Where(b => b.Task.Cycle != null).Select(b => (b.Task.Cycle!.From, b.Task.Cycle!.Until))).ToArray();
-        if (windows.Length > 0)
-        {
-            var from = windows.Max(w => w.Item1);
-            var until = windows.Min(w => w.Item2);
-            if (reader.StockMoveWindow is { } existing)
+        // 一次读钟判断所有候选，只有实际选中的根参加末次授权等待后的窗口检查。
+        var observedAt = await Now(ct);
+        foreach (var (root, window) in windows)
+            if (observedAt < window.From || observedAt >= window.Until)
             {
-                if (existing.From > from) from = existing.From;
-                if (existing.Until < until) until = existing.Until;
+                unknown.Add(root);
+                proofs[root] = proofs[root] with { State = StockIqcStateV1.Missing };
             }
-            reader.StockMoveWindow = (from, until);
-        }
-        await CheckTime(ct);
+        Guid? bound = null;
         reader.AtCommit(async t =>
         {
             await scope.ValidateAsync(lease, t);
             await StockIqcStoreV1.RequireReadableHistory(db, reader, roots, await StockCommittedCutV1.Capture(db, t), t);
             await CheckTime(t);
         });
-        return new(Resolve, Begin, spans.ToArray());
+        return new(Resolve, Begin, spans.ToArray(), unknown, Select);
+
+        Task<DateTimeOffset> Now(CancellationToken token) => db.Database.SqlQueryRaw<DateTimeOffset>(
+            """SELECT pg_catalog.clock_timestamp() AS "Value" """).SingleAsync(token);
+
+        async Task Select(Guid root, CancellationToken token)
+        {
+            if (bound == root) return;
+            if (bound != null || !windows.TryGetValue(root, out var selectedWindow) || unknown.Contains(root) ||
+                address != null && !selected.Contains(root)) throw Invalid("POOL_STALE", 409);
+            bound = root;
+            var (from, until) = selectedWindow;
+            if (reader.StockMoveWindow is { } existing)
+            {
+                if (existing.From > from) from = existing.From;
+                if (existing.Until < until) until = existing.Until;
+            }
+            reader.StockMoveWindow = (from, until);
+            await RecheckAtCommit(reader, gate, checks.Single(b => b.Task.StockRoot == root), token);
+        }
 
         async Task CheckTime(CancellationToken token)
         {
-            if (reader.StockMoveWindow is not { } window) return;
-            var now = await db.Database.SqlQueryRaw<DateTimeOffset>(
-                """SELECT pg_catalog.clock_timestamp() AS "Value" """).SingleAsync(token);
+            var now = await Now(token);
+            if (windows.Any(x => unknown.Contains(x.Key) && now >= x.Value.From && now < x.Value.Until))
+                throw Invalid("POOL_STALE", 409);
+            if (bound is not { } root || reader.StockMoveWindow is not { } window) return;
             if (now < window.From || now >= window.Until)
-                throw Invalid(checks.Any(b => b.Task.Cycle is { } cycle && (now < cycle.From || now >= cycle.Until))
+                throw Invalid(proofs[root].Chain!.Latest.Cycle is { } cycle && (now < cycle.From || now >= cycle.Until)
                     ? "IQC_CYCLE_EXPIRED" : "STOCK_RESTRICTION_COVERAGE_UNKNOWN", 409);
+        }
+
+        // 只把能归属到本叶的依据问题降为不可选。失权、技术故障、整批锁或目录变化仍中止事务。
+        static bool MissingBasis(OrderPriceCorrectionException e) => e.Message is
+            "STOCK_QUALITY_INPUT_CONFLICT" or "IQC_ORIGINAL_UNPROVEN" or "STOCK_QUALITY_ORIGINAL_UNPROVEN" or
+            "IQC_OBSERVATION_HISTORY_UNPROVEN" or "IQC_TASK_BASIS_CHANGED" or "IQC_REASSESSMENT_CHANGED" or
+            "IQC_CYCLE_CHANGED" or "IQC_PROFESSIONAL_PROGRAM_UNPROVEN" or "QAP_SOURCE_MISMATCH" or
+            "STALE_FAMILY_PROOF" or "INCOMPLETE_POPULATION" or "MEMBER_SET_CONFLICT" or "SCOPE_NOT_COVERED";
+
+        async Task<StockIqcResolutionV1> Observe(IqcFrozenTaskV1 anchor, StockCommittedCutV1 snapshot, CancellationToken token)
+        {
+            try
+            {
+                var chain = await StockChainAsync(reader, anchor, snapshot, token);
+                return await Application(chain, snapshot, token);
+            }
+            catch (OrderPriceCorrectionException e) when (MissingBasis(e))
+            {
+                return new(StockIqcStateV1.Missing, snapshot);
+            }
         }
 
         async Task<StockIqcResolutionV1> Application(StockIqcChainV1 chain, StockCommittedCutV1 snapshot, CancellationToken token)
@@ -238,8 +314,9 @@ public sealed partial class IqcInspectionOwnerV1
                 if ((await inventory.ReceivedTasks(root, snapshot, token)).Length != 0) throw StockIqcChainV1.Conflict();
                 return new(StockIqcStateV1.Unapplied, snapshot);
             }
-            var chain = await StockChainAsync(reader, anchors[root], snapshot, token);
-            var observed = await Application(chain, snapshot, token);
+            var observed = await Observe(anchors[root], snapshot, token);
+            if (observed.Chain == null && saved.Chain == null) return observed;
+            if (observed.Chain is not { } chain || saved.Chain == null) throw StockIqcChainV1.Conflict();
             if (chain.Latest.Id != saved.Chain!.Latest.Id || chain.History.Revision != saved.Chain.History.Revision ||
                 chain.History.Latest?.Id != saved.Chain.History.Latest?.Id || chain.Head?.Decision.Reference != saved.Chain.Head?.Decision.Reference ||
                 observed.Application?.InputDigest != saved.Application?.InputDigest ||
@@ -253,9 +330,10 @@ public sealed partial class IqcInspectionOwnerV1
             if (writer == null || !actor.OwnsContext(db) || actor.ActorId != reader.ActorId ||
                 !ReferenceEquals(tx, db.Database.CurrentTransaction) || command != id || use != requested ||
                 address == null || RmaFormalStoreV1.Digest(address) != RmaFormalStoreV1.Digest(actual) ||
-                selected.Length != 1 || proofs[selected[0]].State != StockIqcStateV1.Current) throw StockIqcChainV1.Conflict();
-            var index = Array.FindIndex(checks, b => b.Task.StockRoot == selected[0]);
-            var check = checks[index];
+                selected.Length != 1 || selected[0] != bound || proofs[selected[0]].State != StockIqcStateV1.Current)
+                throw StockIqcChainV1.Conflict();
+            var index = Array.FindIndex(readyIndices, i => checks[i].Task.StockRoot == selected[0]);
+            var check = checks[readyIndices[index]];
             var map = check.Task.Context.Mapping;
             if (map.LocalUnit != map.CanonicalUnit) throw StockIqcChainV1.Conflict();
             var canonical = Image(map, writer.Local, n => n, policies[index].Evidence.Population.Population.UnitKind == "DISCRETE");

@@ -394,7 +394,7 @@ internal sealed partial class ReservationSessionV1
         if(cut.BusinessDigest!=p.Identity.BusinessDigest)throw Error("ACTION_CONTENT_CONFLICT",409);
         if(a.Kind!=Release && p.Plan.Spans.Length!=0)
             await quality.Hold(r,p.Plan.Pool,ct,p,cut);
-        if(!quality.Active)await StockPostingSourceLedgerV1.Precollect(db,[cut],ct);
+        if(quality.Batch==null)await StockPostingSourceLedgerV1.Precollect(db,[cut],ct);
         if(await StockPostingSourceLedgerV1.Command(db,p.Command,ct)!=null)
             throw Error("INTEGRITY_RECONCILIATION_REQUIRED",409);
         var prior=await store.Latest(r.Id,ct);
