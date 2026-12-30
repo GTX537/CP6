@@ -1,4 +1,6 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
+using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Wms;
 using Microsoft.EntityFrameworkCore;
@@ -13,12 +15,24 @@ public sealed partial class SpacePublicationParticipant
         SpaceTargetPrecheckV1 Cut, string WarehouseCode, VersionItemBinding[] Bindings, PublicationBase? Base);
     private sealed record SealInput([property: JsonPropertyName("request")] PublicationSealRequest Request);
     private sealed record DeliveryMaterial(PublicationDeliveryResult Result, PublicationManifest Manifest,
-        DeliveryApprovalBinding Binding, SpacePublicationV1 Publication);
+        DeliveryApprovalBinding Binding, SpacePublicationV1 Publication, PublicationSealResult Seal);
     private sealed record DeliveryOrigin(Guid Site, Guid Model, Guid Version);
     private sealed record FrozenLocation(Guid LogicalId, byte[] Original);
 
     // 按已登记尝试找回原请求人和稳定意图。只有源端取模型锁，仓库回核不倒取发送槽或模型写门。
     private async Task<DeliveryMaterial> DeliveryMaterialAsync(Guid attemptId, IPublicationDeliveryOwner provider,
+        bool holdRoots, CancellationToken ct)
+    {
+        try { return await ReadDeliveryMaterialAsync(attemptId, provider, holdRoots, ct); }
+        catch (JsonException) { throw Unavailable(); }
+        // 封存读取会把 JSON null 或不完整写集归为发布未知。交付授权只能报告原件不可用。
+        catch (OrderPriceCorrectionException error) when (error.Message == "SPACE_PUBLICATION_UNKNOWN")
+        {
+            throw Unavailable();
+        }
+    }
+
+    private async Task<DeliveryMaterial> ReadDeliveryMaterialAsync(Guid attemptId, IPublicationDeliveryOwner provider,
         bool holdRoots, CancellationToken ct)
     {
         if (!scope.Owns(db) || !scope.HasDeploymentEnvironment || provider.SenderId == Guid.Empty ||
@@ -35,9 +49,28 @@ public sealed partial class SpacePublicationParticipant
         if (holdRoots) await new SpaceFrozenWriteGateService(db, owner).HoldRootsAsync(site, model, version, ct);
         await RequireDeliveryHistoryAsync(site, model, version, publication, attempt.Target, ct);
         var slot = await SlotAsync(attempt.Delivery, ct) ?? throw Unproven();
-        var source = await FrozenSourceAsync(site, model, version, publication, attempt.Target, ct, registered: true);
+        DeliverySource source;
+        try
+        {
+            source = await FrozenSourceAsync(site, model, version, publication, attempt.Target, ct, registered: true);
+        }
+        // CompleteAsync 在 PostgreSQL 内解析原信封；只转换原件解码、JSON 转换及成员数组形状错误。
+        catch (Npgsql.PostgresException error) when (error.SqlState is "22021" or "22P02" or "22P05" or "22023")
+        {
+            throw Unavailable();
+        }
         var result = await VerifyAttemptAsync(site, model, version, source, slot, attempt, ct);
         var request = Decode<DeliveryInput>(attempt.Request).Request;
+        return await BuildDeliveryMaterialAsync(site, model, version, source, result, attempt.Actor, request, provider, ct);
+    }
+
+    private async Task<DeliveryMaterial> BuildDeliveryMaterialAsync(Guid site, Guid model, Guid version,
+        DeliverySource source, PublicationDeliveryResult result, Guid requester, PublicationDeliveryRequest request,
+        IPublicationDeliveryOwner provider, CancellationToken ct)
+    {
+        if (!scope.Owns(db) || !scope.HasDeploymentEnvironment || provider.SenderId == Guid.Empty ||
+            provider.SandboxId != SandboxId || SandboxId == Guid.Empty) throw Unproven();
+        var publication = result.PublicationId;
         var seal = source.Seal;
         var approval = source.Approval;
         var p = source.Envelope.Publication;
@@ -77,12 +110,12 @@ public sealed partial class SpacePublicationParticipant
             !rows.TryGetValue(b.LogicalId, out var row) || !row.Original.AsSpan().SequenceEqual(Encode(b))))
             throw Unproven();
         await new SpaceSourceIdentityService(db, owner, targets).RequireDeliveryOriginalsAsync(site, manifest.Bindings, ct);
-        var basis = new DeliveryApprovalBinding(Tenant, scope.EnvironmentId, provider.SandboxId, attempt.Actor,
+        var basis = new DeliveryApprovalBinding(Tenant, scope.EnvironmentId, provider.SandboxId, requester,
             provider.SenderId, request.ContextRef, request.AdapterRef, site, publication, seal.BindingId,
             approval.Decision, seal.IntentDigest, approval.Binding.Targets.Single(), result.IntentDigest,
             result.RawSha, result.ByteLength, result.ConsumerLocator, manifest.SnapshotDigest,
             manifest.ManifestDigest, manifest.MemberManifestDigest, result.SemanticDigest);
-        return new(result, manifest, basis, p);
+        return new(result, manifest, basis, p, seal);
     }
 
     private async Task RequireCurrentDeliveryAsync(DeliveryMaterial material, CancellationToken ct)
@@ -91,10 +124,13 @@ public sealed partial class SpacePublicationParticipant
         var design = manifest.Design;
         var cut = manifest.Cut;
         var actor = material.Binding.RequesterId;
+        await RequireDeliveryModelAsync(material, ct);
         var evidence = await EvidenceAsync(actor, design, new(cut.WarehouseId, cut.TargetId,
             cut.Definition.Version, cut.Definition.Digest) { PrecheckId = cut.OperationId, CutDigest = cut.CutDigest }, ct);
         var frontier = await FrontierAsync(design.ModelId, ct);
-        if (!evidence.Frozen || evidence.Unresolved || evidence.TargetState != "CURRENT" || evidence.Gaps.Length != 0 ||
+        if (evidence.TargetState == "UNKNOWN") throw Hidden();
+        if (!evidence.Frozen || evidence.GateRevision != material.Seal.FreezeRevision || evidence.Unresolved ||
+            evidence.TargetState != "CURRENT" || evidence.Gaps.Length != 0 ||
             !await db.Database.SqlQuery<bool>($"""
                 SELECT EXISTS(SELECT FROM cp6_space_gate_v1.heads WHERE tenant_id={Tenant}
                   AND version_id={design.VersionId} AND binding_id={material.Binding.BindingId}
@@ -105,6 +141,7 @@ public sealed partial class SpacePublicationParticipant
             !Encode(evidence.Sources.Select(x => x.Binding).OrderBy(x => x?.LogicalId)).AsSpan()
                 .SequenceEqual(Encode(manifest.Bindings))) throw Unproven();
         await new SpaceAdoptionStoreV1(db).RequireCoverage(ct);
+        await RequireDeliveryWritersAsync(material, ct);
         await RequireDeliveryBinsAsync(manifest, ct);
     }
 
