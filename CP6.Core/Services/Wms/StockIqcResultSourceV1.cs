@@ -61,10 +61,10 @@ internal sealed class StockIqcResultSourceV1(CP6Context db, OperationsOwnerV1 ow
                 { Receipt.State: "APPLIED" or "APPLIED_WITH_NONCURRENT_SUBJECTS" } result) return null;
             if (effect.StockAction == "MOVE_OUT")
             {
-                var accepted = result.Slices.Where(s => s is { PoolId: not null, Quality: "ACCEPTED" })
-                    .Select(s => new QualityRangeV1(s.From, s.To)).ToArray();
+                var accepted = result.AcceptedOnHand();
                 if (result.Receipt.DecisionRef != notice.Decision.Reference || result.Receipt.PartId != notice.Task.Part ||
-                    accepted.Length == 0 || !QualityEffectCoordinatesV1.Covers(accepted, local)) return null;
+                    accepted.Length == 0 || !QualityEffectCoordinatesV1.Covers(
+                        notice.Scale.InspectionForUse(notice.Task, accepted), local)) return null;
             }
         }
         return new(db.Database.CurrentTransaction!, effect, local.ToArray(),
@@ -89,7 +89,7 @@ internal sealed class StockIqcResultSourceV1(CP6Context db, OperationsOwnerV1 ow
         var context = notice.Task.Context;
         if (command != null)
         {
-            var use = await OrdinaryResult(reader, command.Value, notice, effect, ct);
+            var use = await OrdinaryResult(reader, command.Value, notice, result, effect, ct);
             return use == null ? null : new(use, db.Database.CurrentTransaction!, db.CurrentTenantId, environment, mode);
         }
         if (result.Actor != actor || effect != notice.Effect) return null;
@@ -101,12 +101,12 @@ internal sealed class StockIqcResultSourceV1(CP6Context db, OperationsOwnerV1 ow
     private sealed record Leg(Guid Root, decimal Start, decimal End);
 
     private async Task<QualityConsumerProofV1?> OrdinaryResult(OperationsAccessV1 reader, Guid command,
-        StockIqcNoticeV1 notice, QualityEffectIdentityV1 effect, CancellationToken ct)
+        StockIqcNoticeV1 notice, StockIqcResultV1 application, QualityEffectIdentityV1 effect, CancellationToken ct)
     {
         if (await StockPostingSourceLedgerV1.Command(db, command, ct) is not { Owner: "WMS-STOCK-01" } original)
             return null;
         if (effect.StockAction == "MOVE_OUT")
-            return await StockMoveQualityResultV1.Read(db, reader, command, original, notice, effect, ct);
+            return await StockMoveQualityResultV1.Read(db, reader, command, original, notice, application, effect, ct);
         ReturnStockSpanV1[] spans;
         Guid[] movements;
         string digest;
@@ -151,7 +151,7 @@ internal sealed class StockIqcResultSourceV1(CP6Context db, OperationsOwnerV1 ow
         }
         if (spans.Length == 0 || spans.Any(span => span.RootId != notice.Task.StockRoot) ||
             await reader.InventoryTransactions().CountAsync(item => movements.Contains(item.Id), ct) != movements.Length) return null;
-        var local = StockIqcUseV1.Local(spans);
+        var local = notice.Scale.InspectionForUse(notice.Task, StockIqcUseV1.Local(spans));
         var mapping = notice.Task.Context.Mapping;
         var canonical = QualityEffectCoordinatesV1.Image(mapping, local, amount => amount, false);
         return new(effect, digest, mapping.LocalUnit, local, canonical, [new(Consumer, original.Id, "1", original.Digest)]);

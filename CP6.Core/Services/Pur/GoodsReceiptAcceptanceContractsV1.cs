@@ -23,7 +23,8 @@ public sealed record GrAcceptanceResultV1(Guid RequestKey, Guid ReceiptId, strin
 public sealed record GrAcceptanceRegistrationV1(Guid RequestKey, Guid ReceiptId, string Tag, string Heads,
     string Registration, GrAcceptanceResultV1? Result);
 public sealed record GrAcceptanceLineV1(Guid PartId, string Effective, string Unit, Guid? TaskId,
-    Guid? DecisionId, string Professional, string Stock, string? Accepted, string? Rejected, string? Hold, string? Pending);
+    Guid? DecisionId, string Professional, string Stock, string? Accepted, string? Rejected, string? Hold, string? Pending,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ConversionError = null);
 public sealed record GrAcceptanceViewV1(Guid ReceiptId, string RequiredScope, string? ProjectedScope, string ScopeTag,
     string Tag, string Heads, Guid? ApplicationId, Guid? TargetApplicationId, string Professional, string Commercial, string Stock, string Po,
     string? Accepted, string? PoAccepted, string? Available, GrAcceptanceLineV1[] Lines);

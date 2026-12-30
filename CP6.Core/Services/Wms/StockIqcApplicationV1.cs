@@ -75,30 +75,56 @@ public sealed class StockIqcApplicationV1(CP6Context db, OperationsOwnerV1 owner
         else await OperationsOwnerV1.HoldReadAuthorityFenceAsync(db, ct);
         var gate = await owner.AuthorityAsync(OperationsOwnerV1.Stock, "query", ct);
         var access = new OperationsAccessV1(db, owner, gate) { HoldsWriteFence = ingest };
+        var observed = await Observe(access, task, message, ingest, ct) ?? throw Hidden();
+        if (recover && observed.Receipt.State == "GAP") _ = await access.ActionAsync(OperationsOwnerV1.Stock, "source.resume", ct);
+        await owner.ValidateFinalAuthorityAsync(access, access.ActorId, ct);
+        if (observed.Inserted) await Commit(transaction, ct);
+        else await transaction.RollbackAsync(ct);
+        return (observed.Notice, observed.Receipt, access.ActorId, observed.Chain);
+    }
+
+    // 采购已持有读围栏和可串行化快照。由外层负责终检和回滚，不开启第二个事务或替采购收件。
+    internal async Task<StockIqcReceiptV1?> ReadWithin(OperationsAccessV1 reader, IqcFrozenTaskV1 task,
+        IqcDecisionV1 decision, CancellationToken ct)
+    {
+        if (!reader.OwnsContext(db) || !scope.Owns(db) || task.Environment != scope.EnvironmentId ||
+            db.Database.CurrentTransaction?.GetDbTransaction().IsolationLevel != IsolationLevel.Serializable)
+            throw Hidden();
+        var access = await reader.SourceAsync(OperationsOwnerV1.Stock, ct);
+        var observed = await Observe(access, task.Id, decision.StockKey, false, ct);
+        if (observed == null) return null;
+        var notice = observed.Notice;
+        if (notice.Task.Part != task.Part || notice.Task.StockRoot != task.StockRoot ||
+            notice.Task.Receipt != task.Receipt || notice.Decision.Reference != decision.Reference) throw Hidden();
+        if (observed.Receipt.State == "RECEIVED" && !notice.Scale.CanPartition(task, decision))
+            return notice.Receipt("UNIT_NOT_EXACT");
+        return observed.Receipt;
+    }
+
+    private sealed record Observation(StockIqcNoticeV1 Notice, StockIqcReceiptV1 Receipt, StockIqcChainV1 Chain, bool Inserted);
+
+    private async Task<Observation?> Observe(OperationsAccessV1 access, Guid task, Guid message, bool ingest, CancellationToken ct)
+    {
         var (original, _) = await iqc.StockHistoryAsync(db, access, task, ct);
         var cut = await StockCommittedCutV1.Capture(db, ct);
         var pools = await Store.Pools(original.StockRoot, cut, ct);
         if (pools.Length != 0) await StockQuantityControlV1.RequireReadablePools(access, pools, ct);
-        var notice = await Store.Notice(task, message, ct) ?? throw Hidden();
+        var received = await Store.Received(message, ct, cut);
+        if (!ingest && received == null) return null;
+        var notice = received ?? await Store.Notice(task, message, ct) ?? throw Hidden();
+        if (notice.Task.Id != task) throw Hidden();
         var chain = await iqc.StockChainAsync(access, original, cut, ct);
         chain.Require(notice);
-        var received = await Store.Received(message, ct, cut);
         if (received == null)
         {
-            if (!ingest) throw Hidden();
             _ = await access.ActionAsync(OperationsOwnerV1.Stock, "receipt.ingest", ct);
             await iqc.AcceptStockNoticeAsync(access, notice, ct);
             await Store.Accept(access, notice, ct);
         }
-        else if (!notice.Intent.AsSpan().SequenceEqual(received.Intent)) throw Conflict();
         var result = await chain.Processed(db, access, notice, cut, ct);
         var state = result?.Receipt ?? notice.Receipt(pools.Length == 0 ? "PENDING_SOURCE" :
             await chain.Ready(db, access, notice, cut, ct) ? "RECEIVED" : "GAP");
-        if (recover && state.State == "GAP") _ = await access.ActionAsync(OperationsOwnerV1.Stock, "source.resume", ct);
-        await owner.ValidateFinalAuthorityAsync(access, access.ActorId, ct);
-        if (received == null) await Commit(transaction, ct);
-        else await transaction.RollbackAsync(ct);
-        return (notice, state, access.ActorId, chain);
+        return new(notice, state, chain, received == null);
     }
 
     private async Task<StockIqcReceiptV1> Apply(StockIqcNoticeV1 notice, Guid actor, StockIqcChainV1 chain, CancellationToken ct)

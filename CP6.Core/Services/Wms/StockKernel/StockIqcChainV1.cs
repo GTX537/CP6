@@ -118,7 +118,7 @@ internal sealed record StockIqcChainV1(IqcFrozenTaskV1[] Tasks, IqcDispositionHi
             next.Delivery.DecisionId != decision.Reference.Id || next.Delivery.Leg != "STOCK") throw Conflict();
         if (prior == null) return;
         RequireLeaf(prior.Task, next.Task);
-        if (prior.Position != next.Position with { Sequence = decision.Sequence - 1 } ||
+        if (prior.Scale != next.Scale || prior.Position != next.Position with { Sequence = decision.Sequence - 1 } ||
             prior.Decision.ScopeProof.DecisionFamilyRef != decision.ScopeProof.DecisionFamilyRef ||
             prior.Decision.ScopeProof.InspectionSourceRef != decision.ScopeProof.InspectionSourceRef ||
             prior.Decision.Epoch != decision.Epoch) throw Conflict();
@@ -127,7 +127,8 @@ internal sealed record StockIqcChainV1(IqcFrozenTaskV1[] Tasks, IqcDispositionHi
     internal StockIqcNoticeV1 Require(StockIqcNoticeV1 supplied)
     {
         var index = supplied.Decision.Sequence - 1;
-        if (index < 0 || index >= Notices.Length || !Notices[index].Intent.AsSpan().SequenceEqual(supplied.Intent))
+        if (index < 0 || index >= Notices.Length || Notices[index].Scale != supplied.Scale ||
+            !Notices[index].Intent.AsSpan().SequenceEqual(supplied.Intent))
             throw Conflict();
         return Notices[index];
     }

@@ -115,6 +115,73 @@ it('读取前逐叶核对原范围和四轴状态，不能带入别单或缺失�
   expect(validView({ ...ready, tag: tag.replace(id, partId) }, receipt)).toBe(false)
 })
 
+it.each([
+  ['RECEIVED', '库存已收到，等待应用'],
+  ['GAP', '等待补齐前序决定'],
+  ['PENDING_SOURCE', '等待库存来源'],
+  ['UNKNOWN', '库存应用依据不完整'],
+  ['FUTURE_STATE', '库存状态暂无法识别'],
+])('丙段库存状态 %s 不遮住专业与商业结果', async (stock, reason) => {
+  vi.spyOn(acceptanceApi, 'read').mockResolvedValue({ ...ready, stock, lines: [{ ...ready.lines[0]!, stock }] })
+  const panel = open()
+  await flushPromises()
+  expect(panel.text()).toContain('已决定')
+  expect(panel.text()).toContain('待应用')
+  expect(panel.text()).toContain(reason)
+  expect(panel.text()).toContain('未知')
+  expect(panel.text()).not.toContain('验收范围与原件不符')
+})
+
+it('丙段换算除不尽时展示原因且不能应用', async () => {
+  const stock = 'UNIT_NOT_EXACT'
+  vi.spyOn(acceptanceApi, 'read').mockResolvedValue({ ...ready, stock, commercial: stock, targetApplicationId: null,
+    lines: [{ ...ready.lines[0]!, stock }] })
+  const panel = open()
+  await flushPromises()
+  expect(panel.text()).toContain('单位换算无法精确到八位小数，不能应用')
+  expect(panel.find('[data-test="apply"]').exists()).toBe(false)
+  expect(panel.text()).toContain('未知')
+})
+
+it('零头换算只标明受阻批次，库存未收件也能按批处理', async () => {
+  const other = crypto.randomUUID()
+  const source = { ...receipt, amounts: [...receipt.amounts, { ...receipt.amounts[0]!, partId: other }] }
+  const blocked = { ...ready.lines[0]!, partId: other.toUpperCase(), conversionError: 'UNIT_NOT_EXACT' as const }
+  const view = { ...ready, commercial: 'UNIT_NOT_EXACT', targetApplicationId: null, lines: [ready.lines[0]!, blocked] }
+  vi.spyOn(acceptanceApi, 'read').mockResolvedValue(view)
+  const panel = mount(GoodsReceiptAcceptance, { props: { receipt: source }, global: { directives: { permission: {} } } })
+  await flushPromises()
+  const messages = panel.findAll('[data-test="conversion-error"]')
+  expect(messages).toHaveLength(1)
+  expect(messages[0]!.text()).toContain(other.toUpperCase())
+  expect(messages[0]!.text()).not.toContain(partId)
+  expect(messages[0]!.text()).toContain('撤回后按能除尽的边界重新判定，或作废该批')
+  expect(panel.find('[data-test="apply"]').exists()).toBe(false)
+  expect(panel.text()).toContain('等待库存收到检验决定')
+  expect(validView({ ...view, lines: [view.lines[0], { ...blocked, conversionError: '未知' }] }, source)).toBe(false)
+  expect(validView({ ...ready, lines: [{ ...ready.lines[0], conversionError: 'UNIT_NOT_EXACT' }] }, receipt)).toBe(false)
+})
+
+it('丙段库存已应用仍须独立说明缺少可用量证据', async () => {
+  const stock = 'APPLIED'
+  vi.spyOn(acceptanceApi, 'read').mockResolvedValue({ ...ready, stock, lines: [{ ...ready.lines[0]!, stock }] })
+  const panel = open()
+  await flushPromises()
+  expect(panel.text()).toContain('已应用')
+  expect(panel.text()).toContain('库存限制或归属依据不完整')
+  expect(panel.text()).toContain('未知')
+})
+
+it('丙段未知库存状态不能附带可用量，已证实的可用量按库存单位展示', async () => {
+  const sample = (stock: string) => ({ ...ready, stock, available: '40.00000000', lines: [{ ...ready.lines[0]!, stock }] })
+  expect(validView(sample('FUTURE_STATE'), receipt)).toBe(false)
+  expect(validView(sample('RECEIVED'), receipt)).toBe(false)
+  vi.spyOn(acceptanceApi, 'read').mockResolvedValue(sample('APPLIED'))
+  const panel = open()
+  await flushPromises()
+  expect(panel.get('dl').text()).toContain('40.00000000 EA')
+})
+
 it('提交前已保存原键与正文，未回包即卸载再打开只能查原键，错回执不清档', async () => {
   vi.spyOn(acceptanceApi, 'read').mockResolvedValue(ready)
   const send = vi.spyOn(acceptanceApi, 'apply').mockImplementation(() => new Promise(() => {}))

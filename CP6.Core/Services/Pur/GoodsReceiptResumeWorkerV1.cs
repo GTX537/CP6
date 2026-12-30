@@ -33,11 +33,16 @@ internal sealed class GoodsReceiptResumeWorkerV1(IServiceScopeFactory scopes, IO
 {
     private const int BatchSize = 16;
     private readonly Dictionary<GrResumeTargetV1, Guid?> cursors = [];
-    private readonly Dictionary<(GrResumeTargetV1 Target, Guid? Receipt), (int Failures, DateTimeOffset Due)> retries = [];
+    private readonly record struct Retry(int Failures, DateTimeOffset Due, long Events, GrResumeLeaseV1? Lease);
+    private readonly Dictionary<(GrResumeTargetV1 Target, Guid? Receipt), Retry> retries = [];
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!options.Value.Enabled) return;
+        if (!options.Value.Enabled)
+        {
+            log.LogInformation("收货自动续办未启用");
+            return;
+        }
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30), clock);
         await ScanAsync(null, stoppingToken);
         var tick = timer.WaitForNextTickAsync(stoppingToken).AsTask();
@@ -74,14 +79,14 @@ internal sealed class GoodsReceiptResumeWorkerV1(IServiceScopeFactory scopes, IO
             }
             if (wake.HasValue && target.TenantId != wake.Value.Tenant) continue;
             if (Backoff(target, null)) continue;
-            Guid[] ids;
+            GrResumeCandidateV1[] ids;
             try
             {
                 await using var scope = scopes.CreateAsyncScope();
                 var (owner, identity) = Open(scope.ServiceProvider, target, null);
                 ids = await owner.CandidatesAsync(identity, target, wake == null ? cursors.GetValueOrDefault(target) : null,
                     wake?.Receipt, BatchSize, ct);
-                if (wake == null) cursors[target] = ids.Length == BatchSize ? ids[^1] : null;
+                if (wake == null) cursors[target] = ids.Length == BatchSize ? ids[^1].Id : null;
                 retries.Remove((target, null));
             }
             catch (Exception error) when (!ct.IsCancellationRequested)
@@ -90,25 +95,35 @@ internal sealed class GoodsReceiptResumeWorkerV1(IServiceScopeFactory scopes, IO
                 continue;
             }
 
-            foreach (var id in ids)
+            foreach (var (id, events) in ids)
             {
                 ct.ThrowIfCancellationRequested();
+                var last = retries.GetValueOrDefault((target, id));
+                if (last.Events != events) retries.Remove((target, id));
                 if (Backoff(target, id)) continue;
+                GoodsReceiptAcceptanceV1? active = null;
                 try
                 {
                     await using var scope = scopes.CreateAsyncScope();
                     var (owner, identity) = Open(scope.ServiceProvider, target, id);
-                    var result = await owner.ResumeBoundAsync(identity, id, ct);
+                    active = owner;
+                    var result = await owner.ResumeBoundAsync(identity, id, last.Events == events ? last.Lease : null, ct);
+                    if (result.Commercial == "UNIT_NOT_EXACT")
+                    {
+                        Remember(target, id, new(0, DateTimeOffset.MaxValue, events, null));
+                        log.LogWarning("收货单 {Receipt} 单位换算不精确，等待范围或检验决定变化", id);
+                        continue;
+                    }
                     if (result.Commercial == "CONFLICT")
                     {
-                        Failed(target, id, new OrderPriceCorrectionException("GR_ACCEPTANCE_CONFLICT", 409));
+                        Failed(target, id, new OrderPriceCorrectionException("GR_ACCEPTANCE_CONFLICT", 409), events);
                         continue;
                     }
                     retries.Remove((target, id));
                 }
                 catch (Exception error) when (!ct.IsCancellationRequested)
                 {
-                    Failed(target, id, error);
+                    Failed(target, id, error, events, active?.ResumeLease);
                 }
             }
         }
@@ -133,14 +148,20 @@ internal sealed class GoodsReceiptResumeWorkerV1(IServiceScopeFactory scopes, IO
         return true;
     }
 
-    private void Failed(GrResumeTargetV1 target, Guid? receipt, Exception error)
+    private void Remember(GrResumeTargetV1 target, Guid? receipt, Retry retry)
     {
         var key = (target, receipt);
-        var count = Math.Min(retries.GetValueOrDefault(key).Failures + 1, 6);
         if (retries.Count >= 4096 && !retries.ContainsKey(key))
             retries.Remove(retries.MinBy(pair => pair.Value.Due).Key);
-        var delay = TimeSpan.FromSeconds(Math.Min(300, 15 << (count - 1)));
-        retries[key] = (count, clock.GetUtcNow() + delay);
+        retries[key] = retry;
+    }
+
+    private void Failed(GrResumeTargetV1 target, Guid? receipt, Exception error, long events = 0, GrResumeLeaseV1? lease = null)
+    {
+        var count = Math.Min(retries.GetValueOrDefault((target, receipt)).Failures + 1, 9);
+        var delay = TimeSpan.FromSeconds(Math.Min(3600, 15 << (count - 1)));
+        if (error is OrderPriceCorrectionException { Message: "GR_LEASE_STALE" }) lease = null;
+        Remember(target, receipt, new(count, clock.GetUtcNow() + delay, events, lease));
         // 不记录原始异常、主体、租户、法人或信封。
         var reason = error switch
         {
@@ -153,7 +174,7 @@ internal sealed class GoodsReceiptResumeWorkerV1(IServiceScopeFactory scopes, IO
             NpgsqlException => "数据库访问失败",
             _ => "处理异常"
         };
-        log.LogWarning("收货自动续办{Stage}，{Reason}，{Delay} 秒后重试",
-            receipt == null ? "扫描失败" : "单条失败", reason, delay.TotalSeconds);
+        log.LogWarning("收货自动续办{Stage}，收货单 {Receipt}，{Reason}，{Delay} 秒后重试",
+            receipt == null ? "扫描失败" : "单条失败", receipt, reason, delay.TotalSeconds);
     }
 }

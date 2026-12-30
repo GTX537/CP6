@@ -104,12 +104,14 @@ internal sealed class GoodsReceiptAcceptanceStoreV1(CP6Context db)
     }
 
     // 同一收货根已锁定，租约只仲裁续办者，不能决定专业有效性或推导提交次序。
-    internal async Task<GrClaimV1> Claim(Guid receipt, Guid actor, CancellationToken ct)
+    internal async Task<GrClaimV1> Claim(Guid receipt, Guid actor, CancellationToken ct, GrClaimV1? expired = null)
     {
         var epoch = await db.Database.SqlQuery<long>($"""
             SELECT coalesce(max(epoch),0)+1 AS "Value" FROM cp6_pur_gr_v1.acceptance_claims
             WHERE tenant_id={Tenant} AND receipt_id={receipt}
             """).SingleAsync(ct);
+        if (expired != null && expired != new GrClaimV1(receipt, epoch - 1, actor))
+            throw Error("GR_LEASE_STALE", 409);
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_pur_gr_v1.acceptance_claims(tenant_id,receipt_id,epoch,actor_id,expires_at)
             VALUES ({Tenant},{receipt},{epoch},{actor},clock_timestamp()+interval '5 minutes')
