@@ -67,11 +67,11 @@ internal static class SpaceExcelCadApplyEvidence
         var locations = await db.LocationRevisions.AsNoTracking().Where(x => x.ModelVersionId == version.Id).ToArrayAsync(ct);
         var bindings = await db.LocationExternalBindings.AsNoTracking().Where(x => x.ModelVersionId == version.Id).ToArrayAsync(ct);
         var authority = await BindingAuthorityAsync(services, proof, ct);
-        var digest = await BindingsAsync(db, version.Id, proof, locations, bindings, authority, ct);
+        var evidence = await BindingsAsync(db, version.Id, artifact, locations, bindings, authority, ct);
         return new(proof.SiteId, matchHash, file.Id, file.Sha256!, artifact.Preview.MatchPreviewSha256,
             artifact.Preview.WorkbookProjectionSha256, artifact.Preview.EditorSnapshotSha256, proof.Excel, proof.Cad,
             artifact.CadPreviewSetArtifactId, proof.CadArtifactFileId, proof.CadArtifactFileSha256, proof.PreviewSetSha256,
-            digest, authority, templates);
+            evidence.Digest, authority, templates);
     }
 
     // 两道门核对同一份匹配输入、两次成功解析和实际文件。不能由当前来源补造预览缺失的字段。
@@ -177,57 +177,95 @@ internal static class SpaceExcelCadApplyEvidence
         return authority;
     }
 
-    internal static async Task<string> BindingsAsync(SpaceContext db, Guid version, SpaceImportManifestV1 proof,
+    internal sealed record BindingEvidence(string Digest, IReadOnlySet<Guid> ProtectedLocations);
+
+    internal static async Task<BindingEvidence> BindingsAsync(SpaceContext db, Guid version, SpaceExcelCadMatchArtifactV1 artifact,
         IReadOnlyList<SpaceLocationRevision> locations, IReadOnlyList<SpaceLocationExternalBinding> bindings,
         SpaceExcelBindingAuthority? authority, CancellationToken ct)
     {
+        var proof = artifact.Import ?? throw new InvalidDataException(Rematch);
+        // 采纳时的编码和逻辑归属才是绑定身份。目录刷新时观察到的编码、状态和版本不参与比较。
         var adopted = await db.WmsAdoptions.AsNoTracking()
             .Where(x => x.SiteId == proof.SiteId && x.LocationLogicalId != null)
-            .OrderBy(x => x.Id).Select(x => new
+            .OrderBy(x => x.AdapterId).ThenBy(x => x.WmsLogicalId).Select(x => new
             {
-                x.Id, x.ModelVersionId, x.LocationLogicalId, x.BoundLocationCode, x.AdapterId, x.WmsLogicalId,
-                x.ExternalLocationId, x.WmsLocationCode, x.Status, x.ExternalVersion, x.WmsStateHash
+                LocationId = x.LocationLogicalId!.Value, x.BoundLocationCode, x.AdapterId, x.WmsLogicalId, x.ExternalLocationId
             }).ToArrayAsync(ct);
-        var targets = proof.Members.Where(m => m.TargetSheet == "Locations")
-            .Select(m => m.Values.GetValueOrDefault("LocationCode")?.Trim()).ToHashSet(Codes);
-        var protectedIds = adopted.Select(a => a.LocationLogicalId!.Value).ToHashSet();
-        // 工作簿只有库位代码，不能据此取得已正式绑定的逻辑对象或替换其外部身份。
-        if (locations.Any(l => targets.Contains(l.LocationCode) &&
-                (l.ExternalBindingState != SpaceExternalBindingState.Unbound || protectedIds.Contains(l.LogicalId))) ||
-            adopted.Any(a => targets.Contains(a.BoundLocationCode) || targets.Contains(a.WmsLocationCode)))
-            throw new InvalidDataException("导入库位与受保护绑定同码，不能凭代码替换原位置。");
+        var byCode = locations.ToLookup(l => l.LocationCode, Codes);
+        var adoptedByCode = adopted.ToLookup(a => a.BoundLocationCode, Codes);
+        var adoptedByLocation = adopted.ToLookup(a => a.LocationId);
+        var protectedIds = adopted.Select(a => a.LocationId).ToHashSet();
+        protectedIds.UnionWith(locations.Where(l => l.ExternalBindingState != SpaceExternalBindingState.Unbound)
+            .Select(l => l.LogicalId));
+        var racks = artifact.Preview.Rows.ToLookup(r => r.Values.RackCode, Codes);
+        var targets = new Dictionary<string, Guid?>(Codes);
+        foreach (var row in proof.Members.Where(m => m.TargetSheet == "Locations"))
+        {
+            var code = row.Values.GetValueOrDefault("LocationCode")?.Trim();
+            if (string.IsNullOrWhiteSpace(code) || byCode[code].Count() > 1 || targets.ContainsKey(code))
+                throw new InvalidDataException($"库位「{code}」编码为空或重复，请核对库位表后重新匹配。");
+            var location = byCode[code].SingleOrDefault();
+            targets.Add(code, location?.LogicalId);
+            if (adoptedByCode[code].Any(a => a.LocationId != location?.LogicalId))
+                throw new InvalidDataException($"库位「{code}」的编码已绑定到另一逻辑库位，请恢复原库位或改用未占用的编码。");
+            if (location == null || !protectedIds.Contains(location.LogicalId)) continue;
+            if (code != location.LocationCode || adoptedByLocation[location.LogicalId].Any(a => a.BoundLocationCode != code))
+                throw new InvalidDataException($"库位「{code}」与正式绑定的编码不一致，请恢复原编码后重新匹配。");
+            var rackCode = row.Values.GetValueOrDefault("RackCode")?.Trim();
+            var matched = racks[rackCode];
+            if (location.FloorLogicalId != artifact.FloorLogicalId || !location.RackLogicalId.HasValue ||
+                matched.Count() != 1 || matched.Single().EditorLogicalId != location.RackLogicalId)
+                throw new InvalidDataException($"库位「{code}」已绑定，不能改挂到货架「{rackCode}」，请恢复原楼层和货架后重新匹配。");
+            if (Enum.TryParse<SpaceLifecycleState>(row.Values.GetValueOrDefault("LifecycleStatus"), true, out var state) &&
+                state == SpaceLifecycleState.Disabled)
+                throw new InvalidDataException($"库位「{code}」已绑定，不能停用，请保留启用状态后重新匹配。");
+        }
+        var targetIds = targets.Values.Where(id => id.HasValue).Select(id => id!.Value).ToHashSet();
         if (authority != null)
         {
-            var byId = locations.ToDictionary(l => l.LogicalId);
             var existing = bindings.Where(b => Codes.Equals(b.AdapterId, authority.AdapterId) &&
                 Codes.Equals(b.WarehouseCode, authority.WarehouseCode)).ToLookup(b => b.ExternalLocationId, Codes);
             var reserved = adopted.Where(a => Codes.Equals(a.AdapterId, authority.AdapterId) && a.ExternalLocationId != null)
-                .Select(a => a.ExternalLocationId).ToHashSet(Codes);
+                .ToLookup(a => a.ExternalLocationId, Codes);
+            var primaryOwners = bindings.Where(b => b.BindingMode == SpaceLocationBindingMode.WmsPrimary)
+                .Select(b => b.LocationLogicalId).ToHashSet();
             foreach (var row in proof.Members.Where(m => m.TargetSheet == "Bindings"))
             {
                 var external = row.Values.GetValueOrDefault("ExternalLocationId")?.Trim();
                 var code = row.Values.GetValueOrDefault("LocationCode")?.Trim();
                 if (string.IsNullOrWhiteSpace(external) || string.IsNullOrWhiteSpace(code) ||
-                    row.Values.GetValueOrDefault("WmsWarehouseCode")?.Trim() != authority.WarehouseCode ||
-                    reserved.Contains(external) || existing[external].Any(b =>
-                        !byId.TryGetValue(b.LocationLogicalId, out var location) || !Codes.Equals(location.LocationCode, code)))
-                    throw new InvalidDataException("外部库位绑定与原仓库或逻辑位置不一致。");
+                    !targets.TryGetValue(code, out var target) ||
+                    row.Values.GetValueOrDefault("WmsWarehouseCode")?.Trim() != authority.WarehouseCode)
+                    throw new InvalidDataException($"库位「{code}」的绑定信息不完整或仓库不符，请核对库位、外部编号和站点仓库。");
+                // 只允许同一批次内的草稿库位交还彼此的编号，不能挪用批次外或已经采纳的身份。
+                if (reserved[external].Any(a => a.LocationId != target) || existing[external].Any(b =>
+                        b.LocationLogicalId != target &&
+                        (protectedIds.Contains(b.LocationLogicalId) || !targetIds.Contains(b.LocationLogicalId))))
+                    throw new InvalidDataException($"库位「{code}」的外部编号「{external}」属于其他库位，请核对原归属后重新匹配。");
+                if (target is not Guid id || !protectedIds.Contains(id)) continue;
+                var mode = SpaceExcelCadApplyJobStepExecutor.ParseBindingMode(row.Values.GetValueOrDefault("BindingMode"));
+                var own = existing[external].Any(b => b.LocationLogicalId == id && b.BindingMode == mode);
+                // 正式采纳可能尚无工作表绑定行，只能补回本人已采纳的主编号。
+                var ownAdoption = mode == SpaceLocationBindingMode.WmsPrimary && !primaryOwners.Contains(id) &&
+                    reserved[external].Any(a => a.LocationId == id);
+                if (!own && !ownAdoption)
+                    throw new InvalidDataException($"库位「{code}」已绑定，不能更换外部编号或主从关系，请保留原绑定后重新匹配。");
             }
         }
-        return Hash(JsonSerializer.Serialize(new
+        var digest = Hash(JsonSerializer.Serialize(new
         {
-            version, proof.SiteId, authority, adopted,
+            version, proof.SiteId, authority,
+            adopted = adopted.Where(a => targetIds.Contains(a.LocationId)),
             locations = locations.OrderBy(l => l.LogicalId).Select(l => new
             {
-                l.Id, l.LogicalId, l.FloorLogicalId, l.RackLogicalId, l.LocationCode,
-                l.ExternalBindingState, l.CodeOrigin, l.LifecycleState
+                l.LogicalId, l.FloorLogicalId, l.RackLogicalId, l.LocationCode, l.ExternalBindingState
             }),
             bindings = bindings.OrderBy(b => b.Id).Select(b => new
             {
-                b.Id, b.LocationLogicalId, b.AdapterId, b.WarehouseCode, b.ExternalLocationId,
-                b.BindingMode, b.SourceId, b.SourceRef
+                b.Id, b.LocationLogicalId, b.AdapterId, b.WarehouseCode, b.ExternalLocationId, b.BindingMode
             })
         }, Json));
+        return new(digest, protectedIds);
     }
 
     private static string[] TemplateCodes(SpaceExcelCadMatchArtifactV1 artifact) =>

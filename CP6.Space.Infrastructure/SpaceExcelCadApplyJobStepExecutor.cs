@@ -271,10 +271,11 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
             state.Floor.AdvanceRevision(input.Payload.ExpectedFloorRevision);
             state.Version.TouchContent();
             input.ExcelSource.MarkImported(input.Payload.CommandBatchId);
+            // 草稿主绑定互换时会在事务内先保存一次。已经写入的本批货架命令也要封入历史。
             var historyRecords = context.ChangeTracker
                 .Entries<SpaceElementCommandRecord>()
                 .Where(entry =>
-                    entry.State == EntityState.Added &&
+                    (entry.State is EntityState.Added or EntityState.Unchanged) &&
                     entry.Entity.CommandBatchId == input.Payload.CommandBatchId)
                 .Select(entry => entry.Entity)
                 .OrderBy(record => record.SequenceNo)
@@ -625,6 +626,7 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
         var designAttributes = await context.DesignAttributes
             .Where(item => item.ModelVersionId == input.Payload.ModelVersionId)
             .ToArrayAsync(cancellationToken);
+        SpaceExcelCadApplyEvidence.BindingEvidence evidence;
         try
         {
             var matchHash = await SpaceExcelCadApplyEvidence.VerifySourcesAsync(context, services, mappings,
@@ -634,9 +636,11 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
             await SpaceExcelCadApplyEvidence.VerifyTemplatesAsync(context, pins.Templates, cancellationToken);
             var original = input.Artifact.Import!;
             var current = await SpaceExcelCadApplyEvidence.BindingAuthorityAsync(services, original, cancellationToken);
-            if (current != pins.BindingAuthority ||
-                await SpaceExcelCadApplyEvidence.BindingsAsync(context, version.Id, original, locations,
-                    locationBindings, current, cancellationToken) != pins.BindingsSha256)
+            if (current != pins.BindingAuthority)
+                throw Invalid("站点、仓库或受保护绑定已变化，请重新匹配。");
+            evidence = await SpaceExcelCadApplyEvidence.BindingsAsync(context, version.Id, input.Artifact, locations,
+                locationBindings, current, cancellationToken);
+            if (evidence.Digest != pins.BindingsSha256)
                 throw Invalid("站点、仓库或受保护绑定已变化，请重新匹配。");
         }
         catch (InvalidDataException error) { throw Invalid(error.Message); }
@@ -650,6 +654,7 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
             levels,
             locations,
             locationBindings,
+            evidence.ProtectedLocations,
             designAttributes,
             pins.BindingAuthority,
             pins.Templates.ToDictionary(t => t.Code, t => t.VersionId, StringComparer.OrdinalIgnoreCase));
@@ -931,7 +936,7 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
                 .ToArray()
             : [];
         if (obsoleteLocations.Any(item =>
-                item.ExternalBindingState != SpaceExternalBindingState.Unbound ||
+                state.ProtectedLocations.Contains(item.LogicalId) ||
                 state.LocationBindings.Any(binding =>
                     binding.LocationLogicalId == item.LogicalId)))
         {
@@ -1019,6 +1024,7 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
             ? state.LocationBindings
                 .Where(item =>
                     appliedLocationIds.Contains(item.LocationLogicalId) &&
+                    !state.ProtectedLocations.Contains(item.LocationLogicalId) &&
                     !expectedBindingIds.Contains(item.Id))
                 .OrderBy(item => item.Id)
                 .ToArray()
@@ -1117,7 +1123,8 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
             obsoleteLevels,
             locations,
             obsoleteLocations,
-            bindings,
+            // 重列已核实的正式绑定不应改写原来源，也不生成一次虚假的改绑操作。
+            bindings.Where(b => b.Existing == null || !state.ProtectedLocations.Contains(b.Existing.LocationLogicalId)).ToArray(),
             obsoleteBindings,
             attributes,
             obsoleteAttributes);
@@ -1779,7 +1786,7 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
             "LifecycleStatus must be Active or Disabled.");
     }
 
-    private static SpaceLocationBindingMode ParseBindingMode(string? value)
+    internal static SpaceLocationBindingMode ParseBindingMode(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))
             return SpaceLocationBindingMode.WmsPrimary;
@@ -1977,6 +1984,7 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
         IReadOnlyList<SpaceRackLevelRevision> Levels,
         IReadOnlyList<SpaceLocationRevision> Locations,
         IReadOnlyList<SpaceLocationExternalBinding> LocationBindings,
+        IReadOnlySet<Guid> ProtectedLocations,
         IReadOnlyList<SpaceDesignAttribute> DesignAttributes,
         SpaceExcelBindingAuthority? BindingAuthority,
         IReadOnlyDictionary<string, Guid> TemplateVersions);
