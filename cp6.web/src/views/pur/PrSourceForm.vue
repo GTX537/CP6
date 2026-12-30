@@ -95,13 +95,6 @@ async function refresh() {
       const reply = await prSources.original(key)
       if (!valid(n)) return
       await show(reply.result, n, storage, key)
-    } else {
-      const linked = new URLSearchParams(location.search).get('sourcePrId')
-      if (linked) {
-        const result = await prSources.draft(linked)
-        if (!valid(n)) return
-        draft.value = result
-      }
     }
     if (!valid(n)) return
     const result = await prSources.choices()

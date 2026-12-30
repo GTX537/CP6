@@ -6,11 +6,84 @@ import type {
   IConfirmSpaceExcelCadMatchResponse,
   ISpaceExcelCadApplyDto,
   ISpaceExcelCadMatchDto,
+  ISpaceCadCoordinateMetadataV1,
+  ISpaceExcelRackValuesV1,
   IStartSpaceExcelCadMatchRequest,
   IStartSpaceExcelCadMatchResponse,
 } from '../../../../sdk/typescript/space-design-v1/spaceDesignV1Client'
 
 const root = '/space/design/v1'
+
+export interface ImportSource {
+  sourceId: string
+  fileId: string
+  originalName: string
+  sha256: string
+  sizeBytes: number
+  jobId: string
+  attemptId: string
+  parserVersion: string
+  mappingProfileId: string
+  mappingProfileVersion: number
+  mappingDefinitionSha256: string
+}
+
+export interface ImportReview {
+  parentJobId: string
+  artifactPayloadSha256: string
+  excelRowId: string
+  matchEvidenceSha256: string
+  decision: 'Correct' | 'Accept' | 'Reject'
+  reason: string
+}
+
+export interface ImportReviewRecord extends ImportReview {
+  actorId: string
+  reviewedAtUtc: string
+  before: ISpaceExcelRackValuesV1
+  after: ISpaceExcelRackValuesV1
+}
+
+export interface ReviewLookup {
+  operationId: string
+  parentJobId: string
+  artifactPayloadSha256: string
+  state: 'REGISTERED' | 'UNREGISTERED' | 'REJECTED'
+  reason?: string | null
+  jobId?: string | null
+  review?: ImportReviewRecord | null
+}
+
+export interface ImportPreview {
+  schemaVersion: number
+  siteId: string
+  excel: ImportSource
+  cad: ImportSource
+  artifactFileId: string
+  cadArtifactId: string
+  cadArtifactFileId: string
+  cadArtifactFileSha256: string
+  cadProducerJobId: string
+  previewSetSha256: string
+  providerKey?: string | null
+  providerVersion?: string | null
+  providerStatus: 'QUALIFIED' | 'UNKNOWN'
+  coordinates: ISpaceCadCoordinateMetadataV1
+  originalProjectionSha256: string
+  memberCount: number
+  findingCount: number
+  isCurrent: boolean
+  successorJobId?: string | null
+  reviews: ImportReviewRecord[]
+}
+
+export interface MatchPage extends ISpaceExcelCadMatchDto {
+  importPreview?: ImportPreview | null
+}
+
+export interface ReviewRequest extends IStartSpaceExcelCadMatchRequest {
+  review: ImportReview & { xMillimeters?: number, yMillimeters?: number }
+}
 
 export interface SpaceExcelCadMatchFilters {
   disposition?: string
@@ -24,7 +97,7 @@ export interface SpaceExcelCadMatchFilters {
 export const designExcelCadMatchApi = {
   start(
     versionId: string,
-    request: IStartSpaceExcelCadMatchRequest,
+    request: IStartSpaceExcelCadMatchRequest | ReviewRequest,
     idempotencyKey: string,
   ) {
     return http.post<unknown, IStartSpaceExcelCadMatchResponse>(
@@ -39,9 +112,22 @@ export const designExcelCadMatchApi = {
     jobId: string,
     filters: SpaceExcelCadMatchFilters = {},
   ) {
-    return http.get<unknown, ISpaceExcelCadMatchDto>(
+    return http.get<unknown, MatchPage>(
       `${root}/versions/${versionId}/excel-cad-matches/${jobId}`,
       { params: filters },
+    )
+  },
+
+  lookup(versionId: string, jobId: string, operationId: string) {
+    return http.get<unknown, ReviewLookup>(
+      `${root}/versions/${versionId}/excel-cad-matches/${jobId}/review-operations/${operationId}`,
+    )
+  },
+
+  download(versionId: string, jobId: string, fileId: string) {
+    return http.get<unknown, Blob>(
+      `${root}/versions/${versionId}/excel-cad-matches/${jobId}/files/${fileId}`,
+      { responseType: 'blob', headers: { Accept: 'application/octet-stream' } },
     )
   },
 

@@ -42,7 +42,10 @@ public sealed class PrSourceController : ControllerBase
         PrIntakeWire.Element(new { kind = "COMMAND", result = await Owner.ByCommand(commandId,null,ct) }));
 
     [HttpGet("/api/pur/pr/v1/requests/{prId:guid}")]
-    public Task<IActionResult> Draft(Guid prId, CancellationToken ct) => Reply(() => Owner.ReadDraft(prId,null,ct));
+    public Task<IActionResult> Draft(Guid prId, CancellationToken ct) =>
+        Request.Query["view"] == "readiness"
+            ? Reply(() => Owner.ReadReadiness(prId, Request.Query["expectedRevision"].ToString(), ct), hideUnreadable: true)
+            : Reply(() => Owner.ReadDraft(prId,null,ct));
 
     [AllowAnonymous, ApiExplorerSettings(IgnoreApi = true), HttpPost("/internal/pur/pr/v1/plan-intakes")]
     public Task<IActionResult> Receive([FromBody] JsonElement body, CancellationToken ct) =>
@@ -94,7 +97,7 @@ public sealed class PrSourceController : ControllerBase
         return await body(new(tenant,issuer,client,jti,DateTimeOffset.FromUnixTimeSeconds(expires)));
     },created);
 
-    private async Task<IActionResult> Reply(Func<Task<JsonElement>> work, bool created = false)
+    private async Task<IActionResult> Reply(Func<Task<JsonElement>> work, bool created = false, bool hideUnreadable = false)
     {
         try
         {
@@ -102,6 +105,13 @@ public sealed class PrSourceController : ControllerBase
             var status = created && result.GetProperty("outcome").GetString() is "UNKNOWN" or "PENDING" ? 202
                 : created && !result.GetProperty("replayed").GetBoolean() ? 201 : 200;
             return new JsonResult(result) { StatusCode = status };
+        }
+        // 查询原件时用固定正文，不把对象是否存在、权限分支或每次不同的追踪号带给调用者。
+        catch (Exception e) when (hideUnreadable && e is OrderPriceCorrectionException { Status: 403 or 404 }
+            or IamAdministrationExceptionV1 { Status: 403 or 404 }
+            or PostgresException { SqlState: PostgresErrorCodes.InsufficientPrivilege })
+        {
+            return StatusCode(404, new { code = "NOT_FOUND", status = 404, title = "当前范围内未找到申请" });
         }
         catch (OrderPriceCorrectionException e) { return Failure(e.Message,e.Status,(e.InnerException as PrFieldConflicts)?.Paths); }
         catch (IamAdministrationExceptionV1 e) { return Failure(e.Message,e.Status); }
