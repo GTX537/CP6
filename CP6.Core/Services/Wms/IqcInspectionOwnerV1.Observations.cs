@@ -120,7 +120,7 @@ public sealed partial class IqcInspectionOwnerV1
             var locator = TaskFrom(await Store.TaskAsync(taskId, token) ?? throw Hidden());
             var observed = await Store.Read(locator, token);
             RequireTaskScope(gate, locator, observed.Assignee);
-            var held = locator.Cycle == null ? await Hold(reader, lease, locator.Receipt, locator.Part, token) : null;
+            var held = await HoldTaskSource(reader, lease, locator, action, token);
             if (held != null) await EngineeringBaselineSourceFenceV1.Begin(db, token);
             _ = await View(reader, locator, observed, token);
             if (action == "START" && observed.Assignee is { } assignee && assignee != reader.ActorId)
@@ -153,7 +153,7 @@ public sealed partial class IqcInspectionOwnerV1
             var task = TaskFrom(await Store.TaskAsync(taskId, token) ?? throw Hidden());
             var current = await Store.Read(task, token);
             RequireTaskScope(gate, task, current.Assignee);
-            if (held != null) RequireCurrent(task, held, context, program);
+            if (held != null) await RequireTaskCurrent(reader, gate, task, observed, held, context, program, token);
             if (current.Revision != observed.Revision || tag != Tag(task, current))
                 throw Invalid("IQC_TASK_HEAD_CHANGED", 412);
             var effect = proposed.Apply(current, reader.ActorId, evidence);

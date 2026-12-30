@@ -86,8 +86,7 @@ public sealed partial class IqcInspectionOwnerV1
         var task = TaskFrom(await Store.TaskAsync(id, ct) ?? throw Hidden());
         var observed = await Store.Read(task, ct);
         RequireTaskScope(gate, task, observed.Assignee);
-        var held = task.Cycle != null ? null : await IqcPurchaseSourceV1.HoldAsync(db, reader, scope, lease, purchase, inbound,
-            task.Receipt, task.Part, ct, participant);
+        var held = await HoldTaskSource(reader, lease, task, action, ct, command, participant);
         if (held != null) await EngineeringBaselineSourceFenceV1.Begin(db, ct);
         _ = await View(reader, task, observed, ct);
         var history = await ReadDispositionHistory(reader, task, ct);
@@ -111,7 +110,7 @@ public sealed partial class IqcInspectionOwnerV1
             permission = await HoldAction(reader, request, t);
         }, ct, familyWriter: action == "DECIDE");
         await Store.HoldTask(task.Part, ct);
-        if (held != null) RequireCurrent(task, held, admission, program);
+        if (held != null) await RequireTaskCurrent(reader, gate, task, observed, held, admission, program, ct);
         var actual = await Store.Read(task, ct);
         var current = await ReadDispositionHistory(reader, task, ct);
         RequireTaskScope(gate, task, actual.Assignee);
