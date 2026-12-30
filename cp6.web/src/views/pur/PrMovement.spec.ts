@@ -59,7 +59,7 @@ it('登记申请从真实按钮打开来源账、拆合和取消，取消发出�
   resolve({outcome:'SUCCEEDED'})
   await flushPromises()
   expect(second.text()).not.toContain(body.commandId)
-  expect(localStorage.getItem(key)).toBeTruthy()
+  expect(localStorage.getItem(key)).toBeNull()
 })
 
 it('存储不可用时只允许查看，不发送取消',async()=>{
@@ -203,6 +203,33 @@ it('提交锁中若已换版就不发送，原编号不存在也不能继续旧�
   expect(api.post).not.toHaveBeenCalled()
   expect(p.text()).toContain('已变化')
 })
+it('取消未送达，查无登记后本人结束，封存原号才清除存档',async()=>{
+  const p=page()
+  await flushPromises()
+  await p.get('[data-test="cancel-pr"]').trigger('click')
+  await p.get('[data-test="move-reason"]').setValue('不再需要')
+  api.post.mockRejectedValueOnce(new Error('断线'))
+  await p.get('[data-test="move-confirm"]').trigger('click')
+  await flushPromises()
+  const body=api.post.mock.calls[0]![1]
+  const queryRef='/api/pur/pr/v1/commands/'+body.commandId+'?prId='+v.prId
+  const absent={commandId:body.commandId,outcome:'NOT_OBSERVED',effect:'NONE_OBSERVED',resource:null,replayed:false,
+    errorCode:'NOT_OBSERVED',recordedAt:v.createdAt,provesNoEffect:false,queryRef}
+  const ended={...absent,outcome:'CANCELLED_NO_EFFECT',effect:'CANCEL_ABANDONED',errorCode:null,
+    resource:{kind:'REQUEST',id:v.prId,businessRevision:v.businessRevision,rowVersion:v.rowVersion}}
+  api.get.mockResolvedValue({kind:'COMMAND',result:absent})
+  await p.get('[data-test="move-query"]').trigger('click')
+  await flushPromises()
+  api.post.mockImplementation(async()=>{
+    api.get.mockResolvedValue({kind:'COMMAND',result:{...ended,replayed:true}})
+    return ended
+  })
+  await p.get('[data-test="move-end"]').trigger('click')
+  await flushPromises()
+  expect(api.post.mock.calls[1]![1]).toMatchObject({action:'END',commandId:body.commandId,original:body})
+  expect(Object.keys(localStorage).some(k=>k.startsWith('cp6.pr.movement.'))).toBe(false)
+  expect(p.text()).toContain('申请未取消')
+})
 it('来源账、预览和拒绝都要求 no-store',async()=>{
   const {cache}=await import('./prDecision')
   const parse=cache.transformResponse[0]!
@@ -266,17 +293,185 @@ it('来源账在当前叶已空闲时仍能查到原占用和解除编号',async
   await flushPromises()
   const ref=()=>({owner:'Main Procurement',id:crypto.randomUUID(),version:'1'})
   const claim=ref(),release=ref()
+  const target={prId:crypto.randomUUID(),prNo:'PR-新申请',businessRevision:'1'}
+  const source={prId:v.prId,prNo:v.prNo,businessRevision:v.businessRevision}
   const zero='0.00000000'
   const roots=v.lines.map(l=>{
     const share=l.sourceShares[0]!
     return {rootOwner:share.rootOwner,rootKey:share.rootKey,generation:share.generation,canonicalUom:l.uomCode,
       authorized:l.quantity,free:l.quantity,protected:zero,executed:zero,unknown:zero,blocked:zero,returned:zero,balanced:true,
-      shares:[{...share,state:'FREE',blockedFromState:null,parentGrantRef:null,lineageRef:null,claimRef:null,executionRef:null}]}
+      shares:[{...share,...target,state:'FREE',blockedFromState:null,parentGrantRef:null,lineageRef:null,claimRef:null,executionRef:null}]}
   })
   api.get.mockResolvedValueOnce({prId:v.prId,businessRevision:v.businessRevision,asOf:v.createdAt,coverage:'COMPLETE',
-    roots,issues:[],claimRefs:[claim],executionRefs:[],lineageRefs:[],dispositionRefs:[release]})
+    roots,issues:[],claimRefs:[claim],executionRefs:[],lineageRefs:[],dispositionRefs:[release],links:[{source,target,kind:'SPLIT'}]})
   await p.get('[data-test="ledger"]').trigger('click')
   await flushPromises()
   expect(p.text()).toContain(claim.id)
   expect(p.text()).toContain(release.id)
+  expect(p.text()).toContain('拆分至')
+  expect(p.get('a[href="?sourcePrId='+target.prId+'"]').text()).toContain(target.prNo)
+})
+
+it('两张多物料申请按单号合并，预览分行原因并按原稿确认',async()=>{
+  const second=structuredClone(v)
+  second.prId=crypto.randomUUID()
+  second.prNo='PR-202612-002'
+  const body=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(v.canonicalBytesBase64),c=>c.charCodeAt(0))))
+  body.prId=second.prId
+  second.lines.forEach((l,i)=>{
+    l.prLineId=crypto.randomUUID()
+    l.sourceShares[0]!.grantRef.id=crypto.randomUUID()
+    if(i===0) l.requiredDate='2026-12-24'
+    else {
+      l.itemKey='滚轮'
+      l.technicalBasis.itemKey=l.itemKey
+      l.sourceShares[0]!.technicalBasis.itemKey=l.itemKey
+    }
+  })
+  body.lines=second.lines
+  const bytes=new TextEncoder().encode(JSON.stringify(body))
+  second.canonicalBytesBase64=btoa(String.fromCharCode(...bytes))
+  second.contentDigest.value=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('')
+  let result:unknown
+  api.get.mockImplementation(async (url:string)=>{
+    if(url.includes('/commands/')) return {kind:'RESTRUCTURE',result}
+    if(url.includes('/by-number')) return second
+    if(url.includes('/validation')) return {...fixture.validation,prId:second.prId,contentDigest:second.contentDigest}
+    if(url.includes(second.prId)) return second
+    return url.includes('/revisions/')?v:report
+  })
+  api.post.mockImplementationOnce(async (_:string,i:import('./prMovement').Intent)=>{
+    const b={free:'3.00000000',protected:'0.00000000',executed:'0.00000000',unknown:'0.00000000',returned:'0.00000000',blocked:'0.00000000'}
+    const {legalEntityKey,siteKey,requesterRef,departmentRef,requestDate,remarks}=v
+    const lines=[...v.lines,...second.lines]
+    const groups=new Map<string,typeof lines>()
+    i.lines.forEach((x,n)=>{
+      const key=x.targets[0]!.targetLineKey
+      groups.set(key,[...groups.get(key)??[],lines[n]!])
+    })
+    return {previewToken:crypto.randomUUID(),intentDigest:v.contentDigest,expiresAt:new Date(Date.now()+600000).toISOString(),
+      eligible:true,compatibilityIssues:[],invalidatesApproval:false,isExecutionPermit:false,
+      conservation:lines.map(l=>({...l.sourceShares[0],authorized:l.quantity,balanced:true,before:b,after:b})),
+      headProjections:[{targetHeadKey:'new',resultPrId:null,resultPrNo:null,
+        projectedHeader:{legalEntityKey,siteKey,requesterRef,departmentRef,requestDate,remarks},newRevisionProjection:null,
+        projectedLines:[...groups.values()].map((g,n)=>({...g[0],lineNo:n+1,quantity:(g.length*3).toFixed(8),
+          sourceShares:g.flatMap(l=>l.sourceShares)}))}]}
+  }).mockImplementationOnce(async (_:string,input:{commandId:string})=>{
+    const id=input.commandId
+    const command={commandId:id,outcome:'SUCCEEDED',effect:'PR_RESTRUCTURED',replayed:false,errorCode:null,recordedAt:v.createdAt,
+      queryRef:'/api/pur/pr/v1/commands/'+id+'?prId='+v.prId,resource:{kind:'RESTRUCTURE',id,businessRevision:null,rowVersion:null}}
+    const answer={schema:'pur.pr.restructure-result/1.0',command,headResults:[{targetHeadKey:'new',prId:crypto.randomUUID(),
+      prNo:'PR-合并完成',businessRevision:'1',rowVersion:v.rowVersion,documentState:'DRAFT',approval:'NOT_SUBMITTED'}]}
+    result={...answer,command:{...command,replayed:true}}
+    return answer
+  })
+  const p=page()
+  await flushPromises()
+  await p.get('[data-test="merge"]').trigger('click')
+  await p.get('[data-test="merge-ids"]').setValue(second.prNo)
+  await p.get('[data-test="move-reason"]').setValue('合并采购')
+  await p.get('[data-test="move-preview"]').trigger('click')
+  await vi.waitFor(()=>expect(p.find('[data-test="move-confirm"]').exists()).toBe(true))
+  expect(p.text()).toContain('日期不同')
+  expect(p.text()).toContain('物料不同')
+  expect(p.text()).toContain('滚轮')
+  await p.get('[data-test="move-confirm"]').trigger('click')
+  await vi.waitFor(()=>expect(p.text()).toContain('PR-合并完成'))
+  expect(api.post).toHaveBeenCalledTimes(2)
+})
+
+it('六十行只有完整相同的行可以合并',async()=>{
+  const {intent}=await import('./prMovement')
+  const make=()=>({...v,prId:crypto.randomUUID(),lines:Array.from({length:30},(_,i)=>
+    ({...v.lines[0]!,prLineId:crypto.randomUUID(),itemKey:'物料'+i,lineNo:i+1}))})
+  const a=make(),b=make()
+  b.lines[0]!.requiredDate='2026-12-25'
+  b.lines[1]!.requiredDateConstraint='HARD'
+  const planned=intent([a,b] as unknown as import('./prRevision').Revision[],{},'合并')
+  expect(new Set(planned.lines.map(l=>l.targets[0]!.targetLineKey)).size).toBe(32)
+})
+
+it.each(['ESTIMATE_STALE','SUPPLIER_STALE','DATE_UNKNOWN','TECHNICAL_BASIS_BLOCKED','TECHNICAL_BASIS_UNRESOLVED',
+  'SOURCE_VERSION_CHANGED','SOURCE_UNREGISTERED','SOURCE_POLICY_MISMATCH','SOURCE_VERIFICATION_RESTRICTED',
+  'DOCUMENT_NOT_MOVABLE','APPROVAL_AUTHORITY_CHANGED','SNAPSHOT_SCHEMA_INVALID','CANCEL_EVIDENCE_UNAVAILABLE',
+  'PREVIEW_MISMATCH','SOURCE_UNPROVEN','SOURCE_RETURN_UNCONFIRMED','QUANTITY_NOT_EXACT','SHARE_NOT_MOVABLE',
+  'CANCELLATION_REQUIRES_PO_DISPOSITION','FIELD_INVALID','LEGACY_EVIDENCE_INSUFFICIENT','PREVIEW_ALREADY_CONSUMED',
+  'INTENT_PAYLOAD_CONFLICT','IDEMPOTENCY_KEY_INVALID','PR_SHARE_SUPERSEDED','PRECONDITION_REQUIRED','VERSION_CHANGED',
+  'PREVIEW_EXPIRED','MANUAL_SOURCE_AUTHORITY_UNRESOLVED','NOT_CONFIGURED','NUMBER_RANGE_EXHAUSTED',
+  'OWNER_PROTOCOL_NOT_READY','OWNER_CONTEXT_CHANGED','SOURCE_ALLOCATION_IDENTITY_CONFLICT','CANCEL_ALREADY_RESOLVED',
+  'OWNER_PARTICIPANT_UNPROVEN','PLAN_HEADER_AUTHORITY_UNRESOLVED','PEGGING_QUANTITY_MISMATCH',
+  'SOURCE_VERSION_CONFLICT','ORIGINAL_UNAVAILABLE','REVISION_UNAVAILABLE','AUTHORITY_FENCE_UNAVAILABLE','TECHNICAL_RETRY'])('业务拒绝 %s 按原因说明下一步',async code=>{
+  const p=page()
+  await flushPromises()
+  await p.get('[data-test="cancel-pr"]').trigger('click')
+  await p.get('[data-test="move-reason"]').setValue('核对原因')
+  api.post.mockRejectedValueOnce({response:{status:422,data:{status:422,code,errors:code==='FIELD_INVALID'?
+    [{field:'sourceHeads[1].departmentRef'},{field:'lines[2].requiredDate'}]:[]}}})
+  await p.get('[data-test="move-confirm"]').trigger('click')
+  await flushPromises()
+  expect(p.text()).not.toMatch(/请核对原因后|核对网络和权限|结果未明/)
+  if(code==='FIELD_INVALID'){
+    expect(p.text()).toContain('部门（sourceHeads[1].departmentRef）')
+    expect(p.text()).toContain('交期（lines[2].requiredDate）')
+  }
+  if(code==='CANCEL_EVIDENCE_UNAVAILABLE') expect(p.text()).toContain('采购订单')
+})
+
+it('换人重开待办仍可按服务端编号撤回，已合并的原单提示查看去向',async()=>{
+  const cancelWork={commandId:crypto.randomUUID(),registeredAt:v.createdAt,registeredBy:v.createdBy,
+    waitingFor:['PO_EXECUTE','PO_WORKER','SOURCE_CLAIM']}
+  api.get.mockResolvedValue({...report,documentState:'CANCEL_PENDING',cancelWork})
+  const p=page()
+  await flushPromises()
+  expect(p.text()).toContain(cancelWork.commandId)
+  expect(p.text()).toContain(cancelWork.registeredBy)
+  expect(p.find('[data-test="resume-cancel"]').exists()).toBe(true)
+  await p.get('[data-test="withdraw-cancel"]').trigger('click')
+  await flushPromises()
+  expect(api.post.mock.calls[0]![1]).toMatchObject({commandId:cancelWork.commandId,action:'WITHDRAW',expectedRowVersion:v.rowVersion})
+  p.unmount()
+  api.get.mockResolvedValue({...report,documentState:'SUPERSEDED_BY_MERGE',blockers:['SHARE_INCONSISTENT']})
+  const merged=page()
+  await flushPromises()
+  expect(merged.text()).toContain('已合并')
+  expect(merged.text()).not.toContain('份额记录不一致')
+})
+
+it('无证明方明确告知占用编号与人，未明后的重试保留原号及冲突字段',async()=>{
+  const holder={grantId:crypto.randomUUID(),claimId:crypto.randomUUID(),heldBy:crypto.randomUUID(),state:'PROTECTED'}
+  const p=page()
+  await flushPromises()
+  await p.get('[data-test="cancel-pr"]').trigger('click')
+  await p.get('[data-test="move-reason"]').setValue('取消')
+  api.post.mockRejectedValueOnce({response:{status:409,data:{status:409,code:'CANCEL_EVIDENCE_UNAVAILABLE',holders:[holder]}}})
+  await p.get('[data-test="move-confirm"]').trigger('click')
+  await flushPromises()
+  expect(p.text()).toContain(holder.claimId)
+  expect(p.text()).toContain(holder.heldBy)
+  expect(p.find('[data-test="move-query"]').exists()).toBe(false)
+  api.post.mockRejectedValueOnce(new Error('断线'))
+  await p.get('[data-test="move-confirm"]').trigger('click')
+  await flushPromises()
+  const id=api.post.mock.calls.at(-1)![1].commandId
+  api.get.mockResolvedValueOnce({kind:'COMMAND',result:{commandId:id,outcome:'NOT_OBSERVED',resource:null,effect:'NONE_OBSERVED',
+    replayed:false,provesNoEffect:false,errorCode:'NOT_OBSERVED',recordedAt:v.createdAt,queryRef:'/api/pur/pr/v1/commands/'+id+'?prId='+v.prId}})
+  await p.get('[data-test="move-query"]').trigger('click')
+  await flushPromises()
+  api.post.mockRejectedValueOnce({response:{status:422,data:{status:422,code:'FIELD_INVALID',errors:[{field:'lines[1].purpose'}]}}})
+  await p.get('[data-test="move-retry"]').trigger('click')
+  await flushPromises()
+  expect(p.text()).toContain('用途（lines[1].purpose）')
+  expect(p.text()).toContain(id)
+})
+it('调价在已批准申请只提示，缺登记人或证明方时不显示接手按钮',async()=>{
+  api.get.mockResolvedValue({...report,documentState:'APPROVED',approval:'APPLIED',warnings:['ESTIMATE_STALE','SUPPLIER_STALE']})
+  const p=page()
+  await flushPromises()
+  expect(p.text()).toContain('估价已更新，已批准采购可继续')
+  expect(p.text()).toContain('建议供应商选项已更新')
+  api.get.mockResolvedValue({...report,documentState:'CANCEL_PENDING',cancelWork:{commandId:crypto.randomUUID(),registeredAt:v.createdAt}})
+  await p.get('[data-test="refresh-readiness"]').trigger('click')
+  await flushPromises()
+  expect(p.text()).toContain('申请内容不完整')
+  expect(p.find('[data-test="resume-cancel"]').exists()).toBe(false)
 })

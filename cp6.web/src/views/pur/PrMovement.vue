@@ -8,15 +8,25 @@
         <button v-if="canCancel" data-test="cancel-pr" :disabled="busy" @click="open('cancel')">{{ t('取消整单') }}</button>
       </template>
     </div>
+    <div v-if="work && canCancel" class="work">
+      <strong>{{ t('取消待办') }} · {{ work.commandId }}</strong>
+      <p>{{ t('登记人') }} {{ work.registeredBy }} · {{ work.registeredAt }}</p>
+      <p>{{ t('等待采购订单执行方、后台处理方和来源占用方共同确认。未释放或返还前可撤回。') }}</p>
+      <div class="tools">
+        <button data-test="resume-cancel" :disabled="busy" @click="submit('RESUME')">{{ t('继续核对证明') }}</button>
+        <button data-test="withdraw-cancel" :disabled="busy" @click="submit('WITHDRAW')">{{ t('撤回取消待办') }}</button>
+      </div>
+    </div>
     <div v-if="pending">
       <p>{{ t('原命令编号') }} · {{ pending.body.commandId }}</p>
       <button :disabled="busy" data-test="move-query" @click="recover">{{ t('核对原编号') }}</button>
       <button v-if="canEnd" :disabled="busy" data-test="move-end" @click="endUnobserved">{{ t('重新核对并结束旧稿') }}</button>
-      <button v-if="retry" :disabled="busy" data-test="move-retry" @click="submit">{{ t('按原编号继续办理') }}</button>
+      <button v-if="retry && !work" :disabled="busy" data-test="move-retry" @click="submit()">{{ t('按原编号继续办理') }}</button>
     </div>
     <div v-else-if="mode" class="form">
+      <p v-if="mode!=='cancel'">{{ t('每次最多处理 500 行。单张目标申请的审批快照上限为 256 KiB，预览时核对。') }}</p>
       <p v-if="mode==='cancel'">{{ t('确认取消整张申请。已转单的份额须由采购订单负责人处置。') }}</p>
-      <label v-if="mode==='merge'">{{ t('其他申请标识，用英文逗号分隔') }}
+      <label v-if="mode==='merge'">{{ t('其他申请单号或标识，多个用逗号分隔，合计最多 500 张') }}
         <input v-model="others" :disabled="busy" data-test="merge-ids" @input="invalidate">
       </label>
       <template v-if="mode==='split' && original">
@@ -39,26 +49,41 @@
         <p>{{ t('预览有效至') }} {{ shown.expiresAt }} · {{ t('确认后需重新送审') }}</p>
         <div v-for="h in shown.headProjections" :key="h.targetHeadKey">
           <strong>{{ h.resultPrNo ?? t('新申请，确认时分配编号') }}</strong>
-          <p v-for="l in h.projectedLines" :key="l.lineNo">{{ l.itemKey }} · {{ l.quantity }} {{ l.uomCode }}</p>
+          <p v-for="l in h.projectedLines" :key="l.lineNo">{{ l.lineNo }} · {{ l.itemKey }} · {{ l.quantity }} {{ l.uomCode }} · {{ l.requiredDate }}</p>
         </div>
+        <ol v-if="mapping.length">
+          <li v-for="(row,index) in mapping" :key="index">
+            {{ row.prNo }} · {{ row.lineNo }} · {{ row.item }} → {{ t('目标行') }} {{ row.target }}
+            <span v-for="why in row.reasons" :key="why"> · {{ t(why) }}</span>
+          </li>
+        </ol>
         <p v-for="(r,i) in shown.conservation" :key="i">{{ r.rootKey }} · {{ t('授权量') }} {{ r.authorized }} · {{ t('拆合前后总量一致') }}</p>
       </div>
-      <button v-if="mode==='cancel' || shown" :disabled="busy || !reason.trim()" data-test="move-confirm" @click="submit">
+      <button v-if="mode==='cancel' || shown" :disabled="busy || !reason.trim()" data-test="move-confirm" @click="submit()">
         {{ t(mode==='cancel'?'确认取消':'确认拆合') }}
       </button>
     </div>
     <p v-if="notice" role="status">{{ t(notice) }}</p>
+    <ul v-if="conflicts.length"><li v-for="(field,i) in conflicts" :key="i">{{ field }}</li></ul>
     <ul v-if="heads.length"><li v-for="h in heads" :key="h.targetHeadKey">
       <a :href="'?sourcePrId='+h.prId">{{ h.prNo }}</a> · {{ t('第') }} {{ h.businessRevision }} {{ t('版，待重新送审') }}
     </li></ul>
     <div v-if="ledger?.coverage==='COMPLETE'">
       <h4>{{ t('来源账') }} · {{ ledger.asOf }}</h4>
+      <ul v-if="ledger.links?.length">
+        <li v-for="(link,i) in ledger.links" :key="i">
+          <a :href="'?sourcePrId='+uuid(link.source.prId)">{{ link.source.prNo }}</a> · {{ t('第') }} {{ link.source.businessRevision }} {{ t('版') }}
+          {{ t(link.kind==='MERGE'?'合并至':'拆分至') }}
+          <a :href="'?sourcePrId='+uuid(link.target.prId)">{{ link.target.prNo }}</a> · {{ t('第') }} {{ link.target.businessRevision }} {{ t('版') }}
+        </li>
+      </ul>
       <details v-for="(r,i) in ledger.roots" :key="i" open>
         <summary>{{ r.rootOwner }} · {{ r.rootKey }} · {{ t('代次') }} {{ r.generation }} · {{ r.authorized }} {{ r.canonicalUom }}</summary>
         <p>{{ t('空闲') }} {{ r.free }} · {{ t('占用') }} {{ r.protected }} · {{ t('执行') }} {{ r.executed }}
           · {{ t('未明') }} {{ r.unknown }} · {{ t('返还') }} {{ r.returned }} · {{ t('阻断') }} {{ r.blocked }}</p>
         <ul><li v-for="s in r.shares" :key="s.grantRef.id">
-          {{ s.grantRef.id }} · {{ s.canonicalQuantity }} {{ s.canonicalUom }} · {{ t(states[s.state] ?? '未知') }}
+          <a :href="'?sourcePrId='+uuid(s.prId)">{{ s.prNo }}</a> · {{ t('第') }} {{ s.businessRevision }} {{ t('版') }}
+          · {{ s.grantRef.id }} · {{ s.canonicalQuantity }} {{ s.canonicalUom }} · {{ t(states[s.state] ?? '未知') }}
           <span v-if="s.parentGrantRef"> · {{ t('父份额') }} {{ s.parentGrantRef.id }}</span>
           <span v-if="s.claimRef"> · {{ t('占用编号') }} {{ s.claimRef.id }}</span>
           <span v-if="s.executionRef"> · {{ t('执行编号') }} {{ s.executionRef.id }}</span>
@@ -75,14 +100,15 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { usePermissionStore } from '@/stores/permission'
-import { AUTH_EVENT, identityStamp } from '@/auth/identity'
+import { AUTH_EVENT, identityStamp, PR_MOVEMENT_RECOVERY_PREFIX } from '@/auth/identity'
 import http from '@/api/http'
 import { cache, root } from './prDecision'
 import { uuid, same, validRevision, validValidation, type Validation, type Revision } from './prRevision'
-import { intent, validLedger, validPending, validPreview, query, matchMovement,
+import { changed, details, messages, type Problem } from './prMovementReasons'
+import { intent, mergePlan, validLedger, validPending, validPreview, validWork, query, matchMovement, type Handling, type CancelWork,
   type Pending, type Head, type Ledger, type Preview, type Result, type Intent } from './prMovement'
 
-const props=defineProps<{prId:string;revision:string;rowVersion:string;state:string}>()
+const props=defineProps<{prId:string;revision:string;rowVersion:string;state:string;cancelWork?:CancelWork|null;linked?:boolean}>()
 const perm=usePermissionStore()
 const {t}=useI18n()
 const allowed=computed(()=>perm.loaded && ['query','source.read','history.read'].every(x=>perm.has('pur-pr:'+x)))
@@ -95,18 +121,15 @@ const mode=ref<''|'split'|'merge'|'cancel'>('')
 const amounts=ref<Record<string,string>>({})
 const original=ref<Revision>(), shown=ref<Preview>(), draft=ref<Intent>(), ledger=ref<Ledger>()
 const pending=ref<Pending>(), heads=ref<Head[]>([])
+const mapping=ref<ReturnType<typeof mergePlan>>([]),conflicts=ref<string[]>([])
+const latestWork=ref<{work:CancelWork;rowVersion:string}>()
+const resolved=ref(false)
+const work=computed(()=>resolved.value?undefined:latestWork.value?.work??props.cancelWork)
 const unavailable='浏览器存储不可用，请恢复存储后刷新。'
-const changed='申请或权限已变化，请刷新后重新核对。'
 const unknown='结果未明，请按原编号核对。'
 const mismatch='结果与原申请不符，请保留原编号并核对。'
 const locked='另一窗口正在办理，请先查回原编号。'
-const messages:Record<string,string>={VERSION_CHANGED:changed,NOT_FOUND:'当前范围内未找到申请，请核对权限。',FIELD_INVALID:'请核对各行数量、单位、交期和来源。',
-  SHARE_NOT_MOVABLE:'份额已占用或申请不可移动，请先核对来源账。',PREVIEW_EXPIRED:'预览已到期，请重新预览。',
-  PREVIEW_ALREADY_CONSUMED:'预览已经使用，请刷新并核对原申请。',PREVIEW_MISMATCH:'预览依据有变化，请重新预览。',
-  SOURCE_UNPROVEN:'份额证据不完整，请联系来源负责人。',SOURCE_RETURN_UNCONFIRMED:'请等待原来源负责人确认返还。',
-  CANCELLATION_REQUIRES_PO_DISPOSITION:'已经转单，请联系采购订单负责人办理处置。',
-  TECHNICAL_RETRY:'本次已回滚，可以按原编号重试。',QUANTITY_NOT_EXACT:'单位换算不能精确到八位小数，请调整拆分数量。'}
-const key=(stamp:string)=>'cp6.pr.movement.v1/'+stamp+'/'+uuid(props.prId)
+const key=(stamp:string)=>PR_MOVEMENT_RECOVERY_PREFIX+stamp+'/'+uuid(props.prId)
 let generation=0
 type Live=()=>boolean
 const get=<T,>(path:string)=>http.get<unknown,T>(path,cache)
@@ -117,19 +140,20 @@ function saved(stamp:string) {
   if(!validPending(p) || p.stamp!==stamp || uuid(p.prId)!==uuid(props.prId)) throw new Error('STORAGE')
   return p
 }
-function invalidate(){ shown.value=undefined;draft.value=undefined }
+function invalidate(){ shown.value=undefined;draft.value=undefined;mapping.value=[];conflicts.value=[] }
 function clear(){
   generation++;busy.value=false;notice.value='';pending.value=undefined;retry.value=false;canEnd.value=false
+  latestWork.value=undefined;resolved.value=false
   ledger.value=undefined;heads.value=[];original.value=undefined;mode.value='';reason.value='';others.value='';amounts.value={};invalidate()
 }
 function reset(){
   clear()
   if(!allowed.value) return
-  try { pending.value=saved(identityStamp()); if(pending.value) void recover() }
+  try { pending.value=saved(identityStamp()); if(pending.value) void recover();else if(props.linked) void readLedger() }
   catch { notice.value=unavailable }
 }
 function storage(e:StorageEvent){ if(!e.key || e.key.startsWith('cp6.pr.movement.')) reset() }
-watch([()=>props.prId,()=>props.revision,()=>props.rowVersion,()=>props.state,allowed,canMove,canCancel],reset,{immediate:true,flush:'sync'})
+watch([()=>props.prId,()=>props.revision,()=>props.rowVersion,()=>props.state,()=>props.cancelWork?.commandId,allowed,canMove,canCancel],reset,{immediate:true,flush:'sync'})
 onMounted(()=>{window.addEventListener(AUTH_EVENT,reset); window.addEventListener('storage',storage)})
 onBeforeUnmount(()=>{clear();window.removeEventListener(AUTH_EVENT,reset);window.removeEventListener('storage',storage)})
 async function run(work:(live:Live,stamp:string)=>Promise<void>){
@@ -138,13 +162,16 @@ async function run(work:(live:Live,stamp:string)=>Promise<void>){
   let stamp:string
   try { stamp=identityStamp() } catch {notice.value=unavailable;return}
   const live=()=>generation===n && allowed.value && stamp===identityStamp()
-  busy.value=true;notice.value=''
+  busy.value=true;notice.value='';conflicts.value=[]
   try {await work(live,stamp)}
   catch(e){
     if(!live()) return
-    const err=e as {message?:string;response?:{data?:{code?:string}}}
+    const err=e as {message?:string;response?:{data?:Problem;status?:number}}
+    const data=err.response?.data
+    if(data) conflicts.value=details(data)
     notice.value=err.message==='STORAGE'?unavailable:err.message==='STALE'?changed:
-      messages[err.response?.data?.code??'']??'查询失败，请核对网络和权限后重试。'
+      messages[data?.code??'']??(err.message==='Network Error'?'网络连接异常，请恢复连接后重新核对。':
+        pending.value?unknown:'操作未完成，请刷新并核对申请状态。')
   } finally { if(n===generation) busy.value=false }
 }
 async function lock(stamp:string,live:Live,work:()=>Promise<void>){
@@ -184,21 +211,38 @@ function preview(){
     if(!live()) return
     const versions=[first]
     if(mode.value==='merge'){
-      const ids=others.value.split(',').map(s=>uuid(s.trim()))
-      if(ids.some(x=>!x || x===uuid(props.prId)) || new Set(ids).size!==ids.length){notice.value='请输入其他申请的有效标识。';return}
-      for(const pr of ids){
+      const entries=others.value.split(/[,，]/).map(s=>s.trim())
+      if(entries.length>=500 || entries.some(x=>!x)){notice.value='请填写其他申请单号，每次合并最多 500 张申请。';return}
+      const ids=new Set([uuid(props.prId)])
+      for(const entry of entries){
+        let pr=uuid(entry)
+        let match:Pick<Revision,'prId'|'prNo'|'businessRevision'|'rowVersion'>|undefined
+        if(!pr){
+          match=await get('/pur/pr/v1/requests/by-number?prNo='+encodeURIComponent(entry))
+          if(!live()) return
+          if(!match || match.prNo!==entry || !uuid(match.prId)) throw new Error('STALE')
+          pr=uuid(match.prId)
+        }
+        if(ids.has(pr)){notice.value='申请重复，请检查单号或标识。';return}
+        ids.add(pr)
         const v=await get<Validation>(root(pr)+'/validation')
         if(!live()) return
         if(!validValidation(v,pr,v.businessRevision,v.rowVersion)) throw new Error('STALE')
-        versions.push(await revision(pr,v.businessRevision,v.rowVersion))
+        const incoming=await revision(pr,v.businessRevision,v.rowVersion)
         if(!live()) return
+        if(match && (match.prNo!==incoming.prNo || match.rowVersion!==incoming.rowVersion ||
+          match.businessRevision!==incoming.businessRevision)) throw new Error('STALE')
+        if(!same(v.contentDigest,incoming.contentDigest)) throw new Error('STALE')
+        versions.push(incoming)
       }
     }
-    const i=intent(versions,amounts.value,reason.value.trim())
+    const plan=versions.length>1?mergePlan(versions):[]
+    const i=intent(versions,amounts.value,reason.value.trim(),plan)
+    if(i.lines.length>500){notice.value='一次最多处理 500 行，请分批合并。';return}
     const p=await http.post<unknown,Preview>(root(props.prId)+'/restructure/preview',i,cache)
     if(!live()) return
-    if(!validPreview(p,i,first)){notice.value=mismatch;return}
-    original.value=first;draft.value=i;shown.value=p
+    if(!validPreview(p,i,first,versions)){notice.value=mismatch;return}
+    original.value=first;draft.value=i;shown.value=p;mapping.value=plan
   })
 }
 function make(stamp:string):Pending{
@@ -214,21 +258,40 @@ function finish(p:Pending,result:Result){
   localStorage.removeItem(key(p.stamp))
   clear()
   heads.value='command' in result ? result.headResults??[] : []
-  notice.value='command' in result?'拆合完成，请打开目标申请重新送审。':result.effect==='CANCELLED'?'申请已取消，请刷新查看。':'需求仍有效，已解除占用，请刷新。'
+  resolved.value=true
+  if('command' in result) notice.value='拆合完成，请打开目标申请重新送审。'
+  else notice.value=({
+    CANCELLED:'申请已取消，请刷新查看。',LINES_CANCELLED:'指定行已取消，请刷新后核对剩余行。',
+    CANCEL_ABANDONED:'原稿已结束，申请未取消。',CANCEL_WITHDRAWN:'待办已撤回，已恢复登记前的单据和审批状态，请刷新。',
+    SHARES_RELEASED:'需求仍有效，已解除占用，请刷新。',
+  } as Record<string,string>)[result.effect]??mismatch
 }
-function handleWaiting(p:Pending,result:Result){
+async function handleWaiting(p:Pending,result:Result,live:Live){
+  if(!result){notice.value=mismatch;return}
   const c='command' in result?result.command:result
   if(!c || uuid(c.commandId)!==uuid(p.body.commandId) || c.queryRef!=='/api'+query(p)
     || !Number.isFinite(Date.parse(c.recordedAt)) || typeof c.replayed!=='boolean'){notice.value=mismatch;return}
   if(p.kind==='cancel' && c.outcome==='PENDING' && c.effect==='CANCEL_PENDING' && uuid(c.resource?.id)===p.prId
     && c.resource?.kind==='REQUEST' && c.resource.businessRevision===p.revision && c.errorCode==='AWAITING_SOURCE_AND_PO_FENCE'){
-    notice.value='等待采购订单和来源负责人证明没有执行效果。可按原编号继续核对。';retry.value=canCancel.value
+    notice.value=messages.AWAITING_SOURCE_AND_PO_FENCE!
+    if(!canCancel.value || work.value) return
+    const current=await get<WorkHead>(root(p.prId))
+    if(!live())return
+    if(currentWork(current,p.prId,p.revision,c.commandId)) latestWork.value={work:current.cancelWork,rowVersion:current.rowVersion}
+    else notice.value=changed
   } else if(c.outcome==='NOT_OBSERVED' && c.provesNoEffect===false && c.effect==='NONE_OBSERVED' &&
     c.resource===null && c.replayed===false && c.errorCode==='NOT_OBSERVED'){
-    notice.value='暂未查到决定，不能据此认定未生效。可按原编号继续。';retry.value=true
+    notice.value='暂未查到决定，不能据此认定未生效。请按原编号继续或核对后结束旧稿。'
+    canEnd.value=p.kind==='cancel' && 'reason' in p.body
+    retry.value=p.kind!=='cancel' || !p.ending
   } else notice.value=unknown
 }
-// 只有原版本已经不可能再次生效时，才可由本人清除未决稿。
+type WorkHead={prId:string;businessRevision:string;rowVersion:string;documentState:string;cancelWork:CancelWork}
+function currentWork(head:WorkHead,pr:string,revision:string,id:string){
+  return uuid(head?.prId)===uuid(pr) && head.businessRevision===revision && head.documentState==='CANCEL_PENDING' &&
+    !!head.rowVersion && validWork(head.cancelWork) && uuid(head.cancelWork.commandId)===uuid(id)
+}
+// 拆合核实预览已失效。取消稿要先由服务端在原号下登记无效果，防止迟到请求生效。
 function endUnobserved(){
   return run(async(live,stamp)=>lock(stamp,live,async()=>{
     const p=saved(stamp)
@@ -241,6 +304,21 @@ function endUnobserved(){
       && answer.result.resource===null && answer.result.errorCode==='NOT_OBSERVED' && answer.result.replayed===false
       && Number.isFinite(Date.parse(answer.result.recordedAt))
     if(!absent(before)){notice.value=unknown;return}
+    if(p.kind==='cancel'){
+      if(!canCancel.value || !('reason' in p.body) || !same(saved(stamp),p)){notice.value=changed;return}
+      const ending={...p,ending:true}
+      try {
+        localStorage.setItem(key(stamp),JSON.stringify(ending))
+        if(!same(saved(stamp),ending)) throw new Error('STORAGE')
+      } catch {notice.value=unavailable;return}
+      pending.value=ending;retry.value=false;canEnd.value=false
+      const body={schema:p.body.schema,commandId:p.body.commandId,action:'END',original:p.body}
+      const result=await http.post<unknown,Result>(root(p.prId)+'/cancel',body,{...cache,headers:{'Idempotency-Key':body.commandId}})
+      if(!live()) return
+      if(!matchMovement(ending,result)){await handleWaiting(ending,result,live);return}
+      await verifyWritten(ending,result,live)
+      return
+    }
     try {
       await http.post(root(p.prId)+'/commands/'+p.body.commandId+'/check',p.body,cache)
       if(live()) notice.value=unknown
@@ -264,7 +342,7 @@ function recover(){
     const answer=await get<{kind:string;result:Result}>(query(p))
     if(!live()) return
     if(!answer?.result || !['COMMAND','RESTRUCTURE'].includes(answer.kind)){notice.value=mismatch;return}
-    if(!matchMovement(p,answer.result)){handleWaiting(p,answer.result);return}
+    if(!matchMovement(p,answer.result)){await handleWaiting(p,answer.result,live);return}
     if(answer.kind!==(p.kind==='cancel'?'COMMAND':'RESTRUCTURE')){notice.value=mismatch;return}
     const checked=await http.post<unknown,Result>(root(p.prId)+'/commands/'+p.body.commandId+'/check',p.body,cache)
     if(!live()) return
@@ -274,12 +352,38 @@ function recover(){
     await lock(stamp,live,async()=>finish(p,checked))
   })
 }
-function submit(){
+async function verifyWritten(p:Pending,result:Result,live:Live){
+  const answer=await get<{kind:string;result:Result}>(query(p))
+  if(!live())return
+  const expected='command' in result ? {...result,command:{...result.command,replayed:true}} : {...result,replayed:true}
+  if(answer?.kind!==(p.kind==='cancel'?'COMMAND':'RESTRUCTURE') || !matchMovement(p,answer.result) || !same(expected,answer.result)){
+    notice.value=mismatch;return
+  }
+  finish(p,result)
+}
+function submit(action?:Handling){
   return run(async(live,stamp)=>lock(stamp,live,async()=>{
-    const retrying=!!pending.value
-    const p=pending.value??make(stamp)
+    const existing=pending.value
+    const retrying=!!existing
+    let p:Pending
+    if(action){
+      const registration=work.value
+      if(!canCancel.value || !registration || !validWork(registration)) {notice.value=changed;return}
+      const prId=uuid(props.prId),commandId=uuid(registration.commandId)
+      if(existing && (existing.kind!=='cancel' || uuid(existing.body.commandId)!==commandId)){notice.value=changed;return}
+      const head=await get<WorkHead>(root(prId))
+      if(!live()) return
+      if(!currentWork(head,prId,props.revision,commandId) || !same(registration,head.cancelWork) ||
+        head.rowVersion!==(latestWork.value?.rowVersion??props.rowVersion)){notice.value=changed;return}
+      p={kind:'cancel',prId,stamp,revision:props.revision,sent:true,body:{schema:'pur.pr/1.0',commandId,
+        expectedRowVersion:head.rowVersion,action}}
+      if(existing?.kind==='cancel'){
+        const original='reason' in existing.body?existing.body:existing.registration
+        if(original)p.registration=original
+      }
+    }else p=existing??make(stamp)
     if(!validPending(p) || p.stamp!==stamp || (p.kind==='cancel'?!canCancel.value:!canMove.value)){notice.value=changed;return}
-    if(!retrying){
+    if(!retrying && !action){
       const versions=p.kind==='cancel'?[{prId:p.prId,expectedRowVersion:p.body.expectedRowVersion,expectedBusinessRevision:p.revision}]:p.body.sourceHeads
       for(const h of versions){
         const now=await get<{prId:string;rowVersion:string;businessRevision:string}>(root(h.prId))
@@ -290,7 +394,7 @@ function submit(){
     }
     try {
       const old=saved(stamp)
-      if(retrying?!same(p,old):!!old){notice.value=changed;return}
+      if(retrying?!same(existing,old):!!old){notice.value=changed;return}
       localStorage.setItem(key(stamp),JSON.stringify(p))
       if(!same(saved(stamp),p)) throw new Error('STORAGE')
     } catch {notice.value=unavailable;return}
@@ -299,26 +403,22 @@ function submit(){
     try {result=await http.post<unknown,Result>(root(p.prId)+'/'+p.kind,p.body,{...cache,headers:{'Idempotency-Key':p.body.commandId}})}
     catch(e){
       if(!live()) return
-      const response=(e as {response?:{status:number;data?:{code:string;status:number}}}).response
+      const response=(e as {response?:{status:number;data?:Problem}}).response
       const code=response?.data?.code
       if(!response || !code || response.data?.status!==response.status){notice.value=unknown;return}
       if(code==='TECHNICAL_RETRY'){retry.value=true;notice.value=messages[code]!;return}
-      if(!retrying && [400,404,409,410,412,422,428].includes(response.status) && code!=='INTENT_PAYLOAD_CONFLICT' && same(saved(stamp),p)){
+      if(!retrying && !action && [400,404,409,410,412,422,428].includes(response.status) && code!=='INTENT_PAYLOAD_CONFLICT' && same(saved(stamp),p)){
         localStorage.removeItem(key(stamp));pending.value=undefined;invalidate()
       }
-      canEnd.value=retrying && ['VERSION_CHANGED','PREVIEW_EXPIRED','PREVIEW_ALREADY_CONSUMED'].includes(code)
-      notice.value=messages[code]??(pending.value?unknown:'办理未生效，请核对原因后重新办理。')
+      conflicts.value=details(response.data)
+      canEnd.value=retrying && (p.kind==='cancel' && 'reason' in p.body && [409,412,422].includes(response.status)
+        || ['VERSION_CHANGED','PREVIEW_EXPIRED','PREVIEW_ALREADY_CONSUMED'].includes(code))
+      notice.value=messages[code]??(pending.value?unknown:'办理未生效，请刷新原申请并核实办理条件。')
       return
     }
     if(!live()) return
-    if(!matchMovement(p,result)){handleWaiting(p,result);return}
-    const answer=await get<{kind:string;result:Result}>(query(p))
-    if(!live())return
-    const expected='command' in result ? {...result,command:{...result.command,replayed:true}} : {...result,replayed:true}
-    if(answer?.kind!==(p.kind==='cancel'?'COMMAND':'RESTRUCTURE') || !matchMovement(p,answer.result) || !same(expected,answer.result)){
-      notice.value=mismatch;return
-    }
-    finish(p,result)
+    if(!result || !matchMovement(p,result)){await handleWaiting(p,result,live);return}
+    await verifyWritten(p,result,live)
   }))
 }
 </script>

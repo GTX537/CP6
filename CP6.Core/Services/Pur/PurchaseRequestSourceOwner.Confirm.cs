@@ -102,6 +102,16 @@ public sealed partial class PurchaseRequestSourceOwner
         Need(n==1,"VERSION_CHANGED",412);
     }
 
+    private byte[] OutputSnapshot(Access a,Guid command,OutputHead head,Guid pr,long revision,WrittenLine[] lines)
+    {
+        var bytes=Canonical(Element(new { scope=new { environmentId=a.Environment,tenantId=Tenant },prId=pr,
+            businessRevision=Sequence(revision),head.Header.LegalEntityKey,head.Header.SiteKey,head.Header.RequesterRef,
+            head.Header.DepartmentRef,head.Header.RequestDate,head.Header.Remarks,
+            lines=lines.Select((l,i)=>OutputBody(l.Source,l.Id,i+1,command,l.Children)) }));
+        Need(bytes.Length<=262144,"SNAPSHOT_SCHEMA_INVALID");
+        return bytes;
+    }
+
     private async Task<WrittenHead> WriteOutput(Access a,Guid command,OutputHead head,CancellationToken ct)
     {
         var old=head.Retained;
@@ -120,11 +130,7 @@ public sealed partial class PurchaseRequestSourceOwner
         }
         else await Advance(old,revision,"DRAFT",approval,ct);
         var lines=head.Lines.Select(l=>new WrittenLine(l,Guid.NewGuid(),l.Parts.Select(_=>Guid.NewGuid()).ToArray())).ToArray();
-        var bytes=Canonical(Element(new { scope=new { environmentId=a.Environment,tenantId=Tenant },prId=pr,
-            businessRevision=Sequence(revision),head.Header.LegalEntityKey,head.Header.SiteKey,head.Header.RequesterRef,
-            head.Header.DepartmentRef,head.Header.RequestDate,head.Header.Remarks,
-            lines=lines.Select((l,i)=>OutputBody(l.Source,l.Id,i+1,command,l.Children)) }));
-        Need(bytes.Length<=262144,"SNAPSHOT_SCHEMA_INVALID");
+        var bytes=OutputSnapshot(a,command,head,pr,revision,lines);
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_main_owner_v1.pr_revisions VALUES({Tenant},{pr},{revision},{bytes},CAST({Text(Digest(bytes))} AS jsonb))
             """,ct);

@@ -13,9 +13,12 @@ type Balances = Record<'free'|'protected'|'executed'|'unknown'|'returned'|'block
 type Amount = {rootOwner:string;rootKey:string;generation:string;authorized:string;balanced:boolean}
 type Issue = {field:string;code:string;messageKey:string}
 type Share = Revision['lines'][number]['sourceShares'][number]
-type Slice = Share & {state:string;blockedFromState:string|null;parentGrantRef:SourceRef|null;lineageRef:SourceRef|null
+type Location = {prId:string;prNo:string;businessRevision:string}
+type Link = {source:Location;target:Location;kind:'SPLIT'|'MERGE'}
+type Slice = Share & Location & {state:string;blockedFromState:string|null;parentGrantRef:SourceRef|null;lineageRef:SourceRef|null
   claimRef:SourceRef|null;executionRef:SourceRef|null}
 export type Ledger = {prId:string;businessRevision:string;coverage:'COMPLETE'|'UNPROVEN'|'PARTIAL';asOf:string
+  links:Link[]|null
   roots:(Amount & Balances & {canonicalUom:string;shares:Slice[]})[]|null;issues:Issue[];claimRefs:SourceRef[]|null
   executionRefs:SourceRef[]|null;lineageRefs:SourceRef[]|null;dispositionRefs:SourceRef[]|null}
 export type Preview = {previewToken:string;intentDigest:Digest;expiresAt:string;eligible:boolean;compatibilityIssues:Issue[]
@@ -24,12 +27,15 @@ export type Preview = {previewToken:string;intentDigest:Digest;expiresAt:string;
     projectedLines:Revision['lines'];newRevisionProjection:Revision|null}[]}
 type Base = {schema:'pur.pr/1.0';commandId:string}
 type Cancel = Base & {expectedRowVersion:string;reason:string}
+export type CancelWork = {commandId:string;registeredBy:string;registeredAt:string;waitingFor:string[]}
+export type Handling = 'RESUME'|'WITHDRAW'
+type Follow = Base & {expectedRowVersion:string;action:Handling}
 type Confirm = Base & {previewToken:string;intentDigest:Digest;sourceHeads:Version[]}
 export type Pending = {stamp:string;prId:string;revision:string;sent:true;retry?:boolean} &
-  ({kind:'cancel';body:Cancel} | {kind:'restructure/confirm';body:Confirm;targets:{key:string;id:string|null}[]})
+  ({kind:'cancel';body:Cancel|Follow;registration?:Cancel;ending?:boolean} | {kind:'restructure/confirm';body:Confirm;targets:{key:string;id:string|null}[]})
 export type Head = {targetHeadKey:string;prId:string;prNo:string;businessRevision:string;rowVersion:string
   documentState:'DRAFT';approval:'STALE'|'NOT_SUBMITTED'}
-type Command = {commandId:string;outcome:string;effect:string;replayed:boolean;errorCode:string|null;recordedAt:string;queryRef:string
+type Command = {commandId:string;outcome:string;effect:string;replayed:boolean;errorCode:string|null;recordedAt:string;queryRef:string;handledBy?:string
   resource:{kind:string;id:string;businessRevision:string|null;rowVersion:string|null}|null;provesNoEffect?:false}
 export type Result = Command | {schema:string;command:Command;headResults:Head[]|null}
 
@@ -47,11 +53,18 @@ const validVersion=(v:Version)=>own(v,['prId','expectedBusinessRevision','expect
 const balances=(b:Balances)=>!!b && (['free','protected','executed','unknown','returned','blocked'] as const)
   .every(k=>Object.hasOwn(b,k) && qty(b[k]))
 const amount=(r:Amount)=>text(r?.rootOwner) && text(r.rootKey) && seq(r.generation) && qty(r.authorized) && r.balanced===true
+const location=(v:Location)=>own(v,['prId','prNo','businessRevision']) && !!uuid(v.prId) && text(v.prNo) && seq(v.businessRevision)
+export function validWork(v:CancelWork){
+  return own(v,['commandId','registeredBy','registeredAt','waitingFor']) && !!uuid(v.commandId) && !!uuid(v.registeredBy)
+    && time(v.registeredAt) && same(v.waitingFor,['PO_EXECUTE','PO_WORKER','SOURCE_CLAIM'])
+}
 export function validLedger(v:Ledger,pr:string,revision:string){
   if(!uuid(pr) || uuid(v?.prId)!==uuid(pr) || !seq(revision) || v.businessRevision!==revision || !time(v.asOf)
     || !Array.isArray(v.issues) || !v.issues.every(i=>text(i.field)&&text(i.code)&&text(i.messageKey))) return false
   const refs=[v.claimRefs,v.executionRefs,v.lineageRefs,v.dispositionRefs]
-  if(v.coverage!=='COMPLETE') return ['PARTIAL','UNPROVEN'].includes(v.coverage) && v.roots===null && refs.every(x=>x===null)
+  if(v.coverage!=='COMPLETE') return ['PARTIAL','UNPROVEN'].includes(v.coverage) && v.roots===null && v.links==null && refs.every(x=>x===null)
+  if(!Array.isArray(v.links) || !v.links.every(l=>l && ['SPLIT','MERGE'].includes(l.kind) && location(l.source)
+    && location(l.target) && uuid(l.source.prId)!==uuid(l.target.prId))) return false
   const ids=new Set<string>()
   return refs.every(list=>Array.isArray(list) && list.every(local)) && Array.isArray(v.roots) && !!v.roots.length &&
     v.roots.every(r=>amount(r) && balances(r) && text(r.canonicalUom) && Array.isArray(r.shares) && !!r.shares.length &&
@@ -59,7 +72,7 @@ export function validLedger(v:Ledger,pr:string,revision:string){
         const id=uuid(s?.grantRef?.id)
         if(!id || ids.has(id)) return false
         ids.add(id)
-        return local(s.grantRef) && s.rootOwner===r.rootOwner && s.rootKey===r.rootKey && s.generation===r.generation
+        return location(s) && local(s.grantRef) && s.rootOwner===r.rootOwner && s.rootKey===r.rootKey && s.generation===r.generation
           && !!s.provenance && s.provenance.owner===r.rootOwner && text(s.provenance.sourceId) && text(s.provenance.sourceLineId)
           && s.canonicalUom===r.canonicalUom && qty(s.canonicalQuantity) && text(s.sourceBusinessVersion)
           && ['FREE','PROTECTED','EXECUTED','UNKNOWN','BLOCKED','RETURNED'].includes(s.state)
@@ -70,24 +83,69 @@ export function validLedger(v:Ledger,pr:string,revision:string){
 const version=(v:Revision):Version=>({prId:uuid(v.prId),expectedBusinessRevision:v.businessRevision,expectedRowVersion:v.rowVersion})
 const header=(v:Revision):Header=>({legalEntityKey:v.legalEntityKey,siteKey:v.siteKey,requesterRef:v.requesterRef,
   departmentRef:v.departmentRef,requestDate:v.requestDate,remarks:v.remarks})
-export function intent(versions:Revision[],quantities:Record<string,string>,reason:string):Intent {
+const properties={
+  itemKey:'物料不同',uomCode:'单位不同',purpose:'用途不同',technicalBasis:'技术依据不同',
+  requiredDateConstraint:'交期约束不同',requiredDate:'日期不同',estimate:'估价不同',suggestedSupplierRef:'建议供应商不同',
+}
+type Line=Revision['lines'][number]
+function differences(a:Line,b:Line){
+  return (Object.keys(properties) as (keyof typeof properties)[]).filter(k=>!same(a[k],b[k])).map(k=>properties[k])
+}
+export function mergePlan(versions:Revision[]){
+  const groups:Line[]=[]
+  return versions.flatMap(v=>v.lines.map(line=>{
+    let index=groups.findIndex(g=>!differences(g,line).length)
+    let reasons:string[]=[]
+    if(index<0){
+      if(groups.length) reasons=groups.map(g=>differences(g,line)).sort((a,b)=>a.length-b.length)[0]!
+      index=groups.push(line)-1
+    }else reasons=['内容相同，合为一行']
+    return {prNo:v.prNo,lineNo:line.lineNo,item:line.itemKey,target:index+1,reasons}
+  }))
+}
+export function intent(versions:Revision[],quantities:Record<string,string>,reason:string,plan=versions.length>1?mergePlan(versions):[]):Intent {
   const first=versions[0]!
   const split=versions.length===1
   const targets:Target[]=[]
   if(split) targets.push({kind:'EXISTING_PR',targetHeadKey:'retained',...version(first)})
   targets.push({kind:'NEW_PR',targetHeadKey:'new',clientTargetHeadKey:crypto.randomUUID(),header:header(first)})
+  let next=0
   const lines=versions.flatMap(v=>v.lines.map(l=>{
+    const targetLineKey=split?uuid(l.prLineId):'line-'+plan[next++]!.target
     const destinations:Destination[]=[]
     for(const target of targets) {
       const allocations=l.sourceShares.map(s=>({grantRef:{...s.grantRef,id:uuid(s.grantRef.id)},uomCode:s.canonicalUom,
         quantity:split ? quantities[uuid(s.grantRef.id)+'/'+target.targetHeadKey]?.trim()??'' : s.canonicalQuantity})).filter(x=>!!x.quantity)
-      if(allocations.length) destinations.push({targetHeadKey:target.targetHeadKey,targetLineKey:split?uuid(l.prLineId):'merged',allocations})
+      if(allocations.length) destinations.push({targetHeadKey:target.targetHeadKey,targetLineKey,allocations})
     }
     return {sourcePrLineId:uuid(l.prLineId),targets:destinations}
   }))
   return {kind:split?'SPLIT':'MERGE',commandDraftId:crypto.randomUUID(),sourceHeads:versions.map(version),targetHeads:targets,lines,reason}
 }
-export function validPreview(p:Preview,i:Intent,v:Revision){
+// 行号按首次出现的目标键排列。核对每行对应的源份额和数量，不在页面重新计算换算或金额。
+function projectedRows(h:Preview['headProjections'][number],i:Intent,originals:Map<string,Line>){
+  const groups=new Map<string,{origin:string;allocations:Allocation[]}>()
+  for(const line of i.lines) for(const dest of line.targets){
+    if(dest.targetHeadKey!==h.targetHeadKey) continue
+    const row=groups.get(dest.targetLineKey)??{origin:line.sourcePrLineId,allocations:[]}
+    row.allocations.push(...dest.allocations)
+    groups.set(dest.targetLineKey,row)
+  }
+  if(groups.size!==h.projectedLines.length) return false
+  return [...groups.values()].every(({origin,allocations},n)=>{
+    const received=h.projectedLines[n],source=originals.get(origin)
+    if(!received || !source || uuid(received.prLineId)!==origin || differences(source,received).length
+      || !Array.isArray(received.sourceShares) || received.sourceShares.length!==allocations.length) return false
+    return allocations.every((a,k)=>{
+      const share=received.sourceShares[k]
+      const [whole,fraction='']=a.quantity.split('.')
+      return !!share && same(share.grantRef,a.grantRef) && share.canonicalUom===a.uomCode
+        && share.canonicalQuantity===whole+'.'+fraction.padEnd(8,'0')
+    })
+  })
+}
+export function validPreview(p:Preview,i:Intent,v:Revision,versions:Revision[]=[v]){
+  const originals=new Map(versions.flatMap(x=>x.lines.map(l=>[uuid(l.prLineId),l] as const)))
   return !!uuid(p?.previewToken) && digest(p.intentDigest) && time(p.expiresAt) && p.eligible===true && p.isExecutionPermit===false
     && typeof p.invalidatesApproval==='boolean' && Array.isArray(p.compatibilityIssues) && !p.compatibilityIssues.length
     && Array.isArray(p.conservation) && !!p.conservation.length && p.conservation.every(x=>amount(x) && balances(x.before)
@@ -96,7 +154,7 @@ export function validPreview(p:Preview,i:Intent,v:Revision){
       const h=p.headProjections[index]
       return text(t.targetHeadKey) && !!h && t.targetHeadKey===h.targetHeadKey && same(h.projectedHeader,header(v))
         && (t.kind==='NEW_PR' ? h.resultPrId===null && h.resultPrNo===null : uuid(h.resultPrId)===uuid(v.prId) && h.resultPrNo===v.prNo)
-        && h.newRevisionProjection===null && Array.isArray(h.projectedLines) && !!h.projectedLines.length &&
+        && h.newRevisionProjection===null && Array.isArray(h.projectedLines) && !!h.projectedLines.length && projectedRows(h,i,originals) &&
         h.projectedLines.every((l,j)=>l.lineNo===j+1 && !!uuid(l.prLineId) && text(l.itemKey) && qty(l.quantity) && text(l.uomCode)
           && l.lineState==='ACTIVE' && Array.isArray(l.sourceShares) && !!l.sourceShares.length
           && l.sourceShares.every(s=>local(s.grantRef) && qty(s.canonicalQuantity) && s.canonicalUom===l.uomCode))
@@ -105,7 +163,9 @@ export function validPreview(p:Preview,i:Intent,v:Revision){
 export function validPending(p:Pending){
   if(!own(p,['stamp','prId','revision','sent','kind','body']) || !text(p.stamp) || !uuid(p.prId) || !seq(p.revision) || p.sent!==true ||
     !own(p.body,['commandId','schema']) || p.body.schema!=='pur.pr/1.0' || !uuid(p.body.commandId)) return false
-  if(p.kind==='cancel') return own(p.body,['reason','expectedRowVersion']) && text(p.body.reason) && rv(p.body.expectedRowVersion)
+  if(p.kind==='cancel') return own(p.body,['expectedRowVersion']) && rv(p.body.expectedRowVersion) &&
+    ('action' in p.body ? own(p.body,['action']) && ['RESUME','WITHDRAW'].includes(p.body.action)
+      : own(p.body,['reason']) && text(p.body.reason))
   return p.kind==='restructure/confirm' && own(p.body,['previewToken','intentDigest','sourceHeads']) && !!uuid(p.body.previewToken)
     && digest(p.body.intentDigest) && Array.isArray(p.body.sourceHeads) && p.body.sourceHeads.every(validVersion)
     && p.body.sourceHeads.some(v=>uuid(v.prId)===uuid(p.prId) && v.expectedBusinessRevision===p.revision)
@@ -122,7 +182,10 @@ export function matchMovement(p:Pending,r:Result){
   const resource=c.resource!
   if(p.kind==='cancel') return !('command' in r) && resource.kind==='REQUEST' && uuid(resource.id)===uuid(p.prId)
     && rv(resource.rowVersion??'') && (c.outcome==='SUCCEEDED' && c.effect==='CANCELLED' && resource.businessRevision===String(BigInt(p.revision)+1n)
-      || c.outcome==='CANCELLED_NO_EFFECT' && c.effect==='SHARES_RELEASED' && resource.businessRevision===p.revision)
+      || 'action' in p.body && c.outcome==='SUCCEEDED' && c.effect==='LINES_CANCELLED' && resource.businessRevision===String(BigInt(p.revision)+1n)
+      || c.outcome==='CANCELLED_NO_EFFECT' && ['SHARES_RELEASED','CANCEL_WITHDRAWN'].includes(c.effect) && resource.businessRevision===p.revision
+      || c.outcome==='CANCELLED_NO_EFFECT' && c.effect==='CANCEL_ABANDONED' && seq(resource.businessRevision??'')
+        && BigInt(resource.businessRevision!)>=BigInt(p.revision))
   if(!('command' in r) || r.schema!=='pur.pr.restructure-result/1.0' || c.outcome!=='SUCCEEDED' || c.effect!=='PR_RESTRUCTURED'
     || resource.kind!=='RESTRUCTURE' || uuid(resource.id)!==uuid(p.body.commandId) || resource.businessRevision!==null || resource.rowVersion!==null
     || !Array.isArray(r.headResults) || r.headResults.length!==p.targets.length) return false

@@ -15,7 +15,8 @@ public sealed partial class PurchaseRequestSourceOwner
     private sealed record Balance(string Free,string Protected,string Executed,string Unknown,string Returned,string Blocked);
     private sealed record Account(Guid Root,string RootOwner,string RootKey,string Generation,string CanonicalUom,
         string Authorized,Balance Amounts,LedgerLeaf[] Leaves);
-    private sealed record Book(Account[] Roots,bool Complete,Guid[] Operations);
+    private sealed record Location(Guid PrId,string PrNo,string BusinessRevision);
+    private sealed record Book(Account[] Roots,bool Complete,EdgeRef[] Edges,Dictionary<Guid,string> Numbers);
 
     private static void MovementGate(Access a,string? action=null)
     {
@@ -95,9 +96,13 @@ public sealed partial class PurchaseRequestSourceOwner
             """).ToArrayAsync(ct);
         var roots=rows.Select(x=>x.Root).Distinct().ToArray();
         var edges=await db.Database.SqlQuery<EdgeRef>($"""
-            SELECT command_id AS "Operation",source_pr AS "Source",target_pr AS "Target"
-            FROM cp6_main_owner_v1.pr_lineage_edges WHERE tenant_id={Tenant} AND root_id=ANY({roots})
-            ORDER BY command_id,child_id
+            SELECT DISTINCT e.command_id AS "Operation",e.source_pr AS "Source",e.target_pr AS "Target",
+                e.source_revision AS "Before",e.target_revision AS "After",
+                CASE WHEN EXISTS(SELECT FROM cp6_main_owner_v1.pr_movement_heads m
+                     WHERE m.tenant_id=e.tenant_id AND m.command_id=e.command_id AND m.prior_revision IS NOT NULL
+                     AND m.pr_id<>e.source_pr) THEN 'MERGE' ELSE 'SPLIT' END AS "Kind"
+            FROM cp6_main_owner_v1.pr_lineage_edges e WHERE e.tenant_id={Tenant} AND e.root_id=ANY({roots})
+            ORDER BY "Operation","Source","Target"
             """).ToArrayAsync(ct);
         var readers=frames.ToDictionary(x=>x.Pr);
         var related=rows.Where(x=>x.Pr.HasValue).Select(x=>x.Pr!.Value)
@@ -152,19 +157,22 @@ public sealed partial class PurchaseRequestSourceOwner
             result.Add(new(r.Root,r.RootOwner,r.RootKey,r.Generation,r.Uom,Qty(r.Authorized),
                 new(Sum("FREE"),Sum("PROTECTED"),Sum("EXECUTED"),Sum("UNKNOWN"),Sum("RETURNED"),Sum("BLOCKED")),leaves.ToArray()));
         }
-        return new(result.ToArray(),valid,edges.Select(x=>x.Operation).Distinct().ToArray());
+        return new(result.ToArray(),valid,edges,readers.ToDictionary(x=>x.Key,x=>x.Value.Head.Number));
     }
 
-    private sealed record EdgeRef(Guid Operation,Guid Source,Guid Target);
+    private sealed record EdgeRef(Guid Operation,Guid Source,Guid Target,long Before,long After,string Kind);
     private static string? BlockedFrom(LedgerRow row) =>
         row.State=="BLOCKED" && JsonSerializer.Deserialize<JsonElement>(row.Provenance).TryGetProperty("blockedFromState",out var prior)
             && prior.GetString() is "FREE" or "UNKNOWN" or "PROTECTED" ? prior.GetString() : null;
     private static PrNativeRef? OptionalRef(Guid? value)=>value.HasValue ? Local(value.Value) : null;
 
-    private static JsonElement Slice(LedgerLeaf leaf)
+    private static JsonElement Slice(LedgerLeaf leaf,Book book)
     {
         var fields=leaf.Share.Deserialize<Dictionary<string,JsonElement>>()!;
         var row=leaf.Row;
+        fields["prId"]=Element(row.Pr!.Value);
+        fields["prNo"]=Element(book.Numbers[row.Pr.Value]);
+        fields["businessRevision"]=Element(Sequence(row.Revision!.Value));
         fields["state"]=Element(row.State);
         fields["blockedFromState"]=Element(BlockedFrom(row));
         fields["parentGrantRef"]=Element(OptionalRef(row.Parent));
@@ -191,9 +199,10 @@ public sealed partial class PurchaseRequestSourceOwner
               JOIN cp6_main_owner_v1.pr_cancel_work w USING(tenant_id,pr_id,revision)
               JOIN cp6_main_owner_v1.pr_cancel_results z USING(tenant_id,pr_id,command_id)
               JOIN cp6_main_owner_v1.pr_changes c USING(tenant_id,pr_id,command_id)
-              WHERE c.kind='CANCEL' OR EXISTS (
+            WHERE (convert_from(z.proof_bytes,'UTF8')::jsonb->>'withdrawn') IS DISTINCT FROM 'true'
+              AND (c.kind='CANCEL' OR EXISTS (
                 SELECT FROM jsonb_array_elements(convert_from(c.request_bytes,'UTF8')::jsonb->'content'->'lines') AS l
-                WHERE l->>'prLineId'=x.line_id::text)
+                WHERE l->>'prLineId'=x.line_id::text))
             ORDER BY "Kind","Id"
             """).ToArrayAsync(ct);
 
@@ -203,17 +212,32 @@ public sealed partial class PurchaseRequestSourceOwner
         var book=await Ledger(a,frames,true,t);
         var all=book.Roots.SelectMany(r=>r.Leaves).Select(x=>x.Row).ToArray();
         var visible=book.Complete;
+        Location At(Guid id,long version)=>new(id,book.Numbers[id],Sequence(version));
         var history=visible ? await LedgerReferences(book.Roots.Select(x=>x.Root).ToArray(),t) : [];
         PrNativeRef[]? HistoryRefs(string kind)=>visible ? history.Where(x=>x.Kind==kind).Select(x=>Local(x.Id)).ToArray() : null;
         PrNativeRef[]? Refs(IEnumerable<Guid?> ids)=>visible ? ids.Where(x=>x.HasValue).Select(x=>Local(x!.Value)).Distinct().ToArray() : null;
         return Element(new { prId=pr,businessRevision=Sequence(frames[0].Head.Revision),coverage=visible?"COMPLETE":"UNPROVEN",
             roots=visible ? book.Roots.Select(r=>new { r.RootOwner,r.RootKey,r.Generation,r.CanonicalUom,r.Authorized,
                 r.Amounts.Free,r.Amounts.Protected,r.Amounts.Executed,r.Amounts.Unknown,r.Amounts.Returned,r.Amounts.Blocked,
-                balanced=true,shares=r.Leaves.Select(Slice) }) : null,
-            lineageRefs=visible ? book.Operations.Select(Local) : null,claimRefs=HistoryRefs("CLAIM"),
+                balanced=true,shares=r.Leaves.Select(l=>Slice(l,book)) }) : null,
+            links=visible ? book.Edges.Where(e=>e.Source!=e.Target).Select(e=>new { e.Kind,
+                source=At(e.Source,e.Before),target=At(e.Target,e.After) }) : null,
+            lineageRefs=visible ? book.Edges.Select(x=>x.Operation).Distinct().Select(Local) : null,claimRefs=HistoryRefs("CLAIM"),
             executionRefs=Refs(all.Select(x=>x.Effect)),dispositionRefs=HistoryRefs("DISPOSITION"),
             issues=visible ? Array.Empty<object>() : [new { field="roots",code="SOURCE_UNPROVEN",messageKey="SOURCE_UNPROVEN" }],
             asOf=Now(clock.GetUtcNow()) });
+    },ct);
+
+    internal Task<JsonElement> ByNumber(string? number,CancellationToken ct)=>Run(null,false,async (a,t)=>
+    {
+        MovementGate(a,"restructure");
+        Need(number is { Length: >0 and <=20 },"NOT_FOUND",404);
+        var pr=await db.Database.SqlQuery<Guid?>($"""
+            SELECT pr_id AS "Value" FROM cp6_main_owner_v1.pr_heads WHERE tenant_id={Tenant} AND pr_no={number}
+            """).SingleOrDefaultAsync(t) ?? throw Error("NOT_FOUND",404);
+        var f=(await MovementFrames(a,[pr],"restructure",t)).Single();
+        return Element(new { prId=pr,prNo=f.Head.Number,businessRevision=Sequence(f.Head.Revision),
+            rowVersion=RowVersion(pr,f.Control.Version) });
     },ct);
 
     private async Task LockMovement(Frame[] frames,CancellationToken ct)
@@ -249,9 +273,11 @@ public sealed partial class PurchaseRequestSourceOwner
             SELECT EXISTS(SELECT FROM cp6_main_owner_v1.pr_cancel_results WHERE tenant_id={Tenant} AND command_id={command}) AS "Value"
             """).SingleAsync(ct)) kind="CANCEL_RESOLVED";
         var saved=await new MainOwnerOperationJournalV1(db).ReadCommitted(Journal(a.Environment,prior.Actor,kind),command,ct);
-        Need(saved?.Actor==prior.Actor && saved.Objects.Order().SequenceEqual(ids.Order()) &&
+        Need(saved!=null && saved.Objects.Order().SequenceEqual(ids.Order()) &&
             MainOwnerOperationJournalV1.Matches(saved,Canonical(JsonSerializer.Deserialize<JsonElement>(prior.Body))),"ORIGINAL_UNAVAILABLE",503);
         var result=JsonSerializer.Deserialize<Dictionary<string,JsonElement>>(saved!.Result)!;
+        var actor=kind=="CANCEL_RESOLVED" && result.TryGetValue("handledBy",out var handler) ? handler.GetGuid() : prior.Actor;
+        Need(actor!=Guid.Empty && saved.Actor==actor,"ORIGINAL_UNAVAILABLE",503);
         if (kind=="RESTRUCTURE")
         {
             var inner=result["command"].Deserialize<Dictionary<string,JsonElement>>()!;

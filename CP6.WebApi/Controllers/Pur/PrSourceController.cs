@@ -75,6 +75,10 @@ public sealed class PrSourceController : ControllerBase
     public Task<IActionResult> Cancel(Guid prId,[FromBody] JsonElement body,CancellationToken ct) =>
         Reply(()=>Owner.Cancel(prId,Request.Headers["Idempotency-Key"].ToString(),body,ct),hideUnreadable:true,movement:true);
 
+    [HttpGet("/api/pur/pr/v1/requests/by-number")]
+    public Task<IActionResult> ByNumber([FromQuery] string? prNo,CancellationToken ct) =>
+        Reply(()=>Owner.ByNumber(prNo,ct),hideUnreadable:true);
+
     [HttpGet("/api/pur/pr/v1/requests/{prId:guid}/source-ledger")]
     public Task<IActionResult> SourceLedger(Guid prId,CancellationToken ct) =>
         Reply(()=>Owner.SourceLedger(prId,ct),hideUnreadable:true);
@@ -225,6 +229,11 @@ public sealed class PrSourceController : ControllerBase
             or PostgresException { SqlState: PostgresErrorCodes.InsufficientPrivilege })
         {
             return StatusCode(404, new { code = "NOT_FOUND", status = 404, title = "当前范围内未找到申请" });
+        }
+        catch (OrderPriceCorrectionException e) when (e.InnerException is PrCancelHolds holds)
+        {
+            return StatusCode(e.Status,new { code=e.Message,status=e.Status,holders=holds.Holders,
+                title="份额被占用、状态未明或已阻断。请等采购订单执行方、后台处理方和来源占用方核实，原申请未变。" });
         }
         catch (OrderPriceCorrectionException e) { return Failure(e.Message,e.Status,(e.InnerException as PrFieldConflicts)?.Paths); }
         catch (ScopeAuthorizationExceptionV1 e) { return Failure(e.Message,e.Status); }

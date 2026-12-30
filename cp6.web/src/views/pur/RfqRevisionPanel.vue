@@ -79,6 +79,7 @@ const errors: Record<string,string> = {
   RFQ_SUPPLIER_EVIDENCE_REQUIRED:'请提供涵盖本次撤回行的供应商凭证。',
   RFQ_FX_CONVERSION_REQUIRED:'缺少该币对的金额换算依据，请核对金额政策。',
   RFQ_SOURCE_INVALID:'来源对象或版本已变化，请重新核对。',
+  PR_SHARE_SUPERSEDED:'申请已拆分或合并，请改用新申请。',
   RFQ_FEE_OCCURRENCE_CONFLICT:'费用发生项与商业组不一致，请核对报价。',
   RFQ_BINDING_CONFLICT:'来源范围前驱已变化，请刷新采购选择。',
   RFQ_VERSION_CONFLICT:'版本已变化，请刷新原件。',

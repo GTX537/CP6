@@ -37,7 +37,7 @@ public sealed partial class PurchaseRequestSourceOwner
 
     private async Task<JsonElement> ChangeResult(Access a,Frame f,Guid command,ChangeRow change,CancellationToken ct)
     {
-        Need(change.Pr==f.Pr && change.Actor==a.Actor.UserId,"NOT_FOUND",404);
+        Need(await CanReadChange(a,f,command,change,ct),"NOT_FOUND",404);
         if (change.Kind is "RESTRUCTURE" or "CANCEL" or "CANCEL_LINE")
             return await MovementOriginal(a,f,command,change,ct);
         var original=await new MainOwnerOperationJournalV1(db).ReadCommitted(Journal(a.Environment,change.Actor,change.Kind),command,ct);
@@ -52,7 +52,7 @@ public sealed partial class PurchaseRequestSourceOwner
     {
         var f=await FrameFor(a,pr,t);
         var row=await FindChange(command,t);
-        return row==null || row.Pr!=pr || row.Actor!=a.Actor.UserId ? Missing(command,false,pr) : await ChangeResult(a,f,command,row,t);
+        return row==null || !await CanReadChange(a,f,command,row,t) ? Missing(command,false,pr) : await ChangeResult(a,f,command,row,t);
     },ct);
 
     private async Task LockRevision(Frame f,CancellationToken ct)

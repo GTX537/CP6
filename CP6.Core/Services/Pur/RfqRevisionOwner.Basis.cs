@@ -168,20 +168,17 @@ public sealed partial class RfqRevisionOwner
         }
     }
 
-    private async Task SelectionCurrent(Access a, RfqSite site, RfqDoc doc, IEnumerable<RfqBasisLine> rows, CancellationToken ct, bool requireFree = true)
+    private async Task SelectionCurrent(Access a, RfqSite site, RfqDoc doc, IEnumerable<RfqBasisLine> rows, CancellationToken ct,
+        bool requireFree = true, Guid? protectGroup = null)
     {
         await RequireState(doc, "APPLIED", ct);
         await CurrentCommercial(a, site, rows, ct);
-        foreach (var share in rows.SelectMany(x => x.SourceShares))
-        {
+        var shares = rows.SelectMany(x => x.SourceShares).ToArray();
+        foreach (var share in shares)
             Require((await CurrentBinding(site, share.ScopeAtomKey!, share.Epoch!, ct))?.Selection == doc.Id, "RFQ_BINDING_CONFLICT", 409);
-            if (!requireFree) continue;
-            var current = await pr.RfqLeaf(db.Database.CurrentTransaction!.GetDbTransaction(), share.PrId, share.NativeGrant, share.PrRevision, true, null, ct);
-            a.Pin(current.Expires);
-            Require(current.Share.ExpectedVersion == share.ExpectedVersion && current.Share.Quantity == share.Quantity &&
-                current.Share.UomCode == share.UomCode && current.Share.LineId == share.LineId && current.Site == site.Site &&
-                current.Legal == site.Legal, "RFQ_SHARE_CONFLICT");
-        }
+        if (requireFree && shares.Length != 0)
+            a.Pin(await pr.RfqBatch(db.Database.CurrentTransaction!.GetDbTransaction(),shares,site.Legal,site.Site,
+                protectGroup is { } group ? s=>ClaimKey(group,s.GrantRef) : null,ct));
     }
 
     private async Task<List<RfqUseFinal>> AdoptTaxes(Access a, RfqSite site, RfqDoc doc, RfqBasisLine[] rows, Guid key, CancellationToken ct)
@@ -244,13 +241,9 @@ public sealed partial class RfqRevisionOwner
         foreach (var supplier in data.Allocations.Select(x => x.Group.SupplierKey).Distinct().Order(StringComparer.Ordinal))
             await SupplierUse(a, doc, supplier, key, ct);
         await CurrentCommercial(a, site, data.Allocations, ct);
-        foreach (var share in data.Allocations.SelectMany(x => x.SourceShares))
-        {
-            var leaf = await pr.RfqLeaf(db.Database.CurrentTransaction!.GetDbTransaction(), share.PrId, share.NativeGrant, share.PrRevision, true, null, ct);
-            Require(leaf.Share.ExpectedVersion == share.ExpectedVersion && leaf.Share.Quantity == share.Quantity &&
-                leaf.Share.UomCode == share.UomCode, "RFQ_SHARE_CONFLICT");
-            a.Pin(leaf.Expires);
-        }
+        var selected = data.Allocations.SelectMany(x => x.SourceShares).ToArray();
+        if (selected.Length != 0)
+            a.Pin(await pr.RfqBatch(db.Database.CurrentTransaction!.GetDbTransaction(),selected,site.Legal,site.Site,null,ct));
         RfqCommercialBasis.Freeze(data.Allocations, clock.GetUtcNow());
         var uses = await AdoptTaxes(a, site, doc, data.Allocations, key, ct);
         var fxUses = await AdoptFx(a, site, doc, data.Allocations, key, ct);
@@ -382,7 +375,7 @@ public sealed partial class RfqRevisionOwner
         await CurrentTarget(a, site, g.Manifest, ct);
         RfqCommercialBasis.Freeze(rows, clock.GetUtcNow());
         var selection = await Readable(a, frozen.DecisionId, "SELECTION", ct);
-        await SelectionCurrent(a, site, selection, rows, ct);
+        await SelectionCurrent(a, site, selection, rows, ct, protectGroup: group);
         var shares = rows.SelectMany(r => r.SourceShares).OrderBy(s => s.NativeGrant).ToArray();
         foreach (var share in shares)
         {
@@ -391,11 +384,6 @@ public sealed partial class RfqRevisionOwner
                 ON CONFLICT DO NOTHING
                 """, ct);
             Require(bound == 1, "RFQ_SHARE_CONFLICT", 409);
-            var claim = ClaimKey(group, share.GrantRef);
-            var current = await pr.RfqLeaf(db.Database.CurrentTransaction!.GetDbTransaction(), share.PrId, share.NativeGrant, share.PrRevision, true, claim, ct);
-            a.Pin(current.Expires);
-            Require(current.Share.ExpectedVersion == share.ExpectedVersion && current.Share.Quantity == share.Quantity &&
-                current.Share.UomCode == share.UomCode, "RFQ_SHARE_CONFLICT");
         }
         var doc = await Save(a, basis.Root, "GROUP_CLAIM", group, null, new RfqProtectedBody(basis.Id, group, g.ManifestHash, shares),
             [], raw, [basis.Id, selection.Id], ct, group);

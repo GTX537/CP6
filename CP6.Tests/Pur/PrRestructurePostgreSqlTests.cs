@@ -56,9 +56,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         foreach (var action in new[] { "restructure/preview","restructure/confirm","cancel","source-ledger" })
             Assert.Contains((action=="source-ledger" ? "GET" : "POST","/api/pur/pr/v1/requests/{prId:guid}/"+action),routes);
     }
-    private static async Task EnableMovement(Harness h)
+    private static async Task EnableMovement(Harness h,bool revisionEnabled=false)
     {
-        await EnableRevision(h);
+        if (!revisionEnabled) await EnableRevision(h);
         var menu = await h.Db.Sys_Menus.SingleAsync(x=>x.MenuKey=="pur-pr");
         CP6.WebApi.Seed.PurPermissionSeed.EnsurePrMovementActions(h.Db);
         foreach (var code in new[] { "source.read","restructure","cancel" })
@@ -432,8 +432,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(3,root.GetProperty("shares").GetArrayLength());
         var parent=a.GetProperty("lines")[0].GetProperty("sourceShares")[0].GetProperty("grantRef").GetProperty("id").GetGuid();
         await using var tx=await h.Db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
-        await Assert.ThrowsAsync<CP6.Core.Services.Erp.OrderPriceCorrectionException>(()=>
-            f.Owner.RfqLeaf(tx.GetDbTransaction(),pr,parent,1,true,Guid.NewGuid(),default));
+        Assert.Equal("100.000000",(await f.Owner.RfqLeaf(tx.GetDbTransaction(),pr,parent,1,false,null,default)).Share.Quantity);
+        Assert.Equal("PR_SHARE_SUPERSEDED",(await Assert.ThrowsAsync<CP6.Core.Services.Erp.OrderPriceCorrectionException>(()=>
+            f.Owner.RfqLeaf(tx.GetDbTransaction(),pr,parent,1,true,Guid.NewGuid(),default))).Message);
         await tx.RollbackAsync();
     }
 
@@ -555,13 +556,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             """);
         var api=RevisionController(f.Owner,id);
         var input=CancelInput(id,a);
-        var pending=RevisionValue(await api.Cancel(pr,input,default),202);
-        Assert.Equal("CANCEL_PENDING",pending.GetProperty("effect").GetString());
-        Assert.Equal(1,await PrCount(h,"revisions"));
-        Assert.Equal(1,await PrCount(h,"cancel_work"));
+        RevisionFailure(await api.Cancel(pr,input,default),409,"CANCEL_EVIDENCE_UNAVAILABLE");
+        Assert.Equal(0,await PrCount(h,"cancel_work"));
+        Assert.Equal("DRAFT",(await f.Owner.ReadDraft(pr,null,default)).GetProperty("documentState").GetString());
         var proof=new MovementProof();
         var owner=PrOwner(h,h.Db,f.Participant,cancel:proof);
         var resume=RevisionController(owner,id);
+        var pending=RevisionValue(await resume.Cancel(pr,input,default),202);
+        Assert.Equal("CANCEL_PENDING",pending.GetProperty("effect").GetString());
+        Assert.Equal(1,await PrCount(h,"revisions"));
+        Assert.Equal(1,await PrCount(h,"cancel_work"));
         RevisionValue(await resume.Cancel(pr,input,default),202);
         Assert.Equal(0,await PrCount(h,"returns"));
         proof.Complete=true;
@@ -718,13 +722,17 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var moved=await Move(f.Owner,a);
         var id=moved.GetProperty("command").GetProperty("commandId").GetGuid();
         var c=PrOf(moved.GetProperty("headResults")[1]);
+        var number=moved.GetProperty("headResults")[1].GetProperty("prNo").GetString();
+        Assert.Equal(c,PrOf(RevisionValue(await api.ByNumber(number,default))));
         static byte[] Hidden(IActionResult response)=>Raw(RevisionFailure(response,404,"NOT_FOUND"));
         var missing=Hidden(await api.SourceLedger(Guid.NewGuid(),default));
+        Assert.Equal(missing,Hidden(await api.ByNumber("PR-不存在",default)));
         Assert.Equal(missing,Hidden(await api.Revision(pr,"999",default)));
         await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
             UPDATE cp6_main_owner_v1.pr_heads SET creator={Guid.NewGuid()} WHERE tenant_id={h.Tenant} AND pr_id={c}
             """);
         Assert.Equal(missing,Hidden(await api.SourceLedger(pr,default)));
+        Assert.Equal(missing,Hidden(await api.ByNumber(number,default)));
         Assert.Equal(missing,Hidden(await api.Original(id,default,pr)));
         await h.Db.Sys_Menus.Where(m=>m.MenuKey=="pur-pr").ExecuteUpdateAsync(x=>x.SetProperty(m=>m.Enable,false));
         Assert.Equal(missing,Hidden(await api.SourceLedger(c,default)));

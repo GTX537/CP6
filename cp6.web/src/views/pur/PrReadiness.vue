@@ -17,12 +17,15 @@
       <p class="state">{{ t('单据状态') }} · {{ label(report.documentState) }}
         <span>{{ t('审批状态') }} · {{ label(report.approval) }}</span>
       </p>
-      <div class="notice" role="status">
+      <p v-if="report.documentState==='SUPERSEDED_BY_MERGE'" class="notice">{{ t('已合并，请从来源账打开新申请。') }}</p>
+      <div v-else class="notice" role="status">
         <strong>{{ t(report.canSubmit ? '可校验送审' : '尚不能送审') }}</strong>
         <ul><li v-for="code in report.blockers" :key="code">{{ reason(code) }}</li></ul>
+        <p v-for="code in report.warnings" :key="code">{{ warning(code) }}</p>
       </div>
       <PrMovement v-if="report.rowVersion" :pr-id="report.prId" :revision="report.businessRevision"
-        :row-version="report.rowVersion" :state="report.documentState" />
+        :row-version="report.rowVersion" :state="report.documentState" :cancel-work="report.cancelWork"
+        :linked="report.approval==='STALE' || report.sourceKind==='RESTRUCTURE' || report.documentState==='SUPERSEDED_BY_MERGE'" />
       <PrDecision :pr-id="report.prId" :revision="report.businessRevision" :row-version="report.rowVersion" />
       <PrRevision :pr-id="report.prId" :revision="report.businessRevision" :row-version="report.rowVersion"
         :issues="report.lines.flatMap(l => l.blockers.map(code => ({ prLineId:l.prLineId, code })))" />
@@ -58,7 +61,7 @@
                     </li>
                   </ul>
                 </details>
-                <ul class="issues"><li v-for="code in line.blockers" :key="code">{{ reason(code) }}</li></ul>
+                <ul v-if="report.documentState!=='SUPERSEDED_BY_MERGE'" class="issues"><li v-for="code in line.blockers" :key="code">{{ reason(code) }}</li></ul>
               </td>
             </tr>
           </tbody>
@@ -90,6 +93,7 @@ import PrRevision from './PrRevision.vue'
 import PrDecision from './PrDecision.vue'
 import PrMovement from './PrMovement.vue'
 import { reviewReasons } from './prRevision'
+import { validWork, type CancelWork } from './prMovement'
 
 interface Source {
   grantId: string; rootOwner: string; rootKey: string; generation: string; sourceId: string
@@ -103,6 +107,7 @@ interface Line {
   blockers: string[]
 }
 interface Report {
+  cancelWork?:CancelWork|null; warnings?:string[]
   prId: string; prNo: string; businessRevision: string; documentState: string; approval: string; sourceKind: 'PLAN' | 'MANUAL' | 'RESTRUCTURE'
   legalEntityKey: string; siteKey: string; requestDate: string; rowVersion?: string; canSubmit: boolean; blockers: string[]; lines: Line[]; asOf: string
 }
@@ -148,6 +153,11 @@ const reasons: Record<string, string> = {
 }
 function label(code: string) { return t(labels[code] ?? '未知') }
 function reason(code: string) { return t(reasons[code] ?? '依据未知，请核实原件。') }
+function warning(code:string){
+  if(code==='ESTIMATE_STALE') return t('估价已更新，已批准采购可继续。重新送审前请选择现行估价。')
+  if(code==='SUPPLIER_STALE') return t('建议供应商选项已更新，已批准采购可继续。重新送审前请核实建议。')
+  return code==='SOURCING_REQUIRED'?t('请在采购前核实供应来源。'):reason(code)
+}
 function uuid(value: unknown) {
   if (typeof value !== 'string') return ''
   const id = value.toLowerCase()
@@ -157,6 +167,8 @@ function present(value: unknown) { return typeof value === 'string' && value.tri
 function quantity(value: unknown) { return typeof value === 'string' && /^\d{1,13}\.\d{8}$/.test(value) }
 function valid(result: Report, id: string) {
   if (!result || uuid(result.prId) !== id || !present(result.prNo) || !/^[1-9]\d*$/.test(result.businessRevision)
+    || result.cancelWork!=null && (result.documentState!=='CANCEL_PENDING' || !validWork(result.cancelWork))
+    || result.warnings!=null && (!Array.isArray(result.warnings) || !result.warnings.every(present))
     || typeof result.canSubmit !== 'boolean' || !['PLAN', 'MANUAL', 'RESTRUCTURE'].includes(result.sourceKind)
     || !Array.isArray(result.blockers) || result.canSubmit !== !result.blockers.length || !result.blockers.every(present)
     || !Array.isArray(result.lines) || !result.lines.length) return false

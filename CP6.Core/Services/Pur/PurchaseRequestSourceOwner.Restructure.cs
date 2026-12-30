@@ -46,11 +46,8 @@ public sealed partial class PurchaseRequestSourceOwner
         if (a.UomCode!=b.UomCode) errors.Add(path+"uomCode");
         if (a.Purpose!=b.Purpose) errors.Add(path+"purpose");
         if (a.TechnicalBasis!=b.TechnicalBasis) errors.Add(path+"technicalBasis");
-        if (a.RequiredDateConstraint=="HARD" || b.RequiredDateConstraint=="HARD")
-        {
-            if (a.RequiredDateConstraint!=b.RequiredDateConstraint) errors.Add(path+"requiredDateConstraint");
-            if (a.RequiredDate!=b.RequiredDate) errors.Add(path+"requiredDate");
-        }
+        if (a.RequiredDateConstraint!=b.RequiredDateConstraint) errors.Add(path+"requiredDateConstraint");
+        if (a.RequiredDate!=b.RequiredDate) errors.Add(path+"requiredDate");
         if (!JsonElement.DeepEquals(a.Estimate,b.Estimate)) errors.Add(path+"estimate");
         if (a.SuggestedSupplierRef!=b.SuggestedSupplierRef) errors.Add(path+"suggestedSupplierRef");
     }
@@ -229,6 +226,11 @@ public sealed partial class PurchaseRequestSourceOwner
         CheckIssues(issues);
         Need(unique.SetEquals(inputLines.Keys) && targets.All(t=>t.Lines.Count is >0 and <=500)
             && leaves.Values.All(l=>used.GetValueOrDefault(l.Row.Grant)==l.Row.Quantity));
+        // 预览不分号。用同长度的 UUID 占位，按确认时的规范字节精确检查每张申请。
+        if (!locked)
+            foreach(var target in targets)
+                OutputSnapshot(a,Guid.Empty,target,target.Retained?.Pr??Guid.Empty,(target.Retained?.Head.Revision??0)+1,
+                    target.Lines.Select(l=>new WrittenLine(l,l.Origin,l.Parts.Select(x=>x.Leaf.Row.Grant).ToArray())).ToArray());
         var authorityRevision=Digest(Canonical(Element(new { tenant=Tenant,a.Environment,a.Actor.UserId,a.Actor.DeptId,
             roles=a.Actor.RoleIds.Order(),scope=a.Actor.DataScopes.GetValueOrDefault(Resource,1),
             departments=a.Actor.CustomDeptIds.GetValueOrDefault(Resource,[]).Order(),grants,

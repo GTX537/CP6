@@ -1,4 +1,5 @@
 using System.Text.Json;
+using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
 using Microsoft.EntityFrameworkCore;
 using static CP6.Core.Services.Pur.PrIntakeWire;
@@ -8,6 +9,10 @@ namespace CP6.Core.Services.Pur;
 internal sealed record PrEffectPlan(Guid Tenant,string Environment,Guid Actor,Guid Pr,Guid Command,long Revision,string Digest);
 internal sealed record PrCancelProof(PrEffectPlan Plan,Guid Evidence,DateTimeOffset Until,bool PoExecute,bool PoWorker,
     bool SourceClaim,bool DemandEnded,bool ReturnAccepted);
+internal sealed class PrCancelHolds(JsonElement holders) : Exception("CANCEL_EVIDENCE_UNAVAILABLE")
+{
+    internal JsonElement Holders { get; }=holders;
+}
 internal interface IPrCancelEvidence
 {
     // Observe 在写事务之外取得责任方证明。Verify 只能核对本地已有原件，不能联网。
@@ -20,13 +25,29 @@ public sealed partial class PurchaseRequestSourceOwner
     internal IPrCancelEvidence? CancelEvidence { get; init; }
     private sealed record CancelRequest(string Schema,string CommandId,string ExpectedRowVersion,string Reason);
     private sealed record CancelLine(string Kind,string PrLineId,string Reason);
-    private sealed record Work(string State,string Approval,long Version,byte[] Plan);
+    private sealed record Work(string State,string Approval,long Version,byte[] Plan,Guid Actor);
     private sealed record Effects(PrEffectPlan Plan,LedgerRow[] Rows,Guid[] Lines,bool Entire,bool Complete);
+    private sealed record Holder(Guid Claim,Guid Actor);
+
+    private async Task CheckCancelProvider(Effects effects,CancellationToken ct)
+    {
+        if (CancelEvidence!=null) return;
+        var held=effects.Rows.Where(r=>r.State is "PROTECTED" or "UNKNOWN" or "BLOCKED" || r.Claim!=null).ToArray();
+        if (held.Length==0) return;
+        var ids=held.Where(r=>r.Claim!=null).Select(r=>r.Claim!.Value).ToArray();
+        var actors=await db.Database.SqlQuery<Holder>($"""
+            SELECT claim_id AS "Claim",subject AS "Actor" FROM cp6_main_owner_v1.pr_claims
+            WHERE tenant_id={Tenant} AND claim_id=ANY({ids})
+            """).ToDictionaryAsync(x=>x.Claim,ct);
+        var holds=Element(held.Select(r=>new { grantId=r.Grant,r.State,claimId=r.Claim,
+            heldBy=r.Claim is { } claim ? actors.GetValueOrDefault(claim)?.Actor : null }));
+        throw new OrderPriceCorrectionException("CANCEL_EVIDENCE_UNAVAILABLE",409,new PrCancelHolds(holds));
+    }
 
     private static bool IsCancellation(JsonElement item)=>item.ValueKind==JsonValueKind.Object &&
         item.TryGetProperty("kind",out var kind) && kind.ValueKind==JsonValueKind.String && kind.GetString()=="CANCEL_LINE";
 
-    private async Task<Effects> CurrentEffects(Access a,Frame f,Guid command,PrReviseCommand? revision,CancellationToken ct)
+    private async Task<Effects> CurrentEffects(Access a,Frame f,Guid command,PrReviseCommand? revision,CancellationToken ct,Work? work=null)
     {
         var current=f.Content.GetProperty("lines").EnumerateArray().Select(x=>x.GetProperty("prLineId").GetGuid()).ToArray();
         var lines=current;
@@ -54,18 +75,28 @@ public sealed partial class PurchaseRequestSourceOwner
         Need(lines.All(id=>rows.Any(r=>r.Line==id)) && rows.All(r=>r.State!="RETURNED"),"SOURCE_UNPROVEN",409);
         Need(all.Where(r=>!rows.Contains(r)).All(r=>r.State=="FREE"),"SHARE_NOT_MOVABLE",409);
         var digest=Digest(Canonical(Element(new { rows,lines,body=Digest(f.Head.Body) }))).Value;
-        return new(new(Tenant,a.Environment,a.Actor.UserId,f.Pr,command,f.Head.Revision,digest),rows,lines,
+        return new(new(Tenant,a.Environment,work?.Actor??a.Actor.UserId,f.Pr,command,f.Head.Revision,digest),rows,lines,
             lines.Length==current.Length,ledger.Complete);
     }
 
     private Task<Work?> CancelWork(Guid pr,Guid id,CancellationToken ct)=>db.Database.SqlQuery<Work>($"""
-        SELECT prior_state AS "State",prior_approval AS "Approval",control_version AS "Version",plan_bytes AS "Plan"
-        FROM cp6_main_owner_v1.pr_cancel_work WHERE tenant_id={Tenant} AND command_id={id} AND pr_id={pr}
+        SELECT prior_state AS "State",prior_approval AS "Approval",control_version AS "Version",plan_bytes AS "Plan",c.subject AS "Actor"
+        FROM cp6_main_owner_v1.pr_cancel_work w JOIN cp6_main_owner_v1.pr_changes c USING(tenant_id,pr_id,command_id)
+        WHERE w.tenant_id={Tenant} AND w.command_id={id} AND w.pr_id={pr}
         """).SingleOrDefaultAsync(ct);
 
     internal async Task<JsonElement> Cancel(Guid pr,string header,JsonElement raw,CancellationToken ct,
-        bool inspect=false,PrReviseCommand? revision=null)
+        bool inspect=false,PrReviseCommand? revision=null,string? workVersion=null,bool withdraw=false)
     {
+        if (revision==null && raw.ValueKind==JsonValueKind.Object && raw.TryGetProperty("action",out var action))
+        {
+            if (action.ValueKind==JsonValueKind.String && action.GetString()=="END")
+            {
+                Need(!inspect,"FIELD_INVALID",400);
+                return await EndCancel(pr,header,raw,ct);
+            }
+            return await HandleCancel(pr,header,raw,inspect,ct);
+        }
         Need(raw.ValueKind==JsonValueKind.Object && raw.TryGetProperty("expectedRowVersion",out _),"PRECONDITION_REQUIRED",428);
         var request=revision==null ? Parse<CancelRequest>(raw) :
             new CancelRequest(revision.Schema,revision.CommandId,revision.ExpectedRowVersion,revision.Reason);
@@ -76,7 +107,7 @@ public sealed partial class PurchaseRequestSourceOwner
         var canonical=Canonical(raw);
         var kind=revision==null ? "CANCEL" : "CANCEL_LINE";
         PrCancelProof? observation=null;
-        if (CancelEvidence!=null && !inspect)
+        if (CancelEvidence!=null && !inspect && !withdraw)
         {
             var plan=await Run<PrEffectPlan?>(null,false,async (a,t)=>
             {
@@ -84,7 +115,9 @@ public sealed partial class PurchaseRequestSourceOwner
                 var old=await PriorMovement(a,f,id,kind,canonical,true,t);
                 if (old.HasValue && old.Value.GetProperty("outcome").GetString()!="PENDING") return null;
                 await MovementFrames(a,[pr],"cancel",t);
-                return (await CurrentEffects(a,f,id,revision,t)).Plan;
+                if (workVersion!=null) Need(old.HasValue && workVersion==RowVersion(pr,f.Control.Version),"VERSION_CHANGED",412);
+                var priorWork=old.HasValue ? await CancelWork(pr,id,t) : null;
+                return (await CurrentEffects(a,f,id,revision,t,priorWork)).Plan;
             },ct);
             if (plan!=null) observation=CancelEvidence.Observe(plan);
         }
@@ -96,6 +129,7 @@ public sealed partial class PurchaseRequestSourceOwner
             if (prior.HasValue && (inspect || prior.Value.GetProperty("outcome").GetString()!="PENDING")) return prior.Value;
             await MovementFrames(a,[pr],"cancel",t);
             var work=prior.HasValue ? await CancelWork(pr,id,t) : null;
+            if (workVersion!=null) Need(work!=null && workVersion==RowVersion(pr,f.Control.Version),"VERSION_CHANGED",412);
             if (work==null)
             {
                 Need(!prior.HasValue,"ORIGINAL_UNAVAILABLE",503);
@@ -104,11 +138,18 @@ public sealed partial class PurchaseRequestSourceOwner
             }
             else Need(f.Head.State=="CANCEL_PENDING" && f.Control.Version==work.Version,"VERSION_CHANGED",412);
 
-            var effects=await CurrentEffects(a,f,id,revision,t);
+            if (withdraw)
+            {
+                Need(work!=null && workVersion!=null,"NOT_FOUND",404);
+                await LockMovement([f],t);
+                return await WithdrawCancel(a,f,id,work!,canonical,t);
+            }
+            var effects=await CurrentEffects(a,f,id,revision,t,work);
             if (work!=null) Need(work.Plan.AsSpan().SequenceEqual(Canonical(Element(effects.Plan))),"SOURCE_VERSION_CHANGED",409);
+            if (work==null) await CheckCancelProvider(effects,t);
             if (inspect) return Missing(id,false,pr);
             await LockMovement([f],t);
-            var checkedEffects=await CurrentEffects(a,f,id,revision,t);
+            var checkedEffects=await CurrentEffects(a,f,id,revision,t,work);
             Need(effects.Plan==checkedEffects.Plan,"SOURCE_VERSION_CHANGED",409);
             var hasHold=effects.Rows.Any(r=>r.State is "PROTECTED" or "UNKNOWN" or "BLOCKED" || r.Claim!=null);
             var external=effects.Rows.Any(r=>r.RootOwner!=Owner);
@@ -188,6 +229,7 @@ public sealed partial class PurchaseRequestSourceOwner
             }
             await Advance(f,next,state,approval,t);
             var result=Element(new { commandId=id,outcome=pending?"PENDING":release?"CANCELLED_NO_EFFECT":"SUCCEEDED",replayed=false,
+                handledBy=a.Actor.UserId,
                 effect=pending?"CANCEL_PENDING":release?"SHARES_RELEASED":effects.Entire?"CANCELLED":"LINES_CANCELLED",
                 resource=new { kind="REQUEST",id=pr,businessRevision=Sequence(next),rowVersion=RowVersion(pr,f.Control.Version+1) },
                 errorCode=pending?"AWAITING_SOURCE_AND_PO_FENCE":null,recordedAt=Now(now),queryRef=ChangeQuery(id,pr) });
@@ -200,7 +242,7 @@ public sealed partial class PurchaseRequestSourceOwner
                     INSERT INTO cp6_main_owner_v1.pr_cancel_results VALUES({Tenant},{id},{pr},{next},{evidence},{eventId})
                     """,t);
             }
-            await new MainOwnerOperationJournalV1(db).Store(Journal(a.Environment,a.Actor.UserId,work==null?kind:"CANCEL_RESOLVED"),
+            await new MainOwnerOperationJournalV1(db).Store(Journal(a.Environment,work?.Actor??a.Actor.UserId,work==null?kind:"CANCEL_RESOLVED"),
                 Manual,id,a.Actor.UserId,canonical,result,[pr],new { tenant=Tenant,actor=a.Actor.UserId,command=id,now,
                     effects.Plan,priorApproval=f.Head.Approval,priorRevision=f.Head.Revision,next,state,approval,proof=Digest(evidence) },t);
             return result;
