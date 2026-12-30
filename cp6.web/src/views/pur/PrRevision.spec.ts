@@ -49,7 +49,10 @@ beforeEach(() => {
   Object.defineProperty(navigator, 'locks', { configurable:true, value: {
     request: async (_: string, __: unknown, work: (lock: object)=>Promise<void>) => work({}),
   } })
-  api.get.mockImplementation(async (url:string) => url.endsWith('/validation') ? validation : context)
+  api.get.mockImplementation(async (url:string) => url.endsWith('/validation') ? validation :
+    url.endsWith('/subject-view') ? { subject:{...context.oaSubjectQuery,businessRevision:'1',contentDigest:digest},
+      policy:{ref:context.policyRef,version:context.policyRef.version,digest},submissionId:null,instanceId:null,
+      roundId:null,myTask:null,workflowState:'NONE' } : context)
 })
 it('发送尚未回包即卸载，同一身份重开仅查回原键，换身份不接收旧结果', async () => {
   let resolve!: (r:unknown)=>void

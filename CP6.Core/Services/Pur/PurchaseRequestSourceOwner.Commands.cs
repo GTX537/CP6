@@ -242,7 +242,7 @@ public sealed partial class PurchaseRequestSourceOwner
         var recordedAt = Now(clock.GetUtcNow());
         var result = plan == null
             ? Element(new { commandId = command, outcome = "SUCCEEDED", replayed = false, effect = "PR_DRAFT_CREATED",
-                resource = new { kind = "REQUEST", id = pr, businessRevision = "1", rowVersion = "AAAAAAAAAAE=" },
+                resource = new { kind = "REQUEST", id = pr, businessRevision = "1", rowVersion = RowVersion(pr,1) },
                 errorCode = (string?)null, recordedAt, queryRef = Query(command, false) })
             : Element(new { convertRequestId = command, outcome = "SUCCEEDED", replayed = false, plan.SourceAllocationRef,
                 requestDigest = Digest(Canonical(JsonDocument.Parse(raw).RootElement)), resultRef = Local(command), prId = pr, prNo = number, lineMappings = mappings,

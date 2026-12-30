@@ -77,6 +77,7 @@ import { useI18n } from 'vue-i18n'
 import { identityStamp, AUTH_EVENT, PR_CHANGE_RECOVERY_PREFIX } from '@/auth/identity'
 import { usePermissionStore } from '@/stores/permission'
 import http from '@/api/http'
+import { readSubject } from './prDecision'
 import type { PrOption } from '@/api/pur/prSources'
 import { matchesCheck, matchesMissing, matchesResult, reviewReasons, same, uuid, validContext, validIntent, validRevision, validValidation,
   type Checked, type Missing,
@@ -208,6 +209,8 @@ function validate() {
     const c=await get<Context>(root()+'/approval-context')
     if (!current()) return
     if (!validContext(c,v)) throw new Error('MISMATCH')
+    await readSubject(c)
+    if (!current()) return
     context.value=c
   })
 }
@@ -362,6 +365,8 @@ function send(p:Pending) {
         if (!current()) return
         if (!validContext(c,v) || !same({...c,asOf:null},{...context.value,asOf:null})
           || !same({...v,checkedAt:null},{...check.value,checkedAt:null})) throw new Error('MISMATCH')
+        await readSubject(c)
+        if (!current()) return
       } else {
         const doc=await exact(props.revision)
         if (!current()) return
