@@ -293,7 +293,8 @@ public sealed partial class IqcInspectionOwnerV1
         if (task.Cycle != null) return null;
         var first = action switch
         {
-            "ASSIGN" or "START" or "SAMPLE" or "MEASURE" or "MEASURE_BATCH" or "REVIEW" or "SUBMIT" or "CURRENT" => true,
+            "ASSIGN" or "START" or "SAMPLE" or "MEASURE" or "MEASURE_BATCH" or "REVIEW" or
+                "EPISODE" or "RULING" or "SUBMIT" or "CURRENT" => true,
             "FREEZE" => command is IqcFreezeInputV1 { Kind: "FULL_SNAPSHOT" },
             "REVIEW_PACKET" => command is IqcPacketReviewInputV1,
             "DECIDE" => command is IqcDecideInputV1 { Kind: "FULL_SNAPSHOT" },

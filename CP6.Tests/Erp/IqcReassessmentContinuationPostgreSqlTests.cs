@@ -41,6 +41,91 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         private static Task VoidD(DecisionFixture d) =>
             ApplyLeafVoid(d, 1, [new("0","20"), new("30","60")], [new("20","30")]);
 
+        [CurrentPermissionPostgresFact]
+        public Task Wp0915_B_open_retest_survives_D_void_and_both_parts_apply() => ContinueRetest(true);
+
+        [CurrentPermissionPostgresFact]
+        public Task Wp0915_B_retest_after_D_void_stops_when_C_changes() => ContinueRetest(false);
+
+        private async Task ContinueRetest(bool openedBeforeVoid)
+        {
+            var (c, d) = await FirstInspectionPair(false);
+            await using var purchase = c.Purchase;
+            var id = c.Task.Id;
+            var doc = c.Professional.Document.Reference;
+            var gr = Acceptance(c);
+            await gr.IngestAsync(await GrNotice(d), default);
+            if (!openedBeforeVoid) await VoidD(d);
+            var view = await c.Reviewer.ReadAsync(id, default);
+            var failed = BasisSlot(view, "39").Head!;
+            Assert.Equal("FAIL", failed.Evaluation);
+            await c.Reviewer.ActivateEpisodeAsync(Guid.NewGuid(), id, view.Etag,
+                new(failed.SlotId, view.Snapshot.Digest, doc), default);
+            if (openedBeforeVoid) await VoidD(d);
+
+            view = await c.Author.ReadAsync(id, default);
+            var episode = Assert.Single(view.Snapshot.Episodes);
+            Assert.Equal(failed.Reference, episode.OriginalHead);
+            var slots = view.Snapshot.SlotEntries.Where(e => e.Slot.EpisodeId == episode.Id).ToArray();
+            Assert.Equal(2, slots.Length);
+            await c.Author.MeasureBatchAsync(Guid.NewGuid(), id, view.Etag, new(slots.Select(e => failed.Original with
+            {
+                SlotId = e.Slot.Id, SampleId = e.Sample!.Id, Value = "MATCH", ObservedAt = DateTimeOffset.UtcNow
+            }).ToArray()), default);
+            foreach (var slot in slots)
+            {
+                view = await c.Reviewer.ReadAsync(id, default);
+                var head = view.Snapshot.SlotEntries.Single(e => e.Slot.Id == slot.Slot.Id).Head!;
+                await c.Reviewer.ReviewAsync(Guid.NewGuid(), id, view.Etag,
+                    new(slot.Slot.Id, head.Reference, "VERIFIED", "逐槽复核首检复测"), default);
+            }
+            view = await c.Reviewer.ReadAsync(id, default);
+            Assert.Equal("INCONCLUSIVE", view.Snapshot.State);
+            await c.Reviewer.RuleEpisodeAsync(Guid.NewGuid(), id, view.Etag,
+                new(episode.Id, view.Snapshot.Digest, doc, null), default);
+            view = await c.Author.ReadAsync(id, default);
+            Assert.Equal("ACCEPTABLE", Assert.Single(view.Snapshot.Rulings).Outcome);
+            Assert.Equal(failed.Reference, BasisSlot(view, "39").Head!.Reference);
+            if (!openedBeforeVoid)
+            {
+                // 本批别段变动后，未开组的槽和已有完整证据的复测组都不能再写。
+                await ApplyLeafVoid(c, 2, [new("0","10"), new("15","40")], [new("10","15")]);
+                var other = BasisSlot(view, "38").Slot.Id;
+                Assert.Equal(404, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                    c.Reviewer.ActivateEpisodeAsync(Guid.NewGuid(), id, view.Etag,
+                        new(other, view.Snapshot.Digest, doc), default))).Status);
+                Assert.Equal(404, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                    c.Reviewer.RuleEpisodeAsync(Guid.NewGuid(), id, view.Etag,
+                        new(episode.Id, view.Snapshot.Digest, doc, null), default))).Status);
+                Assert.Equal(view.Snapshot.Digest, (await c.Author.ReadAsync(id, default)).Snapshot.Digest);
+                Assert.Equal(0, await FirstLegs(c));
+                return;
+            }
+
+            await SubmitCycle(c);
+            var approved = await Approve(c, await Freeze(c, split: [new("0","40","ACCEPTED")]));
+            Assert.Equal("FULL_SNAPSHOT", approved.Packet!.Kind);
+            await Decide(c, approved);
+            var decision = (await c.Author.DispositionAsync(id, default)).LastDecision!;
+            Assert.Equal(2, await FirstLegs(c));
+            var stock = await c.Author.DeliveryAsync(id, decision.StockKey, default);
+            Assert.Equal(("STOCK", decision.Reference.Id), (stock.Leg, stock.DecisionId));
+            var first = await GrNotice(c);
+            Assert.Equal(decision.GrKey, first.OriginalId);
+            await gr.IngestAsync(first, default);
+            var next = await SignStockCycle(d,
+                [new("0","20","ACCEPTED"), new("30","59","ACCEPTED"), new("59","60","REJECTED")]);
+            await gr.IngestAsync(await GrNotice(next), default);
+            var receipt = c.Task.Receipt;
+            var ready = await gr.ReadAsync(receipt, default);
+            Assert.Equal("READY", ready.Commercial);
+            await gr.ApplyAsync(receipt, Guid.NewGuid(), ready.Tag, new(ready.Heads), default);
+            var lines = (await gr.SupplyAsync(receipt, default)).Fact!.Lines;
+            Assert.Equal("40.00000000", lines.Single(l => l.PartId == c.Task.Part).Accepted);
+            Assert.Equal("49.00000000", lines.Single(l => l.PartId == d.Task.Part).Accepted);
+            Assert.Equal("89.000000", (await gr.ReadAsync(receipt, default)).PoAccepted);
+        }
+
         private async Task ContinueFirstInspection(bool dFirst)
         {
             var abort = new AbortSecondLeg();

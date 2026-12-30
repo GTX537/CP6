@@ -4,7 +4,7 @@
 
 ## 业务边界与终检
 
-- `IqcInspectionOwnerV1.cs` 的 HoldTaskSource 只让指定首检动作与当前快照进入。登记、取消、再次复测、一般 FINAL_CURRENT、其他包种仍走原准入。后继走 HoldCycle。库存的单根 SOURCE_APPLICATION 分支不变。
+- `IqcInspectionOwnerV1.cs` 的 HoldTaskSource 只让已登记、未首签且本叶从未改变的任务续办首检。首检包括按原方案开复测组（EPISODE）和裁决（RULING）。同单另一叶部分作废前后都可以开组，已有组可继续测量、复核、裁决并随首份 FULL_SNAPSHOT 签发。本叶任一版有变化，两项都拒绝。登记、取消、一般 FINAL_CURRENT、其他包种仍走原准入。后继走 HoldCycle。库存的单根 SOURCE_APPLICATION 分支不变。
 - `IqcPurchaseSourceV1.cs` 持收货后由采购 LockedScope 区分更正。仅在 VOID_SUCCESSOR 且无历史签发、没有目录决定或转移时按原 Part 复用 StockLeafAdmission。采购 `GoodsReceiptProviderV1.Inbound.cs` 第 321–331、379–403 行及 `.StockScope.cs` 第 46–89 行逐版从原实收复演，核更正引用、版序、数量和每版范围，发现本叶变化、证据不可读或本事务自写即拒绝。发现叶与专业依据共用该准入。原整单 VOID 拒绝保留。
 - 先查原键，写事务按 Scope、IAM、PO 及适用 RFQ/PR、到货、GR、原库存地址、IN 来源与请求、工程和专业依据、目录 36、政策 40、Part 41 取锁，写目录路径预取写模式。更正持同一采购前缀，仅重开有效范围改变的叶，见 `IqcSourceBarrierV1.cs` 第 18–49 行。
 - RequireTaskCurrent 保留 RequireCurrent 与 MatchesCurrent，在锁后及终检按最新已提交叶、任务原文摘要、准确来源、IN、Root、Operation、原标签、观察头、处置头与现权核对。复用 RequireMoveTask 的标识核对，不进入移动流程。采购、IN、政策及 HoldProgram、HoldAction 的回调复核原件与资格。只读快照终检也拒绝暂存事件。新签发的决定和 GR、STOCK 原包由 WrittenPair 核实同事务实际写入，外层唯一提交。
@@ -38,6 +38,8 @@
 |POST assignments、start|上述写前查原键和完整来源，edit，目录共享，追加 observation_events、operations。|
 |POST sampling、measurements、measurement-batches|edit，目录预取写模式。追加 observation_events、operations，若使未签包失效还需 dispositions 的 INSERT。批量只写一个完整事件。|
 |POST reviews、submissions|独立复核用 judge，目录写模式，写入同测量。提交用 edit，目录共享，追加 observation_events、operations。|
+|POST episodes（EPISODE）|judge，目录预取写模式。核原方案的复测规则、基础槽读数、观察摘要及独立批准，追加 observation_events、operations。使未签包失效时还需 dispositions 的 INSERT。|
+|POST rulings（RULING）|judge，目录预取写模式。核原组、基础读数、全部复测槽及复核、观察摘要与独立批准，按原规则裁决。追加 observation_events、operations，使未签包失效时还需 dispositions 的 INSERT。两项都在 Part 锁后和提交前复核本叶与业务头。|
 |HoldCurrentSnapshotWithinOwnerAsync|外层授权和同连接事务，query，完整来源与目录共享，复核已提交的提交摘要，不独立提交。|
 |POST disposition/packets、reviews|冻结 edit、审包 judge，目录共享，追加 dispositions、operations，复核标签、原人和独立批准。|
 |POST disposition/decisions|judge，预取目录写锁，追加 cp6_quality_policy_v1 的 family_cuts、family_outbox，IQC dispositions、deliveries 两腿及 operations。首签无旧用途唤醒。缺一腿整笔回滚。确认未明只按原键读回，明确回滚才允许同键同体重试。|
@@ -47,8 +49,8 @@
 
 |验收或依赖|甲段承担|余项与责任|
 |---|---|---|
-|同单补项|C 40 未首签，D 60 首签后作废 [20,30)。C 按原号采样、单笔和批量测量、独立复核、提交、处置到首份 FULL_SNAPSHOT。D 重评按原流程。检查双方顺序、缺一叶、双包、资格、最终头和 GR 实际应用。|只覆盖已登记任务。未登记候选重现、作废叶无签发锚另起周期没有本段授权，不作通过结论。|
-|AC-IQC-033、099、042|只验证本段原号恢复和首次签发。|乙还原已签后改测、撤回及未签中间轮，核流尾和双路替换。丁处理方法换版和指定另测。|
+|同单补项|C 40 未首签，D 60 首签后作废 [20,30)。C 按原号采样、单笔和批量测量、独立复核、按方案复测裁决、提交、处置到首份 FULL_SNAPSHOT。D 重评按原流程。检查双方顺序、缺一叶、双包、资格、最终头和 GR 实际应用。|D 作废时 C 尚未登记，之后要发现并登记 C 的首检，归乙段。作废叶无签发锚另起周期未在本段验证。|
+|AC-IQC-033、099、042|只验证本段原号恢复和首次签发。|同单有过作废后，已签发的 C 再要撤回或改判，归乙段。乙段还原签后改测、撤回及未签中间轮，核流尾和双路替换。丁处理方法换版和指定另测。|
 |AC-IQC-098、102、107|本段保留 C 既有真实读数和原始槽，未将复测裁决带到新周期。|丙在获准成员和规则相同时沿用有效整组与失败，验证连续更正至第三轮及整件作废。|
 |AC-IQC-103、038、041|核拒绝断版、错绑、撤权、变更本叶和错误目标标签。|乙至丁继续覆盖错成员、跨洞、篡改、漏失败、旧方法、过期批准、首份 DELTA 和旧编码对照。|
 |AC-IQC-096、099|本段独立复核、二次 INITIAL、撤组、跨租户、保存点、并发、双包回滚和原键查回。|丙、丁仍须证明中断复测失败、另测保留限制和未完成组不可洗白。|
@@ -62,7 +64,9 @@
 - 夹具模拟外部专业原件、资格响应、商业时窗和作废证明。隔离探针模拟查询缺版、证据撤销、错绑、保存点撤销、第二腿故障、数据库事务回滚及提交回包丢失。普通角色以隔离组授权验证业务路径，不代表生产最小权限。没有模拟决定、双包或商业结果。
 - 未运行全量、生产角色部署、浏览器、真实外部专业适配器或端到端库存应用。未改页面、原号恢复协议或查询路由。未使用旧卡报告代替本次结果。
 
-## 实测
+## 甲段首次实测
+
+以下行号和结果对应 WP09-15a 的提交 `89f900409d9047d522c975dee28969397be078db`。
 
 |步骤和原件|结果|
 |---|---|
@@ -73,3 +77,14 @@
 |regression-iqc/results/p001.trx、p002.trx|3/3 与 1/1，零跳过。Wp0903_Original_key 核原号、非规范标识、既有采测复测和快照。Wp0904_H4_H6 核原处置、独立复核及丢确认。Wp0914_R1_other_leaf_void 核另一叶更正保留后继批准。Wp0904_H3 核同根锁两个次序及回滚重取。|
 
 以上候选合计 9/9 通过。红态单独保存。测试基于开工提交及本卡代码，非整卡完成证明。验证期间 main 前进，收尾对照目标及差异见派工回执，未在本分支合入其他变更。
+
+## 甲段返工 WP09-15b
+
+本轮以 `5278a3a93492c2054885de9cfef0dae201824daf` 为基线。证据在 `D:/CP6-test-artifacts/WP09-15/b-20261230T080424Z/`。十项目 Release 构建后，原实现的两例均在预期动作报 `NOT_FOUND_OR_NOT_VISIBLE`，见 `red/results/p001.trx`。本轮采用相同测试源码核对修复，实际运行范围、结果和未覆盖项见本轮回执。
+
+|隔离库用例|核对内容|
+|---|---|
+|Wp0915_B_open_retest_survives_D_void_and_both_parts_apply|C 第 40 件原读数失败，先开组再由 D 作废。两槽测量、独立复核后仍须裁决，原实现在第 84 行被拒。核原失败引用、重新提交、冻结、审包、首签双包及 GR 实际应用，应接受 C 40 件和 D 49 件。|
+|Wp0915_B_retest_after_D_void_stops_when_C_changes|D 先作废，原实现在第 62 行开组被拒。核开组、两槽复核与裁决后，再作废 C 的另一段。此后对未开组的槽开组、对完整原组再裁决都应返回 404，观察摘要不变且没有签发。|
+
+两例复用 `IqcDecisionFixture.cs` 的 SubmitSamples 建立首轮观察。开复测、测量、复核、裁决和签发均调用实际 Owner，外部专业依据、资格、商业时窗和作废证明沿用隔离夹具。
