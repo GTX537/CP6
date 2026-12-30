@@ -66340,20 +66340,26 @@
             "owner_task_id": "WP14-04",
             "related_task_ids": [
               "WP06-05",
+              "WP07-13",
+              "WP07-14",
               "WP07-15",
               "WP08-13",
               "WP09-15",
               "WP10-65",
-              "WP10-66"
+              "WP10-66",
+              "WP14-05",
+              "WP14-06",
+              "WP14-08",
+              "WP14-10"
             ],
             "source_cases": [
               "GR-AC001",
               "GR-AC002",
-              "GR-AC003",
               "GR-AC004",
               "GR-AC005",
-              "GR-AC007",
+              "GR-AC006",
               "GR-AC010",
+              "GR-AC011",
               "GR-AC012",
               "GR-AC013",
               "GR-AC014",
@@ -66365,24 +66371,24 @@
               "GR-AC021",
               "GR-AC022",
               "GR-AC023",
-              "GR-AC024",
               "GR-AC025",
               "GR-AC026",
               "GR-AC027",
               "GR-AC028",
               "GR-AC029",
               "GR-AC030",
+              "GR-AC032",
               "GR-AC033",
+              "GR-AC034",
+              "GR-AC037",
               "GR-AC038",
               "GR-AC039",
               "GR-AC040",
               "GR-AC041",
+              "GR-AC042",
               "GR-AC043",
-              "GR-AC044",
-              "GR-AC045",
               "GR-AC046",
               "GR-AC047",
-              "GR-AC048",
               "GR-AC049",
               "GR-AC050",
               "GR-AC051",
@@ -66390,7 +66396,6 @@
               "GR-AC053",
               "GR-AC056",
               "GR-AC058",
-              "GR-AC059",
               "GR-AC060",
               "GR-AC061",
               "GR-AC062",
@@ -66399,18 +66404,26 @@
               "GR-AC070",
               "GR-AC071",
               "GR-AC074",
+              "GR-AC075",
               "GR-AC077",
+              "GR-AC078",
               "GR-AC079",
               "GR-AC080",
               "GR-AC081",
               "GR-AC082",
               "GR-AC086",
+              "GR-AC087",
               "GR-AC088",
+              "GR-AC089",
+              "GR-AC090",
+              "GR-AC092",
               "GR-AC096",
               "GR-AC097",
               "GR-AC098",
               "GR-AC104",
               "GR-AC105",
+              "GR-AC106",
+              "GR-AC107",
               "GR-AC109",
               "GR-AC111",
               "PUR-GR-01::SOURCE::cc20531bdcc61959::line-748",
@@ -66462,6 +66475,9 @@
               "PUR-GR-01::SOURCE::cc20531bdcc61959::line-4691",
               "PUR-GR-01::SOURCE::cc20531bdcc61959::line-4709",
               "PUR-GR-01::SOURCE::cc20531bdcc61959::line-4726",
+              "PUR-GR-01::SOURCE::cc20531bdcc61959::line-4752",
+              "PUR-GR-01::SOURCE::cc20531bdcc61959::line-4769",
+              "PUR-GR-01::SOURCE::cc20531bdcc61959::line-4790",
               "PUR-GR-01::SOURCE::cc20531bdcc61959::line-4804",
               "PUR-GR-01::SOURCE::cc20531bdcc61959::line-4978",
               "PUR-GR-01::SOURCE::cc20531bdcc61959::line-5055",
@@ -66489,63 +66505,72 @@
               "DR-COM-GR-ORIGINAL-SCOPE-AND-COMPOSITE-ADOPTION::COM-GR-ORIGINAL-SCOPE-AND-COMPOSITE-ADOPTION-POS",
               "DR-COM-GR-ORIGINAL-SCOPE-AND-COMPOSITE-ADOPTION::COM-GR-ORIGINAL-SCOPE-AND-COMPOSITE-ADOPTION-NEG",
               "DR-OPS-IF-013::OPS-IF-013-POS",
-              "DR-OPS-IF-013::OPS-IF-013-NEG"
+              "DR-OPS-IF-013::OPS-IF-013-NEG",
+              "DR-COM-SUB-COST-RECEIPT-VS-ACCEPTANCE::COM-SUB-COST-RECEIPT-VS-ACCEPTANCE-POS",
+              "DR-COM-SUB-COST-RECEIPT-VS-ACCEPTANCE::COM-SUB-COST-RECEIPT-VS-ACCEPTANCE-NEG"
             ],
-            "gap": "以真实采购、检验、入库和供给原件复演到货、许可、物理收货、截止、重评与双向采用，核逐叶来源及制造侧输入。供给汇总、委外实物和追加料由专业卡接续。同单未完首检、普通移动、异单位使用及可用量修复分别归 WP09-15、WP10-65、WP10-66。"
+            "gap": "实链核到货、草稿版本与行归属、协议准入、跨叶总量、许可与截止、实收原子回滚、分配清单及逐叶质量覆盖。GR-AC042 保留原价和费用原币，requiredBeforePhysical 为真且估价未齐时阻止实收。更正后拒跨洞、漏段及首份 DELTA，按完整快照核商业和库存分别采用。WP06-05 核供给去重，缺来源链或 PO 回执未应用不增可用供给。核商业读权、分页一致性及 A19–A21 搜索、导出、下载，页长 20 时导出全部有权的 100 条，超过 10000 条拒绝，核文本转义及路由、字段白名单。撤权与恢复联验见 WP14-08。委外成本正反例由 WP07-15 提供原件，订单 100 改 80 仍取原分母 100，按批准累计实收计成本，不以验收量、成品量或新订单量推算，缺截止依据保持待定，WP07-13 接续财务采用。WP07-14、WP14-06 联核质量更正后的匹配和财务分轴，WP14-05 对照制造总体，WP14-10 核项目边界。追加料、同单未完首检、普通移动、异单位使用及可用量修复分别由 WP08-13、WP09-15、WP10-65、WP10-66 接续。WP14-04 只负责联验。收货前估价检查及收货搜索、导出、下载未找到明确承接补实现的未完成卡，若缺实现须另定责任卡，保留 NOT_RUN。"
           },
           {
             "owner_task_id": "WP07-14",
             "related_task_ids": [
               "WP07-08",
-              "WP07-13",
+              "WP07-10",
               "WP14-06"
             ],
             "source_cases": [
-              "GR-AC042",
               "GR-AC083",
               "GR-AC103",
               "PUR-GR-01::SOURCE::cc20531bdcc61959::line-4385",
               "PUR-GR-01::SOURCE::cc20531bdcc61959::line-6221"
             ],
-            "revision_cases": [
-              "DR-COM-MATCH-MRX-AND-ORIGINAL-OBLIGATION::COM-MATCH-MRX-AND-ORIGINAL-OBLIGATION-POS",
-              "DR-COM-MATCH-MRX-AND-ORIGINAL-OBLIGATION::COM-MATCH-MRX-AND-ORIGINAL-OBLIGATION-NEG",
-              "DR-COM-SUB-COST-RECEIPT-VS-ACCEPTANCE::COM-SUB-COST-RECEIPT-VS-ACCEPTANCE-POS",
-              "DR-COM-SUB-COST-RECEIPT-VS-ACCEPTANCE::COM-SUB-COST-RECEIPT-VS-ACCEPTANCE-NEG"
-            ],
-            "gap": "按真实 GR 匹配来源全集验证逐行交接、更正和原义务。发票与 AP、委外财务和关账由后继接续，不能以实收或检验代替财务接受。"
+            "revision_cases": [],
+            "gap": "按逐行交接原件核 MATCH 来源全集、原币、切片、版本和更正准入。范围与投影不一致时阻断匹配，后继齐备才采用新依据，保留历史。交接不授予开票或退货许可，WP07-08 接续发票与 AP 释放，WP07-10 核退货授权，WP14-06 联验财务采用。"
           },
           {
-            "owner_task_id": "WP07-10",
+            "owner_task_id": "WP14-06",
             "related_task_ids": [
-              "WP14-06"
+              "WP07-09",
+              "WP07-10",
+              "WP07-11",
+              "WP07-14",
+              "WP10-19",
+              "WP11-23",
+              "WP11-66"
             ],
             "source_cases": [
               "GR-AC084",
               "GR-AC085",
               "PUR-GR-01::SOURCE::cc20531bdcc61959::line-4609"
             ],
-            "revision_cases": [],
-            "gap": "核对商业退货来源、真实可退范围及执行授权，联验退货纠正与财务原义务，信用不能替代实物。"
+            "revision_cases": [
+              "DR-COM-MATCH-MRX-AND-ORIGINAL-OBLIGATION::COM-MATCH-MRX-AND-ORIGINAL-OBLIGATION-POS",
+              "DR-COM-MATCH-MRX-AND-ORIGINAL-OBLIGATION::COM-MATCH-MRX-AND-ORIGINAL-OBLIGATION-NEG"
+            ],
+            "gap": "联验实退、贷项与原义务。WP07-10 核来源、可退范围和授权，WP07-11 与 WP10-19 核实际退运和库存只扣一次，GR 保留原实收，退货通知仅留链接，不重开收货许可。MRX 正反例由 WP07-14 提供匹配来源和准入控制，WP07-09、WP07-11 核更正关闭与实物退役，WP11-23、WP11-66 核贷项、退款和原义务保护。贷项不证明实退，退货不作废原 GR，未经独立完整 REOPEN 批准不得释放原匹配分配。"
           },
           {
             "owner_task_id": "WP14-08",
-            "related_task_ids": [],
+            "related_task_ids": [
+              "WP14-04"
+            ],
             "source_cases": [
-              "GR-AC006",
+              "GR-AC003",
+              "GR-AC007",
               "GR-AC008",
               "GR-AC009",
-              "GR-AC011",
               "GR-AC016",
+              "GR-AC024",
               "GR-AC031",
-              "GR-AC032",
-              "GR-AC034",
               "GR-AC035",
               "GR-AC036",
-              "GR-AC037",
+              "GR-AC044",
+              "GR-AC045",
+              "GR-AC048",
               "GR-AC054",
               "GR-AC055",
               "GR-AC057",
+              "GR-AC059",
               "GR-AC065",
               "GR-AC066",
               "GR-AC067",
@@ -66553,21 +66578,13 @@
               "GR-AC069",
               "GR-AC072",
               "GR-AC073",
-              "GR-AC075",
               "GR-AC076",
-              "GR-AC078",
-              "GR-AC087",
-              "GR-AC089",
-              "GR-AC090",
               "GR-AC091",
-              "GR-AC092",
               "GR-AC094",
               "GR-AC099",
               "GR-AC100",
               "GR-AC101",
               "GR-AC102",
-              "GR-AC106",
-              "GR-AC107",
               "GR-AC108",
               "GR-AC110",
               "PUR-GR-01::SOURCE::cc20531bdcc61959::line-3087",
@@ -66580,13 +66597,10 @@
               "PUR-GR-01::SOURCE::cc20531bdcc61959::line-3658",
               "PUR-GR-01::SOURCE::cc20531bdcc61959::line-3669",
               "PUR-GR-01::SOURCE::cc20531bdcc61959::line-3818",
-              "PUR-GR-01::SOURCE::cc20531bdcc61959::line-4752",
-              "PUR-GR-01::SOURCE::cc20531bdcc61959::line-4769",
-              "PUR-GR-01::SOURCE::cc20531bdcc61959::line-4790",
               "PUR-GR-01::SOURCE::cc20531bdcc61959::line-6400"
             ],
             "revision_cases": [],
-            "gap": "复演跨域撤权、竞争、迟到、异体、未知提交与原号恢复，含实际机器身份、下载与导出披露。隔离用例未替代跨域验收。"
+            "gap": "复演跨域撤权、机器身份越权、迟到、重复与同键异体、竞争失效、未明提交、乱序补链和原键恢复。核封闭后旧请求不再生效，库存先应用后仅补商业结果，下载时失权即拒且不丢合法机器事实。SC11 与更正恢复核原结果唯一，涉及的收货数量、质量范围及下载业务规则与 WP14-04 联验。"
           },
           {
             "owner_task_id": "WP14-09",
@@ -66596,7 +66610,7 @@
               "GR-AC095"
             ],
             "revision_cases": [],
-            "gap": "在独占测试副本核旧写者切换、迁移兼容和应用回退，验证原件摘要及恢复。"
+            "gap": "在独占测试副本核旧写者隔离、存量有据映射、迁移兼容和应用回退，核对原件摘要及恢复。切换及回退后均核真实适配与运行身份，拒绝示例合同、示例摘要或模拟角色冒充真实依据。"
           }
         ],
         "scope": "三张主体卡已完成，PUR-GR-01 仍为 PLANNED。对照 WP07-07 交付说明第 170–176、268–284、506–512 行及原目录，按剩余验收责任归类。111 项原 AC、88 项补充场景及 8 项必需修订均保留 NOT_RUN。仅登记后续核验，不以联验代替专业实现。"
@@ -185858,7 +185872,7 @@
         "docs/development/evidence/WP04-12/DELIVERY.md",
         "docs/development/evidence/WP08-06/DELIVERY.md"
       ],
-      "change": "LEDGER-1234 登记 WP07-07 丙段 #1590 与 WP13-06 #1586 按复核头合入后整卡 DONE。WP07-02 #1589、WP13-09 #1588 和 #1592、WP04-12 #1591、WP08-06 #1593 仅登记分段，整卡未完成。补 WP09-15、WP10-66、WP13-07 开工条件，FIN-FX-01 的 F08 由 WP04-12 牵头与 WP04-11 联验。PUR-GR-01 主体卡齐备，登记剩余缺口。交付 239/428，目标完成 11/125，部分完成 30→31，原验收和修订状态不变。",
+      "change": "LEDGER-1234 登记 WP07-07 丙段 #1590 与 WP13-06 #1586 按复核头合入后整卡 DONE。WP07-02 #1589、WP13-09 #1588 和 #1592、WP04-12 #1591、WP08-06 #1593 仅登记分段，整卡未完成。补 WP09-15、WP10-66、WP13-07 开工条件，FIN-FX-01 的 F08 由 WP04-12 牵头与 WP04-11 联验。PUR-GR-01 主体卡齐备，WP14-04 联验收货前估价、供给准入、搜索导出下载等业务，委外成本由 WP07-15 提供原件、WP07-13 接续财务采用。WP07-14 核匹配来源与准入，WP14-06 联验退货、MRX 与原义务，WP14-08 核撤权、未明、迟到、重复与恢复，WP14-09 核切换回退。全部缺口仍为 NOT_RUN。交付 239/428，目标完成 11/125，部分完成 30→31，原验收和修订状态不变。",
       "budget_scope": "按时间线登记四笔共 6500 秒。WP13-02 结余 7222→5722→3722→2722，WP04-42 结余 5343→3343。WP09-15 上限 14400→15900，WP07-07 上限 38800→40800→42800→43800。各卡说明不重复计账，原卡池 2052 小时、项目总额 2503.55 小时不变。",
       "budget_transfers": [
         {
