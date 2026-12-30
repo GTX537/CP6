@@ -286,6 +286,54 @@ public sealed partial class IqcInspectionOwnerV1
     private Task<IqcPurchaseSourceV1.Held> Hold(OperationsAccessV1 reader, ScopeAuthorizationLeaseV1 lease, Guid receipt,
         Guid part, CancellationToken ct) => IqcPurchaseSourceV1.HoldAsync(db, reader, scope, lease, purchase, inbound, receipt, part, ct);
 
+    private async Task<IqcPurchaseSourceV1.Held?> HoldTaskSource(OperationsAccessV1 reader, ScopeAuthorizationLeaseV1 lease,
+        IqcFrozenTaskV1 task, string action, CancellationToken ct, object? command = null,
+        StockKernel.StockPostingSourceCutV1? participant = null)
+    {
+        if (task.Cycle != null) return null;
+        var first = action switch
+        {
+            "ASSIGN" or "START" or "SAMPLE" or "MEASURE" or "MEASURE_BATCH" or "REVIEW" or "SUBMIT" or "CURRENT" => true,
+            "FREEZE" => command is IqcFreezeInputV1 { Kind: "FULL_SNAPSHOT" },
+            "REVIEW_PACKET" => command is IqcPacketReviewInputV1,
+            "DECIDE" => command is IqcDecideInputV1 { Kind: "FULL_SNAPSHOT" },
+            _ => false
+        };
+        if (first && participant == null)
+            return await IqcPurchaseSourceV1.HoldFirstInspectionAsync(db, reader, scope, lease, purchase, inbound,
+                task, action == "REVIEW_PACKET", ct);
+        return await IqcPurchaseSourceV1.HoldAsync(db, reader, scope, lease, purchase, inbound,
+            task.Receipt, task.Part, ct, participant);
+    }
+
+    // Part 锁后和最后决定点都对照已提交头。写入口自己的新事件不能充当先前的观察或批准。
+    private async Task RequireTaskCurrent(OperationsAccessV1 reader, OperationsOwnerV1.Authority gate, IqcFrozenTaskV1 task,
+        IqcObservationStateV1 observed, IqcPurchaseSourceV1.Held held, QualityPolicyOwnerV1.EnlistedPurchaseAdmission context,
+        IqcObservationProgramV1? program, CancellationToken ct, bool snapshotOnly = false)
+    {
+        RequireCurrent(task, held, context, program);
+        if (held.FirstInspectionRevision is not { } revision) return;
+        var original = IqcEvidenceV1.Digest(task);
+        var snapshot = observed.Snapshot().Digest;
+        await Check(ct, true);
+        reader.AtCommit(t => Check(t, snapshotOnly));
+
+        async Task Check(CancellationToken t, bool rejectStaged)
+        {
+            RequireMoveTask(held, task);
+            var latest = await Store.LeafAsync(task.Receipt, task.Part, t) ?? throw Hidden();
+            if (latest.Digest != original || IqcEvidenceV1.Digest(TaskFrom(latest)) != original ||
+                rejectStaged && (await IqcCycleStoreV1.Staged(db, task, t) || await Reassessments.Staged(task.Id, t)))
+                throw Hidden();
+            var state = await Store.Read(task, t);
+            await RequireReadable(reader, gate, task, state, t);
+            var history = await ReadDispositionHistory(reader, task, t);
+            if (history.Revision != revision || history.LastDecision != null || history.DirectoryRevision != null ||
+                state.Revision != observed.Revision || state.Snapshot().Digest != snapshot)
+                throw Invalid("IQC_TASK_HEAD_CHANGED", 412);
+        }
+    }
+
     private Task<QualityPolicyOwnerV1.EnlistedPurchaseAdmission> Enlist(OperationsAccessV1 reader,
         IqcPurchaseSourceV1.Held held, bool register, Func<QualityPolicyResolutionV1, CancellationToken, Task> hold,
         CancellationToken ct, bool familyWriter = false) => quality.EnlistPurchaseAdmissionAsync(db, reader, held.Admission,

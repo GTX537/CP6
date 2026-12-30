@@ -78,7 +78,7 @@ public sealed partial class IqcInspectionOwnerV1
             var decision = notice.Decision;
             await Dispositions.Enqueue(task.Id, decision.Reference.Id, "GR", decision.GrKey, notice.Gr, ct);
             await Dispositions.Enqueue(task.Id, decision.Reference.Id, "STOCK", decision.StockKey, notice.Stock, ct);
-            if (task.Cycle != null)
+            if (task.Cycle != null || current.Held?.FirstInspectionRevision != null)
                 reader.AtCommit(async t =>
                 {
                     if (!await Dispositions.WrittenPair(item, notice, t)) throw Invalid("IQC_ORIGINAL_UNPROVEN", 503);
