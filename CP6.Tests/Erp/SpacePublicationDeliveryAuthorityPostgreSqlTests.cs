@@ -57,39 +57,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 issued=pg_current_xact_id(),changed=pg_current_xact_id()
                 """);
 
-        public async Task<DeliveryAuthorization?> HoldAsync(DbTransaction transaction, Guid tenant, string contextRef,
-            string adapterRef, CancellationToken ct)
+        public async Task HoldAsync(DeliveryAuthorizationReader reader, CancellationToken ct)
         {
-            var tx = (NpgsqlTransaction)transaction;
-            await using var command = new NpgsqlCommand("", tx.Connection, tx);
-            command.CommandText = "SELECT current_setting('cp6.test_delivery_held',true)";
-            var stamp = Journal.Digest(Journal.Encode(new { tenant, contextRef, adapterRef }));
-            var first = !Equals(await command.ExecuteScalarAsync(ct), stamp);
-            command.CommandText = """
-                SELECT approval,fence,issued::text,changed::text FROM public.test_delivery_owner
-                WHERE tenant=$1 AND context_ref=$2 AND adapter_ref=$3
-                """ + (first ? " FOR SHARE" : "");
-            command.Parameters.AddWithValue(tenant);
-            command.Parameters.AddWithValue(contextRef);
-            command.Parameters.AddWithValue(adapterRef);
-            DeliveryAuthorization result;
-            await using (var reader = await command.ExecuteReaderAsync(ct))
-            {
-                if (!await reader.ReadAsync(ct)) return null;
-                result = new(JsonSerializer.Deserialize<DeliveryApproval>((byte[])reader[0])!,
-                    JsonSerializer.Deserialize<DeliveryFence>((byte[])reader[1])!, reader.GetString(2), reader.GetString(3));
-                if (await reader.ReadAsync(ct)) return null;
-            }
-            if (first)
-            {
-                command.Parameters.Clear();
-                command.CommandText = "SELECT set_config('cp6.test_delivery_held',$1,true)";
-                command.Parameters.AddWithValue(stamp);
-                await command.ExecuteNonQueryAsync(ct);
-                Locks++;
-            }
-            if (AfterHold != null) await AfterHold();
-            return result;
+            if (await reader.HoldAsync("public", "test_delivery_owner", ct)) Locks++;
+            if (reader.Original != null && AfterHold != null) await AfterHold();
         }
 
         public async Task<DeliveryGuard?> HoldOutcomeAsync(DbTransaction transaction, Guid tenant, Guid executionId,
@@ -326,7 +297,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await LocationDraftAuthority(h).ExecuteAsync(OperationsOwnerV1.PhysicalSite, "query", true, async (access, ct) =>
             {
                 var tx = db.CurrentTransaction!;
-                Task Direct() => s.Owner.HoldAsync(tx.GetDbTransaction(), h.Tenant, b.ContextRef, b.AdapterRef, ct);
+                Task Direct() => s.Owner.HoldAsync(new(tx.GetDbTransaction(), h.Tenant, b.ContextRef, b.AdapterRef), ct);
                 await tx.CreateSavepointAsync("before_owner", ct);
                 if (directFirst) await Direct();
                 await s.Publisher.HoldDeliveryOwnedAsync(access, s.Held.AttemptId, s.Owner, ct);
@@ -364,22 +335,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await using var f = await PrepareSeal(member: member, advanceLegacy: true);
         var s = await PrepareAuthority(f);
         await s.Owner.Issue(s.Approval, s.Fence);
-        using var quoting = new NpgsqlCommandBuilder();
-        var group = quoting.QuoteIdentifier(member + "_group");
-        // 隔离库按 ready() 实际遍历的登记表授予 SHARE 表锁所需权限，不给业务角色任何生产授权。
-        var consumers = await f.H.Db.Database.SqlQueryRaw<string>("""
-            SELECT string_agg(format('public.%I',table_name),',' ORDER BY table_name) AS "Value"
-            FROM cp6_warehouse_draft_v1.consumer_fences
-            """).SingleAsync();
-        var grants = $"""
-            GRANT USAGE ON SCHEMA cp6_space_bin_v1,cp6_scope_authorization_v1,cp6_storage_core TO {group};
-            GRANT SELECT ON cp6_space_bin_v1.anchors TO {group};
-            GRANT SELECT,UPDATE ON public.test_delivery_owner TO {group};
-            GRANT EXECUTE ON FUNCTION cp6_location_draft_v1.ready(),cp6_location_hierarchy_v1.ready() TO {group};
-            GRANT UPDATE ON {consumers},public."T_InkLot",public."T_BarcodeAlias",public."T_InboundOrderDetail",
-                public."T_InboundReceiptDetail",public."T_RmaDetail" TO {group};
-            """;
-        await f.H.Db.Database.ExecuteSqlRawAsync(grants);
+        await GrantDeliveryAuthority(f, member);
         await using var scope = f.Provider.CreateAsyncScope();
         var services = scope.ServiceProvider;
         services.GetRequiredService<ITenantContext>().CurrentTenantId = f.H.Tenant;
@@ -394,6 +350,33 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             }, default);
         Assert.Equal(s.Approval.Decision, result.Decision);
         Assert.Equal(1, s.Owner.Locks);
+    }
+
+    private static async Task GrantDeliveryAuthority(SealFixture f, string member)
+    {
+        using var quoting = new NpgsqlCommandBuilder();
+        var group = quoting.QuoteIdentifier(member + "_group");
+        // 隔离库按 ready() 实际遍历的登记表授予 SHARE 表锁所需权限，不给业务角色任何生产授权。
+        var consumers = await f.H.Db.Database.SqlQueryRaw<string>("""
+            SELECT string_agg(format('public.%I',table_name),',' ORDER BY table_name) AS "Value"
+            FROM cp6_warehouse_draft_v1.consumer_fences
+            """).SingleAsync();
+        var grants = $"""
+            GRANT USAGE ON SCHEMA cp6_space_bin_v1,cp6_scope_authorization_v1,cp6_storage_core TO {group};
+            GRANT USAGE ON SCHEMA cp6_wms_ctrl_v3,cp6_mobile_work_v3 TO {group};
+            GRANT SELECT ON cp6_space_bin_v1.anchors TO {group};
+            GRANT EXECUTE ON FUNCTION cp6_wms_ctrl_v3.committed(xid) TO {group};
+            GRANT SELECT,UPDATE ON public."Space_PublishAttempt",public."Space_PublishBatch",
+                cp6_space_bin_v1.protections,public."T_WmsFeatureFlag",cp6_wms_ctrl_v3.gates,
+                cp6_mobile_work_v3.entries,public."T_LabelJob",public."T_TaskCommandReceipt",
+                public."T_MobileTask",public."T_MobileTaskReservation",public."T_StockSerial",public."T_StockSerialTransaction",
+                public."T_LogisticsUnit",public."T_LpnContent",public."T_LpnEvent" TO {group};
+            GRANT SELECT,UPDATE ON public.test_delivery_owner TO {group};
+            GRANT EXECUTE ON FUNCTION cp6_location_draft_v1.ready(),cp6_location_hierarchy_v1.ready() TO {group};
+            GRANT UPDATE ON {consumers},public."T_InkLot",public."T_BarcodeAlias",public."T_InboundOrderDetail",
+                public."T_InboundReceiptDetail",public."T_RmaDetail" TO {group};
+            """;
+        await f.H.Db.Database.ExecuteSqlRawAsync(grants);
     }
 
     [CurrentPermissionPostgresFact]

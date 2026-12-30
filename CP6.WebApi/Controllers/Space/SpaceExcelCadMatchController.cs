@@ -166,7 +166,8 @@ public sealed class SpaceExcelCadMatchController(
         ResourceIdArgument = "applyJobId",
         PermissionCode = "space:model:read",
         AuditRead = true)]
-    [RequirePermission("space", "model:read", UseProblemDetails = true)]
+    [RequirePermission("space", "model:read", HideDeniedResource = true)]
+    [ImportDisclosure]
     [ProducesResponseType<SpaceExcelCadApplyDto>(StatusCodes.Status200OK)]
     public Task<SpaceExcelCadApplyDto> GetConfirmation(
         Guid versionId,

@@ -279,7 +279,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 cp6_authentication_v1.interactions,cp6_authentication_v1.identity_admission_revisions,
                 cp6_space_publication_v1.seals,cp6_space_publication_v1.targets,cp6_space_publication_v1.outbox,
                 cp6_space_publication_v1.source_refs,cp6_space_publication_v1.commands,cp6_space_gate_v1.bindings,
-                cp6_space_publication_v1.deliveries,cp6_space_publication_v1.delivery_attempts TO {role};
+                cp6_space_publication_v1.deliveries,cp6_space_publication_v1.delivery_attempts,
+                cp6_space_publication_v1.delivery_activations,cp6_space_publication_v1.delivery_observations TO {role};
             GRANT SELECT,INSERT ON cp6_main_owner_v1.operations TO {role};
             GRANT SELECT,UPDATE ON {tables},public."Space_Model",public."Space_ModelVersion" TO {role};
             GRANT INSERT(tenant_id,publication_id,target_id,delivery_id,consumer_operation_id,warehouse_id,

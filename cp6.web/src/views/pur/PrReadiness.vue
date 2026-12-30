@@ -18,9 +18,11 @@
         <span>{{ t('审批状态') }} · {{ label(report.approval) }}</span>
       </p>
       <div class="notice" role="status">
-        <strong>{{ t('尚不能送审') }}</strong>
+        <strong>{{ t(report.canSubmit ? '可校验送审' : '尚不能送审') }}</strong>
         <ul><li v-for="code in report.blockers" :key="code">{{ reason(code) }}</li></ul>
       </div>
+      <PrRevision :pr-id="report.prId" :revision="report.businessRevision" :row-version="report.rowVersion"
+        :issues="report.lines.flatMap(l => l.blockers.map(code => ({ prLineId:l.prLineId, code })))" />
       <div class="scroll">
         <table>
           <caption>{{ t('本版申请份额') }}</caption>
@@ -81,6 +83,8 @@ import { useI18n } from 'vue-i18n'
 import { usePermissionStore } from '@/stores/permission'
 import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import http from '@/api/http'
+import PrRevision from './PrRevision.vue'
+import { reviewReasons } from './prRevision'
 
 interface Source {
   grantId: string; rootOwner: string; rootKey: string; generation: string; sourceId: string
@@ -95,7 +99,7 @@ interface Line {
 }
 interface Report {
   prId: string; prNo: string; businessRevision: string; documentState: string; approval: string; sourceKind: 'PLAN' | 'MANUAL'
-  legalEntityKey: string; siteKey: string; requestDate: string; canSubmit: false; blockers: string[]; lines: Line[]; asOf: string
+  legalEntityKey: string; siteKey: string; requestDate: string; rowVersion?: string; canSubmit: boolean; blockers: string[]; lines: Line[]; asOf: string
 }
 
 const props = defineProps<{ prId: string }>()
@@ -125,14 +129,13 @@ const labels: Record<string, string> = {
   CONFLICT: '决定冲突', UNVERIFIED_LEGACY: '旧审批未经核实',
 }
 const reasons: Record<string, string> = {
+  ...reviewReasons,
   APPROVAL_SOURCE_MISSING: '审批来源尚未接入，无法核实获批版本及本版送审资格。',
   REVISION_CHANGED: '修订已变更，请按当前版本重新核对。',
   DOCUMENT_NOT_DRAFT: '当前单据状态不允许送审。', APPROVAL_NOT_READY: '请先核对当前审批进度。',
   TECHNICAL_BASIS_BLOCKED: '技术依据已阻断，请联系技术负责人。', TECHNICAL_BASIS_MISSING: '缺少技术依据，请补齐本物料和用途的依据。',
   DATE_UNKNOWN: '交期约束未知，请核实要求日期。', SUPPLY_BASIS_MISSING: '缺少供应依据，请核实供应来源。',
   SUPPLY_BASIS_UNVERIFIED: '建议供应商尚无已核实的供应依据。',
-  SOURCE_VERIFICATION_RESTRICTED: '以你当前的权限无法核实来源，请由申请人或有权限的人核对',
-  SOURCE_UNREGISTERED: '来源未登记或登记已失效，请核实当前来源。', SOURCE_VERSION_CHANGED: '来源版本已变更，请核对原始分配。',
   SHARE_INCONSISTENT: '份额记录不一致，数量未知，请核对来源分配。', SHARE_UNKNOWN: '份额去向未知，请核对原转换结果。',
   SHARE_RETURNED: '含已返还的份额。', SHARE_BLOCKED: '含已阻断的份额。', SHARE_IN_USE: '含已占用或已转单的份额。',
   ESTIMATE_UOM_MISMATCH: '计价单位与申请单位不同，未换算。', PLAN_ESTIMATE_NOT_PROVIDED: '计划未提供估价。',
@@ -149,8 +152,8 @@ function present(value: unknown) { return typeof value === 'string' && value.tri
 function quantity(value: unknown) { return typeof value === 'string' && /^\d{1,13}\.\d{8}$/.test(value) }
 function valid(result: Report, id: string) {
   if (!result || uuid(result.prId) !== id || !present(result.prNo) || !/^[1-9]\d*$/.test(result.businessRevision)
-    || result.canSubmit !== false || !['PLAN', 'MANUAL'].includes(result.sourceKind)
-    || !Array.isArray(result.blockers) || !result.blockers.length || !result.blockers.every(present)
+    || typeof result.canSubmit !== 'boolean' || !['PLAN', 'MANUAL'].includes(result.sourceKind)
+    || !Array.isArray(result.blockers) || result.canSubmit !== !result.blockers.length || !result.blockers.every(present)
     || !Array.isArray(result.lines) || !result.lines.length) return false
   const ids = new Set<string>()
   return result.lines.every(l => {
