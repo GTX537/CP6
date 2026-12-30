@@ -1,6 +1,6 @@
-# WP13-09 甲段交付说明
+# WP13-09 固定空间交付
 
-## 交付边界
+## 甲段交付边界
 
 本次按 DEV-2 派工从 Main 的 `5c729c7c27e6765192e182dfa037e923113e1171` 开始。原任务定义见 `task-definitions.json` 第 34621–34696 行，设计见 `SPACE-PUB-01.md` 第 36、45、54、71–75、84–100 行。仅处理封存后的本地登记和查回。没有网络发送、授权签发、WMS 写入、运行态晋升或页面操作。未动旧发布、封存决定、WMS 接收端和 Program.cs。
 
@@ -23,16 +23,16 @@
 
 查键和取最新前按租户、发布、完整目标核对已提交的 Main 日志与可见尝试。写入在 Main 事务取得锁后再次核对，首次建槽要求两侧均无登记。逐笔核对参与对象、操作号、尝试号、序号和原键，要求末次序号等于登记数。缺尾行、整份归档丢失而日志仍在、同序号换了尝试号，都返回 503 `SPACE_DELIVERY_ORIGINAL_UNAVAILABLE`，禁止回退到旧尝试或补造。
 
-首次登记和回读都从已核实的封存意图取批准绑定，与保存的批准和决定引用比对。用实际快照的摘要、清单摘要和当时的发布身份、前驱重算原批准意图摘要，不重新申请批准。已登记且可读的尝试与批准目标矛盾或缺原 outbox 时，按交付号、原键和同键重试均报原件不可用。未知交付编号、跨租户、站点不符或已撤读权限按同体 404 处理，先于历史核对。错误目标和同一目标未用过的原键答 404，前提是该目标的登记历史可核实。同一目标的登记历史对不上时，按任何原键查询都答 503，包括从未用过的键，因为此时无法证明它没有登记过。
+首次登记和回读都从已核实的封存意图取批准绑定，与保存的批准和决定引用比对。用实际快照的摘要、清单摘要和当时的发布身份、前驱重算原批准意图摘要，不重新申请批准。已登记且可读的尝试与批准目标矛盾或缺原 outbox 时，按交付号、原键和同键重试均报原件不可用。未知交付编号、跨租户、站点不符或已撤读权限按同体 404 处理，先于历史核对。历史可核实时，GET 查询同一目标未用过的原键答 404。POST 新键仍按登记合同办理。同一目标的登记历史对不上时，按任何原键查询都答 503，包括从未用过的键，因为此时无法证明它没有登记过。
 
-已知限制，留给乙段处理。封存原件的归档缺了 `targets` 行，同时登记请求又填了另一个目标编号时，POST 答 503 `SPACE_DELIVERY_ORIGINAL_UNAVAILABLE`，同一错误目标的 GET 答 404。主总控 2026-12-30 裁定不挡甲段合入，依据是两个条件须同时出现、请求者已过本站点读写门、答复不含目标内容，也不新增登记。乙段改为两个入口一致答 404，并保持真实目标缺原件时答 503。
+乙一补正归档缺口。缺 `targets` 时仍可从同一发布、设计版和冻结绑定的唯一目标区分填错的编号。错误目标的 POST 与 GET 均答 404，真实目标缺原件时新登记和已登记结果的回读均答 503。日志与所有尝试同时缺失但已提交槽仍在，交付号、原键查询及 POST 一律答 503 `SPACE_DELIVERY_ORIGINAL_UNAVAILABLE`。不能把这类空历史当成首次登记。
 
 规范请求 `space-source-deliver-request-v1` 包括发布和完整请求，原键不参加摘要。业务意图另绑整份原件摘要、语义摘要、预检、仓库与原槽，排除说明。同键异体 409 REQUEST_CONTENT_CONFLICT，异键异意图 409 SOURCE_INTENT_CONFLICT，当前发布摘要不符 412。状态与字节均受当前读门保护。例外和拒绝不新增永久终态，查回不得解除未决。
 
 乙段可从 PublicationDeliveryResult 取得 ConsumerLocator 的 WarehouseId、OperationId、PrecheckId、Alias 和 Raw、RawSha、ByteLength。StorageLocator 定位本租户的 deliveries 原行。消费者 OperationId 独立于交付编号、源命令键、尝试编号。网络层只可将同一 Raw 按顺序分段，全部段共享同一 ConsumerLocator，重组后验证完整字节。正式运输前须先另核以下事项。
 
 1. 源负责人提供已提交且当前有效的 SOURCE_DELIVER 批准、分区证据及保护服务，明确 contextRef 和 adapterRef 的权威解析与有效期。在同一决定事务锁定原槽和前驱、末次等待后复核，才可新增可发送事实。不得改写或复用 SOURCE_FREEZE 批准。现有 outbox 的不可变约束仍有效，激活须由后续前滚设计承接。
-2. WP10-50 接收路径仍读取旧 `s.Version`。逐位置修订与旧发布编号必须有可核对的映射，未证一致继续停发。依原 WMS OperationId 查回原尝试，复核全部成员、依赖、语义摘要、writeSet 及回执，不将 RECEIVED 当作 APPLIED。
+2. WP10-50 接收路径仍读取旧 `s.Version`。乙一仅在具名来源核实整个封存包后分列核对逐位置修订和旧号。乙三须依原 WMS OperationId 查回原尝试，复核全部成员、依赖、语义摘要、writeSet 及回执，不将 RECEIVED 当作 APPLIED。
 3. 丙段按原 attemptId、expectedAttemptRevision、step、contextRef、reason、key 续办。只开放服务当前允许的 QUERY_ORIGINAL 或 REDISPATCH_SAME_CONTENT，过期重新选择，APPLIED 不重发。甲段无 resume 和前端存档。
 
 ## 事务与权限清单
@@ -41,6 +41,8 @@
 
 | 入口及次序 | 表、函数、锁和条件 |
 |---|---|
+| 三个 HTTP 入口，认证之前 | Program.cs:3910 的 PrivacyRestoreAdmissionMiddlewareV1 先调 PrivacyRestoreAdmissionV1.AcquireAsync。普通 PostgreSQL 库需要 pg_catalog 的 USAGE、pg_database 的 SELECT 和 current_database()、shobj_description(oid,text) 的 EXECUTE。准入不可核时先答 503、no-store，不进入业务登记。 |
+| 仅有恢复标记时 | 目标库另读 cp6_privacy_disposition_v1.restore_admission，两库用 inet_server_addr()、inet_server_port() 及上述目录函数核库身份。源控制库事务取认证根（含内层平台管理根），读 cp6_scope_authorization_v1.environment、cp6_privacy_disposition_v1.restore_epoch、restore_outcomes，保持到响应序列化结束。相关模式 USAGE、SELECT、函数 EXECUTE 与根更新权仅给指定恢复身份，不授普通业务角色。本卡未接触恢复库。 |
 | 三个入口开始及只读结束 | Space Serializable，拒绝外部主体、空身份、跨租户和借用未完成事务。HTTP 会话调用 cp6_authentication_v1.acquire()，内层 cp6_platform_admin_guard_v1.acquire()，两层要 EXECUTE，后者在 cp6_platform_admin_guard_v1.root 上 SELECT、UPDATE revision。会话和租户有效性检查读取 Sys_Users、Sys_Tenants、Sys_TenantSsoConfigs、Sys_RefreshTokens、cp6_authentication_v1 的 access_sessions、session_evidence、interactions。会话黑名单走既有缓存，关联浏览器族时另读 Sys_BrowserSessions，非 Web 设备另读 T_ClientDevice、T_WmsFeatureFlag、device_versions、device_policy_versions，共享快切另读 shared_windows。 |
 | 三个入口当前权限 | PostgreSqlPermissionReader 读取 Sys_Users、Sys_Dept 健康部门树、Sys_Roles、Sys_UserRole、Sys_RoleMenus、Sys_Menus、Sys_RoleAction、Sys_RoleDataScope、Sys_RoleFieldPerm，RequireAsync 另联 Sys_MenuAction，要求用户、角色、菜单启用且动作真实登记。按当前 space:model:read 查，不要求仍有写权。按租户读取 Space_ModelVersion 和 Space_Model，验证未删除和 DesignV1 站点配置，原键或交付状态在站点核验后读取。结束前重核动作和会话。 |
 | POST 新登记和同键重试的强制审计 | SpaceAuditActionFilter 在控制器前写 Started，动作结束后再写结果。SpaceAuditWriter 使用当前租户和执行主体，SpaceAuditDbContextFactory 按 Core 运行身份另开上下文，独立于登记事务。该数据库身份须有 public 模式 USAGE、public."Space_AuditEvent" 的 INSERT，以及约束所用函数的有效 EXECUTE，含 public.cp6_cp936_length_v1(text) 和约束调用的 pg_catalog 函数。即使只回放原结果也须具备这些权限。 |
@@ -69,12 +71,66 @@ R1 只修订未合入的 `20270110110000`。缺少末次尝试时无法取得原
 
 | 责任卡 | 尚需验证 |
 |---|---|
-| WP13-09 乙、丙段 | PUB09–14、19–23 的运输、消费与续办部分，以及 K06、K12、K-R2-04。源授权与版本映射未证时仍保持等待。 |
+| WP13-09 乙二、乙三、丙段 | 乙二补当前模型值和修订、旧写者隔离、激活及持久排队。乙三补原字节运输、真实 WMS 原结果和写集核对及分层状态。丙补原步骤续办和页面。对应 PUB09–14、19–23 的剩余部分及 K06、K12、K-R2-04。真实来源未证仍保持等待。 |
 | WP13-10 | 全目标真实 APPLIED，Runtime 双流、观察和唯一 current 晋升。 |
 | WP13-11 | 原完整目标的停止后继、未选项 KEEP、未知未封闭时阻断，配合 WP10-51 的停复用。 |
 | WP14-07 | 工程许可、OA 决定、SPACE 实际采用闭环。 |
 | WP14-08 | 跨域撤权、未知、迟到与恢复。 |
 | WP14-09 | 前滚、旧写者切换和应用兼容回退演练。 |
+
+## 乙一交付授权与逐位置对应
+
+基线为 Main `6d2200ee43cf3dd2c9433d5b5575a6d39d4a88eb`，含甲段 #1588。只增加同库的授权核验和具名接收适配，修订两处归档判定。无新表、迁移、HTTP 路由、权限豁免、启动注册、激活写入或发送调度。甲段的 200、HOLD_OWNER_GATE、UNKNOWN 和不可发送 outbox 保持原义。本文后面的甲段验证数字仅作历史证据。
+
+**真实提供方缺口。** 生产还没有签发、撤销和持有保护的源发布负责人实现。WP13-08 只交 SOURCE_FREEZE，WP10-50 只交 WMS 采用，未发现已分配生产签发及保护接入的责任卡。需要主总控与 SPACE-PUB-01 负责人落实。Program.cs:232、848 保持原注册，测试表和模拟来源只在 CP6.Tests。当前生产不能取到独立授权，也不能靠动作、OA 通过、手填引用或封存票排队。
+
+| 核对位置 | 采用的原件和拒绝条件 |
+|---|---|
+| 源端 DeliveryBindingOwnedAsync | 原尝试号只用于定位。按可信租户查已提交的登记、原请求人与日志，核原槽、消费者定位、完整字节及封存。接口只返回待核范围。绑定包含原请求人、由可信适配取得的实际发送身份、环境和沙箱、contextRef、adapterRef、站点、发布、冻结绑定与决定引用、前驱、稳定意图、原始 SHA 和长度、原定位、快照、清单、完整成员与依赖和 WMS 语义摘要。 |
+| HoldDeliveryOwnedAsync | 在 PhysicalSite 写根内核当前主体、源写权、完整读域、源头、冻结写门、原 cut、逐项观察、WMS 已采用前驱、目录内容、覆盖能力及未决写者重叠。IPublicationDeliveryOwner 按租户和两项引用锁定唯一决定与撤销围栏。Issuer 和决定 Owner 均为 SPACE-PUB-01，Audience 为 SOURCE_DELIVER，决定 ID 非空且与封存票分开，规范正版本和正文 SHA 与围栏指向的完整引用一致；请求人、发送人分别获准。复核两个顶层事务号已提交、当前快照可见且非自写。最后等待后同一数据库时点核决定和围栏有效窗，外层提交回调复核。返回的 DeliveryTicket 只定位本次尝试、原决定、代次和原 SHA，不能替代持久激活。 |
+| 原件与两列 | 原始发布引用及版本保持不透明。按租户、站点、设计版、ContentRevision、LogicalId 将 source_refs 原字节与封存快照逐一比对，再核原观察号、操作号、原始内容、状态、映射、前修订和摘要。复用 PublicationManifest.Assess、ProducerDigests 和 WMS 原摘要算法，不重绘信封。LegacyPublishVersion 按旧 S、原观察 PublishVersion、原生 ETag 和 cut 的 SourcePublishRevision 核。SourceLocationRevision 是 1 至 9223372036854775807 的规范十进制文本，native 原值另留。两列即使同号也必须有证。 |
+| WMS ReceiveAsync | 原定位同体重放仍按已收运输查回。新收件只有 IBoundSpaceAdoptionSourceV1 能按完整封存包和原 cut 返回两列。逐项核原 ETag、旧版本和信封修订，计划 Revision 与 B.Version 仍取旧号。DELTA 省略项必须能沿已采用原前驱还原并匹配旧 B。完整目标无独立分区时不许拆分。普通旧来源沿用旧比较。 |
+| WMS 保护与原结果 | CurrentOwnedAsync 从已提交原件取得信封内的封存引用，另核独立决定、受众、实际消费者、撤销代次和有效期。GuardCurrentOwnedAsync 核真正准备后产生的 executionId、candidateDigest、scopeDigest 和保护引用，MatchesOutcomeOwnedAsync 逐字节核原动作与外部原回执，DispatchAsync 只准事务外。没有把执行号提前当成交付前提。WMS 独立决定和确认，Space 未代发业务命令。 |
+
+### 乙一内部入口的权限与锁序
+
+上述三个 HTTP 入口完整保留前文从恢复准入、会话、强制审计到读门和 Main 日志的清单。下列是内部参加者，无新增 HTTP 或页面。均需所列模式 USAGE、读表 SELECT、被调用函数 EXECUTE 和原有锁权，不能把普通 GET 角色当作写者。测试角色授权仅用于隔离库。
+
+| 入口 | 事务和权限增量 |
+|---|---|
+| 源端待核范围与授权 | Main Owner ReadCommitted，认证、PhysicalSite 公共图和原动作后，读已提交尝试和封存归属。沿 SpaceFrozenWriteGateService.HoldRootsAsync 复用租户 Target 事务咨询锁（hashtextextended、pg_advisory_xact_lock、current_setting、set_config），再对 Space_Model、Space_ModelVersion 取 FOR UPDATE，按 cp6_space_gate_v1.heads.lock_xact 复用根锁，需该列 UPDATE。读取甲段原件清单及 cp6_space_source_v1.observations、Main 原操作。无交付票写入。 |
+| 当前性检查及其内层 | 另读 Space_ElementCommandBatch、Space_GenerationRun、Space_Job、Space_JobAttempt、cp6_space_gate_v1.job_inputs；cp6_wms_space_target_v1.definitions、prechecks；cp6_wms_adoption_v1.intakes、decisions、writers；cp6_space_bin_v1.anchors。按原完整目录门查仓库、库位、站点、层级和物理位置。设计投影还读 Space_Model、Space_ModelVersion、Space_LocationRevision、Space_DesignAttribute、Space_FloorRevision、Space_RackRevision、Space_RackLevelRevision、Space_Location。Space_Floor、Space_Location、T_WmsBin、cp6_location_draft_v1.locations、cp6_location_control_v1.controls 用 SHARE，需 UPDATE 等锁权。另读 cp6_warehouse_draft_v1.warehouses、cp6_location_hierarchy_v1.heads、versions、cp6_physical_site_identity_v1.heads、versions，调用其 payload(jsonb)。CREATE 分支还要新增动作及层级和编码保留能力，本次正样本为 REUSE_EXISTING。 |
+| 覆盖能力及撤销围栏 | SpaceAdoptionStoreV1.RequireCoverage 读 pg_trigger，调 cp6_location_draft_v1.ready()，内调 cp6_location_hierarchy_v1.ready()。按 20261216030000_WarehouseSpaceFencesV1 的 WarehouseConsumers 扫 information_schema.columns、tables 和 pg_class、pg_attribute、pg_index、pg_trigger，核 cp6_warehouse_draft_v1.consumer_fences。逐表 SHARE 包括有 TenantId 且带 WarehouseCd/Code/Id 后缀列的 public 基表（排除 T_Warehouse、T_WmsRoleScope），含 Space_DispatchRecommendation、Space_LocationExternalBinding、Space_PutawayRecommendation，再锁 T_InkLot、T_BarcodeAlias、T_InboundOrderDetail、T_InboundReceiptDetail、T_RmaDetail。要求可见完整目录且有相应锁权。20261222190000_SpaceBinAdoptionFenceV1 对 ready() 的补充还要解析 cp6_storage_core.set_rowversion_v1()、cp6_space_bin_v1 等触发器引用，需相应模式 USAGE。批准围栏最后持有，pg_current_xact_id、pg_current_snapshot、pg_snapshot_xmax、pg_visible_in_snapshot、pg_xact_status、clock_timestamp 核提交状态和期限。 |
+| WMS 收件及复核 | 沿 Location 认证与图、仓库全域读权、cp6_scope_authorization_v1.environment 和 fences 的 FOR UPDATE、Target、原运输与定义/前检、space-receive、绑定和当前性、独立批准、执行意图、收件原件的顺序。原读权限外加上述封存、登记和观察原件 SELECT，不倒取 Space 模型或交付写锁。按 WP10-50 向 cp6_wms_adoption_v1.intakes、deliveries 和 Main 日志追加。cp6_execution_v1 的 intents、aliases、bindings、actions、observations 按原 EI 合同读写。 |
+| WMS 准备与采用 | 原命令另核仓库动作、强标签和前驱，预留 writers。外部保护在事务外，回库核原回执，准备和应用分别提交。cp6_space_bin_v1.sources、protections、T_WmsFeatureFlag、cp6_wms_ctrl_v3.gates 取 SHARE，再取 Target、定义与前检 SHARE。FeatureGate.Installed 另对 cp6_mobile_work_v3.entries、T_LabelJob、T_TaskCommandReceipt、T_MobileTask、T_MobileTaskReservation、T_StockSerial、T_StockSerialTransaction、T_LogisticsUnit、T_LpnContent、T_LpnEvent 持 SHARE。沿原 control_snapshot、current_source、native_snapshot、apply、complete 及内层 permits、batches、members、anchors、T_WmsBin、T_Location、作业控制、映射与 decisions 读写和 protect、check_batch、check_decision 延迟检查。仅原 Owner 具备这些权限，不把 WMS 写权授给 Space。 |
+| 外部原件 | 正式表、权限和签发主体未定。仅在隔离库模拟 public.test_delivery_owner 与 test_delivery_guard，签发连接负责写入，消费端 SELECT 并持 FOR SHARE 所需的锁权。测试沙箱内执行，不能作为生产授权清单。 |
+
+### 乙一沙箱边界与复测依据
+
+隔离库在两次采用之间保留真正的仓库保护原件。WMS 的写者绑定包含环境、运行模式和沙箱编号。原夹具的历史前驱使用无沙箱模式，不能与新模拟沙箱混用。现在只有实现内部 IPublicationSandbox 的可信封存来源可以指定模拟边界，前驱必须是同环境同一非空沙箱的 SIMULATION，交付来源再核同一编号。未指定沙箱的正式宿主仍只认本环境的 PRODUCTION 且 SandboxScopeId 为空。旧 WMS 写者比较和存储原样保留。
+
+证据根为 `D:/CP6-test-artifacts/WP13-09/b1-20261230T025720Z/`。每步经 heavy-guard，十项目 Release /m:2，单组 --no-build --jobs 1、900 秒，隔离 PostgreSQL 18，端口 55850–55859。red-build、green-build、authority-build、sandbox-build 均 0 编译错误、316 条警告。最后一轮代码指纹见 sandbox-code.txt。
+
+| 原件 | 观察和复用边界 |
+|---|---|
+| red/results/p001.trx | 仅三个新增反例。原 3/7 先报版本冲突，归档错目标 POST 误报 503，只剩槽时原键查询误报 404。 |
+| green/results/p001.trx、p002.trx | SpacePermissionAttributeTests 45/45，无路由、动作或权限清单改动。乙一 4/10，三个红态断言均转绿。复用两个归档用例，其后未改动该分支或非沙箱样本行为。失败涉及测试分部同名 Encode 选错序列化合同，以及 ready() 解析触发器需 cp6_storage_core USAGE。 |
+| authority/results/p001.trx | 修正夹具使用 MainOwnerOperationJournalV1.Encode 和隔离角色模式权限，另核准备回执的保护代次和控制修订。6/7，已真实收件，采用被原写者围栏挡住。原历史模式与模拟沙箱不一致，保留失败原件。 |
+| sandbox/results/p001.trx | 同一显式沙箱重建前驱和本次交付，8/8 通过，无跳过。保留另一沙箱拒绝。真实旧号 2 的前驱已采用，S 推进到 3，当期封存修订 7。原定位接收并重放得到同一 Canonical，先 RECEIVED 无采用回执，再由 WMS 命令真实 APPLIED、UPDATE 后 B.Version 为 3。保护代次改变使原保护核验失败，已应用结果仍可独立确认。 |
+| archive/results/p001.trx | 甲段交付回归 13/13，无跳过。含真实宿主缺 targets 和错目标的同体 404、真实目标 503、断档第三键 GET、普通角色双审计、双连接竞争、40001 整笔重试、提交丢应答和已有前滚。 |
+| regression/results/p001.trx | 12/12，无跳过。原版本格式与上限、完整目标和依赖、分块去重、强标签、权限与保护代次、第二成员及回执故障、旧部分成功、复用与 DELTA、WMS 未注册来源的实际 HTTP 宿主。 |
+
+最终按 TRX testId 去重 **80 项通过、0 失败、0 跳过**，其中权限类 45、归档新增 2、同沙箱 8、交付回归 13、原清单和 WMS 回归 12。详见 final-counts.txt 和 final-names.txt。验证以派工基线为准，未合入执行期间共享 origin/main 新增的提交。
+
+### 本段验收覆盖与剩余出口
+
+| 原验收 | 本段证据 | 未完成部分 |
+|---|---|---|
+| PUB09–12，同发布整目标与映射 | 甲段一槽多尝试，乙一按已登记原定位接收，换别名、操作号、错沙箱和同号缺证均拒绝。完整前检与封存快照逐项比，3/7 为真实封存和接收。 | 乙二、乙三补多次激活、消费运输并发及完整分块重启。新来源 DELTA 多成员贯通留乙三，不能用原 WMS 来源的 DELTA 回归替代。 |
+| PUB13–14、K06、K12、K-R2-04 | 原字节 SHA、成员、清单、生产者请求和意图各自核验。实际 WMS 服务按原 cut 计算语义，隔离样本核单成员回执和写入效果，Space 状态仍为 HOLD、UNKNOWN。 | 乙三从原定位消费全部真实回执并核写集逐字段、旧部分成功和确认待办，丙段显示分栏。当前未实现从 Space 读取采用结果。 |
+| PUB19–23，原键、当前授权与并发 | 撤销和保护原件仅在测试库模拟。自写及保存点、双连接撤销阻塞、提交前最后等待过期、代次变化、错误引用、不同请求人与发送身份、普通组全程取锁，均在真实原生事务内核验。 | 乙二、乙三补排队和发送时的末检、断在网络各边界后重启、撤权恢复。40P01 未注入，未运行实库、跨域运行门、浏览器和全量。 |
+
+未新增真实签发、保护或分区提供方。测试的独立连接模拟批准、撤销和保护原件，另有历史来源、归档视图及故障注入。真实封存、登记、WMS 原生接收、准备、目录更新、回执和确认均使用产品服务。没有从 Space 执行调度，甲段结果不回写成已采用。
 
 ## 甲段 R1 定向验证
 

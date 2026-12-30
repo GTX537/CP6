@@ -38,6 +38,16 @@ internal interface ISpaceAdoptionSourceV1
     Task<SpaceGuardResponseV1?> DispatchAsync(SpaceGuardRequestV1 request, CancellationToken ct);
 }
 
+// 仅具备封存原件读权的来源可声明两套版本。没有证据时不能退回到数字碰巧相等的旧协议。
+internal sealed record SpaceBoundRevisionV1(string LegacyPublishVersion, string SourceLocationRevision,
+    string NativeEtag, SpaceManifestItemV1? Retained);
+
+internal interface IBoundSpaceAdoptionSourceV1 : ISpaceAdoptionSourceV1
+{
+    Task<IReadOnlyDictionary<Guid, SpaceBoundRevisionV1>> RevisionsOwnedAsync(OperationsAccessV1 access,
+        SpaceDeliveryV1 delivery, SpaceTargetPrecheckV1 cut, CancellationToken ct);
+}
+
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record SpaceAdoptionStepV1(string Kind, Guid AttemptId, string AttemptRevision, string ExecutionRevision);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
