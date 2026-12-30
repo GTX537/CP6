@@ -4,6 +4,7 @@ using CP6.Core.Services.Common;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Fin;
 using CP6.Core.Services.Integration;
+using CP6.Core.Services.ErpIntegration;
 using CP6.Core.Services.Plm;
 using CP6.Tests.Platform;
 using CP6.WebApi.Controllers.Erp;
@@ -17,6 +18,487 @@ namespace CP6.Tests.Erp;
 
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
+    // I18 仅由隔离测试显式注入。评估和第二份证据均在请求前准备。
+    private sealed class AssessmentFixture : IQuoteAcceptanceAssessmentV1
+    {
+        internal readonly Dictionary<Guid, QuoteAssessmentV1> Records = [];
+        internal bool Visible = true;
+        internal bool Proven = true;
+        internal readonly DateTimeOffset Until = DateTimeOffset.UtcNow.AddHours(1);
+        internal QuoteAssessmentQueryV1 Prepare(PublishedOffer f, QuoteAcceptanceReceiptV1 first,
+            QuoteAcceptanceFactV1 old, bool replace)
+        {
+            var original = first.Request.Evidence;
+            var id = Guid.NewGuid();
+            // 补来的另一封邮件由真实代表发出，登记后才收到，不能照抄误记的代表和时间。
+            var proof = original with
+            {
+                Reference = original.Reference with { Id = Guid.NewGuid(), Digest = Digest(id) },
+                CustomerActor = Guid.NewGuid(), OccurredAt = first.RecordedAt, ReceivedAt = DateTimeOffset.UtcNow
+            };
+            if (replace) f.Source.Earlier[proof.Reference.Id] = proof;
+            var assessment = new QuoteAssessmentV1(new("AcceptanceFactOwner", id, "1", Digest(new { old, id }), "CORRECTION"),
+                first.QuoteId, first.VersionNo, first.DecisionId, first.DecisionDigest, old.Revision, old.Digest,
+                replace ? "EVIDENCE_REPLACED" : "ACCEPTANCE_UNPROVEN", replace ? proof : null, false, "核对原版客户整版答复");
+            Records.Add(id, assessment);
+            return new(first.VersionNo, first.DecisionId, id);
+        }
+        public async Task<QuoteAssessmentObservationV1?> ReadAsync(CP6Context context, NpgsqlTransaction tx,
+            QuoteAssessmentLookupV1 lookup, bool hold, CancellationToken ct)
+        {
+            Assert.Same(context.Database.GetDbConnection(), tx.Connection);
+            Assert.Equal(context.CurrentTenantId, lookup.Tenant);
+            Assert.Equal(ScopeEnvironment, lookup.EnvironmentId);
+            Assert.NotEqual(Guid.Empty, lookup.Actor);
+            if (!Visible || !Records.TryGetValue(lookup.Query.AssessmentId, out var value)) return null;
+            if (hold) await context.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT pg_advisory_xact_lock_shared(hashtextextended({value.Reference.Id.ToString("D")},0))", ct);
+            return new(value, "1", Proven, Until);
+        }
+    }
+
+    private static async Task<QuoteFactCorrectionInputV1> CorrectionPlan(FormalQuoteOwnerV1 owner,
+        QuoteAcceptanceReceiptV1 first, QuoteAssessmentQueryV1 query)
+    {
+        var c = AcceptanceApi(owner, Guid.NewGuid(), first.ControlTag);
+        var read = AcceptanceData<QuoteCorrectionReadV1>(c, await c.Assessment(first.QuoteId, query, default));
+        Assert.Equal(query.AssessmentId, read.Assessment.Reference.Id);
+        var plan = AcceptanceData<QuoteFactCorrectionInputV1>(c, await c.PreviewCorrection(first.QuoteId,
+            new(read.ReadId, Guid.NewGuid()), default));
+        Assert.Equal(Digest(read), Digest(plan.Read));
+        Assert.True(plan.CanApply);
+        return plan;
+    }
+
+    private static QuoteAcceptanceController CorrectApi(FormalQuoteOwnerV1 owner, QuoteFactCorrectionInputV1 plan)
+    {
+        var api = AcceptanceApi(owner, plan.CorrectionKey, plan.Read.ControlTag);
+        api.Request.Headers["X-Acceptance-Fact-If-Match"] = plan.Read.FactTag;
+        return api;
+    }
+
+    private static async Task<QuoteFactCorrectionReceiptV1> Correct(FormalQuoteOwnerV1 owner, QuoteFactCorrectionInputV1 plan)
+    {
+        var c = CorrectApi(owner, plan);
+        var result = AcceptanceData<QuoteFactCorrectionReceiptV1>(c, await c.Correct(plan.Read.Assessment.QuoteId, plan, default));
+        Assert.Equal(plan.Read.Fact.Revision + 1, result.Fact.Revision);
+        Assert.Equal(plan.Read.RootRevision + 1, result.RootRevision);
+        Assert.Equal(plan.CommercialEffect, result.CommercialEffect);
+        Assert.False(result.CustomerRevocationAsserted);
+        Assert.Equal(Digest(plan), Digest(result.Request));
+        Assert.Equal(Digest(result), Digest(await owner.RecoverCommand(plan.CorrectionKey, default)));
+        return result;
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0411R1C_Replacement_rechecks_historical_window_and_current_revocation()
+    {
+        await using var h = await Seed();
+        var f = await PublishOffer(h, await DirectSeal(h, saveOffer: SaveOffer, sealOffer: SealOffer), new());
+        await EngineeringAction(h, FormalQuoteOwnerV1.Resource, "acceptance-fact.correct");
+        var source = new AssessmentFixture();
+        var owner = DirectOwner(h, f.Fixture, evidence: f.Source, assessments: source);
+        var c = AcceptanceApi(owner, Guid.NewGuid(), f.Issued.IssuedTag);
+        var first = AcceptanceData<QuoteAcceptanceReceiptV1>(c,
+            await c.Accept(f.Root, 1, (await AcceptancePlan(f, c)).Request, default));
+        var removed = await Correct(owner, await CorrectionPlan(owner, first, source.Prepare(f, first, first.Fact, false)));
+        var query = source.Prepare(f, first, removed.Fact, true);
+        var assessment = source.Records[query.AssessmentId];
+        var proof = assessment.Evidence!;
+        var until = f.Fixture.Seal.State.Body.ValidUntilUtc!.Value;
+        void Set(QuoteCustomerEvidenceV1 value)
+        {
+            source.Records[query.AssessmentId] = assessment with { Evidence = value };
+            f.Source.Earlier[proof.Reference.Id] = value;
+        }
+        foreach (var bad in new[]
+        {
+            proof with { OccurredAt = f.Issued.IssuedAt.AddTicks(-10) },
+            proof with { OccurredAt = until, ReceivedAt = until },
+            proof with { OccurredAt = first.RecordedAt.AddTicks(10) },
+            proof with { ReceivedAt = proof.OccurredAt.AddTicks(-10) }
+        })
+        {
+            Set(bad);
+            Assert.Contains("CORRECTION_EVIDENCE_TIME_INVALID", AcceptanceRefusal(c, await c.Assessment(f.Root, query, default), 409));
+        }
+        foreach (var basis in new[]
+        {
+            proof.Basis with { Customer = Guid.NewGuid() },
+            proof.Basis with { Document = proof.Basis.Document with { VersionNo = 2 } },
+            proof.Basis with { CommercialContentDigest = Digest(Guid.NewGuid()) }
+        })
+        {
+            Set(proof with { Basis = basis });
+            Assert.Contains("ACCEPTANCE_EVIDENCE_MISMATCH", AcceptanceRefusal(c, await c.Assessment(f.Root, query, default), 409));
+        }
+        Set(proof);
+        Assert.NotEqual(first.Request.Evidence.CustomerActor, proof.CustomerActor);
+        Assert.True(proof.ReceivedAt > first.RecordedAt);
+        var restored = await Correct(owner, await CorrectionPlan(owner, first, query));
+        Assert.Equal("RESTORED_CURRENT", restored.CommercialEffect);
+        var cancel = AcceptanceApi(owner, Guid.NewGuid(), restored.ControlTag);
+        f.Source.Reply("REVOKE_ACCEPTANCE", proof.OccurredAt);
+        Assert.Contains("ACCEPTANCE_EVIDENCE_REQUIRED", AcceptanceRefusal(cancel, await cancel.Evidence(f.Root, f.Query, default), 422));
+        f.Source.Reply("REVOKE_ACCEPTANCE", proof.OccurredAt.AddTicks(10));
+        var revocation = (await AcceptancePlan(f, cancel)).Request;
+        Assert.Equal("WITHDRAWN", AcceptanceData<QuoteActionReceiptV1>(cancel,
+            await cancel.Accept(f.Root, 1, revocation, default)).Status);
+        Assert.Equal(first, await owner.RecoverCommand(first.CommandKey, default));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0411C2_Dual_tags_commit_loss_original_reads_and_replacements()
+    {
+        var probe = new QuoteCommitProbe();
+        await using var h = await Seed(probe);
+        var f = await PublishOffer(h, await DirectSeal(h, saveOffer: SaveOffer, sealOffer: SealOffer), new());
+        var source = new AssessmentFixture();
+        await EngineeringAction(h, FormalQuoteOwnerV1.Resource, "acceptance-fact.correct");
+        var owner = DirectOwner(h, f.Fixture, evidence: f.Source, assessments: source);
+        var c = AcceptanceApi(owner, Guid.NewGuid(), f.Issued.IssuedTag);
+        var input = (await AcceptancePlan(f, c)).Request;
+        var first = AcceptanceData<QuoteAcceptanceReceiptV1>(c, await c.Accept(f.Root, 1, input, default));
+        var query = source.Prepare(f, first, first.Fact, true);
+        var forged = input with { Evidence = first.Request.Evidence with
+            { Reference = source.Records[query.AssessmentId].Reference, Action = "REVOKE_ACCEPTANCE" } };
+        var revoke = AcceptanceApi(owner, Guid.NewGuid(), first.ControlTag);
+        Assert.Contains("EVIDENCE_ACTION_MISMATCH", AcceptanceRefusal(revoke, await revoke.Accept(f.Root, 1, forged, default), 409));
+        var missing = AcceptanceApi(DirectOwner(h, f.Fixture, evidence: f.Source), Guid.NewGuid(), first.ControlTag);
+        Assert.Contains("ASSESSMENT_UNAVAILABLE", AcceptanceRefusal(missing, await missing.Assessment(f.Root, query, default), 503));
+        source.Proven = false;
+        Assert.Contains("ASSESSMENT_UNPROVEN", AcceptanceRefusal(c, await c.Assessment(f.Root, query, default), 409));
+        source.Proven = true;
+        var plan = await CorrectionPlan(owner, first, query);
+        Assert.Equal("CURRENT_EVIDENCE_ONLY", plan.CommercialEffect);
+        const string fact = "X-Acceptance-Fact-If-Match";
+        foreach (var name in new[] { "If-Match", fact })
+        {
+            var api = CorrectApi(owner, plan);
+            var headers = api.Request.Headers;
+            var expected = headers[name].ToString();
+            headers.Remove(name);
+            AcceptanceRefusal(api, await api.Correct(f.Root, plan, default), 428);
+            foreach (var invalid in new[] { "W/" + expected, "*", expected + "," + expected, expected + "\r" })
+            {
+                headers[name] = invalid;
+                AcceptanceRefusal(api, await api.Correct(f.Root, plan, default), 400);
+            }
+            headers[name] = new Microsoft.Extensions.Primitives.StringValues(new[] { expected, expected });
+            AcceptanceRefusal(api, await api.Correct(f.Root, plan, default), 400);
+            headers[name] = expected.Replace((name == fact ? first.DecisionId : f.Root).ToString("D"), Guid.NewGuid().ToString("D"));
+            Assert.Contains("PRECONDITION_BODY_MISMATCH", AcceptanceRefusal(api, await api.Correct(f.Root, plan, default), 412));
+        }
+        var commit = CorrectApi(owner, plan);
+        commit.Request.Headers[fact] = " \t" + plan.Read.FactTag + " ";
+        probe.Armed = true;
+        Assert.Contains("OPERATIONS_OUTCOME_UNKNOWN", AcceptanceRefusal(commit, await commit.Correct(f.Root, plan, default), 503));
+        Assert.Equal(2, probe.Attempts);
+        var second = await Correct(owner, plan);
+        Assert.Equal(first.ControlTag, second.ControlTag);
+        Assert.Equal(plan.Read.Assessment.Evidence!.Reference, second.Fact.Evidence);
+        var conflict = CorrectApi(owner, plan);
+        conflict.Request.Headers[fact] = plan.Read.FactTag.Replace(":1\"", ":2\"");
+        Assert.Contains("COMMAND_KEY_REUSED", AcceptanceRefusal(conflict, await conflict.Correct(f.Root, plan, default), 409));
+        Assert.Equal(first, await owner.RecoverCommand(first.CommandKey, default));
+        Assert.Equal(second.Fact, (await owner.CurrentAcceptance(f.Root, 1, default)).Fact);
+        var menu = await h.Db.Sys_Menus.SingleAsync(x => x.MenuKey == FormalQuoteOwnerV1.Resource);
+        Assert.True(await h.Db.Sys_RoleActions.Where(r => r.MenuId == menu.MenuId && r.ActionCode == "acceptance-fact.correct")
+            .ExecuteUpdateAsync(update => update.SetProperty(r => r.ActionCode, "inactive-correction")) > 0);
+        Assert.Equal(Digest(second), Digest(await Correct(owner, plan)));
+        Assert.Equal(Digest(second), Digest(AcceptanceData<QuoteFactCorrectionCheckV1>(commit,
+            await commit.CheckCorrection(f.Root, plan, default)).Result));
+        var hidden = AcceptanceRefusal(c, await c.Assessment(f.Root, query with { AssessmentId = Guid.NewGuid() }, default), 404);
+        source.Visible = false;
+        Assert.Equal(hidden, AcceptanceRefusal(c, await c.Assessment(f.Root, query, default), 404));
+        Assert.Equal(hidden, AcceptanceRefusal(commit, await commit.Correct(f.Root, plan, default), 404));
+        Assert.Equal(hidden, AcceptanceRefusal(c, await c.Assessment(f.Root, query with { VersionNo = 7 }, default), 404));
+        source.Visible = true;
+        Assert.True(await h.Db.Sys_RoleActions.Where(r => r.MenuId == menu.MenuId && r.ActionCode == "customer.evidence.read")
+            .ExecuteUpdateAsync(update => update.SetProperty(r => r.ActionCode, "inactive-evidence")) > 0);
+        Assert.Equal(hidden, AcceptanceRefusal(commit, await commit.Correct(f.Root, plan, default), 404));
+        var external = DocumentController(f.Fixture.Quote with { Owner = owner }, Guid.NewGuid(), first.ControlTag, new());
+        Assert.Equal(hidden, AcceptanceRefusal(c, await external.Recover(plan.CorrectionKey, default), 404));
+        Assert.Equal(hidden, AcceptanceRefusal(c, await external.Recover(Guid.NewGuid(), default), 404));
+        Assert.Equal(2, await UseReceiptCount(h));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0411C2_Impact_rollback_delivery_gap_and_ordinary_group()
+    {
+        var fault = new MissingSecondImpact("Main.Erp.QuoteOrderImpact.v1");
+        await using var h = await Seed(fault);
+        var f = await PublishOffer(h, await DirectSeal(h, saveOffer: SaveOffer, sealOffer: SealOffer), new());
+        await EngineeringAction(h, FormalQuoteOwnerV1.Resource, "acceptance-fact.correct");
+        var source = new AssessmentFixture();
+        var owner = DirectOwner(h, f.Fixture, evidence: f.Source, assessments: source);
+        var c = AcceptanceApi(owner, Guid.NewGuid(), f.Issued.IssuedTag);
+        var first = AcceptanceData<QuoteAcceptanceReceiptV1>(c,
+            await c.Accept(f.Root, 1, (await AcceptancePlan(f, c)).Request, default));
+        var protection = f.Fixture.Quote.Protection;
+        var vault = new QuoteIssueStoreV1(h.Db, ScopeEnvironment, "REAL", protection);
+        var impact = new QuoteFactImpactV1(h.Db, ScopeEnvironment, vault);
+        var store = new FormalQuoteStoreV1(h.Db, ScopeEnvironment, "REAL", protection);
+        var early = await CorrectionPlan(owner, first, source.Prepare(f, first, first.Fact, false));
+        foreach (var order in new[] { Guid.NewGuid(), Guid.NewGuid() })
+        {
+            await using var tx = await h.Db.Database.BeginTransactionAsync();
+            var current = await impact.HoldCurrent(store, first, default);
+            Assert.NotNull(current);
+            var originals = new { order, receipt = Guid.NewGuid(), allocation = Guid.NewGuid(), first.Fact, first.UseKey,
+                state = "COMMITTED", quantity = "0.5000" };
+            var use = new QuoteFactImpactV1.Use(order, originals.receipt, originals.allocation, Digest(originals));
+            await new MainOwnerOperationJournalV1(h.Db).Store("Fixture.QuoteOrders", "SIMULATED/1", order, h.User,
+                MainOwnerOperationJournalV1.Encode(originals), originals, [order, use.ReceiptId, use.AllocationId], new { use.SourceDigest }, default);
+            await impact.Append(current with { Revision = current.Revision + 1, Orders = [.. current.Orders, use] }, h.User, default);
+            await tx.CommitAsync();
+        }
+        async Task<string[]> Originals() => await h.Db.Database.SqlQuery<string>($"""
+            SELECT encode(sha256(convert_to(to_jsonb(o)::text,'UTF8')),'hex') AS "Value"
+            FROM cp6_main_owner_v1.operations o WHERE tenant_id={h.Tenant} AND owner='Fixture.QuoteOrders' ORDER BY operation_id
+            """).ToArrayAsync();
+        var originalsBefore = await Originals();
+        Assert.Equal(2, originalsBefore.Length);
+        var stale = CorrectApi(owner, early);
+        AcceptanceRefusal(stale, await stale.Correct(f.Root, early, default), 412);
+        var group = "qa_fix_group_" + Guid.NewGuid().ToString("N");
+        var member = "qa_fix_member_" + Guid.NewGuid().ToString("N");
+        var grants = QuoteGroupGrants(group, member) + $"GRANT DELETE ON cp6_quote_v1.active_acceptances TO {group};";
+        await h.Db.Database.ExecuteSqlRawAsync(grants);
+        await using var db = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+        await db.Database.OpenConnectionAsync();
+        var change = $"SET ROLE {member}";
+        await db.Database.ExecuteSqlRawAsync(change);
+        try
+        {
+            var ordinary = DirectOwner(h with { Db = db }, f.Fixture, evidence: f.Source, assessments: source);
+            var plan = await CorrectionPlan(ordinary, first, source.Prepare(f, first, first.Fact, false));
+            Assert.Equal(2, plan.Orders.Length);
+            var fail = CorrectApi(owner, plan);
+            Assert.Contains("TECHNICAL_RETRY", AcceptanceRefusal(fail, await fail.Correct(f.Root, plan, default), 503));
+            Assert.Equal(2, fault.Count);
+            Assert.Equal(first.ControlTag, (await owner.ControlHistory(f.Root, 1, default)).ETag);
+            Assert.True(await h.Db.Database.SqlQuery<bool>($"""
+                SELECT NOT EXISTS(SELECT FROM cp6_quote_v1.acceptance_facts WHERE tenant_id={h.Tenant} AND fact_revision>1)
+                  AND NOT EXISTS(SELECT FROM cp6_main_owner_v1.operations WHERE tenant_id={h.Tenant}
+                    AND owner IN ('Main.Erp.QuoteCorrection.v1','Main.Erp.QuoteOrderImpact.v1','Main.Erp.QuoteFactImpact.v1')) AS "Value"
+                """).SingleAsync());
+            var second = await Correct(ordinary, plan);
+            Assert.Equal("CURRENT_EFFECT_WITHDRAWN", second.CommercialEffect);
+            await using (var tx = await h.Db.Database.BeginTransactionAsync())
+            {
+                Assert.Null(await impact.HoldCurrent(store, first, default));
+                await tx.RollbackAsync();
+            }
+            var third = await Correct(ordinary, await CorrectionPlan(ordinary, first, source.Prepare(f, first, second.Fact, true)));
+            Assert.Equal("RESTORED_CURRENT", third.CommercialEffect);
+            Assert.NotEqual(first.Request.Evidence.CustomerActor, third.Request.Read.Assessment.Evidence!.CustomerActor);
+            Assert.True(third.Request.Read.Assessment.Evidence.ReceivedAt > first.RecordedAt);
+            var fourth = await Correct(ordinary, await CorrectionPlan(ordinary, first, source.Prepare(f, first, third.Fact, true)));
+            Assert.Equal("CURRENT_EVIDENCE_ONLY", fourth.CommercialEffect);
+            Assert.Equal(third.ControlTag, fourth.ControlTag);
+            Assert.Equal(fourth.Fact, (await owner.CurrentAcceptance(f.Root, 1, default)).Fact);
+            Assert.Equal(originalsBefore, await Originals());
+            Assert.Equal(2, await UseReceiptCount(h));
+            QuoteFactImpactV1.Event[] chain;
+            await using (var chainRead = await h.Db.Database.BeginTransactionAsync())
+            {
+                chain = await impact.Chain(first, default);
+                await chainRead.CommitAsync();
+            }
+            Assert.Equal(new long[] { 2, 3, 4 }, chain.Select(x => x.Fact.Revision));
+            async Task<string> Receive(QuoteFactImpactV1.Event item)
+            {
+                await using var tx = await h.Db.Database.BeginTransactionAsync();
+                var receipt = await impact.Receive(item, h.User, default);
+                await tx.CommitAsync();
+                return receipt;
+            }
+            Assert.Equal("WAITING_PREDECESSOR", await Receive(chain[1]));
+            Assert.Equal("BLOCKED", await Receive(chain[0]));
+            Assert.Equal("OWNER_REVALIDATION_REQUIRED", await Receive(chain[1]));
+            Assert.Equal("OWNER_REVALIDATION_REQUIRED", await Receive(chain[2]));
+            Assert.Equal("BLOCKED", await Receive(chain[0]));
+            Assert.Equal("CONFLICT", await Receive(chain[2] with { EventId = Guid.NewGuid() }));
+            Assert.Equal("CONFLICT", await Receive(chain[1] with { Orders = [] }));
+            Assert.Equal(originalsBefore, await Originals());
+            await using (var tx = await h.Db.Database.BeginTransactionAsync())
+            {
+                Assert.Null(await impact.HoldCurrent(store, first, default));
+                var evidence = fourth.Request.Read.Assessment.Evidence!;
+                Assert.NotNull(await impact.HoldCurrent(store, first, default, fourth.Fact, evidence));
+                Assert.Null(await impact.HoldCurrent(store, first, default, fourth.Fact, first.Request.Evidence));
+                await tx.RollbackAsync();
+            }
+            var revoke = $"REVOKE {group} FROM {member}";
+            await h.Db.Database.ExecuteSqlRawAsync(revoke);
+            Assert.False(await db.Database.SqlQueryRaw<bool>("""
+                SELECT has_schema_privilege(current_user,'cp6_quote_v1','USAGE') AS "Value"
+                """).SingleAsync());
+        }
+        finally { await db.Database.ExecuteSqlRawAsync("RESET ROLE"); }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public Task WP0411C2_Restore_before_successor_seal() => RestoreRace(true);
+
+    [CurrentPermissionPostgresFact]
+    public Task WP0411C2_Refused_successor_seal_before_restore() => RestoreRace(false);
+
+    private async Task RestoreRace(bool restoreFirst)
+    {
+        var hold = new BeforeSuccessor();
+        await using var h = await Seed(hold);
+        var initial = true;
+        async Task<QuoteReceiptV1> Prepare(DemoQuote q, QuoteReceiptV1 approved)
+        {
+            if (!initial) return approved;
+            initial = false;
+            return await SealOffer(q, approved);
+        }
+        var f = await PublishOffer(h, await DirectSeal(h, saveOffer: SaveOffer, sealOffer: Prepare), new());
+        var q = f.Fixture.Quote;
+        await EngineeringAction(h, FormalQuoteOwnerV1.Resource, "acceptance-fact.correct");
+        var source = new AssessmentFixture();
+        var owner = DirectOwner(h, f.Fixture, evidence: f.Source, assessments: source);
+        var c = AcceptanceApi(owner, Guid.NewGuid(), f.Issued.IssuedTag);
+        var first = AcceptanceData<QuoteAcceptanceReceiptV1>(c,
+            await c.Accept(f.Root, 1, (await AcceptancePlan(f, c)).Request, default));
+        var withdrawn = await Correct(owner, await CorrectionPlan(owner, first, source.Prepare(f, first, first.Fact, false)));
+        var draft = await q.Owner.ExecuteAsync(q.Command(f.Fixture.Seal, "REVISE"));
+        var saved = await SaveOffer(q with { Created = draft });
+        var review = await q.Owner.ExecuteAsync(q.Command(saved, "SUBMIT") with { Engineering = q.Technical });
+        var approved = await f.Fixture.Approve(review);
+        var plan = await CorrectionPlan(owner, first, source.Prepare(f, first, withdrawn.Fact, true));
+        Assert.True(plan.CanRestoreCurrent);
+        await using var other = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+        await using var observer = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+        await h.Db.Database.OpenConnectionAsync();
+        await other.Database.OpenConnectionAsync();
+        var follow = DirectOwner(h with { Db = other }, f.Fixture, evidence: f.Source, assessments: source);
+        Task<QuoteFactCorrectionReceiptV1> Restore() => Correct(restoreFirst ? owner : follow, plan);
+        Task<OrderPriceCorrectionException> Seal() => Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+            SealOffer(q with { Owner = restoreFirst ? follow : owner }, approved));
+        hold.Armed = true;
+        var correction = restoreFirst ? Restore() : null;
+        var seal = restoreFirst ? null : Seal();
+        Task lead = (Task?)correction ?? seal!;
+        try
+        {
+            if (await Task.WhenAny(lead, hold.Held.Task) == lead) await lead;
+            Assert.True(hold.Held.Task.IsCompleted);
+            correction ??= Restore();
+            seal ??= Seal();
+            await WaitForQuoteWriter(observer, ((NpgsqlConnection)h.Db.Database.GetDbConnection()).ProcessID,
+                ((NpgsqlConnection)other.Database.GetDbConnection()).ProcessID, "");
+        }
+        finally { hold.Release.TrySetResult(); }
+        Assert.Equal("ACCEPTANCE_TERMINATION_UNPROVEN", (await seal).Message);
+        Assert.Equal("RESTORED_CURRENT", (await correction).CommercialEffect);
+        Assert.Equal(1, (await owner.ReadAsync(f.Root)).State.VersionNo);
+        Assert.Equal((await correction).Fact, (await owner.CurrentAcceptance(f.Root, 1, default)).Fact);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0411C2_Intake_publishes_only_actual_control_changes()
+    {
+        await using var h = await Seed();
+        await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+        using var http = new HttpClient();
+        var intake = new QuoteIntake(bridge, http);
+        var f = await PublishOffer(h, await DirectSeal(h, intake: intake, saveOffer: SaveOffer, sealOffer: SealOffer), new());
+        await EngineeringAction(h, FormalQuoteOwnerV1.Resource, "acceptance-fact.correct");
+        var source = new AssessmentFixture();
+        var owner = DirectOwner(h, f.Fixture, source: intake, evidence: f.Source, assessments: source);
+        var c = AcceptanceApi(owner, Guid.NewGuid(), f.Issued.IssuedTag);
+        var first = AcceptanceData<QuoteAcceptanceReceiptV1>(c,
+            await c.Accept(f.Root, 1, (await AcceptancePlan(f, c)).Request, default));
+        var fact = first.Fact;
+        foreach (var replace in new[] { true, false, true, true })
+        {
+            var plan = await CorrectionPlan(owner, first, source.Prepare(f, first, fact, replace));
+            fact = (await Correct(owner, plan)).Fact;
+        }
+        var query = new IcOriginalQueryV1("HO-ORIGINAL-QUERY/1", h.Tenant, "MAIN_INTAKE", DirectLegal,
+            new("COMMERCIAL", intake.Handoff, intake.Source.RequestVersion, intake.Source.IntentDigest), null, 100);
+        var entries = (await intake.Service.OriginalsAsync(intake.Caller, query)).Results
+            .Where(x => x.Contract == CommercialOriginalV1.Quote).ToArray();
+        var states = entries.Select(x => JsonSerializer.Deserialize<JsonElement>(Convert.FromBase64String(x.OriginalBodyBase64))
+            .GetProperty("quoteStatus").GetString());
+        Assert.Equal(new[] { "DRAFT", "ISSUED", "ACCEPTED", "WITHDRAWN", "ACCEPTED" }, states);
+        Assert.Equal(2, await UseReceiptCount(h));
+        Assert.Equal(first, Assert.Single(await owner.CustomerHistory(f.Root, 1, default)));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0411C2_Check_rolls_back_and_waiting_duplicate_recovers_the_one_result()
+    {
+        var hold = new BeforeSuccessor();
+        await using var h = await Seed(hold);
+        var f = await PublishOffer(h, await DirectSeal(h, saveOffer: SaveOffer, sealOffer: SealOffer), new());
+        var source = new AssessmentFixture();
+        await EngineeringAction(h, FormalQuoteOwnerV1.Resource, "acceptance-fact.correct");
+        var owner = DirectOwner(h, f.Fixture, evidence: f.Source, assessments: source);
+        var c = AcceptanceApi(owner, Guid.NewGuid(), f.Issued.IssuedTag);
+        var first = AcceptanceData<QuoteAcceptanceReceiptV1>(c,
+            await c.Accept(f.Root, 1, (await AcceptancePlan(f, c)).Request, default));
+        var plan = await CorrectionPlan(owner, first, source.Prepare(f, first, first.Fact, false));
+        var api = CorrectApi(owner, plan);
+        var check = AcceptanceData<QuoteFactCorrectionCheckV1>(api, await api.CheckCorrection(f.Root, plan, default));
+        Assert.Equal("NOT_OBSERVED", check.Knowledge);
+        Assert.Equal(first.ControlTag, (await owner.ControlHistory(f.Root, 1, default)).ETag);
+        Assert.Null(check.Result);
+        await using var other = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+        await using var observer = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+        await h.Db.Database.OpenConnectionAsync();
+        await other.Database.OpenConnectionAsync();
+        var follow = DirectOwner(h with { Db = other }, f.Fixture, evidence: f.Source, assessments: source);
+        hold.Armed = true;
+        var lead = Correct(owner, plan);
+        Task<QuoteFactCorrectionReceiptV1> retry;
+        try
+        {
+            if (await Task.WhenAny(lead, hold.Held.Task) == lead) await lead;
+            Assert.True(hold.Held.Task.IsCompleted);
+            retry = Correct(follow, plan);
+            await WaitForQuoteWriter(observer, ((NpgsqlConnection)h.Db.Database.GetDbConnection()).ProcessID,
+                ((NpgsqlConnection)other.Database.GetDbConnection()).ProcessID, "");
+        }
+        finally { hold.Release.TrySetResult(); }
+        var results = await Task.WhenAll(lead, retry);
+        Assert.Equal(Digest(results[0]), Digest(results[1]));
+        await SampleAction("correction", results[0]);
+        Assert.Equal(2, await h.Db.Database.SqlQuery<int>($"""
+            SELECT count(*)::int AS "Value" FROM cp6_quote_v1.acceptance_facts WHERE tenant_id={h.Tenant}
+            """).SingleAsync());
+        Assert.Equal(1, await h.Db.Database.SqlQuery<int>($"""
+            SELECT count(*)::int AS "Value" FROM cp6_main_owner_v1.operations
+            WHERE tenant_id={h.Tenant} AND owner='Main.Erp.QuoteFactImpact.v1'
+            """).SingleAsync());
+        Assert.Equal(2, await UseReceiptCount(h));
+        var next = source.Prepare(f, first, results[0].Fact, true);
+        var assessment = source.Records[next.AssessmentId];
+        var evidence = assessment.Evidence!;
+        foreach (var wrong in new[]
+        {
+            assessment with { CustomerRevocationAsserted = true },
+            assessment with { Evidence = null },
+            assessment with { Evidence = evidence with { OccurredAt = evidence.OccurredAt.AddSeconds(1) } },
+            assessment with { Evidence = evidence with { Basis = evidence.Basis with { Customer = Guid.NewGuid() } } }
+        })
+        {
+            source.Records[next.AssessmentId] = wrong;
+            AcceptanceRefusal(c, await c.Assessment(f.Root, next, default), 409);
+        }
+        source.Records[next.AssessmentId] = assessment;
+        var restoring = await CorrectionPlan(owner, first, next);
+        source.Records[next.AssessmentId] = assessment with { Reason = "评估后改变" };
+        var stale = CorrectApi(owner, restoring);
+        Assert.Contains("CORRECTION_PLAN_STALE", AcceptanceRefusal(stale, await stale.Correct(f.Root, restoring, default), 412));
+        Assert.Equal(results[0].ControlTag, (await owner.ControlHistory(f.Root, 1, default)).ETag);
+        Assert.Equal(first, await owner.RecoverCommand(first.CommandKey, default));
+    }
+
     // 隔离 I08 只返回预置原件。不能按请求现造证据，也不向生产宿主注册。
     private sealed class CustomerReply(QuoteCustomerEvidenceV1 original) : IQuoteCustomerEvidenceV1
     {
@@ -46,7 +528,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.NotEqual(Guid.Empty, request.Actor);
             if (!Visible || Value == null) return null;
             if (Earlier.TryGetValue(request.EvidenceId, out var earlier))
-                return new(earlier, Authorized, false, Expires, "1");
+                {
+                if (hold) await context.Database.ExecuteSqlInterpolatedAsync(
+                    $"SELECT pg_advisory_xact_lock_shared(hashtextextended({request.EvidenceId.ToString("D")},0))", ct);
+                return new(earlier, Authorized, Held, Expires, "1");
+            }
             if (request.EvidenceId != (Earlier.Count == 0 ? originalId : Value.Reference?.Id)) return null;
             if (hold)
             {
@@ -60,6 +546,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
     private sealed record PublishedOffer(DirectQuote Fixture, QuoteIssuedV1 Issued, CustomerReply Source)
     {
+        internal Guid PreviewKey { get; init; }
         internal Guid Root => Issued.QuoteId;
         internal QuoteEvidenceQueryV1 Query => new(1, Source.Value!.Reference.Id);
     }
@@ -74,7 +561,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var basis = QuoteAcceptanceStoreV1.Basis(f.Seal.State.Version!, doc);
         var reply = new QuoteCustomerEvidenceV1(new("CustomerEvidenceOwner", Guid.NewGuid(), "1", Digest(basis), "ACCEPT"),
             basis, Guid.NewGuid(), "ACCEPT", "WHOLE_VERSION", false, issued.IssuedAt, issued.IssuedAt);
-        return new(f, issued, new(reply));
+        return new(f, issued, new(reply)) { PreviewKey = plan.CommandKey };
     }
 
     private static QuoteAcceptanceController AcceptanceApi(FormalQuoteOwnerV1 owner, Guid key, string tag)
@@ -428,35 +915,19 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public async Task WP0411B_Unproven_alone_cannot_replace_but_later_customer_revocation_can()
     {
-        // 只在独立库模拟丙段追加的未证事实。产品迁移仍只允许 Fact1，不提供更正入口。
-        var database = await server.CreateIsolatedDatabaseAsync();
         var visibility = new IncompleteAdoptions();
-        await using var h = await SeedForDatabase(database, [visibility]);
+        await using var h = await Seed(visibility);
         var f = await PublishOffer(h, await DirectSeal(h, saveOffer: SaveOffer, sealOffer: SealOffer), new());
         var q = f.Fixture.Quote;
-        var owner = DirectOwner(h, f.Fixture, evidence: f.Source);
+        await EngineeringAction(h, FormalQuoteOwnerV1.Resource, "acceptance-fact.correct");
+        var source = new AssessmentFixture();
+        var owner = DirectOwner(h, f.Fixture, evidence: f.Source, assessments: source);
         var c = AcceptanceApi(owner, Guid.NewGuid(), f.Issued.IssuedTag);
         var input = (await AcceptancePlan(f, c)).Request;
         var first = AcceptanceData<QuoteAcceptanceReceiptV1>(c, await c.Accept(f.Root, 1, input, default));
-        var vault = new QuoteIssueStoreV1(h.Db, ScopeEnvironment, "REAL", q.Protection);
-        var tag = $"\"QTN-CONTROL:{f.Root:D}:1:4\"";
-        await using (var tx = await h.Db.Database.BeginTransactionAsync())
-        {
-            var prior = await vault.Control(f.Root, 1, false, default) ?? throw new InvalidOperationException();
-            var withdrawn = prior with { Revision = 4, Status = "WITHDRAWN", ETag = tag };
-            var second = first.Fact with { Revision = 2, Status = "UNPROVEN", Digest = Digest(new { first.Fact, Reason = "模拟未证" }) };
-            var bytes = vault.Seal($"control/{f.Root:D}/1/4", withdrawn);
-            var fact = vault.Seal($"accept-fact/{first.DecisionId:D}/2", second);
-            await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
-                ALTER TABLE cp6_quote_v1.acceptance_facts
-                    DROP CONSTRAINT acceptance_facts_status_check, DROP CONSTRAINT acceptance_facts_fact_revision_check;
-                INSERT INTO cp6_quote_v1.acceptance_facts VALUES
-                    ({h.Tenant},{f.Root},1,{first.DecisionId},2,'UNPROVEN',{fact});
-                INSERT INTO cp6_quote_v1.controls VALUES ({h.Tenant},{f.Root},1,4,'WITHDRAWN',{bytes})
-                """);
-            await new QuoteAcceptanceStoreV1(h.Db, ScopeEnvironment, vault).ClearActive(first, default);
-            await tx.CommitAsync();
-        }
+        var second = await Correct(owner, await CorrectionPlan(owner, first, source.Prepare(f, first, first.Fact, false)));
+        Assert.Equal("CURRENT_EFFECT_WITHDRAWN", second.CommercialEffect);
+        var tag = second.ControlTag;
         var next = AcceptanceApi(owner, Guid.NewGuid(), f.Fixture.Seal.ETag);
         var start = AcceptanceData<QuoteActionReceiptV1>(next, await next.Negotiate(f.Root, 1, new("协商新条件"), default));
         var draft = await owner.ReadAsync(f.Root);
@@ -477,7 +948,48 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var missing = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => SealOffer(q, approved));
         Assert.Equal("QUOTE_ADOPTIONS_UNPROVEN", missing.Message);
         visibility.Hide = false;
-        Assert.Equal(2, (await SealOffer(q, approved)).State.VersionNo);
+        var third = await Correct(owner, await CorrectionPlan(owner, first, source.Prepare(f, first, second.Fact, true)));
+        Assert.Equal(("HISTORICAL_ONLY", stop.ControlTag), (third.CommercialEffect, third.ControlTag));
+        var seal = await SealOffer(q, approved);
+        Assert.Equal(2, seal.State.VersionNo);
+        var fourth = await Correct(owner, await CorrectionPlan(owner, first, source.Prepare(f, first, third.Fact, true)));
+        Assert.Equal(("HISTORICAL_ONLY", stop.ControlTag), (fourth.CommercialEffect, fourth.ControlTag));
+        // 合法后继实际签发和接受。隔离探针随后仅对祖先读取遮去独立停止，模拟旧系统遗留的争议。
+        var templates = new TemplateFixture();
+        var list = DocumentController(q, Guid.NewGuid(), seal.ETag, templates);
+        var options = DocumentData<QuoteTemplateReadV1>(await list.Templates(q.Root, new(2), default), list);
+        var preview = DocumentController(q, Guid.NewGuid(), options.ControlTag, templates);
+        var plan = DocumentData<QuotePreviewCheckV1>(await preview.IssuePreview(q.Root, 2,
+            new(options.Templates.Single(), options.PreviousPlanId, false), default), preview).Plan!;
+        var issue = DocumentController(q, Guid.NewGuid(), plan.ControlTag, templates);
+        var issued = DocumentData<QuoteIssuedV1>(await issue.Issue(q.Root, 2, IssueInput(plan), default), issue);
+        var doc = DocumentData<QuotePublicDocumentV1>(await issue.VersionDocument(q.Root, 2, default), issue);
+        var basis = QuoteAcceptanceStoreV1.Basis(seal.State.Version!, doc);
+        var reply = new CustomerReply(new(new("CustomerEvidenceOwner", Guid.NewGuid(), "1", Digest(basis), "ACCEPT"),
+            basis, Guid.NewGuid(), "ACCEPT", "WHOLE_VERSION", false, issued.IssuedAt, issued.IssuedAt));
+        var newer = DirectOwner(h, f.Fixture with { Seal = seal }, evidence: reply);
+        var consumer = AcceptanceApi(newer, Guid.NewGuid(), issued.IssuedTag);
+        var read = AcceptanceData<QuoteEvidenceReadV1>(consumer, await consumer.Evidence(q.Root, new(2, reply.Value!.Reference.Id), default));
+        var permission = AcceptanceData<QuoteAcceptancePlanV1>(consumer, await consumer.Preview(q.Root, 2, new(read), default));
+        var accepted = AcceptanceData<QuoteAcceptanceReceiptV1>(consumer, await consumer.Accept(q.Root, 2, permission.Request, default));
+        Assert.Equal("KNOWN", (await newer.CurrentAcceptance(q.Root, 2, default)).Knowledge);
+        visibility.HideTermination = true;
+        var repair = await CorrectionPlan(owner, first, source.Prepare(f, first, fourth.Fact, true));
+        Assert.True(repair.Read.Disputed);
+        Assert.False(repair.CanRestoreCurrent);
+        var fifth = await Correct(owner, repair);
+        Assert.Equal(("HISTORICAL_ONLY", stop.ControlTag), (fifth.CommercialEffect, fifth.ControlTag));
+        Assert.Equal("UNKNOWN", (await newer.CurrentAcceptance(q.Root, 2, default)).Knowledge);
+        var vault = new QuoteIssueStoreV1(h.Db, ScopeEnvironment, "REAL", q.Protection);
+        await using (var tx = await h.Db.Database.BeginTransactionAsync())
+        {
+            Assert.Equal(accepted.DecisionId, (await new QuoteAcceptanceStoreV1(h.Db, ScopeEnvironment, vault).Active(q.Root, default))!.Decision);
+            Assert.Null(await new QuoteFactImpactV1(h.Db, ScopeEnvironment, vault)
+                .HoldCurrent(new(h.Db, ScopeEnvironment, "REAL", q.Protection), accepted, default));
+            await tx.RollbackAsync();
+        }
+        visibility.HideTermination = false;
+        Assert.Equal(accepted, await newer.RecoverCommand(accepted.CommandKey, default));
         Assert.Equal(first, await owner.RecoverCommand(first.CommandKey, default));
         Assert.Equal(stop, await owner.RecoverCommand(stop.CommandKey, default));
     }
@@ -485,11 +997,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private sealed class IncompleteAdoptions : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
     {
         internal bool Hide;
+        internal bool HideTermination;
         public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader>>
             ReaderExecutingAsync(System.Data.Common.DbCommand command, Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
                 Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader> result,
                 CancellationToken ct = default)
         {
+            if (HideTermination && command.CommandText.Contains("s.action='REVOKE_ACCEPTANCE'"))
+                command.CommandText = command.CommandText.Replace("s.action='REVOKE_ACCEPTANCE'", "FALSE");
+            if (HideTermination && command.CommandText.Contains("audit_json->>'action' IN ('REJECT','REVOKE_ACCEPTANCE','WITHDRAW')"))
+                command.CommandText = command.CommandText.Replace("audit_json->>'action' IN ('REJECT','REVOKE_ACCEPTANCE','WITHDRAW')", "FALSE");
             if (Hide && command.CommandText.Contains("count(*)") && command.CommandText.Contains("object_ids[3]") &&
                 command.Parameters.Cast<System.Data.Common.DbParameter>().Any(p => p.Value as string == "Main.Erp.QuoteSources.v1"))
                 command.CommandText = command.CommandText.Replace("count(*)", "0::bigint");
@@ -585,7 +1102,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public Task WP0411B_Stop_before_second_adoption_blocks_effect_even_without_delivery() => AdoptionRace(false);
 
-    private sealed class MissingSecondImpact : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+    private sealed class MissingSecondImpact(string expectedOwner = "Main.Erp.OrderSourceStopped.v1") : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
     {
         internal int Count;
         public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> NonQueryExecutingAsync(
@@ -593,7 +1110,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result, CancellationToken ct = default)
         {
             if (command.CommandText.Contains("INSERT INTO cp6_main_owner_v1.operations") &&
-                command.Parameters.Cast<System.Data.Common.DbParameter>().Any(p => p.Value as string == "Main.Erp.OrderSourceStopped.v1")
+                command.Parameters.Cast<System.Data.Common.DbParameter>().Any(p => p.Value as string == expectedOwner)
                 && ++Count == 2)
                 return ValueTask.FromResult(Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>.SuppressWithResult(1));
             return ValueTask.FromResult(result);

@@ -84,6 +84,14 @@ public sealed class BusinessPartnerWorkspaceController(BusinessPartnerWorkspaceV
     public Task<IActionResult> MappingDecisionBinding([FromBody] JsonElement body, CancellationToken ct) =>
         Run(() => owner.BindMappingDecision(Preparation(body), ct));
 
+    [HttpPost("mapping-renewals")]
+    public Task<IActionResult> MappingRenewal([FromBody] JsonElement body, CancellationToken ct) =>
+        Run(() => owner.RenewMapping(body, Header("Idempotency-Key"), ct), renewal: true);
+
+    [HttpGet("mapping-renewals/{commandId}")]
+    public Task<IActionResult> MappingRenewalResult(string commandId, [FromQuery] string? legalEntityKey, CancellationToken ct) =>
+        Run(() => owner.ReadMappingRenewal(legalEntityKey, commandId, ct), renewal: true);
+
     [HttpGet("mapping")]
     public Task<IActionResult> Mapping([FromQuery] string? legalEntityKey, [FromQuery] string? accountId, CancellationToken ct) =>
         Run(() => owner.ReadMapping(legalEntityKey, accountId, null, null, false, ct));
@@ -134,7 +142,7 @@ public sealed class BusinessPartnerWorkspaceController(BusinessPartnerWorkspaceV
         return values[0];
     }
 
-    private async Task<IActionResult> Run(Func<Task<BusinessPartnerWorkspaceV1.HttpResult>> run)
+    private async Task<IActionResult> Run(Func<Task<BusinessPartnerWorkspaceV1.HttpResult>> run, bool renewal = false)
     {
         Response.Headers.CacheControl = "no-store";
         try
@@ -153,6 +161,8 @@ public sealed class BusinessPartnerWorkspaceController(BusinessPartnerWorkspaceV
         }
         catch (OrderPriceCorrectionException error)
         {
+            if (renewal && error.Status == 404)
+                return new JsonResult(new { code = "BUSINESS_PARTNER_NOT_FOUND" }, Wire) { StatusCode = 404 };
             var fields = (error.InnerException as BusinessPartnerWorkspaceV1.IssuesException)?.Details ?? Array.Empty<object>();
             var retry = error.Status switch
             {

@@ -94,7 +94,8 @@ internal sealed partial class QuoteIssueStoreV1
             r.Status != "ISSUED" || r.ControlTag != ControlTag(root, row.Number, 1) || r.IssuedTag != ControlTag(root, row.Number, 2) ||
             p.PlanId != row.Plan || p.ControlTag != r.ControlTag || p.QuoteId != root || p.VersionNo != row.Number ||
             p.Request.Template.TemplateDigest != FormalQuoteRulesV1.Digest(m.Template) || p.Request.SubmitEstimate ||
-            r.Request != new QuoteIssueInputV1(row.Plan, p.Request.Template, p.Sha256, p.ByteLength) ||
+            r.Request.MappingRenewalId == Guid.Empty ||
+            r.Request != new QuoteIssueInputV1(row.Plan, p.Request.Template, p.Sha256, p.ByteLength, r.Request.MappingRenewalId) ||
             d.DocumentId != r.DocumentId || d.QuoteId != root || d.VersionNo != row.Number || d.IssuedAt != r.IssuedAt ||
             d.ByteLength != p.ByteLength || d.Sha256 != p.Sha256 || !Hash(m.SealDigest) || !Hash(m.EvidenceDigest))
             throw Corrupt();

@@ -4,17 +4,20 @@ using CP6.Core.Services.ErpIntegration;
 namespace CP6.Core.Services.Erp;
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record QuoteOfferLookupV1(string Kind, QuoteBodyV1 Body, Guid? HandoffId = null);
+public sealed record QuoteOfferLookupV1(string Kind, QuoteBodyV1 Body, Guid? HandoffId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? MappingRenewalId = null);
 
 public sealed record QuoteOfferSelectionV1(Guid QuoteId, string IfMatch, string Kind, Guid? HandoffId,
-    string? IntakeId, Guid Customer, string OfferKey, string Context, DateTimeOffset ExpiresAt);
+    string? IntakeId, Guid Customer, string OfferKey, string Context, DateTimeOffset ExpiresAt,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? MappingRenewalId = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record QuoteOfferCopyV1(Guid Parent, long Version, string OfferKey, string BaseCd, string StaffCd);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record QuoteOfferRequestV1(string Action, Guid QuoteId, string Reason, QuoteBodyV1? Body = null,
-    string? Context = null, QuoteOfferCopyV1? Copy = null, Guid? ApprovalId = null, QuoteCorrectionV1[]? Corrections = null);
+    string? Context = null, QuoteOfferCopyV1? Copy = null, Guid? ApprovalId = null, QuoteCorrectionV1[]? Corrections = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? MappingRenewalId = null);
 
 public sealed record QuoteControlV1(Guid QuoteId, long VersionNo, long Revision, string Status, string Digest,
     string Net, string Currency, string ETag);
@@ -68,7 +71,8 @@ public sealed record QuotePreviewCheckV1(string Knowledge, QuotePreviewV1? Plan,
     QuotePreviewAttemptV1? Attempt = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record QuoteIssueInputV1(Guid PlanId, QuoteTemplateChoiceV1 Template, string Sha256, int ByteLength);
+public sealed record QuoteIssueInputV1(Guid PlanId, QuoteTemplateChoiceV1 Template, string Sha256, int ByteLength,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? MappingRenewalId = null);
 public sealed record QuoteIssueAttemptV1(Guid QuoteId, long VersionNo, string ControlTag, Guid CommandKey, QuoteIssueInputV1 Request);
 public sealed record QuoteIssuedV1(Guid QuoteId, long VersionNo, string ControlTag, Guid CommandKey, QuoteIssueInputV1 Request,
     string Status, Guid DocumentId, string IssuedTag, DateTimeOffset IssuedAt);

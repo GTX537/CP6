@@ -77,6 +77,7 @@ public static class ErpPermissionSeed
         (204, "document.read", "查看对客报价文件"),
         (204, "customer.evidence.read", "查阅客户报价答复证据"),
         (204, "control", "撤回公司报价"), (204, "negotiate", "重新协商报价"),
+        (204, "acceptance-fact.correct", "更正客户接受证据"),
         (204, "audit.read", "查看报价签发历史"),
         (202, "query", "读取板纸成本估算原件"),
         (207, "query", "查询订单列表"), (207, "export", "导出订单列表"),

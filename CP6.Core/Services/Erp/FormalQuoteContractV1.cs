@@ -109,7 +109,8 @@ public sealed record QuoteReviewV1(Guid SubmissionId, ApprovalSubjectV2 Subject,
 
 public sealed record QuoteVersionV1(Guid QuoteId, long VersionNo, long? ParentVersion, QuoteBodyV1 Body,
     QuoteSourcesV1 Sources, string Watermark, QuoteTotalsV1 Totals, QuoteReviewV1 Review, EngineeringQuoteDecisionV1 Engineering,
-    QuoteEstimateDisclosureV1[] Disclosures, string EvidenceMode, DateTimeOffset SealedAt, Guid SealedBy);
+    QuoteEstimateDisclosureV1[] Disclosures, string EvidenceMode, DateTimeOffset SealedAt, Guid SealedBy,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? MappingRenewalId = null);
 public sealed record QuoteEstimateDisclosureV1(Guid LineId, EstimateVersionRefV2 Version, EstimateDisclosureV2 Disclosure,
     EstimatePriceEvidenceRefV2 Evidence, EstimatePriceSourceRefV2 Relation, EstimatePriceSourceRefV2 Detail);
 public sealed record QuoteSealedV1(QuoteVersionV1 Content, string Digest, EstimateUseReceiptV2[] Usages,

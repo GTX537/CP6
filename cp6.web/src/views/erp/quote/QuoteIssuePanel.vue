@@ -3,6 +3,14 @@
   <p v-else-if="!owner" role="status">{{ t('无法核实报价操作身份，请重新读取报价') }}</p>
   <section v-else-if="visible" class="offer" :aria-label="t('正式报价来源')">
     <h4>{{ t('正式报价来源') }}</h4>
+    <label v-if="!pending && !legacyBlocked && (editable && kind === 'INTAKE' || head.phase === 'APPROVED')">
+      {{ t('关系续证编号（仅受理来源，原证明过期时请先续证再填写）') }}
+      <input v-model.trim="renewal" data-offer-renewal :disabled="busy">
+    </label>
+    <QuoteMappingRenewal v-if="!pending && !legacyBlocked && (editable && kind === 'INTAKE' || head.phase === 'APPROVED')"
+      :head="head" :body="editable ? draft : head.body" :disabled="busy" :selected="renewal"
+      :stage="editable ? 'SAVE' : 'SEAL'" :target="(editable ? id(handoff) : id(head.applicationId)) ?? ''"
+      @select="renewal = $event" />
     <template v-if="pending">
       <p>{{ t('原操作编号') }} <code>{{ pending.key }}</code></p>
       <button type="button" data-offer-recover :disabled="busy" @click="recover">{{ t('查回原操作') }}</button>
@@ -71,13 +79,14 @@ import http from '@/api/http'
 import QuoteDocumentPreview from './QuoteDocumentPreview.vue'
 import QuoteVersionDocument from './QuoteVersionDocument.vue'
 import QuoteAcceptancePanel from './QuoteAcceptancePanel.vue'
+import QuoteMappingRenewal from './QuoteMappingRenewal.vue'
 import type { QuoteBody, QuoteReceipt, QuoteReply } from './formalQuoteContract'
 import { id, revisionOf, same, validBody } from './formalQuoteChecks'
 
 type Copy = { parent: string; version: number; offerKey: string; baseCd: string; staffCd: string }
 type Input = { action: 'SAVE' | 'COPY' | 'SEAL'; quoteId: string; reason: string; body?: QuoteBody | null
-  context?: string | null; copy?: Copy | null; approvalId?: string | null; corrections?: null }
-type Selection = { quoteId: string; ifMatch: string; kind: string; handoffId?: string | null; intakeId?: string | null
+  mappingRenewalId?: string | null; context?: string | null; copy?: Copy | null; approvalId?: string | null; corrections?: null }
+type Selection = { mappingRenewalId?: string | null; quoteId: string; ifMatch: string; kind: string; handoffId?: string | null; intakeId?: string | null
   customer: string; offerKey: string; context: string; expiresAt: string }
 type Control = { quoteId: string; revision: number; versionNo: number; status: string
   digest: string; net: string; currency: string; eTag: string }
@@ -91,6 +100,8 @@ const emit = defineEmits<{ applied: [root: string, offerKey: string] }>()
 const { t } = useI18n()
 const kind = ref('')
 const handoff = ref('')
+const renewal = ref('')
+const proof = () => renewal.value ? { mappingRenewalId: id(renewal.value) } : {}
 const offer = ref('')
 const baseCd = ref(props.head.body.baseCd)
 const staffCd = ref(props.head.body.staffCd)
@@ -123,6 +134,7 @@ const fields = (v: object, ...names: string[]) => !!v && names.every(k =>
 const validId = (a: unknown, b: unknown) => !!id(a) && id(a) === id(b)
 function validInput(input: Input) {
   if (!fields(input, 'action', 'quoteId', 'reason') || !id(input.quoteId) || !string(input.reason) || input.corrections != null) return false
+  if (input.mappingRenewalId != null && (input.action === 'COPY' || !id(input.mappingRenewalId))) return false
   if (input.action === 'SEAL') return fields(input, 'approvalId') && !!id(input.approvalId) && !input.copy && !input.body && !input.context
   if (input.action === 'SAVE') return fields(input, 'body', 'context') && string(input.context) && validBody(input.body!)
     && !!input.body!.customer && !input.copy && !input.approvalId
@@ -152,7 +164,8 @@ function matches(i: Intent, v: Result) {
     && /^(0|[1-9]\d{0,14})(\.\d{1,4})?$/.test(c.net) && c.eTag === '"QTN-CONTROL:' + i.root + ':' + c.versionNo + ':1"'
 }
 function invalidate() { generation++; selected.value = undefined; copy.value = undefined; busy.value = false; message.value = '' }
-watch([kind, handoff, offer, baseCd, staffCd, () => props.draft], invalidate, { deep: true, flush: 'sync' })
+watch([kind, handoff, root, owner, () => props.head.phase], () => { renewal.value = '' }, { flush: 'sync' })
+watch([kind, handoff, renewal, offer, baseCd, staffCd, () => props.draft], invalidate, { deep: true, flush: 'sync' })
 function read() {
   const raw = localStorage.getItem(slot())
   if (!raw) return undefined
@@ -230,20 +243,26 @@ async function lookup() {
   const seq = ++generation
   selected.value = undefined
   const h = kind.value === 'INTAKE' ? id(handoff.value) : null
+  if (renewal.value && !id(renewal.value)) { message.value = '请填写有效的关系续证编号'; return }
   if (kind.value === 'INTAKE' && !h) { message.value = '请填写有效的交接标识'; return }
   busy.value = true
   try {
     const { data } = await http.post<never, QuoteReply<Selection>>(api + '/' + root() + '/lookups',
-      { kind: kind.value, handoffId: h, body: clone(props.draft) }, { headers: headers() })
+      { kind: kind.value, handoffId: h, ...proof(), body: clone(props.draft) }, { headers: headers() })
     if (!current(seq)) return
     if (!fields(data, 'quoteId', 'ifMatch', 'kind', 'customer', 'offerKey', 'context', 'expiresAt') ||
       !validId(data.quoteId, root()) || data.ifMatch !== props.head.eTag || data.kind !== kind.value ||
+      (renewal.value ? !validId(renewal.value, data.mappingRenewalId) : data.mappingRenewalId != null) ||
       !validId(data.customer, props.draft.customer?.id) || data.offerKey !== props.draft.offerKey ||
       !string(data.context) || !(Date.parse(data.expiresAt) > Date.now()) ||
       (h ? !validId(data.handoffId, h) || !string(data.intakeId) : data.handoffId != null || data.intakeId != null)) throw Error()
     selected.value = data
     message.value = ''
-  } catch { if (current(seq)) message.value = '未能核对来源，请重新读取当前稿和客户' }
+  } catch (error) {
+    const r = (error as { response?: Rejection })?.response
+    if (current(seq)) message.value = h && r?.headers?.['cache-control']?.includes('no-store') &&
+      r.data?.code === 'OWNER_PARTICIPANT_UNPROVEN' ? '请核对客户关系，证明已过期时请先续证再填写续证编号' : '未能核对来源，请重新读取当前稿和客户'
+  }
   finally { if (current(seq)) busy.value = false }
 }
 async function preview() {
@@ -284,7 +303,10 @@ const refused: Record<string, string> = {
   ...businessConflicts,
   QUOTE_STALE: '报价已修改，请重新读取当前版',
   QUOTE_CONTEXT_STALE: '选择已过期，请重新核对来源',
-  QUOTE_SOURCE_STALE: '来源已变更，请重新核对并送审',
+  QUOTE_SOURCE_STALE: '来源已变更，请改稿后重新选择来源并送审',
+  QUOTE_SOURCES_REQUIRED: '报价依据已过期或不完整，请改稿后重新选择来源并送审',
+  QUOTE_OWNER_PRICE_MISMATCH: '所选价格已不适用，请改稿后重新选择来源并送审',
+  QUOTE_RATE_CHANGED: '汇率依据已变更，请改稿后重新选择来源并送审',
   QUOTE_ENGINEERING_CHANGED: '工程依据已失效，请改稿并重新送审',
   QUOTE_COMMAND_INVALID: '请求内容无效，请核对报价后再办理',
   PRECONDITION_BODY_MISMATCH: '请求与版本不符，请重新读取报价',
@@ -292,7 +314,7 @@ const refused: Record<string, string> = {
 }
 const retryHints: Record<string, string> = {
   QUOTE_SOURCE_UNAVAILABLE: '来源暂不可用，本次未提交，可按原编号重试或核对后结束',
-  OWNER_PARTICIPANT_UNPROVEN: '请核对客户映射和来源资格，本次未提交，可按原编号重试或核对后结束',
+  OWNER_PARTICIPANT_UNPROVEN: '请核对客户映射和来源资格，本次未提交，可按原编号重试或核对后结束。证明过期请先续证，再选用续证编号',
   AUTHORITY_FENCE_UNAVAILABLE: '请核对服务和写入权限，本次未提交，可按原编号重试或核对后结束',
   BP_SCOPE_READ_ONLY: '当前伙伴范围只读，本次未提交，可按原编号重试或核对后结束',
   RESOURCE_NOT_FOUND: '请核对报价和当前权限，本次未提交，可按原编号重试或核对后结束',
@@ -452,9 +474,12 @@ async function send(i: Intent, seq: number) {
 }
 function save() {
   if (selected.value) void submit({ action: 'SAVE', quoteId: root(), reason: '保存来源',
-    context: selected.value.context, body: clone(props.draft) })
+    ...proof(), context: selected.value.context, body: clone(props.draft) })
 }
-function seal() { void submit({ action: 'SEAL', quoteId: root(), reason: '封存报价', approvalId: props.head.applicationId }) }
+function seal() {
+  if (renewal.value && !id(renewal.value)) { message.value = '请填写有效的关系续证编号'; return }
+  void submit({ action: 'SEAL', quoteId: root(), reason: '封存报价', approvalId: props.head.applicationId, ...proof() })
+}
 function retry() { if (pending.value?.status === 'RETRY') void submit(clone(pending.value.input), clone(pending.value)) }
 </script>
 

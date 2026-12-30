@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using CP6.Core.EFDbContext;
 using CP6.Core.Services.Common;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
@@ -95,7 +96,30 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     [CurrentPermissionPostgresFact]
-    public async Task WP1044_physical_100_ship_30_transit_and_consumed_preserve_signed_legs()
+    public Task WP1044_physical_100_ship_30_transit_and_consumed_preserve_signed_legs() => PhysicalReport(false);
+
+    [CurrentPermissionPostgresFact]
+    public Task WP1045_month_abc_age_transfer_and_original_export() => PhysicalReport(true);
+
+    [CurrentPermissionPostgresFact]
+    public Task WP1045_original_known_excludes_february_pool_from_january_abc() => PhysicalReport(true,"ORIGINAL_KNOWN");
+
+    [CurrentPermissionPostgresFact]
+    public Task WP1045_restated_excludes_february_pool_from_january_abc() => PhysicalReport(true,"RESTATED");
+
+    // 仅批准隔离用例的三池重述用途，不虚构历史限制原件。
+    private sealed class MonthEndUse(Harness h, Guid[] pools, StockRequestedUseV1 use) : IStockRestrictionCutSourceV1
+    {
+        public Task<bool> CanUseAsync(CP6Context db,OperationsAccessV1 reader,StockRequestedUseV1 requested,Guid[] ids,
+            CancellationToken ct) => Task.FromResult(db.CurrentTenantId == h.Tenant && reader.ActorId == h.User &&
+                reader.OwnsContext(db) && ids.SequenceEqual(pools) && requested == use);
+        public Task<bool> CanDiscloseAsync(CP6Context db,OperationsAccessV1 reader,StockNativeSourceHeadV1 head,
+            CancellationToken ct) => Task.FromResult(false);
+        public Task<StockRestrictionCoverageV1[]> ReadAsync(CP6Context db,OperationsAccessV1 reader,
+            StockAvailabilityQuestionV1 question,StockCommittedCutV1 cut,CancellationToken ct) => Task.FromResult<StockRestrictionCoverageV1[]>([]);
+    }
+
+    private async Task PhysicalReport(bool analytics,string? history = null)
     {
         await using var h = await Seed();
         var f = await PhysicalReturnSetup(h, originalRoot:false, quantity:100m);
@@ -110,7 +134,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var dimensions = f.Case.Dimensions;
         var unit = dimensions.BaseUomRef;
         var here = new ReturnStockPlaceV1("LOCATION",warehouse.Id,location.Id);
-        var otherSite = await PhysicalSite(h,"REPORT-SITE");
+        var otherSite = await PhysicalSite(h,analytics ? "REP-W2" : "REPORT-SITE");
         var otherWarehouse = new CP6.Entity.DomainModels.Wms.Warehouse { WarehouseCd="REP-W2", WarehouseName="报表跨仓" };
         var localBin = new CP6.Entity.DomainModels.Wms.Location
             { WarehouseCd="W01", LocationCd="REP-L", AreaCd="A", LocationName="报表同仓" };
@@ -144,7 +168,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 _ => new { clientLineKey = lineId, spans, sourcePlace = here, destination = to, inputQuantity = quantity, sourceUse,
                     reservationMode = "AUTHORIZED_FREE", claimSpends = Array.Empty<object>(), freeIssueAuthority = Ref("free") }
             };
-            var part = new ReturnStockPartV1(lineId,wire,new(source.Producer,lineId,kind),quantity,unit,quantity,unit,
+            var leaf = analytics && kind == "SHIP" ? new ReturnStockOccurrenceV1(source.Producer,"same-shipment",lineId)
+                : new ReturnStockOccurrenceV1(source.Producer,lineId,kind);
+            var part = new ReturnStockPartV1(lineId,wire,leaf,quantity,unit,quantity,unit,
                 allowance,StockPostingBusinessV1.Line(line));
             var manifest = new ReturnStockManifestV1("STK-SOURCE-EXECUTION-1",wire,kind,use.Action,at,
                 [part],basis,new("SIMULATED-SITE",Ref("site"),Ref("site").Digest));
@@ -154,7 +180,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var places = new[] { here, to }.OfType<ReturnStockPlaceV1>().Distinct()
                 .Select(p => new StockPostingPlaceAuthorityV1(p.WarehouseId,p.LocationId,
                     p.WarehouseId == warehouse.Id ? dimensions.SiteId : otherSite,Ref(p.LocationId.ToString("D")))).ToArray();
-            source.Plans.Add(id,new(new(h.Tenant,h.User,ScopeEnvironment,"DEMO",null!,sandbox),plan,
+            source.Plans.Add(id,new(new(h.Tenant,h.User,ScopeEnvironment,analytics ? "REAL" : "DEMO",null!,analytics ? null : sandbox),plan,
                 new(source.Producer,lineId),manifest,input,basis,
                 [new(lineId,dimensions,product,dimensions.Lot.LotCode ?? "",null,allowance,unit,quantity,use,
                     Ref("purpose"),Ref("qa"),"RELEASED",Ref("free"),kind == "ADJUSTMENT" ? Ref("COUNT") : null,[],
@@ -165,20 +191,119 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             return posted.Result;
         }
 
+        var external = new {kind="EXTERNAL",custodyReceiptRef=Ref("external")};
+        if (history != null)
+        {
+            var february = new DateTimeOffset(2025,2,1,0,0,0,TimeSpan.Zero);
+            var cutoff = february.AddTicks(-1);
+            var pools = new List<Guid>();
+            foreach (var (code,shipped) in new[] { ("A","80"),("B","20"),("C",null) })
+            {
+                product = code;
+                dimensions = dimensions with { ProductRef = Ref(code) };
+                expected = [];
+                at = shipped == null ? february : february.AddDays(-2);
+                var received = await Post("RECEIPT","100",here);
+                pools.Add(Assert.Single(received.PoolVersions).PoolId);
+                if (shipped != null)
+                {
+                    at = february.AddDays(-1);
+                    await Post("SHIP",shipped,external,new ReturnStockSpanV1(Assert.Single(received.Roots).RootId,"0",shipped));
+                }
+            }
+            var ids = pools.Order().ToArray();
+            var use = new StockRequestedUseV1("MOVE",dimensions.OriginPurposeRef,null,null);
+            var reader = new StockOperationsService(h.Db,owner,null,new MonthEndUse(h,ids,use));
+            var calendar = Microsoft.Extensions.Options.Options.Create(new AnalyticsCalendarsV1 {
+                Sites = [new(h.Tenant,await PhysicalSite(h,"W01"),"UTC","UTC/1")] });
+            var service = new ReportAnalyticsOwnerV1(h.Db,owner,reader,calendar);
+            var request = ReportInput(ids[0]) with { PoolIds = ids, Definition = "WAREHOUSE_ANALYTICS/2" };
+            if (history == "ORIGINAL_KNOWN")
+            {
+                var original = await service.CreateAsync(Guid.NewGuid(),request);
+                Assert.Equal("100.00000000",original.Analysis!.Months.Single(m => m.Product == "C").Closing);
+                request = request with { OriginalOperationId = original.OperationId };
+            }
+            else
+            {
+                var cut = await reader.CaptureSourceCutAsync(new(Guid.NewGuid(),ids,use,Evaluation:"EFFECTIVE_RESTATED",EffectiveAt:cutoff));
+                request = request with { Context = await service.UseAsync(cut.Manifest.CutId,ids[0]) };
+            }
+            var january = await service.CreateAsync(Guid.NewGuid(),request with { Mode = history, AsOf = cutoff });
+            var analysis = january.Analysis!;
+            var empty = Assert.Single(analysis.Months,m => m.Product == "C");
+            Assert.All(new[] {empty.Opening,empty.Inbound,empty.Outbound,empty.Closing,empty.Returns,empty.TransferNet,empty.Adjustment},
+                n => Assert.Equal("0.00000000",n));
+            Assert.Null(empty.Reason);
+            Assert.DoesNotContain(analysis.Abc,a => a.Product == "C");
+            var ranked = analysis.Abc.Where(a => a.Metric == "QUANTITY").ToArray();
+            Assert.Equal(["A","B"],ranked.Select(a => a.Product));
+            Assert.Equal(["80.00000000","20.00000000"],ranked.Select(a => a.Score));
+            Assert.All(ranked,a => Assert.Equal("100.00000000",a.Denominator));
+            Assert.Equal([1,2],ranked.Select(a => a.Rank));
+            Assert.Equal(["A","C"],ranked.Select(a => a.Grade));
+            Assert.DoesNotContain("INCOMPLETE_DENOMINATOR",analysis.Reasons);
+            return;
+        }
         var root = Assert.Single((await Post("RECEIPT","100",here)).Roots).RootId;
-        await Post("SHIP","30",new {kind="EXTERNAL",custodyReceiptRef=Ref("external")},new ReturnStockSpanV1(root,"0","30"));
-        var reports = new ReportAnalyticsOwnerV1(h.Db,owner,new StockOperationsService(h.Db,owner));
+        if (analytics)
+        {
+            foreach (var (start,end) in new[] { ("0","10"),("10","20"),("20","30") })
+                await Post("SHIP","10",external,new ReturnStockSpanV1(root,start,end));
+        }
+        else await Post("SHIP","30",external,new ReturnStockSpanV1(root,"0","30"));
+        var site = analytics ? await PhysicalSite(h,"W01") : Guid.Empty;
+        var calendars = Microsoft.Extensions.Options.Options.Create(new AnalyticsCalendarsV1 {
+            Sites = [new(h.Tenant,site,"UTC","UTC/1"),new(h.Tenant,otherSite,"America/New_York","NY/1")] });
+        var reports = new ReportAnalyticsOwnerV1(h.Db,owner,new StockOperationsService(h.Db,owner),analytics ? calendars : null);
         var input = ReportInput(Assert.Single(expected).PoolId);
         var first = await reports.CreateAsync(Guid.NewGuid(),input);
         Assert.Equal("70.00000000",first.Rows.Single(r => r.Position == "LOCATION").Quantity);
         Assert.Equal("30.00000000",first.Rows.Single(r => r.Position == "EXTERNAL").Quantity);
+        async Task<JsonElement> AtMonthEnd(AnalyticsPageV1 original)
+        {
+            var before = await h.Db.StockTransactions.CountAsync();
+            var request = original.Request with { Definition = "WAREHOUSE_ANALYTICS/2", Mode = "ORIGINAL_KNOWN",
+                AsOf = at.AddSeconds(1).AddTicks(-1), OriginalOperationId = original.OperationId };
+            var report = await reports.CreateAsync(Guid.NewGuid(),request);
+            Assert.Equal(original.Source.ContentDigest,report.Source.ContentDigest);
+            Assert.Equal(report.Digest,(await reports.ReadAsync(report.OperationId)).Digest);
+            Assert.Equal(before,await h.Db.StockTransactions.CountAsync());
+            var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+            var response = JsonSerializer.SerializeToElement(AnalyticsResponseV1.Create(report),options);
+            var metrics = response.GetProperty("data").GetProperty("analysis");
+            var file = await reports.ExportAsync(Guid.NewGuid(),report.OperationId,"JSON");
+            var bytes = await reports.DownloadAsync(file.OperationId);
+            using var doc = JsonDocument.Parse(bytes);
+            Assert.Equal(metrics.GetRawText(),doc.RootElement.GetProperty("analysis").GetRawText());
+            var csv = await reports.ExportAsync(Guid.NewGuid(),report.OperationId,"CSV");
+            Assert.Contains("END_CUMULATIVE_LE_V1", Encoding.UTF8.GetString(await reports.DownloadAsync(csv.OperationId)));
+            return metrics;
+        }
+        if (analytics)
+        {
+            var metrics = await AtMonthEnd(first);
+            var month = Assert.Single(metrics.GetProperty("months").EnumerateArray());
+            Assert.Equal("0.00000000",month.GetProperty("returns").GetString());
+            Assert.Equal(new[] { "0.00000000","100.00000000","30.00000000","70.00000000" },
+                new[] { "opening","inbound","outbound","closing" }.Select(k => month.GetProperty(k).GetString()));
+            Assert.Equal(2,metrics.GetProperty("abc").GetArrayLength());
+            Assert.All(metrics.GetProperty("abc").EnumerateArray(), a => {
+                Assert.Equal("C",a.GetProperty("grade").GetString());
+                Assert.Equal(a.GetProperty("metric").GetString()=="FREQUENCY" ? "1" : "30.00000000",
+                    a.GetProperty("score").GetString());
+            });
+            var age = Assert.Single(metrics.GetProperty("ranges").EnumerateArray());
+            Assert.Equal("70.00000000",age.GetProperty("quantity").GetString());
+            Assert.Equal("D0_30",age.GetProperty("bucket").GetString());
+        }
         await Post("TRANSIT_DISPATCH","10",new {kind="TRANSIT",transitAccountRef=Ref("transfer")},new ReturnStockSpanV1(root,"30","40"));
         await Post("CONSUME","5",new {kind="CONSUMED",consumptionRef=Ref("consumed")},new ReturnStockSpanV1(root,"40","45"));
         var after = await reports.CreateAsync(Guid.NewGuid(),input);
         Assert.Equal("55.00000000",after.Rows.Single(r => r.Position == "LOCATION").Quantity);
         Assert.Equal("10.00000000",after.Rows.Single(r => r.Position == "TRANSIT").Quantity);
         Assert.Equal("5.00000000",after.Rows.Single(r => r.Position == "CONSUMED").Quantity);
-        Assert.Equal(8,after.Evidence.Count(e => e.Kind == "MOVEMENT"));
+        Assert.Equal(analytics ? 12 : 8,after.Evidence.Count(e => e.Kind == "MOVEMENT"));
         Assert.Equal(first.Digest,(await reports.ReadAsync(first.OperationId)).Digest);
         await Post("ADJUSTMENT","5",here,new ReturnStockSpanV1(root,"45","50"));
         await Post("MOVE","5",new ReturnStockPlaceV1("LOCATION",warehouse.Id,localBin.Id),new ReturnStockSpanV1(root,"50","55"));
@@ -197,6 +322,15 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var all = input with { PoolIds = local.PoolIds.Concat(remote.PoolIds).Order().ToArray() };
         var united = await reports.CreateAsync(Guid.NewGuid(),all);
         Assert.Equal("50.00000000",united.Totals.Single(r => r.Position == "LOCATION").Quantity);
+        if (analytics)
+        {
+            var metrics = await AtMonthEnd(united);
+            var months = metrics.GetProperty("months").EnumerateArray().ToArray();
+            Assert.Equal(50m,months.Sum(m => decimal.Parse(m.GetProperty("closing").GetString()!,System.Globalization.CultureInfo.InvariantCulture)));
+            Assert.Contains(months,m => m.GetProperty("adjustment").GetString() == "-5.00000000");
+            Assert.Equal(50m,metrics.GetProperty("ranges").EnumerateArray()
+                .Sum(r => decimal.Parse(r.GetProperty("quantity").GetString()!,System.Globalization.CultureInfo.InvariantCulture)));
+        }
 
         // 使用真实切点副本构造损坏输入，不改库存原件。转移后源池若仍保留旧区间，两边都不能计数。
         var frozen = await new StockSourceCutStoreV1(h.Db,h.User).Read(united.Source.CutId,default);

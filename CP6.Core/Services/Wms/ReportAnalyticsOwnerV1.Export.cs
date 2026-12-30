@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
 
@@ -8,7 +9,8 @@ namespace CP6.Core.Services.Wms;
 
 public sealed partial class ReportAnalyticsOwnerV1
 {
-    private sealed record ExportIntent(Guid Id, Guid ReportId, string Format, string Digest);
+    private sealed record ExportIntent(Guid Id, Guid ReportId, string Format, string Digest,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReportDefinition = null);
     private sealed record Artifact(AnalyticsExportV1 Receipt, byte[] Bytes);
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
     private static async Task ExportRight(Scope scope, CancellationToken ct) =>
@@ -75,7 +77,7 @@ public sealed partial class ReportAnalyticsOwnerV1
     {
         if (id == Guid.Empty || input.Format is not ("CSV" or "JSON")) throw Bad();
         var snapshot = await Authorized(scope,input.ReportId,ct);
-        return new(id,input.ReportId,input.Format,snapshot.Digest);
+        return new(id,input.ReportId,input.Format,snapshot.Digest,snapshot.Analysis?.Schema);
     }
 
     private async Task<AnalyticsExportV1> Export(Guid key, AnalyticsExportRequestV1? input, CancellationToken ct)
@@ -129,11 +131,13 @@ public sealed partial class ReportAnalyticsOwnerV1
     private static byte[] Render(Snapshot snapshot, string format)
     {
         var data = snapshot.Data;
-        var metadata = new { schema = "analytics.v1", reportId = snapshot.Intent.Id, snapshot.Digest,
+        var metadata = new { schema = snapshot.Analysis == null ? "analytics.v1" : "analytics.v2", reportId = snapshot.Intent.Id, snapshot.Digest,
             snapshot.Intent.Request, snapshot.Source, consistency = VectorOnly, snapshot.Operations.Definition,
             snapshot.Operations.ObservedAt, snapshot.Operations.Cards, data.Totals, data.Reasons };
         if (format == "JSON")
-            return JsonSerializer.SerializeToUtf8Bytes(new { metadata, data.Rows, data.Evidence }, Web);
+            return snapshot.Analysis == null
+                ? JsonSerializer.SerializeToUtf8Bytes(new { metadata, data.Rows, data.Evidence }, Web)
+                : JsonSerializer.SerializeToUtf8Bytes(new { metadata, data.Rows, data.Evidence, snapshot.Analysis }, Web);
         // 查看版使用白名单与文本转义。最后一列是保留原始文本及量义的机器可读 JSON。
         var csv = new StringBuilder("\uFEFF记录,仓库,库位,产品,批次,货主类型,货主编码,单位,单位版,位置,数量,分配量,可用量,可用状态,数量原因,控制原因,金额,币种,金额原因,原值JSON\r\n");
         void Write(params string?[] fields) => csv.AppendJoin(',', fields.Select(CsvText)).Append("\r\n");
@@ -145,6 +149,16 @@ public sealed partial class ReportAnalyticsOwnerV1
                 r.Quantity,r.Allocated,r.Free,r.FreeState,r.QuantityReason,r.ControlReason,r.Value,r.Currency,r.ValueReason,
                 JsonSerializer.Serialize(r,Web));
         foreach (var e in data.Evidence) Metadata("来源",e);
+        if (snapshot.Analysis is { } a)
+        {
+            Metadata("分析定义",new { a.Schema,a.SourceCut,a.SourceDigest,a.AsOf,a.Algorithm,a.IdleDays,
+                a.Period,a.Scope,a.TotalRanges,a.Reasons });
+            foreach (var calendar in a.Calendars) Metadata("站点日历",calendar);
+            foreach (var month in a.Months) Metadata("月报",month);
+            foreach (var item in a.Abc) Metadata("ABC",item);
+            foreach (var range in a.Ranges) Metadata("库龄与呆滞",range);
+            Metadata("桥接健康",a.Bridge);
+        }
         return Encoding.UTF8.GetBytes(csv.ToString());
     }
 }
