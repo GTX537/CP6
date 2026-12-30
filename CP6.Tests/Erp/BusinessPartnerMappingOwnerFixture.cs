@@ -106,6 +106,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         internal readonly ConcurrentQueue<Func<JsonElement, Task<object?>>> ProjectionResponses = new();
         internal Func<int, int>? DeliveryStatus { get; set; }
         internal Func<int, Task<int>>? DelayDelivery { get; set; }
+        internal DateTimeOffset? AccountReadAt { get; set; }
 
         internal Guid Organization => organization;
         internal BusinessPartnerMappingAuthorityBindingV1 Binding(string purpose) => new(tenant, MappingLegal, organization, purpose,
@@ -185,7 +186,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                         result = new
                         {
                             availability = "FOUND", accountId = account, accountCode = selected.Code, accountStatus = selected.Status,
-                            identityBusinessRevision = selected.Revision, immutableIdentity = true, sourceAsOf = MappingInstant(),
+                            identityBusinessRevision = selected.Revision, immutableIdentity = true, sourceAsOf = MappingInstant(AccountReadAt),
                             originalUnpublishedFields = new { internalName = "模拟原件的私有资料", order = new[] { 4, 3, 2 } }
                         };
                     }

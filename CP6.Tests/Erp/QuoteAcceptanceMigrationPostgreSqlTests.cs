@@ -16,7 +16,10 @@ public sealed class QuoteAcceptanceMigrationPostgreSqlTests(TenantManagementPost
     [CurrentPermissionPostgresFact]
     public Task WP0411B_Migration_preserves_each_original_and_grants_only_direct_writers() => VerifyMigration(true);
 
-    private async Task VerifyMigration(bool stop)
+    [CurrentPermissionPostgresFact]
+    public Task WP0411C2_Correction_migration_preserves_history_cuts_and_ACL() => VerifyMigration(true, true);
+
+    private async Task VerifyMigration(bool stop, bool correction = false)
     {
         const string target = "20270106110000_QuoteAcceptanceFactV1";
         var tenant = new TenantContext { CurrentTenantId = Guid.NewGuid() };
@@ -119,7 +122,30 @@ public sealed class QuoteAcceptanceMigrationPostgreSqlTests(TenantManagementPost
                    AND NOT has_table_privilege('{partial}','cp6_quote_v1.active_acceptances','DELETE')
                 """))!);
         }
-        foreach (var name in new[] { "acceptance_plans", "customer_decisions", "acceptance_facts", "active_acceptances" })
+        var tables = new List<string> { "acceptance_plans", "customer_decisions", "acceptance_facts", "active_acceptances" };
+        if (correction)
+        {
+            const string current = "20270108100000_QuoteAcceptanceCorrectionV1";
+            Assert.Contains(current, installed.Database.GetMigrations());
+            before = await Originals();
+            await db.GetService<IMigrator>().MigrateAsync(current);
+            Assert.Equal(before, await Originals());
+            tables.Add("correction_plans");
+            await Query("""
+                INSERT INTO cp6_quote_v1.correction_plans
+                  (tenant_id,quote_id,version_no,decision_id,actor_id,plan_id,kind,knowledge,held,original)
+                SELECT tenant_id,quote_id,version_no,decision_id,actor_id,gen_random_uuid(),'CORRECTION_READ','UNPROVEN',false,original
+                FROM cp6_quote_v1.customer_decisions
+                """);
+            var error = await Assert.ThrowsAsync<Npgsql.PostgresException>(() => Query("""
+                INSERT INTO cp6_quote_v1.correction_plans
+                  (tenant_id,quote_id,version_no,decision_id,actor_id,plan_id,kind,knowledge,held,original)
+                SELECT tenant_id,quote_id,version_no,decision_id,actor_id,gen_random_uuid(),'CORRECTION_READ','PROVEN',false,original
+                FROM cp6_quote_v1.customer_decisions
+                """));
+            Assert.Equal("23514", error.SqlState);
+        }
+        foreach (var name in tables)
         {
             var table = "cp6_quote_v1." + name;
             Assert.False((bool)(await Query($"SELECT has_table_privilege('{partial}','{table}','SELECT,UPDATE')"))!);

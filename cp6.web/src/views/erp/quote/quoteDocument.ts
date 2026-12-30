@@ -119,7 +119,7 @@ export function validCatalog(c: Catalog, root: string, number: number, tag: stri
       && c.templates.some(t => sameTemplate(t, c.latest!.request.template)))
 }
 
-export type IssueInput = { planId: string; template: Template; sha256: string; byteLength: number }
+export type IssueInput = { mappingRenewalId?: string | null; planId: string; template: Template; sha256: string; byteLength: number }
 export type IssuePending = Target & { key: string; stamp: string; input: IssueInput; status: 'UNKNOWN'; sent: true }
 export type IssueAttempt = Target & { commandKey: string; request: IssueInput }
 export type Issued = IssueAttempt & { status: 'ISSUED'; documentId: string; issuedTag: string; issuedAt: string }
@@ -134,9 +134,11 @@ function validBytes(value: Pick<IssueInput, 'byteLength' | 'sha256'>) {
 }
 function validIssue(v: IssueInput) {
   return has(v, 'planId', 'template') && !!id(v.planId) && validBytes(v) && validTemplate(v.template)
+    && (v.mappingRenewalId == null || !!id(v.mappingRenewalId))
 }
 export function sameIssue(a: IssueInput, b: IssueInput) {
   return validIssue(a) && validIssue(b) && validId(a.planId, b.planId) && sameTemplate(a.template, b.template) &&
+    (a.mappingRenewalId == null ? b.mappingRenewalId == null : validId(a.mappingRenewalId, b.mappingRenewalId)) &&
     a.sha256 === b.sha256 && a.byteLength === b.byteLength
 }
 export function validIssuePending(i: IssuePending, stamp: string, root: string, number: number) {

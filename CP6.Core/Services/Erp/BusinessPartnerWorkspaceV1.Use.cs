@@ -31,7 +31,7 @@ public sealed partial class BusinessPartnerWorkspaceV1
 
     internal async Task<QuoteMapping> HoldQuoteMapping(OperationsAccessV1 access, NpgsqlTransaction tx,
         CommercialIntakeService.QuoteSource source, string code, FormalQuoteOwnerV1.PartnerValidation validation, CancellationToken ct,
-        Guid? renewalId = null, Func<Task>? holdPartner = null)
+        Guid? renewalId = null, Func<Task>? holdPartner = null, string renewalAction = "customer.decide")
     {
         var legal = source.Origin.Legal;
         if (mappingAuthority == null || !access.OwnsContext(db) || !access.HoldsWriteFence || validation.Intake != source ||
@@ -39,8 +39,10 @@ public sealed partial class BusinessPartnerWorkspaceV1
         await source.RequireHeld(db, tx, access.ActorId, ct);
         if (renewalId != null)
         {
-            if (renewalId == Guid.Empty || !access.Authorities.Any(a => a.Resource == FormalQuoteOwnerV1.Resource &&
-                a.Action == "customer.decide" && a.Source.SubjectId == access.ActorId) ||
+            bool Granted(string action) => access.Authorities.Any(a => a.Resource == FormalQuoteOwnerV1.Resource &&
+                a.Action == action && a.Source.SubjectId == access.ActorId);
+            if (renewalId == Guid.Empty || renewalAction is not ("edit" or "confirm" or "issue" or "customer.decide") ||
+                !Granted(renewalAction) || renewalAction == "confirm" && !Granted("version.seal") ||
                 !await db.Database.SqlQuery<bool>($"""
                     SELECT main_bp.use_scope_held({Tenant},{legal},false) AND NOT main_bp.use_scope_held({Tenant},{legal},true) AS "Value"
                     """).SingleAsync(ct)) throw BpUseScopeGate.LockUnproven();

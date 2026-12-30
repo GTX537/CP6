@@ -80,7 +80,7 @@ public sealed partial class FormalQuoteOwnerV1
             var cmd = result.Command;
             var use = result.Receipt;
             if (cmd.MappingRenewalId is { } renewal &&
-                (renewal == Guid.Empty || cmd.Action != "ACCEPT" || !result.Origin.IsIntake ||
+                (renewal == Guid.Empty || cmd.Action is not ("ACCEPT" or "ISSUE") || !result.Origin.IsIntake ||
                  use.DependencyRefs.Where(r => r.Purpose == "ACCOUNT_MAPPING_RENEWAL").ToArray() is not [var proof] ||
                  proof.Owner != BusinessPartnerWorkspaceV1.DirectoryOwner || proof.Id != renewal.ToString("D") ||
                  proof.Version != "1" || !Hash(proof.Digest))) throw OriginalUnavailable();
@@ -293,6 +293,9 @@ public sealed partial class FormalQuoteOwnerV1
         if (!access.HoldsWriteFence || command.CommandKey != key || command.UseKey == Guid.Empty ||
             command.EffectId == Guid.Empty || command.VersionNo <= 0 || !Hash(command.SealDigest) ||
             command.Action is not ("ISSUE" or "ACCEPT")) throw Invalid("QUOTE_COMMAND_INVALID", 400);
+        // 只有正式签发的外层事务可为 ISSUE 指定续证。独立伙伴用途保留原边界。
+        if (issue == null && command.Action == "ISSUE" && command.MappingRenewalId != null)
+            throw BpUseScopeGate.Unproven();
         var currentUse = issue?.Current;
         if (currentUse != null && (!inspect || command.Action != "ACCEPT")) throw BpUseScopeGate.Unproven();
         var write = currentUse == null

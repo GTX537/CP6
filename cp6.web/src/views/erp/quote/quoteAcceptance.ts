@@ -202,7 +202,86 @@ export function validCurrent(v: AcceptanceCurrent, head: QuoteReceipt, prior?: A
       !Number.isSafeInteger(v.versionNo) || v.versionNo < 1) return false
   if (v.knowledge === 'UNKNOWN') return v.proof == null && v.observedAt == null && v.status == null && v.controlTag == null && v.fact == null
   return v.knowledge === 'KNOWN' && has(v, 'status', 'controlTag', 'fact', 'proof', 'observedAt') &&
-    v.status === 'ACCEPTED' && v.controlTag === tag(v.quoteId, v.versionNo, 3) && !!v.fact && validFact(v.fact) &&
+    v.status === 'ACCEPTED' && revision(v.controlTag, v.quoteId, v.versionNo) >= 3 && !!v.fact &&
+    v.fact.status === 'PROVEN' && revised(v.fact) && (v.fact.revision > 1 || v.controlTag === tag(v.quoteId, v.versionNo, 3)) &&
     hash(v.proof) && utc(v.observedAt) && (!prior || prior.versionNo !== v.versionNo ||
-      same(v.fact, prior.fact) && Date.parse(v.observedAt) >= Date.parse(prior.recordedAt))
+      (v.fact.revision > 1 ? eq(v.fact.decisionId, prior.decisionId) : same(v.fact, prior.fact)) && Date.parse(v.observedAt) >= Date.parse(prior.recordedAt))
+}
+
+// 更正保留原决定。修订后的事实可处于未证状态，原接受回执仍严格要求首个 PROVEN。
+type RevisedFact = Omit<Fact, 'status'> & { status: 'PROVEN' | 'UNPROVEN' }
+type Effect = 'CURRENT_EVIDENCE_ONLY' | 'CURRENT_EFFECT_WITHDRAWN' | 'RESTORED_CURRENT' | 'HISTORICAL_ONLY'
+type Assessment = { reference: Reference; quoteId: string; versionNo: number; decisionId: string; decisionDigest: string
+  factRevision: number; factDigest: string; finding: 'EVIDENCE_REPLACED' | 'ACCEPTANCE_UNPROVEN'
+  evidence: Evidence | null; customerRevocationAsserted: false; reason: string }
+export type CorrectionRead = { readId: string; assessment: Assessment; fact: RevisedFact; controlTag: string; factTag: string
+  status: string; rootRevision: number; latestSealed: number; stopped: boolean; disputed: boolean; expiresAt: string }
+export type CorrectionPlan = { correctionKey: string; planId: string; read: CorrectionRead; commercialEffect: Effect
+  canApply: boolean; canRestoreCurrent: boolean; expiresAt: string
+  orders: { orderId: string; receiptId: string; allocationId: string; sourceDigest: string }[] }
+export type PendingCorrection = { stamp: string; root: string; key: string; input: CorrectionPlan; sent: true }
+type CorrectionAttempt = { quoteId: string; commandKey: string; ifMatch: string; factIfMatch: string; request: CorrectionPlan }
+export type CorrectionReceipt = CorrectionAttempt & { versionNo: number; fact: RevisedFact; rootRevision: number
+  commercialEffect: Effect; controlTag: string; status: string; customerRevocationAsserted: false
+  eventId: string; recordedAt: string; recordedBy: string; digest: string }
+export type CorrectionCheck = CorrectionAttempt & { knowledge: string; result?: CorrectionReceipt | null; reason?: string | null }
+export const effects = { CURRENT_EVIDENCE_ONLY: '只换证据，当前接受不变', CURRENT_EFFECT_WITHDRAWN: '证据未证，撤下当前效力',
+  RESTORED_CURRENT: '有据恢复当前接受', HISTORICAL_ONLY: '仅更正历史，不恢复当前接受' }
+const positive = (n: number) => Number.isSafeInteger(n) && n > 0
+function revised(f: RevisedFact) {
+  return has(f, 'decisionId', 'revision', 'status', 'evidence', 'digest') && !!id(f.decisionId) && positive(f.revision) &&
+    (f.status === 'PROVEN' || f.status === 'UNPROVEN' && f.revision > 1) && reference(f.evidence) && hash(f.digest)
+}
+export function validAssessment(r: CorrectionRead, head: QuoteReceipt, n: number, decision: string, assessment: string) {
+  if (!has(r, 'readId', 'assessment', 'fact', 'controlTag', 'factTag', 'status', 'rootRevision', 'latestSealed',
+    'stopped', 'disputed', 'expiresAt') || !id(r.readId) || !utc(r.expiresAt) || !positive(r.rootRevision) ||
+    !positive(n) || !positive(r.latestSealed) || r.latestSealed < n || typeof r.stopped !== 'boolean' ||
+    typeof r.disputed !== 'boolean' || !revised(r.fact) || !eq(decision, r.fact.decisionId) ||
+    revision(r.controlTag, head.quoteId, n) < 3 || !['ACCEPTED', 'WITHDRAWN', 'REJECTED'].includes(r.status) ||
+    r.factTag !== '"QTN-ACCEPTANCE-FACT:' + id(decision) + ':' + r.fact.revision + '"') return false
+  const a = r.assessment
+  return has(a, 'reference', 'quoteId', 'versionNo', 'decisionId', 'decisionDigest', 'factRevision', 'factDigest',
+    'finding', 'customerRevocationAsserted', 'reason') && has(a.reference, 'owner', 'purpose', 'id', 'version', 'digest') &&
+    a.reference.owner === 'AcceptanceFactOwner' && a.reference.purpose === 'CORRECTION' && eq(a.reference.id, assessment) &&
+    text(a.reference.version) && hash(a.reference.digest) && eq(a.quoteId, head.quoteId) && a.versionNo === n &&
+    eq(a.decisionId, decision) && hash(a.decisionDigest) && a.factRevision === r.fact.revision && a.factDigest === r.fact.digest &&
+    a.customerRevocationAsserted === false && text(a.reason) && (a.finding === 'ACCEPTANCE_UNPROVEN' && a.evidence == null ||
+      a.finding === 'EVIDENCE_REPLACED' && !!a.evidence && a.evidence.action === 'ACCEPT' && validEvidence(a.evidence, a.quoteId, n))
+}
+export function validCorrection(p: CorrectionPlan, head: QuoteReceipt, original: CorrectionRead, key: string) {
+  const a = original?.assessment
+  if (!a || !validAssessment(original, head, a.versionNo, a.decisionId, a.reference?.id) ||
+      !has(p, 'correctionKey', 'planId', 'read', 'commercialEffect', 'canApply', 'canRestoreCurrent', 'orders', 'expiresAt') ||
+      !validAssessment(p.read, head, a.versionNo, a.decisionId, a.reference.id) || !same(original, p.read) ||
+      !eq(p.correctionKey, key) || !id(p.planId) || !utc(p.expiresAt) || Date.parse(p.expiresAt) > Date.parse(original.expiresAt) ||
+      p.canApply !== true || !Object.hasOwn(effects, p.commercialEffect) || p.canRestoreCurrent !== (p.commercialEffect === 'RESTORED_CURRENT') ||
+      !Array.isArray(p.orders) || new Set(p.orders.map(o => id(o?.orderId))).size !== p.orders.length ||
+      !p.orders.every(o => has(o, 'orderId', 'receiptId', 'allocationId', 'sourceDigest') && !!id(o.orderId) &&
+        !!id(o.receiptId) && !!id(o.allocationId) && hash(o.sourceDigest))) return false
+  if (p.commercialEffect === 'HISTORICAL_ONLY') return true
+  if (original.disputed || original.stopped || original.latestSealed !== a.versionNo) return false
+  return p.commercialEffect === 'CURRENT_EFFECT_WITHDRAWN' ? original.status === 'ACCEPTED' && a.finding === 'ACCEPTANCE_UNPROVEN'
+    : a.finding === 'EVIDENCE_REPLACED' && original.status === (p.canRestoreCurrent ? 'WITHDRAWN' : 'ACCEPTED')
+}
+export function validPendingCorrection(i: PendingCorrection, head: QuoteReceipt) {
+  return has(i, 'stamp', 'root', 'key', 'input', 'sent') && i.sent === true && eq(i.root, head.quoteId) &&
+    text(i.stamp) && i.stamp === quoteOwner(head) && validCorrection(i.input, head, i.input.read, i.key)
+}
+export function correctionMatches(i: PendingCorrection, r: CorrectionAttempt, head: QuoteReceipt) {
+  return validPendingCorrection(i, head) && has(r, 'quoteId', 'commandKey', 'ifMatch', 'factIfMatch', 'request') &&
+    eq(i.root, r.quoteId) && eq(i.key, r.commandKey) && r.ifMatch === i.input.read.controlTag && r.factIfMatch === i.input.read.factTag &&
+    validCorrection(r.request, head, i.input.read, i.key) && same(i.input, r.request)
+}
+export function correctionResult(i: PendingCorrection, r: CorrectionReceipt, head: QuoteReceipt) {
+  if (!correctionMatches(i, r, head) || !has(r, 'versionNo', 'fact', 'rootRevision', 'commercialEffect', 'controlTag', 'status',
+    'customerRevocationAsserted', 'eventId', 'recordedAt', 'recordedBy', 'digest') || !revised(r.fact)) return false
+  const before = i.input.read
+  const a = before.assessment
+  const after = i.input.canRestoreCurrent ? 'ACCEPTED' : i.input.commercialEffect === 'CURRENT_EFFECT_WITHDRAWN' ? 'WITHDRAWN' : before.status
+  return r.versionNo === a.versionNo && eq(r.fact.decisionId, a.decisionId) && r.rootRevision === before.rootRevision + 1 &&
+    r.fact.revision === a.factRevision + 1 && r.fact.status === (a.evidence ? 'PROVEN' : 'UNPROVEN') &&
+    same(r.fact.evidence, a.evidence?.reference ?? before.fact.evidence) && r.commercialEffect === i.input.commercialEffect &&
+    r.status === after && r.controlTag === tag(r.quoteId, r.versionNo, revision(before.controlTag, r.quoteId, r.versionNo) +
+      (before.status === after ? 0 : 1)) && r.customerRevocationAsserted === false && !!id(r.eventId) && utc(r.recordedAt) &&
+    eq(r.recordedBy, head.recoveryScope?.actorId) && hash(r.digest)
 }
