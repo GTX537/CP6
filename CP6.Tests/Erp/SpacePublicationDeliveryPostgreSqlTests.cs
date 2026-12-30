@@ -128,14 +128,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             """;
         await db.ExecuteSqlRawAsync(grants);
         await db.MigrateAsync();
-        Assert.Equal("20270113100000_SpacePublicationActivationV1", (await db.GetAppliedMigrationsAsync()).Last());
+        Assert.Equal("20270114100000_SpacePublicationTransportV1", (await db.GetAppliedMigrationsAsync()).Last());
         Assert.Equal(before, await Originals());
         Assert.True(await db.SqlQueryRaw<bool>("""
             SELECT indisvalid AND indisready AND indrelid='cp6_main_owner_v1.operations'::regclass AS "Value"
             FROM pg_index WHERE indexrelid='cp6_main_owner_v1.space_delivery_history'::regclass
             """).SingleAsync());
         foreach (var table in new[] { "deliveries", "delivery_attempts", "delivery_activations",
-                     "delivery_observations", "delivery_queue" })
+            "delivery_observations", "delivery_queue", "delivery_events" })
         {
             var name = "cp6_space_publication_v1." + table;
             Assert.True(await db.SqlQuery<bool>($"""

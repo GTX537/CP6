@@ -217,12 +217,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
     private static async Task<ApplyWorkerFixture> PrepareExcelCadWorkerApply(AuthenticationApiProcess host, Dictionary<string, string> actor,
         SpaceContext space, SpaceDesignExecution execution, SpaceModelVersion version, SpaceFloorRevision floor,
-        SpaceEditLease editLease, string fileRoot, string signals)
+        SpaceEditLease editLease, string fileRoot, string signals, string? templateCode = null)
     {
         var store = new FileSystemSpaceFileStore(new SpaceFileStorageOptions { RootPath = fileRoot });
         var mappings = new SpaceExcelMappingService(space, execution, new SystemSpaceClock());
         var profile = await mappings.GetProfileAsync(SpaceExcelMappingService.SystemStandardProfileId, 1);
-        var workbook = BuildApplyHierarchyWorkbook(floor.FloorCode, profile.Definition);
+        var workbook = BuildApplyHierarchyWorkbook(floor.FloorCode, profile.Definition, templateCode);
         var request = await SeedExcelCadPreviewReady(space, execution, version, floor, store, profile, workbook);
         var matchPath = $"{SpaceDesignPath}/versions/{version.Id:D}/excel-cad-matches";
         var start = new ExcelCadWriteInput(matchPath, request, Guid.NewGuid().ToString("N"), "Space_Job", HttpStatusCode.Accepted,
@@ -256,10 +256,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         return new(apply.ApplyJobId, apply.CommandBatchId, version.Id, floor.LogicalId, request.ExcelSourceId, confirmation);
     }
 
-    private static byte[] BuildApplyHierarchyWorkbook(string floorCode, SpaceExcelMappingDefinitionDto definition)
+    private static byte[] BuildApplyHierarchyWorkbook(string floorCode, SpaceExcelMappingDefinitionDto definition,
+        string? templateCode = null)
     {
         using var original = new MemoryStream(BuildExcelCadWorkbook(floorCode, definition));
         using var workbook = new XLWorkbook(original);
+        if (templateCode != null)
+            Put("Racks", new Dictionary<string, string> { ["RackTemplateCode"] = templateCode });
         Put("RackLevels", new Dictionary<string, string>
         {
             ["RackCode"] = "R-001", ["LevelNo"] = "1", ["BottomZMm"] = "0", ["ClearHeightMm"] = "1000",

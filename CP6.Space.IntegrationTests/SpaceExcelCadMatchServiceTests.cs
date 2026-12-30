@@ -154,7 +154,7 @@ public sealed class SpaceExcelCadMatchServiceTests
             fixture.Context,
             new FileServiceProvider(fixture.Files),
             new FixedWorkbookReader(fixture.Workbook),
-            new FixedMappingService(fixture.Profile));
+            fixture.Mappings);
         var execution = new SpaceJobStepExecution(
             lease,
             1,
@@ -237,7 +237,7 @@ public sealed class SpaceExcelCadMatchServiceTests
             fixture.Context,
             new FileServiceProvider(fixture.Files),
             new FixedWorkbookReader(fixture.Workbook),
-            new FixedMappingService(fixture.Profile),
+            fixture.Mappings,
             new FixedClock());
         var execution = new SpaceJobStepExecution(
             lease,
@@ -302,7 +302,7 @@ public sealed class SpaceExcelCadMatchServiceTests
             fixture.Context,
             new FileServiceProvider(fixture.Files),
             new FixedWorkbookReader(fixture.Workbook),
-            new FixedMappingService(fixture.Profile),
+            fixture.Mappings,
             new FixedClock());
         var output = await executor.ExecuteAsync(new SpaceJobStepExecution(
             lease,
@@ -468,7 +468,7 @@ public sealed class SpaceExcelCadMatchServiceTests
             fixture.Context,
             new FileServiceProvider(fixture.Files),
             new FixedWorkbookReader(fixture.Workbook),
-            new FixedMappingService(fixture.Profile),
+            fixture.Mappings,
             new FixedClock());
 
         var error = await Assert.ThrowsAsync<SpaceJobProcessingException>(() =>
@@ -491,18 +491,7 @@ public sealed class SpaceExcelCadMatchServiceTests
     [Fact]
     public async Task Confirmed_apply_persists_hierarchy_and_pins_tenant_template_version()
     {
-        var original = await CreateFixtureAsync();
-        await using var fixture = original with
-        {
-            Profile = original.Profile with
-            {
-                Definition = ExcelDefinition(
-                    "Racks",
-                    "RackLevels",
-                    "Locations"),
-            },
-            Workbook = HierarchyExcelWorkbook(),
-        };
+        await using var fixture = await CreateFixtureAsync(HierarchyExcelWorkbook());
         var tenantId = fixture.Context.CurrentTenantId;
         var actorId = Guid.NewGuid();
         var systemAsset = SpaceAsset.CreateSystem(
@@ -573,7 +562,7 @@ public sealed class SpaceExcelCadMatchServiceTests
             fixture.Context,
             new FileServiceProvider(fixture.Files),
             new FixedWorkbookReader(fixture.Workbook),
-            new FixedMappingService(fixture.Profile),
+            fixture.Mappings,
             new FixedClock());
         var execution = new SpaceJobStepExecution(
             lease,
@@ -613,18 +602,7 @@ public sealed class SpaceExcelCadMatchServiceTests
     [Fact]
     public async Task Confirmed_apply_updates_children_and_disables_omitted_authoritative_rows()
     {
-        var original = await CreateFixtureAsync();
-        await using var fixture = original with
-        {
-            Profile = original.Profile with
-            {
-                Definition = ExcelDefinition(
-                    "Racks",
-                    "RackLevels",
-                    "Locations"),
-            },
-            Workbook = SingleChildHierarchyExcelWorkbook(),
-        };
+        await using var fixture = await CreateFixtureAsync(SingleChildHierarchyExcelWorkbook());
         var tenantId = fixture.Context.CurrentTenantId;
         var floor = await fixture.Context.FloorRevisions.SingleAsync();
         var zone = await fixture.Context.ZoneRevisions.SingleAsync();
@@ -711,7 +689,7 @@ public sealed class SpaceExcelCadMatchServiceTests
             fixture.Context,
             new FileServiceProvider(fixture.Files),
             new FixedWorkbookReader(fixture.Workbook),
-            new FixedMappingService(fixture.Profile),
+            fixture.Mappings,
             new FixedClock());
 
         await executor.ExecuteAsync(new SpaceJobStepExecution(
@@ -743,20 +721,7 @@ public sealed class SpaceExcelCadMatchServiceTests
     [Fact]
     public async Task Confirmed_apply_persists_location_types_bindings_and_design_attributes()
     {
-        var original = await CreateFixtureAsync();
-        await using var fixture = original with
-        {
-            Profile = original.Profile with
-            {
-                Definition = ExcelDefinition(
-                    "Racks",
-                    "RackLevels",
-                    "Locations",
-                    "Bindings",
-                    "Attributes"),
-            },
-            Workbook = MetadataExcelWorkbook(),
-        };
+        await using var fixture = await CreateFixtureAsync(MetadataExcelWorkbook());
         var match = await ProduceSucceededMatchAsync(
             fixture,
             "metadata-match");
@@ -778,7 +743,7 @@ public sealed class SpaceExcelCadMatchServiceTests
                     "cp6-wms-v1",
                     "WH-01")),
             new FixedWorkbookReader(fixture.Workbook),
-            new FixedMappingService(fixture.Profile),
+            fixture.Mappings,
             new FixedClock());
         var execution = new SpaceJobStepExecution(
             lease,
@@ -902,20 +867,7 @@ public sealed class SpaceExcelCadMatchServiceTests
     [Fact]
     public async Task Confirmed_apply_updates_and_removes_omitted_metadata_rows()
     {
-        var original = await CreateFixtureAsync();
-        await using var fixture = original with
-        {
-            Profile = original.Profile with
-            {
-                Definition = ExcelDefinition(
-                    "Racks",
-                    "RackLevels",
-                    "Locations",
-                    "Bindings",
-                    "Attributes"),
-            },
-            Workbook = SingleMetadataExcelWorkbook(),
-        };
+        await using var fixture = await CreateFixtureAsync(SingleMetadataExcelWorkbook());
         var tenantId = fixture.Context.CurrentTenantId;
         var floor = await fixture.Context.FloorRevisions.SingleAsync();
         var zone = await fixture.Context.ZoneRevisions.SingleAsync();
@@ -1030,7 +982,7 @@ public sealed class SpaceExcelCadMatchServiceTests
                     "cp6-wms-v1",
                     "WH-01")),
             new FixedWorkbookReader(fixture.Workbook),
-            new FixedMappingService(fixture.Profile),
+            fixture.Mappings,
             new FixedClock());
 
         await executor.ExecuteAsync(new SpaceJobStepExecution(
@@ -1071,20 +1023,7 @@ public sealed class SpaceExcelCadMatchServiceTests
     [Fact]
     public async Task Confirmed_apply_rejects_non_authoritative_warehouse_binding()
     {
-        var original = await CreateFixtureAsync();
-        await using var fixture = original with
-        {
-            Profile = original.Profile with
-            {
-                Definition = ExcelDefinition(
-                    "Racks",
-                    "RackLevels",
-                    "Locations",
-                    "Bindings",
-                    "Attributes"),
-            },
-            Workbook = MetadataExcelWorkbook(),
-        };
+        await using var fixture = await CreateFixtureAsync(MetadataExcelWorkbook());
         var match = await ProduceSucceededMatchAsync(
             fixture,
             "wrong-warehouse-match");
@@ -1106,7 +1045,7 @@ public sealed class SpaceExcelCadMatchServiceTests
                     "cp6-wms-v1",
                     "OTHER-WAREHOUSE")),
             new FixedWorkbookReader(fixture.Workbook),
-            new FixedMappingService(fixture.Profile),
+            fixture.Mappings,
             new FixedClock());
 
         var error = await Assert.ThrowsAsync<SpaceJobProcessingException>(() =>
@@ -1146,7 +1085,7 @@ public sealed class SpaceExcelCadMatchServiceTests
             fixture.Context,
             new FileServiceProvider(fixture.Files),
             new FixedWorkbookReader(fixture.Workbook),
-            new FixedMappingService(fixture.Profile),
+            fixture.Mappings,
             new FixedClock());
 
         var error = await Assert.ThrowsAsync<SpaceJobProcessingException>(() =>
@@ -1179,7 +1118,7 @@ public sealed class SpaceExcelCadMatchServiceTests
             fixture.Context,
             new FileServiceProvider(fixture.Files),
             new FixedWorkbookReader(fixture.Workbook),
-            new FixedMappingService(fixture.Profile));
+            fixture.Mappings);
         var output = await executor.ExecuteAsync(new SpaceJobStepExecution(
             lease,
             1,
@@ -1247,7 +1186,7 @@ public sealed class SpaceExcelCadMatchServiceTests
             job.RowVersion);
     }
 
-    private static async Task<Fixture> CreateFixtureAsync()
+    private static async Task<Fixture> CreateFixtureAsync(SpaceExcelWorkbookData? input = null)
     {
         var tenantId = Guid.NewGuid();
         var execution = new TestExecutionContext(tenantId, Guid.NewGuid());
@@ -1296,11 +1235,12 @@ public sealed class SpaceExcelCadMatchServiceTests
             SpaceSourceType.Excel,
             excelFile,
             "racks.xlsx");
-        var mappingProfileId = Guid.NewGuid();
+        var mappings = new SpaceExcelMappingService(context, execution, new FixedClock());
+        var excelProfile = await mappings.GetProfileAsync(SpaceExcelMappingService.SystemStandardProfileId, 1);
         excel.ConfigureImport(
             SpaceExcelPreflightJobProcessor.Version,
-            mappingProfileId,
-            1,
+            excelProfile.Id,
+            excelProfile.Version,
             null,
             null,
             null);
@@ -1343,9 +1283,9 @@ public sealed class SpaceExcelCadMatchServiceTests
             1,
             version.Id,
             excel.Id,
-            mappingProfileId,
-            1,
-            new string('d', 64));
+            excelProfile.Id,
+            excelProfile.Version,
+            excelProfile.DefinitionHash);
         var preflight = SucceededJob(
             context, tenantId,
             execution.ActorId,
@@ -1431,21 +1371,11 @@ public sealed class SpaceExcelCadMatchServiceTests
             "Z1",
             0,
             "Zone 1");
-        var excelDefinition = ExcelDefinition();
-        var excelProfile = new SpaceExcelMappingProfileDto(
-            mappingProfileId,
-            "Authoritative match test",
-            "Tenant",
-            1,
-            false,
-            preflightPayload.MappingDefinitionHash,
-            excelDefinition,
-            null,
-            null,
-            null,
-            null,
-            null);
-        var workbook = ExcelWorkbook();
+        // 标准映射覆盖五张工作表。没有业务行的表也提供真实表头。
+        var sheets = (input ?? ExcelWorkbook()).Sheets.ToDictionary(x => x.Name);
+        var workbook = new SpaceExcelWorkbookData(excelProfile.Definition.Sheets
+            .Select(sheet => sheets.TryGetValue(sheet.SourceSheet, out var data) ? data : Sheet(sheet.SourceSheet))
+            .ToArray());
         var files = new MemoryFileStore();
         files.Seed(excelFile.StorageKey, excelBytes);
         files.Seed(cadFile.StorageKey, cadBytes);
@@ -1478,7 +1408,7 @@ public sealed class SpaceExcelCadMatchServiceTests
             context,
             execution,
             new AllowAccess(),
-            new FileServiceProvider(files),
+            new FileServiceProvider(files, new FixedBindingAuthorityResolver("cp6-wms-v1", "WH-01")),
             new FixedClock());
         return new Fixture(
             context,
@@ -1493,7 +1423,7 @@ public sealed class SpaceExcelCadMatchServiceTests
             service,
             applyService,
             files,
-            excelProfile,
+            mappings,
             workbook,
             execution.ActorId,
             clientInstanceId,
@@ -1688,36 +1618,6 @@ public sealed class SpaceExcelCadMatchServiceTests
             preview,
             diagnostics);
     }
-
-    private static SpaceExcelMappingDefinitionDto ExcelDefinition(
-        params string[] sheets) => new(
-        SpaceExcelTargetCatalog.MappingSchemaVersion,
-        "Ignore",
-        "Reject",
-        "Reject",
-        sheets.Select(sheet => new SpaceExcelSheetMappingDto(
-            sheet,
-            sheet,
-            "Exact",
-            1,
-            2,
-            SpaceExcelTargetCatalog.ForSheet(sheet)
-                .Select(field => new SpaceExcelColumnMappingDto(
-                    field.Field,
-                    field.Field,
-                    null,
-                    field.DataType,
-                    null,
-                    null,
-                    field.IsBusinessKey,
-                    field.ReferenceTarget,
-                    [],
-                    null))
-                .ToArray()))
-            .ToArray());
-
-    private static SpaceExcelMappingDefinitionDto ExcelDefinition() =>
-        ExcelDefinition("Racks");
 
     private static SpaceExcelWorkbookData ExcelWorkbook()
     {
@@ -2045,30 +1945,6 @@ public sealed class SpaceExcelCadMatchServiceTests
             Task.FromResult(workbook);
     }
 
-    private sealed class FixedMappingService(SpaceExcelMappingProfileDto profile) :
-        ISpaceExcelMappingService
-    {
-        public Task<IReadOnlyList<SpaceExcelMappingProfileDto>> GetProfilesAsync(
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<SpaceExcelMappingProfileDto>>([profile]);
-
-        public Task<SpaceExcelMappingProfileDto> GetProfileAsync(
-            Guid profileId,
-            int? version = null,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult(profile);
-
-        public SpaceExcelMappingPreviewDto Preview(
-            PreviewSpaceExcelMappingRequest request) =>
-            throw new NotSupportedException();
-
-        public Task<SaveSpaceExcelMappingProfileResponse> SaveProfileAsync(
-            SaveSpaceExcelMappingProfileRequest request,
-            string idempotencyKey,
-            CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-    }
-
     private sealed class MemoryFileStore :
         ISpaceFileStore,
         ISpaceQuarantineStore
@@ -2190,7 +2066,7 @@ public sealed class SpaceExcelCadMatchServiceTests
         SpaceExcelCadMatchService Service,
         SpaceExcelCadApplyService ApplyService,
         MemoryFileStore Files,
-        SpaceExcelMappingProfileDto Profile,
+        ISpaceExcelMappingService Mappings,
         SpaceExcelWorkbookData Workbook,
         Guid ActorId,
         Guid ClientInstanceId,
