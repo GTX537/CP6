@@ -21,7 +21,13 @@ public sealed record PublicationDeliveryResult(Guid PublicationId, Guid TargetId
 {
     public string OperationKind => "SOURCE_DELIVER";
     public string TargetKey => SpacePublicationParticipant.DeliveryKey(PublicationId, TargetId);
-    public string WmsAdoption => "UNKNOWN";
+    public long ExpectedAttemptRevision => AttemptRevision;
+    public SpaceAdoptionViewV1? WmsResult { get; init; }
+    public string WmsAdoption => WmsResult?.Check == "PARTIAL_LEGACY" ? "PARTIAL_LEGACY" : WmsResult?.State ?? "UNKNOWN";
+    public string? ErrorCode { get; init; }
+    public bool OriginalResultAvailable => WmsResult != null && ErrorCode == null;
+    public string[] AllowedSteps => TransportState is "UNKNOWN" or "RECEIVED" &&
+        WmsResult?.PostCommit is not ("CONFIRMED" or "RELEASED") ? ["QUERY_ORIGINAL"] : [];
     public string SemanticVersion => "wms-intent-v1";
     [JsonIgnore] public bool NewlyQueued { get; init; }
 }

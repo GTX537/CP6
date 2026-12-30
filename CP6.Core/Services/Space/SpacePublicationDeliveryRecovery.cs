@@ -188,7 +188,7 @@ public sealed partial class SpacePublicationParticipant
             throw Hidden();
         }
         if (attempt.Publication != address.Publication || attempt.Target != address.Target) throw Unavailable();
-        return await RecoverDeliveryAsync(site, model, version, attempt, ct);
+        return await CurrentTransportAsync(await RecoverDeliveryAsync(site, model, version, attempt, ct), ct);
     }
 
     private async Task<PublicationDeliveryResult> RecoverDeliveryAsync(Guid site, Guid model, Guid version,

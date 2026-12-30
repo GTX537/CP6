@@ -92,7 +92,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var before = await Hashes();
         Assert.Equal(3, before.Length);
         await db.MigrateAsync();
-        Assert.Equal("20270113100000_SpacePublicationActivationV1", (await db.GetAppliedMigrationsAsync()).Last());
+        Assert.Equal("20270114100000_SpacePublicationTransportV1", (await db.GetAppliedMigrationsAsync()).Last());
         Assert.Equal(before, await Hashes());
         Assert.Equal(0, await QueuedCount(f));
         Assert.Equal("23514", (await Assert.ThrowsAsync<PostgresException>(() => db.ExecuteSqlInterpolatedAsync($"""
@@ -372,7 +372,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             plan.AdapterId, "legacy", plan.PlanHash, f.H.User, null, null, "{}", DateTime.UtcNow, Guid.NewGuid());
         f.Space.AddRange(plan, attempt);
         await f.Space.SaveChangesAsync();
-        await MissingDeliveryOriginal(() => Activate(s));
+        Assert.Equal("SOURCE_DELIVERY_LEGACY_BUSY", (await Assert.ThrowsAsync<SpaceProblemException>(() => Activate(s))).Code);
         Assert.Equal(0, s.Owner.Locks);
         await f.Space.Database.ExecuteSqlInterpolatedAsync($"""
             UPDATE public."Space_PublishAttempt" SET "OwnsPublishSlot"=false,"Status"=6 WHERE "Id"={attempt.Id};
@@ -381,7 +381,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             VALUES({f.H.Tenant},{s.Approval.Body.Binding.EnvironmentId},'SITE',{Guid.NewGuid()},{Guid.NewGuid()},
                 {Guid.NewGuid()},'PREPARED',true,false,{new byte[] { 1 }})
             """);
-        await MissingDeliveryOriginal(() => Activate(s));
+        Assert.Equal("SOURCE_DELIVERY_WAREHOUSE_BLOCKED", (await Assert.ThrowsAsync<SpaceProblemException>(() => Activate(s))).Code);
         Assert.Equal(0, s.Owner.Locks);
         Assert.Equal(0, await QueuedCount(f));
         Assert.Equal("1/1/1", await DeliveryCounts(f));
@@ -436,7 +436,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     [CurrentPermissionPostgresFact]
-    public async Task SpaceDelivery_B2_model_revision_drift_prevents_activation_even_with_same_current()
+    public async Task SpaceDelivery_B2_model_row_change_alone_preserves_the_frozen_binding()
     {
         await using var f = await PrepareSeal(advanceLegacy: true);
         var s = await PrepareAuthority(f);
@@ -444,7 +444,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await f.H.Db.Database.ExecuteSqlRawAsync("""
             UPDATE public."Space_Model" SET "CurrentPublishedVersionId"="CurrentPublishedVersionId"
             """);
-        await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => s.Authorize());
+        Assert.Equal(s.Approval.Decision, (await s.Authorize()).Decision);
         Assert.Equal("1/1/1", await DeliveryCounts(f));
     }
 

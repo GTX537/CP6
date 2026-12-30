@@ -1,4 +1,5 @@
 using System.Text.Json;
+using CP6.Core.Services.Erp;
 using CP6.Core.Services.Wms;
 using Microsoft.EntityFrameworkCore;
 using static CP6.Core.Services.Integration.MainOwnerOperationJournalV1;
@@ -23,7 +24,6 @@ public sealed partial class SpacePublicationParticipant
               WHERE m."TenantId"={Tenant} AND m."SiteId"={d.SiteId} AND m."Id"={d.ModelId} AND v."Id"={d.VersionId}
                 AND NOT m."IsDeleted" AND NOT v."IsDeleted" AND m."Mode"=1 AND m."CutoverState"=5
                 AND m."CurrentPublishedVersionId" IS NOT DISTINCT FROM {seal.PreviousCurrent}
-                AND encode(m."RowVersion",'base64')={seal.SealedModelRevision}
                 AND v."Purpose"=0 AND v."Status"=2 AND v."ContentRevision"={seal.ContentRevision}
                 AND v."ContentHash"={seal.ContentHash} AND v."ValidatedHash"=v."ContentHash"
                 AND v."RuleSetVersion"={d.RuleSetVersion} AND v."WmsCapabilityHash"={d.CapabilityHash}
@@ -33,7 +33,7 @@ public sealed partial class SpacePublicationParticipant
                 AND b.validated_hash=v."ValidatedHash" AND b.rules=v."RuleSetVersion" AND b.capability_hash=v."WmsCapabilityHash"
                 AND b.previous_current IS NOT DISTINCT FROM m."CurrentPublishedVersionId"
                 AND b.recorded_xact<>pg_current_xact_id()) AS "Value"
-            """).SingleAsync(ct)) throw Unproven();
+            """).SingleAsync(ct)) throw new OrderPriceCorrectionException("SOURCE_DELIVERY_REVISION_STALE", 412);
     }
 
     private async Task RequireDeliveryWritersAsync(DeliveryMaterial material, CancellationToken ct)
@@ -55,12 +55,17 @@ public sealed partial class SpacePublicationParticipant
                 AND (a."OwnsPublishSlot" OR a."Status" NOT IN (5,6)
                   OR EXISTS(SELECT FROM public."Space_PublishBatch" b WHERE b."TenantId"=a."TenantId"
                       AND b."AttemptId"=a."Id" AND b."Status" IN (1,4,5)))
-              UNION ALL SELECT FROM cp6_space_bin_v1.protections g
+              ) AS "Value"
+            """).SingleAsync(ct)) throw new OrderPriceCorrectionException("SOURCE_DELIVERY_LEGACY_BUSY", 409);
+        if (await db.Database.SqlQuery<bool>($"""
+              SELECT EXISTS(SELECT FROM cp6_space_bin_v1.protections g
                 WHERE g.tenant_id={Tenant} AND g.warehouse_id={warehouse}
                   AND (g.epoch<>1 OR g.binding<>{JsonSerializer.Serialize(binding)}::jsonb
                     OR g.recorded_xact=pg_current_xact_id())) AS "Value"
-            """).SingleAsync(ct) || !await new FeatureGate(db, scope.EnvironmentId).Installed(ct) ||
-            await FeatureGate.Blocks(db, code, true, ct) || await FeatureGate.Blocks(db, code, false, ct)) throw Unproven();
+            """).SingleAsync(ct)) throw new OrderPriceCorrectionException("SOURCE_DELIVERY_WRITER_BUSY", 409);
+        if (!await new FeatureGate(db, scope.EnvironmentId).Installed(ct) ||
+            await FeatureGate.Blocks(db, code, true, ct) || await FeatureGate.Blocks(db, code, false, ct))
+            throw new OrderPriceCorrectionException("SOURCE_DELIVERY_WAREHOUSE_BLOCKED", 409);
     }
 
     private async Task HoldDeliveryHeadAsync(Guid delivery, CancellationToken ct)

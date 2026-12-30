@@ -1,5 +1,63 @@
 # WP13-09 固定空间交付
 
+## 乙三原字节运输和仓库原结果
+
+本段基线为 Main `96a9db95e14c2b00875754ebf6623e0f2b54e22d`（#1597）。以下说明优先于乙二及更早的历史记录。正式宿主仍未提供 SOURCE_DELIVER 独立签发、撤销和执行保护，未注册可发送服务。不能用封存票、测试提供方、手填的引用或 OA 结果代替。只有隔离库装配了内部运输入口。整卡尚未完成。
+
+### 哪一份结果可以使用
+
+| 入口或阶段 | 可证事实和下一步 |
+|---|---|
+| POST publications/{id}/deliveries、GET operations/lookup | 沿原请求和读门回不可变决定。旧键仍是 HOLD_OWNER_GATE，激活键仍是 QUEUED。普通后继草稿引起的模型行戳变化不影响该份封存。仍核正式指针、封存版内容和绑定、源前驱、原 cut、控制与重叠写者。正式版或前驱变化分别答 SOURCE_DELIVERY_REVISION_STALE、SOURCE_DELIVERY_PREDECESSOR_STALE。旧发布、仓库写者与控制阻断分别答 SOURCE_DELIVERY_LEGACY_BUSY、SOURCE_DELIVERY_WRITER_BUSY、SOURCE_DELIVERY_WAREHOUSE_BLOCKED。 |
+| PublicationDeliveryTransport.DispatchAsync | 以已提交的 attemptId 和 expectedAttemptRevision 选择唯一队头。持有原始交付批准及撤销围栏，到提交前复核。先提交 CLAIM 并从队列排除，状态为 UNKNOWN，之后才分块调用 WMS ReceiveAsync。默认每块 65,536 字节，序号从 1 到总块数。整个请求共用原 WarehouseId、OperationId、PrecheckId、Alias、RawSha 和原字节长度。核整包 SHA 后只收一次。 |
+| 暂停、续批和停止 | 排队后原授权缺失、变更、撤销或过期，未认领时记 PAUSED 和 SOURCE_DELIVERY_AUTHORIZATION_INVALID。其余可判明的阻断保留具体原因。RenewAsync 要求原请求人、当前写权、同意图及定位、明确指定另一份有效批准并重核整目标。StopAsync 只允许有权原请求人明确停止未认领的原尝试。没有隐式换票或换槽。认领后两者均失效。 |
+| QueryOriginalAsync | WMS 按原仓库及运输号查 DeliveryAsync，按该号确定的 Canonical 查 PrecheckAsync。有原仓库命令时走 OperationAsync，未带号时只从当前仓库主体自己的已提交登记找原 ADOPT 或 ABANDON。未查到、不再可读或原件不符均不能确认无效果。Space 从不提交 ADOPT、ABANDON、保护、确认或释放命令。 |
+| GET deliveries/{id} | 在原交付读门内按激活、后续事件和对应 Main 日志回读最新可证状态。attemptRevision 和 expectedAttemptRevision 随事件递增，原 attemptId 不变。originalResultAvailable 表示本次可核原结果。errorCode 区分失败，wmsResult 保留上次可证的 WMS 原文对象。未明只列 QUERY_ORIGINAL。原 Owner 没有出具允许无效果重发的证明，因此不列 REDISPATCH_SAME_CONTENT。412 必须重新选择。 |
+| 运输、采用和后续 | RECEIVED 单独表示收件。OPEN、PREPARING、READY 保留原阶段，PARTIAL_LEGACY 单列。只有完整 APPLIED 能报采用，CONFIRM_PENDING 只等原仓库确认。SEALED_NO_EFFECT 要有原封闭证明，RELEASE_PENDING 单列。当前 WMS 决定表只含 APPLIED 和 SEALED_NO_EFFECT，无可据以填 REJECTED 的确定业务拒绝。403、查无、超时和断档均不生成拒绝或新键。迟到结果不能覆盖新修订，已证采用不得倒退。 |
+
+**跨 Owner 核验。** Space 保留原封存快照、生产者请求与意图、清单与完整成员摘要，复用原 WMS `wms-intent-v1` 语义。WMS 将运输表、收件日志、原信封、原前检和计划按仓库、站点、目标定义、来源、完整成员、依赖、映射、前驱、摘要逐一比对。核执行意图、原命令、决定日志、保护引用、Canonical 和 ExecutionId。引用必须符合对应 Owner、非空 ID、规范版本和摘要。采用回执以 WMS-MASTER-01 为权威，原顺序逐行核 SourceId、LocationId、Mapping 操作号、Action、Effect、LocationEtag、BinDigest、NativeDigest，重算 WriteSetDigest 和引用摘要。用同次批次的 members.actual、native、result 及映射基准复核，目录后续变化不改原回执。缺项、改写或序号矛盾不采用。前端显示、resume 与刷新留丙段。
+
+仓库命令原文由 WMS 的本人原号查询负责披露。交付观察内部保留核验依据，Space 交付 GET 返回的 wmsResult 不携带 Command 原文。读者仍能核对整组计划、写集、回执、确认或封闭状态。
+
+### 乙三逐入口权限和锁次序
+
+以下增量与后文「事务与权限清单」「乙一内部入口的权限与锁序」「乙二权限与锁序」合并使用。每个模式须 USAGE，读取须 SELECT，行锁和表锁须相应 UPDATE，调用函数须 EXECUTE。发送和观察是内部调用，没有独立 HTTP、客户端身份头或新的权限反射豁免。
+
+| 入口 | 从宿主到提交的顺序及增量 |
+|---|---|
+| 两个 GET 和同键 POST | PrivacyRestoreAdmissionMiddlewareV1 的 pg_catalog、恢复标记条件权限 → 原会话、租户和 IAM → 仅 POST 强制审计 Started → Space Serializable 范围、模型、站点及封存原件 → 原槽、尝试、激活、观察与 Main 日志。仅 GET deliveries 的已排队尝试另读 delivery_events，已有仓库结果还通过 Location/query、Warehouse/query 全仓读门，核原 definitions、物理站点、锚点及实际 L。最后重核权限、会话，POST 再写强制结束事件。恢复身份条件权限不授普通角色。审计故障答复和原号恢复见后文。 |
+| 新键 POST | 同一宿主准入与审计。写入前后继续按乙二「无来源的新键」「配置可信来源的新键」「写者和控制状态」「授权与提交」的完整顺序。仅改变模型行戳判断和阻断原因。没有新 DTO 字段或路由。 |
+| 认领与续批 | Main Owner ReadCommitted，认证根、PhysicalSite 公共图及权限 → 原请求人、已提交尝试 → 租户 Target 咨询锁、模型及版本 FOR UPDATE、heads.lock_xact → 封存、每个 source_refs 与来源观察、原操作 → 完整原前检、前驱、目录、保护与旧写者表 SHARE、控制、未决依赖 → 交付头咨询锁及版本重读 → 批准和撤销围栏 FOR SHARE → 事件、日志、当前性和有效窗末检。提交并释放后才允许外呼。没有来源时不发出。 |
+| 停止、查询选择和追加观察 | 独立 PhysicalSite 写根，原动作和原请求人、已提交激活、原仓库读域与定义 → 原交付头 → 重新核事件和修订。查询选择不写业务结果。观察只追加在仍匹配的头上。实际写入与原操作在提交前核实。未进入 HTTP 审计，使用 cp6_main_owner_v1.operations 的当前事务审计。 |
+| WMS 接收和原号查询 | 各走独立 Location 原生事务，认证根、公用图、当前主体、仓库全读域及 Scope。Location 图用后文 PhysicalSite 图去掉 T_PlateMoldStock、T_WebBusinessPartner、T_PlateMold，写时业务及主数据表均 SHARE ROW EXCLUSIVE，读时均 SHARE。写入才取 Scope 租约，environment 只 SELECT，fences 的 WF_AUTH 行 FOR UPDATE。原接收及采用动作、EI、外部证明和内层函数见乙一。只有 WMS 主体办业务步骤。 |
+| WMS 原结果核实 | 复用 WMS 普通读门、原定义与 Location 读权。除乙一清单外读 cp6_wms_adoption_v1 的 deliveries、intakes、decisions、mappings，cp6_space_bin_v1 的 batches、members，cp6_wms_space_target_v1.prechecks，执行意图、动作、绑定及 Main 收件、命令、原执行和决定日志。使用 sha256、convert_to、encode、jsonb、bool_and 等内置函数，不对当前 B/L 重放。 |
+
+新增 Space 第九项 `20270114100000_SpacePublicationTransportV1`。保留旧行和 outbox.sendable，delivery_queue 以调用者权限只列未认领的初始排队或续批。delivery_events 禁改删，沿用 cp6_space_gate_v1.immutable()。按原六表加 delivery_activations、delivery_observations 的直接 SELECT 及模式 USAGE 交集授读，原激活和排队观察必写列均有直接 INSERT 才授事件七列 INSERT。recorded_xact、recorded_at 由数据库生成。require_transport() 由安装者挂接，延迟核前序、原日志、事务、原件、一次数据库时点的有效窗，读取事件、激活、Main operations，调用 pg_current_xact_id、convert_from、sha256、encode、clock_timestamp。撤销 PUBLIC 和默认直授，不展开成员。旧安装的先后次序与补权仍按乙二说明。
+
+### 乙三验证与原验收出口
+
+证据根为 `D:/CP6-test-artifacts/WP13-09/b3-20261230T072430Z/`。每步各取一次 heavy-guard，见 guard-summary.txt。十项目 Release /m:2 构建 red-build、green-build、proof-build、final-build 均零错误，警告依次为 316、316、316、314。纯测试使用 --no-build、--jobs 1、单组 900 秒，隔离 PostgreSQL 18，端口 55850–55859。下表 TRX 位于各组 results 子目录。
+
+| 原件 | 观察与适用范围 |
+|---|---|
+| red/p001.trx | 仅三个新例。后继草稿被模型行戳拦截、没有恢复修订读数、仓控关闭返回通用原件错误，均复现。 |
+| green/p001.trx、p002.trx | 空间权限清单全类 45/45。乙三 7/15 通过，含上述三例转绿。另八例同一事务重复打开执行会话，被 EXECUTION_SESSION_ALREADY_OPEN 拦截。 |
+| proof/p001.trx | 视图和原件核验共用一次执行会话，八例 8/8。含真实双成员 DELTA、故障后原号查回、逐字段篡改、双连接争用、暂停续批、普通组撤销和封闭。没有放宽会话检查。 |
+| scale/p001.trx | 1/1。128 个真实成员各自建观察、映射和前检证据。109,488 字节原包，认领入口至提交释放、准备调用接收者共 663.55 毫秒，含逐行取证、事务前开销和分块，是源端持锁时间上界。加 WMS 接收、原号核实和观察提交共 2,034.14 毫秒。单次隔离库样本，不含建样或仓库另行批准采用，不作为生产容量结论。 |
+| activation/p001.trx | 13/13。前滚前后旧原件逐份摘要不变。组员直接授权、撤组、认领前保存点、末检过期、旧写者与仓控、模型行戳、原槽及多键竞争、40001 和 40P01、提交丢应答。 |
+| warehouse/p001.trx | 12/12。原 WMS 分块、单 Canonical、重叠、分区、强标签、旧部分成功、复用与 DELTA、第二成员或回执故障回滚、原 HTTP 读权及采用丢应答。 |
+| final/p001.trx | 14/14。收窄交付 GET 的命令原文披露后，复验实际 DELTA 确认、迟到应答和撤权。原有登记、宿主同体 404 及审计、原件损坏、批准、映射与并发回归通过。 |
+
+按 testId 取最后一次结果，**98 项通过，0 失败，0 跳过**，见 final-counts.txt、final-names.txt。green 到 proof 改动集中在仓库原结果读取与对应探针，复用未进入该路径的通过项。proof 到 final 仅改交付 GET 返回时隐藏 Command 和对应 DELTA 断言，未改写事件、运输、采用或迁移。代码指纹见各轮 *-code.txt。历史失败原件单列，不计入去重通过数。
+
+| 原验收 | 已实测和剩余出口 |
+|---|---|
+| PUB09–12 | 两连接仅一份认领，重复分块沿原消费者定位，错序拒绝。双成员 DELTA 一项更新、一项沿用，两项均由 WMS 回执逐行证明。实测旧号 3 和源修订 7。上限及格式另复用乙一 regression 和乙二 green 的原规范用例，未做 2,000 份真实位置端到端。 |
+| PUB13–14、K06、K12、K-R2-04 | 真实采用、确认待办及封闭释放分开。对第二成员与整份回执改写、少项、重复、换序、错执行、错语义和重新计算摘要均不能报采用。实际业务命令只从 WMS 发起。确认未完成不重做应用。实际生产批准来源和跨域运行门无责任卡，仍须主总控落实。 |
+| PUB19–23 | 共享锁下双连接撤销受阻，保存点回退及外层故障无孤儿，提交结果未知只查原号，旧结果不能冲掉已采用事实。未发出可显式续批或停止。丙段仍需实际 resume 入口、页面身份及在途恢复。 |
+
+只在 CP6.Tests 用独立连接模拟外部冻结、交付批准和保护，另用历史来源、隔离角色、归档视图、事务拦截器和应答丢失模拟。封存、登记、运输、收件、保护后的准备、整组应用、写集、确认、原件查询和追加观察使用产品代码。断点通过异常或忽略应答后重建服务验证，未做物理断网、系统进程强制重启、生产迁移、实库、发布、全量回归或浏览器。迁移清单的 Space.IntegrationTests 和 RuntimeProbe 宿主未单独运行，实际迁移和旧入口写入由 CP6.Tests 覆盖。未动 current、Runtime、旧逐项 B 写者或库存控制。
+
 ## 乙二激活与排队
 
 本段从 Main `284efc9d6d83277b25c1f2978fc441b8f3e4417a`（#1592）接续。以下规则覆盖甲段、乙一的历史描述。范围限 SOURCE_DELIVER 到已提交 QUEUED。正式宿主没有注入独立批准源，仍返回等待。没有后台发送者、自动投递、WMS 代办、Runtime 或 current 晋升。保护和签发的生产提供方仍无责任卡，需主总控与源负责人落实。
@@ -132,7 +190,7 @@ R1 只修订未合入的 `20270110110000`。缺少末次尝试时无法取得原
 
 | 责任卡 | 尚需验证 |
 |---|---|
-| WP13-09 乙三、丙段 | 乙三补原字节运输、真实 WMS 原结果和写集核对及分层状态。丙补原步骤续办和页面。对应 PUB09–14、19–23 的剩余部分及 K06、K12、K-R2-04。真实来源未证仍保持等待。 |
+| WP13-09 丙段 | 补原步骤续办、页面和前后端原号恢复。对应 PUB09–14、19–23 的剩余部分及 K06、K12、K-R2-04。生产签发、撤销、保护和真实跨域运行门仍未证。 |
 | WP13-10 | 全目标真实 APPLIED，Runtime 双流、观察和唯一 current 晋升。 |
 | WP13-11 | 原完整目标的停止后继、未选项 KEEP、未知未封闭时阻断，配合 WP10-51 的停复用。 |
 | WP14-07 | 工程许可、OA 决定、SPACE 实际采用闭环。 |
@@ -162,7 +220,7 @@ R1 只修订未合入的 `20270110110000`。缺少末次尝试时无法取得原
 | 源端待核范围与授权 | Main Owner ReadCommitted，认证、PhysicalSite 公共图和原动作后，读已提交尝试和封存归属。沿 SpaceFrozenWriteGateService.HoldRootsAsync 复用租户 Target 事务咨询锁（hashtextextended、pg_advisory_xact_lock、current_setting、set_config），再对 Space_Model、Space_ModelVersion 取 FOR UPDATE，按 cp6_space_gate_v1.heads.lock_xact 复用根锁，需该列 UPDATE。读取甲段原件清单及 cp6_space_source_v1.observations、Main 原操作。无交付票写入。 |
 | 当前性检查及其内层 | 另读 Space_ElementCommandBatch、Space_GenerationRun、Space_Job、Space_JobAttempt、cp6_space_gate_v1.job_inputs；cp6_wms_space_target_v1.definitions、prechecks；cp6_wms_adoption_v1.intakes、decisions、writers；cp6_space_bin_v1.anchors。按原完整目录门查仓库、库位、站点、层级和物理位置。设计投影还读 Space_Model、Space_ModelVersion、Space_LocationRevision、Space_DesignAttribute、Space_FloorRevision、Space_RackRevision、Space_RackLevelRevision、Space_Location。Space_Floor、Space_Location、T_WmsBin、cp6_location_draft_v1.locations、cp6_location_control_v1.controls 用 SHARE，需 UPDATE 等锁权。另读 cp6_warehouse_draft_v1.warehouses、cp6_location_hierarchy_v1.heads、versions、cp6_physical_site_identity_v1.heads、versions，调用其 payload(jsonb)。CREATE 分支还要新增动作及层级和编码保留能力，本次正样本为 REUSE_EXISTING。 |
 | 覆盖能力及撤销围栏 | SpaceAdoptionStoreV1.RequireCoverage 读 pg_trigger，调 cp6_location_draft_v1.ready()，内调 cp6_location_hierarchy_v1.ready()。按 20261216030000_WarehouseSpaceFencesV1 的 WarehouseConsumers 扫 information_schema.columns、tables 和 pg_class、pg_attribute、pg_index、pg_trigger，核 cp6_warehouse_draft_v1.consumer_fences。逐表 SHARE 包括有 TenantId 且带 WarehouseCd/Code/Id 后缀列的 public 基表（排除 T_Warehouse、T_WmsRoleScope），含 Space_DispatchRecommendation、Space_LocationExternalBinding、Space_PutawayRecommendation，再锁 T_InkLot、T_BarcodeAlias、T_InboundOrderDetail、T_InboundReceiptDetail、T_RmaDetail。要求可见完整目录且有相应锁权。20261222190000_SpaceBinAdoptionFenceV1 对 ready() 的补充还要解析 cp6_storage_core.set_rowversion_v1()、cp6_space_bin_v1 等触发器引用，需相应模式 USAGE。批准围栏最后持有，pg_current_xact_id、pg_current_snapshot、pg_snapshot_xmax、pg_visible_in_snapshot、pg_xact_status、clock_timestamp 核提交状态和期限。 |
-| WMS 收件及复核 | 需要 cp6_scope_authorization_v1.writers_ready() 的 EXECUTE，内查 pg_trigger、to_regclass、current_setting 和 before_authority_change() 的登记。沿 Location 认证与图、仓库全域读权、cp6_scope_authorization_v1.environment 和 fences 的 FOR UPDATE、Target、原运输与定义/前检、space-receive、绑定和当前性、独立批准、执行意图、收件原件的顺序。原读权限外加上述封存、登记和观察原件 SELECT，不倒取 Space 模型或交付写锁。按 WP10-50 向 cp6_wms_adoption_v1.intakes、deliveries 和 Main 日志追加。cp6_execution_v1 的 intents、aliases、bindings、actions、observations 按原 EI 合同读写。 |
+| WMS 收件及复核 | 需要 cp6_scope_authorization_v1.writers_ready() 的 EXECUTE，内查 pg_trigger、to_regclass、current_setting 和 before_authority_change() 的登记。沿 Location 认证与图、仓库全域读权、cp6_scope_authorization_v1.environment 普通 SELECT 和 fences 的 WF_AUTH 行 FOR UPDATE、Target、原运输与定义/前检、space-receive、绑定和当前性、独立批准、执行意图、收件原件的顺序。原读权限外加上述封存、登记和观察原件 SELECT，不倒取 Space 模型或交付写锁。按 WP10-50 向 cp6_wms_adoption_v1.intakes、deliveries 和 Main 日志追加。cp6_execution_v1 的 intents、aliases、bindings、actions、observations 按原 EI 合同读写。 |
 | WMS 准备与采用 | 原命令另核仓库动作、强标签和前驱，预留 writers。外部保护在事务外，回库核原回执，准备和应用分别提交。cp6_space_bin_v1.sources、protections、T_WmsFeatureFlag、cp6_wms_ctrl_v3.gates 取 SHARE，再取 Target、定义与前检 SHARE。FeatureGate.Installed 另对 cp6_mobile_work_v3.entries、T_LabelJob、T_TaskCommandReceipt、T_MobileTask、T_MobileTaskReservation、T_StockSerial、T_StockSerialTransaction、T_LogisticsUnit、T_LpnContent、T_LpnEvent 持 SHARE。沿原 control_snapshot、current_source、native_snapshot、apply、complete 及内层 permits、batches、members、anchors、T_WmsBin、T_Location、作业控制、映射与 decisions 读写和 protect、check_batch、check_decision 延迟检查。仅原 Owner 具备这些权限，不把 WMS 写权授给 Space。 |
 | 外部原件 | 正式表、权限和签发主体未定。仅在隔离库模拟 public.test_delivery_owner 与 test_delivery_guard，签发连接负责写入，消费端 SELECT 并持 FOR SHARE 所需的锁权。测试沙箱内执行，不能作为生产授权清单。 |
 

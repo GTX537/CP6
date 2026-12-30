@@ -178,9 +178,14 @@ public sealed partial class SpaceTargetAdoptionService(CP6Context db, Operations
     }
 
     private async Task<SpaceAdoptionViewV1> View(Reader reader, SpaceAdoptionOriginalV1 item,
-        SpaceAdoptionCommandV1? command, CancellationToken ct, bool verify = false)
+        SpaceAdoptionCommandV1? command, CancellationToken ct, bool verify = false) =>
+        await View(reader, await Open(item, ct), command, ct, verify);
+
+    // 同一事务只允许打开一次执行会话。原结果核验与普通视图共用该次读取。
+    private static async Task<SpaceAdoptionViewV1> View(Reader reader, Frame f,
+        SpaceAdoptionCommandV1? command, CancellationToken ct, bool verify)
     {
-        var f = await Open(item, ct);
+        var item = f.Item;
         if (f.Decision?.Receipt != null) await reader.Locations(item.Plan.Members.Select(m => m.LocationId).ToArray(), ct);
         var check = item.Check;
         if (verify && f.Decision == null && check == "READY" && !await reader.Current(item.Cut, ct)) check = "STALE";
