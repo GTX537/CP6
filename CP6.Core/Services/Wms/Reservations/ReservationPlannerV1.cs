@@ -69,7 +69,7 @@ internal static class ReservationPlannerV1
 
     internal static async Task<RsvPlan> Build(CP6Context db,OperationsAccessV1 access,IReservationAuthorityV1 source,
         RsvRequest r,RsvAction action,RsvPlanInput input,Guid id,RsvEvidence e,DateTimeOffset now,
-        CancellationToken ct,StockReservationPoolV1? beforeOwnWrite=null)
+        CancellationToken ct,StockReservationPoolV1? beforeOwnWrite=null,ReservationPurchaseQualityV1? quality=null)
     {
         var s=r.Source;
         var logical=action.Kind==Create && s.Mode=="LOGICAL_WITH_DEFERRED_BACKING";
@@ -108,13 +108,16 @@ internal static class ReservationPlannerV1
             if(input.PolicyRef!=null && input.PolicyRef!=route.Reference)throw Error("ROUTE_SELECTOR_STALE",409);
             if(input.ManualSelection!=null && route.ManualMode!="WITH_APPROVAL")throw Error("MANUAL_SELECTION_DISABLED");
             var order=Warehouses(s,e,route,now);
-            var gathered=await Collect(db,access,source,action,pool,e,route,now,dependencies,ct);
+            if(quality!=null)await quality.Hold(r,pool,ct);
+            var gathered=await Collect(db,access,source,action,pool,e,route,now,dependencies,ct,quality);
             (candidates,selected,block)=Choose(gathered,action,s,route,order,input.ManualSelection);
             if(selected.Sum(Size)<Qty(action.Quantity) && route.Fallback=="AFTER_INSUFFICIENT" && input.ManualSelection==null)
             {
                 order=order.Concat(route.FallbackWarehouses.Where(s.WarehouseIds.Contains)).Distinct().ToArray();
                 (candidates,selected,block)=Choose(gathered,action,s,route,order,null);
             }
+            if(quality!=null && selected.Any(x=>quality.Inspected(x.RootId)) &&
+                selected.Select(x=>x.RootId).Distinct().Skip(1).Any())block="STOCK_QUALITY_NOT_RELEASED";
             var dependency=RouteDependency(s,e,route,order);
             decision=new(Owner,"route/"+action.Id.ToString("D"),route.SelectorRevision,dependency.Digest);
             dependencies.Add(dependency);
@@ -135,7 +138,7 @@ internal static class ReservationPlannerV1
 
     private static async Task<Slice[]> Collect(CP6Context db,OperationsAccessV1 access,IReservationAuthorityV1 source,
         RsvAction action,StockReservationPoolV1 pool,RsvEvidence e,RsvRoute route,DateTimeOffset now,
-        List<RsvDependency> dependencies,CancellationToken ct)
+        List<RsvDependency> dependencies,CancellationToken ct,ReservationPurchaseQualityV1? quality)
     {
         var rows=pool.Members.Select(m=>m.RowId).ToArray();
         var (cut,book)=await StockCommittedCutV1.CapturePools(db,access.InventoryStocks(),rows,ct,includeHistory:true);
@@ -149,7 +152,7 @@ internal static class ReservationPlannerV1
         {
             var amounts=book.Single(b=>b.Id==member.RowId);
             var facts=await StockAvailabilityProjectionV1.Inspect(db,access,new(member.RowId,use.Action,use.PurposeRef.Id,use),
-                new(cut!,amounts.Physical,amounts.Allocated),source,ct);
+                new(cut!,amounts.Physical,amounts.Allocated),quality is null ? source : quality,ct);
             if(facts.Availability.Status!="COMPLETE" || facts.Restrictions.Any(x=>!Ref(x.CompleteSource)))
                 throw Error("STOCK_RESTRICTION_COVERAGE_UNKNOWN",409);
             dependencies.Add(new("ELIGIBILITY",member.RowId.ToString("D"),member.Revision,
@@ -170,12 +173,13 @@ internal static class ReservationPlannerV1
                 if(!Ref(p.QualityRef) || !Ref(p.UseRef) || p.Quality is not ("PENDING" or "ACCEPTED" or "HOLD" or "REJECTED") ||
                     p.ReceivedAt==null || p.ExpiryKnowledge is not ("KNOWN" or "NOT_APPLICABLE") ||
                     (p.ExpiryKnowledge=="KNOWN")!=(p.ExpiryAt!=null))throw Error("CANDIDATE_EVIDENCE_UNKNOWN",409);
+                var inspected=quality?.Inspected(p.Root)==true;
                 var active=slice.Controls;
                 var usable=action.Kind==Allocate
                     ? active.Length==1 && active[0].SubjectId==action.ClaimId && active[0].State=="RESERVED"
                     : active.Length==0;
                 var reasons=!p.TechnicalUseAllowed || p.Purpose!=use.PurposeRef?"TECH_USE_BLOCKED":
-                    member.Blocked?"MASTER_BLOCKED":p.Quality!="ACCEPTED"?"QUALITY_BLOCKED":
+                    member.Blocked?"MASTER_BLOCKED":!inspected && p.Quality!="ACCEPTED"?"QUALITY_BLOCKED":
                     p.ExpiryAt is {} end && (end<=now || (end-s.NeedAt).TotalSeconds<route.MinimumShelfSeconds)?"EXPIRED":
                     !usable?"STOCK_RANGE_UNAVAILABLE":null;
                 var spans=facts.Restrictions.SelectMany(x=>x.Blocked).Where(x=>Overlap(x,slice.Span)).ToArray();
@@ -187,7 +191,9 @@ internal static class ReservationPlannerV1
                 {
                     var segment=new ReturnStockSpanV1(p.Root,Text(points[i-1]),Text(points[i]));
                     var reason=reasons??(spans.Any(x=>Overlap(x,segment))?"STOCK_RANGE_RESTRICTED":null);
-                    result.Add(new(p,segment,reason));
+                    var gate=inspected ? p with { Quality=facts.Restrictions.Single(x=>x.Kind==StockRestrictionKindV1.Quality)
+                        .Blocked.Any(x=>Overlap(x,segment))?"PENDING":"ACCEPTED" } : p;
+                    result.Add(new(gate,segment,reason));
                 }
             }
         }

@@ -4,6 +4,7 @@ using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Wms.StockKernel;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using static CP6.Core.Services.Wms.RmaFormalStoreV1;
 using static CP6.Core.Services.Wms.Reservations.RsvRules;
 
@@ -15,12 +16,14 @@ public sealed class ReservationOwnerV1
     private readonly OperationsOwnerV1 owner;
     private readonly StockMovementService stock;
     private readonly IReservationAuthorityV1? authority;
+    private Func<StockIqcUseV1?>? purchase;
 
     internal ReservationOwnerV1(CP6Context db,OperationsOwnerV1 owner,StockMovementService stock,IReservationAuthorityV1? authority)
         =>(this.db,this.owner,this.stock,this.authority)=(db,owner,stock,authority);
 
     public static ReservationOwnerV1 ForRequest(CP6Context context,OperationsOwnerV1 owner,StockMovementService stock,
-        IServiceProvider services)=>new(context,owner,stock,ReservationAuthorityV1.ForRequest(services));
+        IServiceProvider services)=>new(context,owner,stock,ReservationAuthorityV1.ForRequest(services))
+        { purchase = () => services.GetService<StockIqcUseV1>() };
 
     public async Task<JsonElement> ExecuteAsync(string operation,Guid target,Guid command,JsonElement body,CancellationToken ct)
     {
@@ -36,14 +39,17 @@ public sealed class ReservationOwnerV1
                 if(operation is "lookup" or "action" or "actionLookup" or "restore" or "recover")
                     await access.ActionAsync(OperationsOwnerV1.Stock,"rsv-operation-read",t);
                 if(authority==null)throw write || operation=="source"?Error("SOURCE_UNKNOWN",422):Hidden();
-                return await new ReservationSessionV1(db,access,stock,authority,input,t).Execute(write);
-            },ct);
+                return await new ReservationSessionV1(db,access,stock,authority,input,t,purchase).Execute(write);
+            },ct,stockQualitySnapshot:operation=="reservation" && purchase!=null);
             // 先让外层提交拒绝原件，再按既有 409 合同返回。提交确认丢失仍走原键查询。
             if(operation=="commit" && result.GetProperty("status").GetString()=="REJECTED_FINAL")
                 throw new OrderPriceCorrectionException("POOL_STALE",409){Data={["decision"]=result}};
             return result;
         }
         catch(OrderPriceCorrectionException ex) when(ex.Status is 403 or 404 && ex.Message!="APPROVAL_AUTHORITY_INVALID")
+        { throw Hidden(); }
+        catch(OrderPriceCorrectionException ex) when(!write && ex.GetBaseException() is
+            Npgsql.PostgresException { SqlState:Npgsql.PostgresErrorCodes.InsufficientPrivilege })
         { throw Hidden(); }
     }
 }
@@ -57,13 +63,15 @@ internal sealed partial class ReservationSessionV1
     private readonly RsvCommand cmd;
     private readonly CancellationToken ct;
     private readonly ReservationStoreV1 store;
+    private readonly ReservationPurchaseQualityV1 quality;
     private JsonElement Body=>cmd.Body;
 
     internal ReservationSessionV1(CP6Context db,OperationsAccessV1 access,StockMovementService stock,
-        IReservationAuthorityV1 authority,RsvCommand cmd,CancellationToken ct)
+        IReservationAuthorityV1 authority,RsvCommand cmd,CancellationToken ct,Func<StockIqcUseV1?>? purchase=null)
     {
         (this.db,this.access,this.stock,this.authority,this.cmd,this.ct)=(db,access,stock,authority,cmd,ct);
         store=new(db,access);
+        quality=new(db,access,authority,purchase,cmd.Step);
     }
     private Task<DateTimeOffset> Now(CancellationToken token)=>db.Database.SqlQueryRaw<DateTimeOffset>(
         """SELECT clock_timestamp() AS "Value" """).SingleAsync(token);
@@ -278,7 +286,13 @@ internal sealed partial class ReservationSessionV1
         {
             var e=await Authorize(r,"rsv-plan");
             if(a.Kind==Allocate)await access.ActionAsync(OperationsOwnerV1.Stock,"rsv-allocate",ct);
-            plan=await ReservationPlannerV1.Build(db,access,authority,r,a,input,id,e,await Now(ct),ct);
+            plan=await ReservationPlannerV1.Build(db,access,authority,r,a,input,id,e,await Now(ct),ct,quality:quality);
+            if(quality.Active)access.AtCommit(async t=>{
+                var final=await ReservationPlannerV1.Build(db,access,authority,r,a,input,id,
+                    await Evidence(r.Reference,"plan",true,t,r),await Now(t),t,quality:quality);
+                if(final.PlanRef!=plan.PlanRef || Digest(final.Candidates)!=Digest(plan.Candidates))
+                    throw Error("POOL_STALE",409);
+            });
         }
         await store.Add(r,id,"plan",plan,ct,a);
         return await store.Record(cmd,r,id,client,PlanView(a,plan),ct);
@@ -290,7 +304,7 @@ internal sealed partial class ReservationSessionV1
         var now=await Now(token);
         RequireApproval(r,a,plan,approval,e,access.ActorId,now);
         if(plan.Block!=null)throw Error(plan.Block);
-        var actual=await ReservationPlannerV1.Build(db,access,authority,r,a,plan.Input,plan.PlanRef.Id,e,now,token,staged?plan.Pool:null);
+        var actual=await ReservationPlannerV1.Build(db,access,authority,r,a,plan.Input,plan.PlanRef.Id,e,now,token,staged?plan.Pool:null,quality);
         if(actual.Block!=null)throw Error(actual.Block);
         if(actual.PlanRef!=plan.PlanRef || actual.BusinessDigest!=plan.BusinessDigest ||
             Digest(actual.Candidates)!=Digest(plan.Candidates))throw Error("POOL_STALE",409);
@@ -378,7 +392,9 @@ internal sealed partial class ReservationSessionV1
         var source=new ReservationStockV1(db,access,r,a,p,Verify);
         var cut=source.Cut();
         if(cut.BusinessDigest!=p.Identity.BusinessDigest)throw Error("ACTION_CONTENT_CONFLICT",409);
-        await StockPostingSourceLedgerV1.Precollect(db,[cut],ct);
+        if(a.Kind!=Release && p.Plan.Spans.Length!=0)
+            await quality.Hold(r,p.Plan.Pool,ct,p,cut);
+        if(!quality.Active)await StockPostingSourceLedgerV1.Precollect(db,[cut],ct);
         if(await StockPostingSourceLedgerV1.Command(db,p.Command,ct)!=null)
             throw Error("INTEGRITY_RECONCILIATION_REQUIRED",409);
         var prior=await store.Latest(r.Id,ct);
@@ -395,7 +411,8 @@ internal sealed partial class ReservationSessionV1
             await ReservationRangesV1.Position(db,prior,ct);
             await CheckNewUse(a,prior,p.Plan,ct);
         }
-        var receipt=await stock.ApplySourceActionWithinOwnerAsync(access,source,p.Identity.Locator,p.StockRequest,p.Command,ct);
+        var receipt=await stock.ApplySourceActionWithinOwnerAsync(access,source,p.Identity.Locator,p.StockRequest,p.Command,ct,
+            quality.Participant,quality.Batch);
         var applied=ReservationStockV1.Effect(r,a,p,receipt,prior);
         var id=Guid.Parse(applied.Receipt.Id);
         await store.Add(r,id,"commit",applied,ct,a,applied);

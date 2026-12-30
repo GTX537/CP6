@@ -38,7 +38,7 @@ public partial class StockMovementService
 
     internal async Task<StockControlReceiptV1> ApplySourceActionWithinOwnerAsync(OperationsAccessV1 parent,IStockControlSourceV1 provider,
         StockSourceCanonicalV1 locator,StockActionInputV1 request,Guid command,CancellationToken ct,
-        StockIqcUseV1? purchaseQuality = null)
+        StockIqcUseV1? purchaseQuality = null, IqcInspectionOwnerV1.ReservationBatch? reservation = null)
     {
         RequireParentTransaction();
         if (command==Guid.Empty) throw Error("VALIDATION_FAILED",400);
@@ -62,7 +62,7 @@ public partial class StockMovementService
         var cut=StockQuantityControlV1.Cut(_db,access,admitted,request,locator);
         if (cut.BusinessDigest!=frozen.BusinessDigest || cut.Authority!=frozen.Authority || cut.ScopeDigest!=frozen.ScopeDigest ||
             plan.Subject!=admitted.Subject) throw Error("ACTION_DEFINITION_MISMATCH",409);
-        var quality = purchaseQuality == null ? null : await purchaseQuality.ForControl(reader, admitted, request, cut, command, ct);
+        var quality = purchaseQuality == null ? null : await purchaseQuality.ForControl(reader, admitted, request, cut, command, ct, reservation);
         var participant=(await StockPostingSourceLedgerV1.Hold(_db,[cut],Visible,ct)).Single();
         if (participant.Original is {} observed)
         {
@@ -88,6 +88,8 @@ public partial class StockMovementService
             throw Error("STOCK_ACTION_VERSION_CONFLICT",409);
         var currentRevision=await StockQuantityControlV1.CurrentRevision(_db,admitted.Subject,ct,committed);
         var (changes,unbacked)=await StockQuantityControlV1.Changes(_db,admitted,request,prior,currentRevision,committed,ct);
+        if (quality != null && reservation != null)
+            reservation.RequireEffect(changes.Where(c=>c.Change>0).Select(c=>c.Span).ToArray());
         if(request.WriteKind is "CLAIM_BACKING" or "CLAIM_ALLOCATE" or "CLAIM_RELEASE" or "CLAIM_REBIND" &&
             admitted.ReservationPool==null && await Reservations.ReservationUseGateV1.Registered(_db,admitted.Subject,ct))
             throw Error("STOCK_POOL_VERSION_CONFLICT",409);

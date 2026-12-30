@@ -1,0 +1,275 @@
+using System.Data;
+using CP6.Core.EFDbContext;
+using CP6.Core.Services.Integration;
+using CP6.Core.Services.Mes;
+using CP6.Core.Services.Plm;
+using CP6.Core.Services.Pur;
+using CP6.Core.Services.Wms.StockKernel;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using static CP6.Core.Services.Mes.QualityEffectCoordinatesV1;
+
+namespace CP6.Core.Services.Wms;
+
+public sealed partial class IqcInspectionOwnerV1
+{
+    // 只在当前预留事务内交接。计划和准备没有动作地址，不能由它们签发使用。
+    internal sealed record ReservationBatch(
+        Func<Guid, StockCommittedCutV1, CancellationToken, Task<StockIqcResolutionV1>> Resolve,
+        Func<OperationsAccessV1, StockPostingSourceCutV1, Guid, ReturnStockUseV1, CancellationToken, Task<StockGuard>> Begin,
+        ReturnStockSpanV1[] Selected)
+    {
+        internal void RequireEffect(ReturnStockSpanV1[] actual)
+        {
+            if (Selected.Length == 0 || actual.Length == 0 || Selected.Any(x => x.RootId != Selected[0].RootId) ||
+                actual.Any(x => x.RootId != Selected[0].RootId) ||
+                !StockIqcUseV1.Local(actual).SequenceEqual(StockIqcUseV1.Local(Selected)))
+                throw StockIqcChainV1.Conflict();
+        }
+    }
+
+    internal async Task<ReservationBatch> HoldReservationAsync(CP6Context context, OperationsAccessV1 reader,
+        Guid[] roots, ReturnStockUseV1 requested, StockPostingSourceCutV1? address, Guid? command,
+        ReturnStockSpanV1[] spans, CancellationToken ct)
+    {
+        var tx = db.Database.CurrentTransaction;
+        if (!ReferenceEquals(db, context) || !reader.OwnsContext(db) || !scope.Owns(db) || !owner.Owns(db) ||
+            tx == null || tx.GetDbTransaction().IsolationLevel != IsolationLevel.ReadCommitted ||
+            !reader.HoldsWriteFence || (address == null) != (command == null)) throw Hidden();
+        var lease = await scope.AcquireAsync(ct);
+        var gate = await owner.AuthorityAsync(Resource, "query", ct);
+        if (gate.Actor.UserId != reader.ActorId) throw Hidden();
+        RequireTaskScope(gate);
+        var inventory = new StockIqcStoreV1(db, scope.EnvironmentId);
+        var before = await StockCommittedCutV1.Capture(db, ct);
+        await StockIqcStoreV1.RequireReadableHistory(db, reader, roots, before, ct);
+        var anchors = new Dictionary<Guid, IqcFrozenTaskV1>();
+        foreach (var root in roots)
+        {
+            var ids = await inventory.ReceivedTasks(root, before, ct);
+            if (ids.Length == 0) continue;
+            var task = TaskFrom(await Store.TaskAsync(ids[0], ct) ?? throw Hidden());
+            if (task.StockRoot != root || task.Environment != scope.EnvironmentId || task.Id != ids[0]) throw Hidden();
+            anchors.Add(root, task);
+        }
+
+        var receipts = await purchase.HoldMoveReceiptsAsync(reader, scope, lease,
+            anchors.Values.Select(t => t.Receipt).ToArray(), ct);
+        await inbound.HoldReservationPrefixAsync(reader, receipts, address, ct);
+        var cut = await StockCommittedCutV1.Capture(db, ct);
+        var views = new Dictionary<Guid, GoodsReceiptViewV1>();
+        foreach (var receipt in receipts)
+            views.Add(receipt.Receipt, await purchase.LockedScope(receipt, cut.For(db), ct));
+        var unchanged = receipts.Where(r => views[r.Receipt].Commercial != "VOID_SUCCESSOR").ToArray();
+        if (unchanged.Length != 0)
+        {
+            var check = await purchase.DiscloseMoveReceiptsAsync(reader, unchanged, ct);
+            reader.AtCommit(async t => await check((await StockCommittedCutV1.Capture(db, t)).For(db), t));
+        }
+
+        var proofs = new Dictionary<Guid, StockIqcResolutionV1>();
+        var candidates = new List<CommercialCheck>();
+        foreach (var receipt in receipts)
+        {
+            var view = views[receipt.Receipt];
+            var originals = new List<GrAcceptanceSourceV1>();
+            foreach (var task in anchors.Values.Where(a => a.Receipt == receipt.Receipt).OrderBy(a => a.Part))
+            {
+                var chain = await StockChainAsync(reader, task, cut, ct);
+                var root = task.StockRoot;
+                var proof = await Application(chain, cut, ct);
+                proofs.Add(root, proof);
+                if (proof.State != StockIqcStateV1.Current) continue;
+                var entry = chain.History.Current!;
+                var gr = await Dispositions.Delivery(chain.Latest.Id, entry.Decision!.GrKey, ct) ?? throw Hidden();
+                originals.Add(CommercialOriginal(chain.Latest, chain.History, entry, gr).Source);
+            }
+            if (view.Scope.All(s => s.Effective.Length == 0))
+            {
+                if (originals.Count != 0) throw StockIqcChainV1.Conflict();
+                await purchase.RequireEmptyScope(receipt, view, ct);
+                continue;
+            }
+            var (_, batch) = await HoldCommercialOriginals(db, reader, receipt, view, originals.ToArray(), ct);
+            candidates.AddRange(batch);
+        }
+
+        await EngineeringBaselineSourceFenceV1.Begin(db, ct);
+        var checks = candidates.OrderBy(b => b.Task.Part).ToArray();
+        var plans = new QualityPolicyOwnerV1.PendingPolicy[checks.Length];
+        var prior = new PendingReassessment?[checks.Length];
+        var programs = new IqcObservationProgramV1[checks.Length];
+        var permissions = new IqcProfessionalCutV1[checks.Length];
+        var selected = spans.Select(s => s.RootId).Distinct().ToArray();
+        if (selected.Any(roots.Contains) && selected.Length != 1) throw StockIqcChainV1.Conflict();
+        QualityStockAdmissionV1? writer = null;
+        for (var i = 0; i < checks.Length; i++)
+        {
+            var b = checks[i];
+            var task = b.Task;
+            var chain = proofs[task.StockRoot].Chain!;
+            if (b.Trace is { } trace)
+            {
+                if (chain.Tasks.Skip(1).Any(t => !trace.Changes.Any(c =>
+                    IqcEvidenceV1.Digest(c) == IqcEvidenceV1.Digest(t.Cycle!.Range)))) throw StockIqcChainV1.Conflict();
+                proofs[task.StockRoot] = proofs[task.StockRoot] with { Scope = trace };
+            }
+            if (b.Reassessment is { } corrected)
+            {
+                var cycle = task.Cycle ?? throw Hidden();
+                var pending = await PlanReassessment(reader, gate, lease, cycle.Approval.TaskId,
+                    "VERIFY", null, ct, null, false, corrected.History.DirectoryRevision ?? throw Hidden(), null, corrected);
+                if (pending.Part != task.Part) throw Hidden();
+                prior[i] = pending;
+                plans[i] = pending.Policy;
+            }
+            else
+            {
+                if (task.Cycle != null) throw StockIqcChainV1.Conflict();
+                plans[i] = await quality.PlanUnchangedCommercial(reader, b.Held, ct);
+            }
+        }
+        for (var i = 0; i < checks.Length; i++)
+        {
+            var b = checks[i];
+            var task = b.Task;
+            var decision = b.Entry.Decision!;
+            if (plans[i].Resolution.Mode != "REQUIRED") throw StockIqcChainV1.Conflict();
+            programs[i] = await HoldProgram(reader, b.Held, plans[i].Resolution, ct);
+            object intent = decision.Reference;
+            if (address != null && selected.Contains(task.StockRoot))
+            {
+                var notice = proofs[task.StockRoot].Chain!.Head!;
+                var action = address.WriteKind == "CLAIM_ALLOCATE" ? "ALLOCATE" : "RESERVE";
+                var effect = StockIqcUseV1.Ordinary(task, decision, command!.Value, action);
+                var physical = StockIqcUseV1.Local(spans);
+                var accepted = proofs[task.StockRoot].Application!.AcceptedOnHand();
+                if (accepted.Length == 0 || !Covers(accepted, physical)) throw StockIqcChainV1.Conflict();
+                var local = notice.Scale.InspectionForUse(task, physical);
+                intent = new { effect, local, businessDigest = address.BusinessDigest };
+                writer = await quality.HoldIqcStockWriterAsync(reader, effect, local, ct);
+                if (writer.Disposition != decision.Reference) throw StockIqcChainV1.Conflict();
+            }
+            permissions[i] = await HoldAction(reader, DispositionRequest(task, b.Snapshot, "FINAL_CURRENT",
+                b.Entry.Packet, b.Entry.Review, intent), ct);
+        }
+
+        var policies = plans.Length == 0 ? [] : await quality.HoldPlannedPolicies(plans, false, ct);
+        foreach (var part in anchors.Values.Select(t => t.Part).Distinct().Order()) await Store.HoldTask(part, ct);
+        for (var i = 0; i < checks.Length; i++)
+        {
+            var b = checks[i];
+            var task = b.Task;
+            var admission = policies[i];
+            if (prior[i] is { } pending)
+            {
+                var ready = await pending.Confirm(ct);
+                await VerifyCycle(task, b.Reassessment!.History, ready, false, ct);
+                if (!MatchesCurrent(task, admission.Selection, programs[i], b.Trace!.Last!.ScopeTag,
+                    b.Held.StockOperation, b.Held.StockRoot.RootId, b.Held.InboundRequest)) throw StockIqcChainV1.Conflict();
+            }
+            else RequireCurrent(task, b.Held, admission, programs[i]);
+            var head = admission.Family.Heads.SingleOrDefault(h => h.FamilyId == task.Context.FamilyId);
+            if (head == null || !MatchesDisposition(b.Entry, b.Snapshot, head, permissions[i])) throw StockIqcChainV1.Conflict();
+            var ranges = b.Entry.Decision!.Partition.Where(s => s.Quality == "ACCEPTED").Select(s => s.Range).ToArray();
+            if (ranges.Length > 0 && !QualityPolicyOwnerV1.AllowsOrdinaryUse(admission.Family, task.Context.FamilyId,
+                b.Entry.Decision.Reference, ranges, true)) throw StockIqcChainV1.Conflict();
+            if (!permissions[i].EvaluationUsable)
+                proofs[task.StockRoot] = proofs[task.StockRoot] with { State = StockIqcStateV1.Inactive };
+            await RecheckAtCommit(reader, gate, b, ct);
+        }
+
+        // 复用库存根事务最后一次授权等待之后的整体有效期检查。普通预留没有移动的商业期限例外。
+        var windows = policies.Select(p => (p.Selection.Context!.Binding.Scope.From, p.Selection.Context.Binding.Scope.Until))
+            .Concat(policies.Select(p => (p.Evidence.Commercial.ValidFrom, p.Evidence.Commercial.ValidTo)))
+            .Concat(checks.Where(b => b.Task.Cycle != null).Select(b => (b.Task.Cycle!.From, b.Task.Cycle!.Until))).ToArray();
+        if (windows.Length > 0)
+        {
+            var from = windows.Max(w => w.Item1);
+            var until = windows.Min(w => w.Item2);
+            if (reader.StockMoveWindow is { } existing)
+            {
+                if (existing.From > from) from = existing.From;
+                if (existing.Until < until) until = existing.Until;
+            }
+            reader.StockMoveWindow = (from, until);
+        }
+        await CheckTime(ct);
+        reader.AtCommit(async t =>
+        {
+            await scope.ValidateAsync(lease, t);
+            await StockIqcStoreV1.RequireReadableHistory(db, reader, roots, await StockCommittedCutV1.Capture(db, t), t);
+            await CheckTime(t);
+        });
+        return new(Resolve, Begin, spans.ToArray());
+
+        async Task CheckTime(CancellationToken token)
+        {
+            if (reader.StockMoveWindow is not { } window) return;
+            var now = await db.Database.SqlQueryRaw<DateTimeOffset>(
+                """SELECT pg_catalog.clock_timestamp() AS "Value" """).SingleAsync(token);
+            if (now < window.From || now >= window.Until)
+                throw Invalid(checks.Any(b => b.Task.Cycle is { } cycle && (now < cycle.From || now >= cycle.Until))
+                    ? "IQC_CYCLE_EXPIRED" : "STOCK_RESTRICTION_COVERAGE_UNKNOWN", 409);
+        }
+
+        async Task<StockIqcResolutionV1> Application(StockIqcChainV1 chain, StockCommittedCutV1 snapshot, CancellationToken token)
+        {
+            var ids = await inventory.ReceivedTasks(chain.Root.StockRoot, snapshot, token);
+            if (ids.Length == 0 || ids.Except(chain.Tasks.Select(t => t.Id)).Any()) throw StockIqcChainV1.Conflict();
+            if (chain.History.Current == null || chain.Head is not { } notice ||
+                chain.History.Latest is { State: "FROZEN" or "APPROVED", Packet.Kind: "WITHDRAW" })
+                return new(StockIqcStateV1.Inactive, snapshot, chain);
+            if (await inventory.Received(notice.Delivery.Key, token, snapshot) is not { } received)
+                return new(StockIqcStateV1.Unapplied, snapshot, chain);
+            chain.Require(received);
+            var result = await chain.Processed(db, reader, notice, snapshot, token);
+            if (result == null) return new(StockIqcStateV1.Unapplied, snapshot, chain);
+            if (result.Receipt.ApplicationId == null || !await chain.Ready(db, reader, notice, snapshot, token))
+                throw StockIqcChainV1.Conflict();
+            return new(StockIqcStateV1.Current, snapshot, chain, Application: result);
+        }
+
+        async Task<StockIqcResolutionV1> Resolve(Guid root, StockCommittedCutV1 snapshot, CancellationToken token)
+        {
+            if (!ReferenceEquals(tx, db.Database.CurrentTransaction) || !roots.Contains(root)) throw Hidden();
+            if (!proofs.TryGetValue(root, out var saved))
+            {
+                if ((await inventory.ReceivedTasks(root, snapshot, token)).Length != 0) throw StockIqcChainV1.Conflict();
+                return new(StockIqcStateV1.Unapplied, snapshot);
+            }
+            var chain = await StockChainAsync(reader, anchors[root], snapshot, token);
+            var observed = await Application(chain, snapshot, token);
+            if (chain.Latest.Id != saved.Chain!.Latest.Id || chain.History.Revision != saved.Chain.History.Revision ||
+                chain.History.Latest?.Id != saved.Chain.History.Latest?.Id || chain.Head?.Decision.Reference != saved.Chain.Head?.Decision.Reference ||
+                observed.Application?.InputDigest != saved.Application?.InputDigest ||
+                await IqcCycleStoreV1.Staged(db, chain.Latest, token)) throw StockIqcChainV1.Conflict();
+            return saved with { Cut = snapshot, Chain = chain, Application = observed.Application };
+        }
+
+        async Task<StockGuard> Begin(OperationsAccessV1 actor, StockPostingSourceCutV1 actual, Guid id,
+            ReturnStockUseV1 use, CancellationToken token)
+        {
+            if (writer == null || !actor.OwnsContext(db) || actor.ActorId != reader.ActorId ||
+                !ReferenceEquals(tx, db.Database.CurrentTransaction) || command != id || use != requested ||
+                address == null || RmaFormalStoreV1.Digest(address) != RmaFormalStoreV1.Digest(actual) ||
+                selected.Length != 1 || proofs[selected[0]].State != StockIqcStateV1.Current) throw StockIqcChainV1.Conflict();
+            var index = Array.FindIndex(checks, b => b.Task.StockRoot == selected[0]);
+            var check = checks[index];
+            var map = check.Task.Context.Mapping;
+            if (map.LocalUnit != map.CanonicalUnit) throw StockIqcChainV1.Conflict();
+            var canonical = Image(map, writer.Local, n => n, policies[index].Evidence.Population.Population.UnitKind == "DISCRETE");
+            RequireAccepted(check.Entry.Decision!, policies[index], canonical);
+            await CheckTime(token);
+            var policy = await quality.BeginIqcStockUseAsync(reader, policies[index], writer, canonical, actual.BusinessDigest, token);
+            var guard = new StockGuard(check.Task.Id, check.Entry.Decision!.Reference, policy);
+            reader.AtCommit(async t =>
+            {
+                if (policy.ExpectedUse is not { } fact || !await Dispositions.MatchesWrittenUse(guard.TaskId, guard.Index(fact), t))
+                    throw Invalid("CONSUMER_RESULT_REQUIRED");
+                await CheckTime(t);
+            });
+            return guard;
+        }
+    }
+}

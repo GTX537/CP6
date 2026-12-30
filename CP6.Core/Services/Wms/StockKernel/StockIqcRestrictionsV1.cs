@@ -50,6 +50,16 @@ internal sealed class StockIqcRestrictionsV1(IqcInspectionOwnerV1 iqc, IStockRes
     {
         if (db.Database.CurrentTransaction?.GetDbTransaction().IsolationLevel != IsolationLevel.Serializable ||
             !reader.OwnsContext(db)) return [];
+        return await ReadCoverage(db, reader, question, cut, null, ct);
+    }
+
+    // 预留写事务只能消费本次已取锁的参加者，不能直接使用快照读取端口。
+    internal async Task<StockRestrictionCoverageV1[]> ReadCoverage(CP6Context db, OperationsAccessV1 reader,
+        StockAvailabilityQuestionV1 question, StockCommittedCutV1 cut, IqcInspectionOwnerV1.ReservationBatch? held,
+        CancellationToken ct)
+    {
+        if (!reader.OwnsContext(db) || (held == null &&
+            db.Database.CurrentTransaction?.GetDbTransaction().IsolationLevel != IsolationLevel.Serializable)) return [];
         var pool = question.PoolId;
         var use = question.RequestedUse ?? new StockRequestedUseV1(question.Action, new(question.Purpose, "1"), null, null);
         if (!await controls.CanUseAsync(db, reader, use, [pool], ct)) throw StockBirthDisclosureV1.Hidden();
@@ -68,7 +78,8 @@ internal sealed class StockIqcRestrictionsV1(IqcInspectionOwnerV1 iqc, IStockRes
         foreach (var group in groups)
         {
             var root = group.Key;
-            var proof = await StockIqcChainV1.Resolve(db, reader, iqc, root, cut, ct);
+            var proof = held == null ? await StockIqcChainV1.Resolve(db, reader, iqc, root, cut, ct)
+                : await held.Resolve(root, cut, ct);
             if (proof.State == StockIqcStateV1.Unreadable) throw StockBirthDisclosureV1.Hidden();
             if (proof.State == StockIqcStateV1.Missing) return [];
             if (proof.Chain is { } chain)
@@ -87,7 +98,8 @@ internal sealed class StockIqcRestrictionsV1(IqcInspectionOwnerV1 iqc, IStockRes
                         chain = chain.Notices.Select(n => new { n.Task.Id, n.Decision.Reference, n.Delivery.Digest }),
                         result = proof.Application == null ? null : StockIqcChainV1.Terminal(proof.Application).Digest });
                 }
-                if (proof is { State: StockIqcStateV1.Current, Application: { } result } && chain.Head is { } notice)
+                if (proof is { State: StockIqcStateV1.Current, Application: { } result } && chain.Head is { } notice &&
+                    chain.History.Latest is not { State: "FROZEN" or "APPROVED", Packet.Kind: "WITHDRAW" })
                 {
                     heads.Add(new { result.Receipt.ApplicationId, result.InputDigest });
                     foreach (var span in StockIqcStoreV1.Split(notice, group.ToArray()))
@@ -120,7 +132,8 @@ internal sealed class StockIqcRestrictionsV1(IqcInspectionOwnerV1 iqc, IStockRes
                 if (!await controls.CanDiscloseAsync(db, reader, item.NativeHead!, token)) throw StockBirthDisclosureV1.Hidden();
         }
         await Check(ct);
-        reader.AtCommit(Check);
+        // 预留在末检重算整份方案，不能在运行回调时追加回调。
+        if (held == null) reader.AtCommit(Check);
         return [.. others, quality];
     }
 }
