@@ -38,7 +38,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Func<Harness, OperationsOwnerV1, IQualityConsumerResultSourceV1>? stockSource, int? accepted,
             IInterceptor[] probes, string? splitAt = null, bool waivable = false, bool currentMove = false,
             string policyMinimum = "40", int? unitsPerBox = null,
-            Func<GoodsReceiptPolicyLeafV1, DateTimeOffset>? commercialUntil = null, int purchaseDenominator = 1)
+            Func<GoodsReceiptPolicyLeafV1, DateTimeOffset>? commercialUntil = null, int purchaseDenominator = 1,
+            bool deferFirstPart = false)
         {
             var commit = new IqcLostCommitReply();
             QualityFixture professional = null!;
@@ -101,8 +102,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             {
                 var candidate = candidates.Single(c => c.Part.Id == part.Id);
                 var id = (await iqc.RegisterAsync(Guid.NewGuid(), new(receipt.Id, part.Id, part.Source, candidate.ScopeTag), default)).TaskId!.Value;
-                var task = await SubmitSamples(h, iqc, id, document, professional.First, complete,
-                    QualityEffectCoordinatesV1.Text(InboundReceiptContractV1.Quantity(part.Quantity)), accepted);
+                var quantity = QualityEffectCoordinatesV1.Text(InboundReceiptContractV1.Quantity(part.Quantity));
+                var task = deferFirstPart && quantity == splitAt
+                    ? IqcInspectionStoreV1.Decode<IqcFrozenTaskV1>(
+                        (await new IqcInspectionStoreV1(h.Db, ScopeEnvironment).TaskAsync(id, default))!)
+                    : await SubmitSamples(h, iqc, id, document, professional.First, complete, quantity, accepted);
                 decisions.Add(new(purchase, iqc, reviewer, simulation, task, commit, authority, stock, policy, technical,
                     professional, family));
             }

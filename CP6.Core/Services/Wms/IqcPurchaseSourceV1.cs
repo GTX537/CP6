@@ -9,24 +9,53 @@ namespace CP6.Core.Services.Wms;
 internal static class IqcPurchaseSourceV1
 {
     internal sealed record Held(GoodsReceiptProviderV1.ReceiptAdmission Admission, GoodsReceiptPolicyLeafV1 Basis,
-        GoodsReceiptDiscoveryLeafV1 Leaf, FulfilmentRefV1 InboundRequest, Guid StockOperation, ReturnStockRootV1 StockRoot);
+        GoodsReceiptDiscoveryLeafV1 Leaf, FulfilmentRefV1 InboundRequest, Guid StockOperation, ReturnStockRootV1 StockRoot,
+        long? FirstInspectionRevision = null);
 
-    internal static async Task<Held> HoldAsync(CP6Context db, OperationsAccessV1 reader, ScopeAuthorizationFenceV1 fence,
+    internal static Task<Held> HoldAsync(CP6Context db, OperationsAccessV1 reader, ScopeAuthorizationFenceV1 fence,
         ScopeAuthorizationLeaseV1 lease, GoodsReceiptProviderV1 purchase, InboundReceiptProtocolV1 inbound,
-        Guid receipt, Guid part, CancellationToken ct, StockKernel.StockPostingSourceCutV1? participant = null)
+        Guid receipt, Guid part, CancellationToken ct, StockKernel.StockPostingSourceCutV1? participant = null) =>
+        HoldCore(db, reader, fence, lease, purchase, inbound, receipt, part, null, false, participant, ct);
+
+    // 仅由已登记的未签首检进入。整单前缀仍由采购持有，IN、原叶和专业依据共用同一个未变叶证明。
+    internal static Task<Held> HoldFirstInspectionAsync(CP6Context db, OperationsAccessV1 reader, ScopeAuthorizationFenceV1 fence,
+        ScopeAuthorizationLeaseV1 lease, GoodsReceiptProviderV1 purchase, InboundReceiptProtocolV1 inbound,
+        IqcFrozenTaskV1 task, bool reviewing, CancellationToken ct)
+    {
+        if (task.Cycle != null || task.Environment != lease.Snapshot.EnvironmentId) throw Hidden();
+        return HoldCore(db, reader, fence, lease, purchase, inbound, task.Receipt, task.Part, task, reviewing, null, ct);
+    }
+
+    private static async Task<Held> HoldCore(CP6Context db, OperationsAccessV1 reader, ScopeAuthorizationFenceV1 fence,
+        ScopeAuthorizationLeaseV1 lease, GoodsReceiptProviderV1 purchase, InboundReceiptProtocolV1 inbound,
+        Guid receipt, Guid part, IqcFrozenTaskV1? task, bool reviewing, StockKernel.StockPostingSourceCutV1? participant,
+        CancellationToken ct)
     {
         if (!reader.OwnsContext(db)) throw Hidden();
         try
         {
             var admission = await purchase.HoldReceiptForAdmissionAsync(reader, fence, lease, receipt, ct);
-            if (participant is { WriteKind: "SOURCE_APPLICATION", RootIds: [var root] } && root != Guid.Empty)
+            long? firstRevision = null;
+            if (task != null)
+            {
+                var cut = await new GoodsReceiptStoreV1(db).Capture(ct);
+                if ((await purchase.LockedScope(admission, cut, ct)).Commercial == "VOID_SUCCESSOR")
+                {
+                    var history = await new IqcDispositionStoreV1(db, task.Environment).Read(task.Id, ct);
+                    if (history.LastDecision != null || history.DirectoryRevision != null ||
+                        reviewing && history.Packet?.Kind != "FULL_SNAPSHOT") throw Hidden();
+                    firstRevision = history.Revision;
+                }
+            }
+            if (firstRevision != null ||
+                participant is { WriteKind: "SOURCE_APPLICATION", RootIds: [var root] } && root != Guid.Empty)
                 admission = new GoodsReceiptProviderV1.StockLeafAdmission(admission, part);
             var result = await inbound.HoldPostedPurchaseForAdmissionAsync(reader, purchase, admission, ct, participant);
             var posted = Posted(result, part) ?? throw Hidden();
             var leaf = await purchase.ReadPostedLeafForAdmissionAsync(admission, reader, part, ct);
             var basis = await purchase.HoldActualQualityBasisForAdmissionAsync(admission, reader, part, ct) ?? throw Hidden();
             if (!posted.Matches(leaf.StockOperation, leaf.Amount)) throw Hidden();
-            return new(admission, basis, leaf, posted.Request, posted.Operation, posted.Root);
+            return new(admission, basis, leaf, posted.Request, posted.Operation, posted.Root, firstRevision);
         }
         catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404)
         {
