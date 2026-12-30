@@ -80,8 +80,10 @@ internal sealed class StockIqcRestrictionsV1(IqcInspectionOwnerV1 iqc, IStockRes
                 if (proof.Scope is { Revision: > 1 } scope)
                 {
                     corrected = true;
-                    heads.Add(new { scope.Revision, scope.Digest, proof.OriginalExtent, proof.Effective, proof.Canonical,
-                        excluded = proof.Excluded(), state = proof.State.ToString(),
+                    // 更正原件已有库存坐标。重开后未必能把边界反算成整数检验单位。
+                    var domain = scope.Last?.Current ?? scope.Leaf.Scope;
+                    heads.Add(new { scope.Revision, scope.Digest, scope.Leaf.Amount.OriginalPhysicalQuantity,
+                        domain.Effective, domain.Excluded, state = proof.State.ToString(),
                         chain = chain.Notices.Select(n => new { n.Task.Id, n.Decision.Reference, n.Delivery.Digest }),
                         result = proof.Application == null ? null : StockIqcChainV1.Terminal(proof.Application).Digest });
                 }
@@ -92,11 +94,11 @@ internal sealed class StockIqcRestrictionsV1(IqcInspectionOwnerV1 iqc, IStockRes
                         if (span.PoolId == pool && span.Quality != "ACCEPTED")
                             blocked.Add(new(root, span.From, span.To));
                     // 被排除但仍在库的实物不属于决定分区，须单独阻断，不能计作已发数量。
-                    foreach (var gap in proof.Excluded())
+                    foreach (var gap in proof.Scope?.Last?.Current.Excluded ?? [])
                     foreach (var item in group)
                     {
-                        var start = Math.Max(item.Start, notice.Scale.Stock(InboundReceiptContractV1.Quantity(gap.From)));
-                        var end = Math.Min(item.End, notice.Scale.Stock(InboundReceiptContractV1.Quantity(gap.To)));
+                        var start = Math.Max(item.Start, InboundReceiptContractV1.Quantity(gap.From));
+                        var end = Math.Min(item.End, InboundReceiptContractV1.Quantity(gap.To));
                         if (start < end) blocked.Add(new(root, RmaRangeSetV1.Text(start), RmaRangeSetV1.Text(end)));
                     }
                     continue;
