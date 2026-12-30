@@ -20,6 +20,7 @@ param(
     [string]$DatabaseProvider = "PostgreSql",
     [string]$EvidenceDirectory = "",
     [string]$DevBackupRoot = "C:\CP6Backups\cp6-dev-pg",
+    [switch]$FirstDevDatabase,
     [int]$SqlPort = 0,
     [string]$SqlHost = "host.docker.internal",
     [string]$DbVaultPath = (Join-Path `
@@ -41,6 +42,7 @@ else {
 $composePath = Join-Path $repoRoot "deploy\lab\compose\compose.yaml"
 $composeFiles = @("-f", $composePath)
 $isDev = $Environment -eq "dev"
+if ($FirstDevDatabase -and (!$isDev -or $Action -ne 'Deploy')) { throw '首次建库仅适用于 DEV 部署。' }
 if ($isDev) {
     if ($DatabaseProvider -cne 'PostgreSql' -or
         ($null -ne $env:Database__Provider -and $env:Database__Provider -cne 'PostgreSql') -or
@@ -698,6 +700,12 @@ try {
         }
     }
 
+    if ($isDev -and $Action -eq 'Deploy') {
+        Assert-DockerDaemon
+        $before = Get-Cp6DevTarget -First:$FirstDevDatabase -AllowStopped
+        Assert-Cp6DevResources -BackupRoot $DevBackupRoot
+        Assert-Cp6DevEvidence -Directory $EvidenceDirectory -NewAttempt
+    }
     Protect-SecretDirectory -Path $temporaryRoot
     $resolvedPort = if ($isDev) { 5432 } else { Get-SqlPort }
     Set-ComposeEnvironment -Settings $settings -TemporaryRoot $temporaryRoot -Port $resolvedPort
@@ -708,18 +716,21 @@ try {
             Write-Host "Compose contract is valid for '$Environment'."
         }
         "Deploy" {
-            Assert-DockerDaemon
+            if (!$isDev) { Assert-DockerDaemon }
             if ($isDev) {
-                Invoke-Compose -Arguments @("up", "-d", "--wait", "--wait-timeout", "240", "postgres")
-                $containers = @(Invoke-Compose -Arguments @("ps", "-q", "postgres"))
-                if ($containers.Count -ne 1) { throw '无法唯一确定 DEV PostgreSQL 容器。' }
-                $containerId = $containers[0].Trim()
-                Assert-Cp6DevContainer -ContainerId $containerId
-                Initialize-Cp6DevRoles -ContainerId $containerId
+                if ($FirstDevDatabase) { New-Cp6DevVolume -First -BackupRoot $DevBackupRoot }
+                Invoke-Compose -Arguments @("up", "-d", "--no-recreate", "--pull", "never", "--wait", "--wait-timeout", "240", "postgres")
+                $containerId = Get-Cp6DevTarget
+                if (!$FirstDevDatabase -and $before -cne $containerId) { throw '重发前后数据库容器编号变化，停止部署。' }
+                foreach ($tool in 'psql','pg_dump','pg_restore') {
+                    $version = & docker exec --user postgres $containerId $tool --version
+                    if ($LASTEXITCODE -or $version -notmatch '\b18\.7\b') { throw "DEV 容器内 $tool 版本不符。" }
+                }
+                Initialize-Cp6DevRoles -ContainerId $containerId -BackupRoot $DevBackupRoot -First:$FirstDevDatabase
                 $readiness = & (Join-Path $PSScriptRoot 'Wait-Cp6DevBackupReadiness.ps1') `
                     -ContainerId $containerId -MinimumFreeMemoryMiB 2048 -RequiredConsecutiveSuccesses 3 `
                     -MaxWaitSeconds 600 -PollIntervalSeconds 10 `
-                    -EvidencePath (Join-Path $EvidenceDirectory 'backup-readiness.json')
+                    -BackupRoot $DevBackupRoot -EvidencePath (Join-Path $EvidenceDirectory 'backup-readiness.json')
                 if ($readiness.status -cne 'passed') { throw 'DEV 备份就绪检查未通过。' }
                 $backup = & (Join-Path $PSScriptRoot 'Backup-Cp6DevDatabase.ps1') `
                     -ContainerId $containerId -BackupRoot $DevBackupRoot `
@@ -732,9 +743,15 @@ try {
             # Keep the schema transition inside an explicit maintenance window.
             # Never run a forward-only migration while the old API/Web are serving traffic.
             Invoke-Compose -Arguments @("stop", "web", "api")
-            if ($isDev) { Assert-Cp6DevContainer -ContainerId $containerId }
+            if ($isDev) {
+                Assert-Cp6DevContainer -ContainerId $containerId
+                Assert-Cp6DevRoles -ContainerId $containerId
+            }
             Invoke-Compose -Arguments @("--profile", "migration", "run", "--rm", "db-init")
-            if ($isDev) { Grant-Cp6DevRuntime -ContainerId $containerId }
+            if ($isDev) {
+                Grant-Cp6DevRuntime -ContainerId $containerId
+                Assert-Cp6DevRoles -ContainerId $containerId
+            }
             Invoke-Compose -Arguments @("up", "-d", "--wait", "--wait-timeout", "240", "api")
             Assert-ComposeServiceImage -Service "api" -ExpectedImage $ApiImage
 

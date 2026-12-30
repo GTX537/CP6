@@ -17,7 +17,8 @@ $pipeline = Read-Contract 'azure-pipelines-dev.yml'
 $backup = Read-Contract 'scripts/Backup-Cp6DevDatabase.ps1'
 $gate = Read-Contract 'scripts/Wait-Cp6DevBackupReadiness.ps1'
 Assert-Order $lab @(
-    '$deploymentMutex.WaitOne(0)', 'Assert-DockerDaemon',
+    '$deploymentMutex.WaitOne(0)', 'Assert-DockerDaemon', 'Get-Cp6DevTarget', 'Assert-Cp6DevResources',
+    'Protect-SecretDirectory -Path $temporaryRoot', 'New-Cp6DevVolume', '--no-recreate',
     '"240", "postgres"', 'Initialize-Cp6DevRoles', 'Wait-Cp6DevBackupReadiness.ps1',
     'Backup-Cp6DevDatabase.ps1', '"240", "redis", "rabbitmq", "kafka"',
     '@("stop", "web", "api")', '@("--profile", "migration", "run", "--rm", "db-init")',
@@ -27,6 +28,24 @@ Assert-Order $lab @(
 )
 Assert-Order $pipeline @('lockBehavior: sequential','Revalidate automatic freshness','-Action Deploy','database-backup.json','backup-readiness.json','condition: always()')
 $pg = Read-Contract 'scripts/Cp6.DevPostgres.psm1'
+Assert-Order $pg @('function Invoke-Cp6PgTool','Assert-Cp6DevContainer','New-Cp6PgProcess $ContainerId','CopyToAsync','GetAwaiter().GetResult()', '$process.WaitForExit()')
+Assert-Order $backup @('Assert-Cp6DevEvidence','Assert-Cp6DevResources','Assert-Cp6DevRoles','CreateDirectory','Get-Cp6DevFingerprint cp6_dev_pg','Write-Cp6DevEvidence')
+Assert-Order $gate @('Assert-Cp6DevEvidence','Assert-Cp6DevContainer','$answer = & $SqlProbe')
+foreach ($source in $pipeline,$gate,$backup) {
+    if ($source -match 'Set-Content.+Evidence|Set-Content\s+' + [char]96 + '\s+-LiteralPath \(Join-Path \$env:CP6_EVIDENCE_DIRECTORY') {
+        throw '证据禁止覆盖写入。'
+    }
+}
+foreach ($term in 'Build.BuildId','System.StageAttempt','firstDevDatabase','-FirstDevDatabase','Write-Cp6DevEvidence','Assert-Cp6DevEvidence','CP6_DEV_DOCKER_DATA_PATH','CP6_DEV_DUMP_MIB','CP6_DEV_RESTORE_MIB') {
+    if (!$pipeline.Contains($term)) { throw "流水线缺少 $term" }
+}
+if ($pipeline.Contains('$(Pipeline.Workspace)\cp6-dev-evidence''') -or
+    !$pipeline.Contains('cp6-dev-evidence\run-$(Build.BuildId)\attempt-$(System.StageAttempt)')) { throw '本地证据未按运行和轮次隔离。' }
+$guide = Read-Contract 'docs/devops/DEV-AUTOMATIC-DEPLOYMENT.md'
+Assert-Order $guide @('unless-stopped','启动 Docker Desktop','docker ps -a','RestartPolicy','StartedAt','RestartCount','Compare-Object')
+foreach ($term in 'Get-PSDrive','临时恢复','快照之后','停应用之前','会丢失','firstDevDatabase') {
+    if (!$guide.Contains($term)) { throw "切换说明缺少 $term" }
+}
 foreach ($old in 'Cp6.Sqlcmd.psm1','Import-Cp6DevSnapshot.ps1','test-cp6-sqlcmd-resolution.ps1') {
     if (Test-Path -LiteralPath (Join-Path $PSScriptRoot $old)) { throw "旧工具仍在使用 $old" }
 }
@@ -57,4 +76,34 @@ foreach ($legacy in 'CP6_DEV','cp6-dev-pg') {
     } catch { $denied = $_.Exception.Message.Contains('旧快照入口已停用') }
     if (!$denied -or (Test-Path -LiteralPath $probe)) { throw '旧入口或缺失容器 ID 的备份不能写入目录。' }
 }
+# 只在子进程内生成无业务含义的字节。固定容量流模拟写满，不能等仍持有管道的进程自行退出。
+$module = Import-Module "$PSScriptRoot/Cp6.DevPostgres.psm1" -PassThru
+try {
+    & $module {
+        function script:Get-Cp6DevTarget { 'a' * 64 }
+        function script:New-Cp6PgProcess {
+            $info = [Diagnostics.ProcessStartInfo]::new((Get-Command pwsh.exe).Source)
+            $info.Environment.Clear()
+            $info.Environment['SystemRoot'] = $env:SystemRoot
+            foreach ($arg in '-NoProfile','-NonInteractive','-File',$script:Child) { $info.ArgumentList.Add($arg) }
+            $info
+        }
+        function script:Open-Cp6DevDump { [IO.MemoryStream]::new([byte[]]::new(16)) }
+    }
+    foreach ($failure in '写满','中断') {
+        $child = Join-Path ([IO.Path]::GetTempPath()) ("cp6-dump-" + [guid]::NewGuid().ToString('N') + '.ps1')
+        $command = if ($failure -eq '写满') { '[Console]::OpenStandardOutput().Write([byte[]]::new(32768)); Start-Sleep 20' } else { 'exit 23' }
+        $command | Out-File -LiteralPath $child -NoClobber -Encoding utf8
+        & $module { param($Path) $script:Child = $Path } $child
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        $denied = $false
+        try { Invoke-Cp6PgTool -ContainerId ('a'*64) -Tool pg_dump -WriteFile "$child.dump" | Out-Null }
+        catch {
+            $denied = if ($failure -eq '写满') { $_.Exception.GetBaseException() -is [NotSupportedException] }
+                      else { $_.Exception.Message -match 'pg_dump.*23' }
+        }
+        if (!$denied -or $timer.Elapsed.TotalSeconds -ge 10) { throw "转储$failure 未及时阻断。" }
+        Write-Host "通过 转储$failure 在 $($timer.ElapsedMilliseconds) 毫秒内阻断"
+    }
+} finally { Remove-Module -ModuleInfo $module }
 Write-Host 'DEV PostgreSQL 保护合同通过。'

@@ -19,7 +19,22 @@ $options = @{
     SqlProbe = { $counter.Login++; $true }.GetNewClosure()
     SleepAction = { $counter.Sleep++ }.GetNewClosure()
 }
-$path = Join-Path ([IO.Path]::GetTempPath()) ("cp6-dev-readiness-" + [guid]::NewGuid().ToString('N') + '.json')
+$module = Import-Module "$PSScriptRoot/Cp6.DevPostgres.psm1" -PassThru
+& $module {
+    function script:Get-Cp6DevTarget { 'a' * 64 }
+    function script:Get-Cp6DevMemoryMiB { 4096 }
+    function script:Invoke-Cp6PgTool { 't' }
+}
+$priorContext = @($env:PIPELINE_WORKSPACE,$env:BUILD_BUILDID,$env:SYSTEM_STAGEATTEMPT)
+$priorStorage = @($env:CP6_DEV_DOCKER_DATA_PATH,$env:CP6_DEV_DUMP_MIB,$env:CP6_DEV_RESTORE_MIB)
+$env:CP6_DEV_DOCKER_DATA_PATH = [IO.Path]::GetTempPath()
+$env:CP6_DEV_DUMP_MIB = '1'
+$env:CP6_DEV_RESTORE_MIB = '1'
+$options.BackupRoot = Join-Path $env:CP6_DEV_DOCKER_DATA_PATH 'cp6-dev-pg'
+$env:PIPELINE_WORKSPACE = Join-Path ([IO.Path]::GetTempPath()) ("cp6-dev-readiness-" + [guid]::NewGuid().ToString('N'))
+$env:BUILD_BUILDID = '74'
+$env:SYSTEM_STAGEATTEMPT = '1'
+$path = Join-Path $env:PIPELINE_WORKSPACE 'cp6-dev-evidence/run-74/attempt-1/backup-readiness.json'
 $env:CP6_DEV_DB_BACKUP_PASSWORD = $null
 try {
     Assert-Failure { & $gate @options } '缺少 DEV 备份配置'
@@ -48,11 +63,16 @@ try {
     Assert-Failure { & $gate @options } 'FreeMemoryMiB'
     $options.MemoryProbe = { [pscustomobject]$sample }.GetNewClosure()
     $options.SqlProbe = { throw 'synthetic-error-detail' }
+    Assert-Failure { & $gate @options -EvidencePath $path } '证据'
+    $env:SYSTEM_STAGEATTEMPT = '2'
+    $path = Join-Path $env:PIPELINE_WORKSPACE 'cp6-dev-evidence/run-74/attempt-2/backup-readiness.json'
     Assert-Failure { & $gate @options -EvidencePath $path } '就绪检查失败'
     if ((Get-Content -LiteralPath $path -Raw).Contains('synthetic-error-detail')) { throw '证据泄漏了原始异常。' }
-    Write-Host 'DEV PostgreSQL 就绪门禁 6 项通过。'
+    Write-Host 'DEV PostgreSQL 就绪门禁、拒绝覆盖和轮次隔离通过。'
 }
 finally {
     $env:CP6_DEV_DB_BACKUP_PASSWORD = $null
-    if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
+    $env:PIPELINE_WORKSPACE,$env:BUILD_BUILDID,$env:SYSTEM_STAGEATTEMPT = $priorContext
+    $env:CP6_DEV_DOCKER_DATA_PATH,$env:CP6_DEV_DUMP_MIB,$env:CP6_DEV_RESTORE_MIB = $priorStorage
+    Remove-Module -ModuleInfo $module
 }

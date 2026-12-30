@@ -7,6 +7,7 @@ param(
     [ValidateRange(0,86400)][int]$MaxWaitSeconds = 600,
     [ValidateRange(1,3600)][int]$PollIntervalSeconds = 10,
     [string]$EvidencePath,
+    [string]$BackupRoot = 'C:\CP6Backups\cp6-dev-pg',
     [scriptblock]$MemoryProbe = {
         $os = Get-CimInstance Win32_OperatingSystem -Property FreePhysicalMemory,TotalVisibleMemorySize
         [pscustomobject]@{
@@ -24,6 +25,8 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'Cp6.DevPostgres.psm1')
+if ($EvidencePath) { Assert-Cp6DevEvidence -Path $EvidencePath -Name 'backup-readiness.json' }
+Assert-Cp6DevContainer -ContainerId $ContainerId
 if ([string]::IsNullOrWhiteSpace($env:CP6_DEV_DB_BACKUP_PASSWORD)) { throw '缺少 DEV 备份配置。' }
 $started = [DateTime]::UtcNow
 $timer = [Diagnostics.Stopwatch]::StartNew()
@@ -49,8 +52,7 @@ function Write-ReadinessEvidence([string]$Status, [string]$Reason) {
         samples = $samples.ToArray()
     }
     if ($EvidencePath) {
-        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($EvidencePath))) | Out-Null
-        $result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $EvidencePath -Encoding utf8
+        Write-Cp6DevEvidence -Path $EvidencePath -Name 'backup-readiness.json' -Value $result
     }
     return $result
 }
@@ -66,6 +68,10 @@ for ($poll = 0; $poll -le $limit; $poll++) {
     $safe = [long]$snapshot.FreeMemoryMiB -ge $MinimumFreeMemoryMiB
     $ok = $false
     if ($safe) {
+        # 目标、空间或权限不明必须立即停止，只有实际登录探针可重试。
+        Assert-Cp6DevContainer -ContainerId $ContainerId
+        Assert-Cp6DevResources -BackupRoot $BackupRoot
+        Assert-Cp6DevRoles -ContainerId $ContainerId
         try {
             $answer = & $SqlProbe
             $ok = $answer -is [bool] -and $answer

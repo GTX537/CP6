@@ -13,12 +13,14 @@ if (![IO.Path]::IsPathFullyQualified($BackupRoot) -or (Split-Path -Leaf $directo
     $directory -match '(?i)(^|[\\/])CP6_DEV([\\/]|$)' -or !$ContainerId) {
     throw '仅允许 cp6-dev PostgreSQL 容器和独立的 cp6-dev-pg 目录，旧快照入口已停用。'
 }
+if ($EvidencePath) { Assert-Cp6DevEvidence -Path $EvidencePath -Name 'database-backup.json' }
 Assert-Cp6DevContainer -ContainerId $ContainerId
+Assert-Cp6DevResources -BackupRoot $BackupRoot
+Assert-Cp6DevRoles -ContainerId $ContainerId
 if ([string]::IsNullOrWhiteSpace($env:CP6_DEV_DB_BACKUP_PASSWORD)) { throw '缺少 DEV 备份配置。' }
-$folder = [IO.Directory]::CreateDirectory($directory)
-for ($item = $folder; $item; $item = $item.Parent) {
-    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw '备份目录不允许重定向。' }
-}
+Assert-Cp6DevDirectory $directory
+[IO.Directory]::CreateDirectory($directory) | Out-Null
+Assert-Cp6DevDirectory $directory
 $nonce = [guid]::NewGuid().ToString('N')
 $path = Join-Path $directory ("cp6_dev_pg_{0}_{1}.dump" -f [DateTime]::UtcNow.ToString('yyyyMMdd_HHmmss_fff'),$nonce)
 $verify = "cp6_verify_$nonce"
@@ -44,10 +46,12 @@ COMMIT;
 }
 
 $source = Get-Cp6DevFingerprint cp6_dev_pg
+Assert-Cp6DevDirectory $directory
 Invoke-Cp6PgTool -ContainerId $ContainerId -Account cp6_dev_backup -Tool pg_dump -Options @('--format=custom') -WriteFile $path
 $dump = Get-Item -LiteralPath $path
 if ($dump.Length -le 5) { throw 'DEV 转储文件为空。' }
 $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+Assert-Cp6DevDirectory $directory
 $sidecar = [IO.File]::Open("$path.sha256",'CreateNew','Write','None')
 try { $sidecar.Write([Text.Encoding]::ASCII.GetBytes("$hash  $($dump.Name)`n")) }
 finally { $sidecar.Dispose() }
@@ -83,7 +87,6 @@ $evidence = [pscustomobject]@{
     temporaryDatabaseRemoved = $true
 }
 if ($EvidencePath) {
-    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($EvidencePath))) | Out-Null
-    $evidence | ConvertTo-Json | Set-Content -LiteralPath $EvidencePath -Encoding utf8
+    Write-Cp6DevEvidence -Path $EvidencePath -Name 'database-backup.json' -Value $evidence
 }
 return $evidence

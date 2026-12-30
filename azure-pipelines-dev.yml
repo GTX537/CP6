@@ -4,6 +4,12 @@ trigger: none
 
 pr: none
 
+parameters:
+- name: firstDevDatabase
+  displayName: '仅已批准的首次 DEV 空库切换勾选'
+  type: boolean
+  default: false
+
 resources:
   pipelines:
   - pipeline: cp6ci
@@ -254,13 +260,15 @@ stages:
             env:
               CP6_TRIGGER_MODE: '$(CP6_RELEASE_TRIGGER_MODE)'
               CP6_CI_SOURCE_COMMIT: '$(resources.pipeline.cp6ci.sourceCommit)'
-              CP6_EVIDENCE_DIRECTORY: '$(Pipeline.Workspace)\cp6-dev-evidence'
+              CP6_EVIDENCE_DIRECTORY: '$(Pipeline.Workspace)\cp6-dev-evidence\run-$(Build.BuildId)\attempt-$(System.StageAttempt)'
             inputs:
               targetType: 'inline'
-              pwsh: false
+              pwsh: true
               script: |
                 $ErrorActionPreference = 'Stop'
-                New-Item -ItemType Directory -Path $env:CP6_EVIDENCE_DIRECTORY -Force | Out-Null
+                Import-Module .\scripts\Cp6.DevPostgres.psm1
+                Assert-Cp6DevEvidence -Directory $env:CP6_EVIDENCE_DIRECTORY -NewAttempt
+                Write-Host '##vso[task.setvariable variable=CP6_EVIDENCE_FRESH]true'
                 & git fetch origin main --prune
                 if ($LASTEXITCODE -ne 0) { throw 'Unable to refresh origin/main inside the DEV lock.' }
                 $currentMain = (& git rev-parse origin/main).Trim()
@@ -270,17 +278,15 @@ stages:
                         $env:CP6_CI_SOURCE_COMMIT,
                         [StringComparison]::OrdinalIgnoreCase)) {
                     $deployAllowed = $false
-                    [ordered]@{
+                    $skipped = [ordered]@{
                         schemaVersion = 1
                         environment = 'cp6-dev'
                         skippedAtUtc = [DateTime]::UtcNow.ToString('o')
                         reason = 'automatic run became superseded while waiting for the DEV lock'
                         selectedGitSha = $env:CP6_CI_SOURCE_COMMIT
                         currentMainGitSha = $currentMain
-                    } | ConvertTo-Json -Depth 4 |
-                        Set-Content `
-                            -LiteralPath (Join-Path $env:CP6_EVIDENCE_DIRECTORY 'deployment-skipped.json') `
-                            -Encoding utf8
+                    }
+                    Write-Cp6DevEvidence -Name 'deployment-skipped.json' -Path (Join-Path $env:CP6_EVIDENCE_DIRECTORY 'deployment-skipped.json') -Value $skipped
                     Write-Host 'Automatic DEV deployment skipped because main advanced while this run waited for the lock.'
                 }
                 Write-Host "##vso[task.setvariable variable=CP6_DEPLOY_ALLOWED]$($deployAllowed.ToString().ToLowerInvariant())"
@@ -294,7 +300,12 @@ stages:
               CP6_API_CANDIDATE_ID: '$(CP6_API_CANDIDATE_ID)'
               CP6_WEB_CANDIDATE_ID: '$(CP6_WEB_CANDIDATE_ID)'
               CP6_DEV_DB_BACKUP_PASSWORD: '$(CP6_DEV_DB_BACKUP_PASSWORD)'
-              CP6_EVIDENCE_DIRECTORY: '$(Pipeline.Workspace)\cp6-dev-evidence'
+              CP6_EVIDENCE_DIRECTORY: '$(Pipeline.Workspace)\cp6-dev-evidence\run-$(Build.BuildId)\attempt-$(System.StageAttempt)'
+              CP6_FIRST_DEV_DATABASE: '${{ parameters.firstDevDatabase }}'
+              CP6_TRIGGER_MODE: '$(CP6_RELEASE_TRIGGER_MODE)'
+              CP6_DEV_DOCKER_DATA_PATH: '$(CP6_DEV_DOCKER_DATA_PATH)'
+              CP6_DEV_DUMP_MIB: '$(CP6_DEV_DUMP_MIB)'
+              CP6_DEV_RESTORE_MIB: '$(CP6_DEV_RESTORE_MIB)'
               CP6_DB_MIGRATOR_PASSWORD: '$(CP6_DEV_DB_MIGRATOR_PASSWORD)'
               CP6_DB_RUNTIME_PASSWORD: '$(CP6_DEV_DB_RUNTIME_PASSWORD)'
               CP6_RABBITMQ_PASSWORD: '$(CP6_DEV_RABBITMQ_PASSWORD)'
@@ -313,9 +324,12 @@ stages:
                     throw 'The BuildCandidate stage did not provide immutable API/Web image IDs.'
                 }
 
+                $first = [bool]::Parse($env:CP6_FIRST_DEV_DATABASE)
+                if ($first -and $env:CP6_TRIGGER_MODE -ne 'manual') { throw '首次空库只允许手动发布。' }
                 & .\scripts\Invoke-Cp6LabEnvironment.ps1 `
                     -Environment dev `
                     -Action Deploy `
+                    -FirstDevDatabase:$first `
                     -DatabaseProvider PostgreSql `
                     -EvidenceDirectory $env:CP6_EVIDENCE_DIRECTORY `
                     -AllowPromotedGitSha `
@@ -343,13 +357,15 @@ stages:
               CP6_TRIGGER_MODE: '$(CP6_RELEASE_TRIGGER_MODE)'
               CP6_AUTO_ENABLED: '$(CP6_RELEASE_AUTO_ENABLED)'
               CP6_PUBLIC_VERIFICATION_ENABLED: '$(CP6_DEV_PUBLIC_VERIFICATION_ENABLED)'
-              CP6_EVIDENCE_DIRECTORY: '$(Pipeline.Workspace)\cp6-dev-evidence'
+              CP6_EVIDENCE_DIRECTORY: '$(Pipeline.Workspace)\cp6-dev-evidence\run-$(Build.BuildId)\attempt-$(System.StageAttempt)'
               DOCKER_HOST: 'npipe:////./pipe/dockerDesktopLinuxEngine'
             inputs:
               targetType: 'inline'
-              pwsh: false
+              pwsh: true
               script: |
                 $ErrorActionPreference = 'Stop'
+                Import-Module .\scripts\Cp6.DevPostgres.psm1
+                Assert-Cp6DevEvidence -Directory $env:CP6_EVIDENCE_DIRECTORY
                 $releaseVersion = "0.0.0-dev.$($env:CP6_CI_SOURCE_COMMIT)"
                 $apiImageTag = "cp6-api:dev-$($env:CP6_CI_SOURCE_COMMIT)"
                 $webImageTag = "cp6-web:dev-$($env:CP6_CI_SOURCE_COMMIT)"
@@ -428,7 +444,7 @@ stages:
                     -LiteralPath (Join-Path $env:CP6_EVIDENCE_DIRECTORY 'backup-readiness.json') `
                     -Raw | ConvertFrom-Json
 
-                [ordered]@{
+                $deployment = [ordered]@{
                     schemaVersion = 3
                     environment = 'cp6-dev'
                     deployedAtUtc = [DateTime]::UtcNow.ToString('o')
@@ -474,17 +490,31 @@ stages:
                         latestMigration = $apiRelease.latestMigration
                         public = $publicVerification
                     }
-                } | ConvertTo-Json -Depth 10 |
-                    Set-Content `
-                        -LiteralPath (Join-Path $env:CP6_EVIDENCE_DIRECTORY 'deployment.json') `
-                        -Encoding utf8
+                }
+                Write-Cp6DevEvidence -Name 'deployment.json' -Path (Join-Path $env:CP6_EVIDENCE_DIRECTORY 'deployment.json') -Value $deployment
 
                 Write-Host "Verified CP6 DEV $releaseVersion in $($env:CP6_TRIGGER_MODE) mode."
 
+          - task: PowerShell@2
+            displayName: '仅放行本轮已核实的证据文件'
+            condition: always()
+            env:
+              CP6_EVIDENCE_DIRECTORY: '$(Pipeline.Workspace)\cp6-dev-evidence\run-$(Build.BuildId)\attempt-$(System.StageAttempt)'
+            inputs:
+              targetType: 'inline'
+              pwsh: true
+              script: |
+                $ErrorActionPreference = 'Stop'
+                if ($env:CP6_EVIDENCE_FRESH -ne 'true') { return }
+                Import-Module .\scripts\Cp6.DevPostgres.psm1
+                Assert-Cp6DevEvidence -Directory $env:CP6_EVIDENCE_DIRECTORY
+                if (Test-Path -LiteralPath $env:CP6_EVIDENCE_DIRECTORY -PathType Container) {
+                    Write-Host '##vso[task.setvariable variable=CP6_EVIDENCE_SAFE]true'
+                }
           - task: PublishPipelineArtifact@1
             displayName: 'Publish DEV deployment evidence'
-            condition: always()
+            condition: and(always(), eq(variables['CP6_EVIDENCE_SAFE'], 'true'))
             inputs:
-              targetPath: '$(Pipeline.Workspace)\cp6-dev-evidence'
+              targetPath: '$(Pipeline.Workspace)\cp6-dev-evidence\run-$(Build.BuildId)\attempt-$(System.StageAttempt)'
               artifact: 'cp6-dev-evidence-attempt-$(System.StageAttempt)'
               publishLocation: 'pipeline'

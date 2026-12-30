@@ -30,6 +30,10 @@ $requiredPatterns = [ordered]@{
     "固定镜像" = 'docker image inspect'
     "容器内工具" = '(?s)psql.*pg_dump.*pg_restore'
     "独立目录" = 'cp6-dev-pg'
+    "含停止容器" = 'docker ps -a --no-trunc'
+    "卷归属" = 'docker volume inspect'
+    "卷使用者" = 'volume=cp6-dev_pg-data'
+    "首次声明" = 'firstDevDatabase'
 }
 
 foreach ($entry in $requiredPatterns.GetEnumerator()) {

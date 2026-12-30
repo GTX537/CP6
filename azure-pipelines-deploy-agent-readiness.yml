@@ -2,6 +2,12 @@ trigger: none
 
 pr: none
 
+parameters:
+- name: firstDevDatabase
+  displayName: '仅确认首次 DEV 空库时勾选'
+  type: boolean
+  default: false
+
 pool:
   name: 'CP6-Deploy'
   demands:
@@ -37,7 +43,7 @@ stages:
       displayName: '验证部署身份、Docker 和 DEV PostgreSQL 工具'
       inputs:
         targetType: 'inline'
-        pwsh: false
+        pwsh: true
         script: |
           $ErrorActionPreference = 'Stop'
 
@@ -105,20 +111,34 @@ stages:
           if (-not (Test-Path -LiteralPath 'C:\CP6Backups\cp6-dev-pg' -PathType Container)) {
               throw '请先准备独立的 DEV PostgreSQL 备份目录。'
           }
-          $instances = @(& docker ps --filter 'label=com.docker.compose.project=cp6-dev' `
+          $instances = @(& docker ps -a --no-trunc --filter 'label=com.docker.compose.project=cp6-dev' `
               --filter 'label=com.docker.compose.service=postgres' --format '{{.ID}}')
-          if ($LASTEXITCODE -ne 0 -or $instances.Count -gt 1) { throw '无法唯一识别 DEV PostgreSQL 服务。' }
-          if ($instances.Count -eq 1) {
-              $running = & docker inspect --format '{{.Image}}' $instances[0]
-              if ($LASTEXITCODE -ne 0 -or $running -cne $image) { throw 'DEV PostgreSQL 实际镜像不符。' }
-              foreach ($tool in 'psql','pg_dump','pg_restore') {
-                  $version = & docker exec --user postgres $instances[0] $tool --version
-                  if ($LASTEXITCODE -ne 0 -or $version -notmatch '\b18\.7\b') { throw "容器内 $tool 版本不符。" }
-              }
-              & docker exec --user postgres $instances[0] pg_isready -h 127.0.0.1 -d cp6_dev_pg
-              if ($LASTEXITCODE -ne 0) { throw 'DEV PostgreSQL 未就绪。' }
+          if ($LASTEXITCODE -ne 0) { throw '无法识别 DEV PostgreSQL 服务。' }
+          $volumes = @(& docker volume ls --filter 'name=cp6-dev_pg-data' --format '{{.Name}}' | Where-Object { $_ -ceq 'cp6-dev_pg-data' })
+          if ($LASTEXITCODE -ne 0) { throw '无法读取 DEV 数据卷清单。' }
+          if ([bool]::Parse('${{ parameters.firstDevDatabase }}')) {
+              if ($instances.Count -or $volumes.Count) { throw '首次要求容器和卷均不存在。' }
+              Write-Host '首次仅核对本机镜像和空目标。工具、独立登录和真实恢复在部署锁内核对。'
           } else {
-              Write-Host '首次启动前只核本机镜像。工具执行、独立登录和真实恢复由部署锁内门禁核对。'
+              if ($instances.Count -ne 1 -or $instances[0] -cnotmatch '^[a-f0-9]{64}$' -or
+                  $volumes.Count -ne 1 -or $volumes[0] -cne 'cp6-dev_pg-data') { throw '重发要求唯一现存容器和卷。' }
+              $meta = & docker volume inspect --format '{{.Name}}|{{.Driver}}|{{if .Options}}{{len .Options}}{{else}}0{{end}}|{{index .Labels "com.docker.compose.project"}}|{{index .Labels "com.docker.compose.volume"}}' cp6-dev_pg-data
+              if ($LASTEXITCODE -or $meta -cne 'cp6-dev_pg-data|local|0|cp6-dev|pg-data') { throw 'DEV 卷归属或驱动不符。' }
+              $users = @(& docker ps -a --no-trunc --filter 'volume=cp6-dev_pg-data' --format '{{.ID}}')
+              if ($LASTEXITCODE -or $users.Count -ne 1 -or $users[0] -cne $instances[0]) { throw 'DEV 卷使用者不符。' }
+              $running = & docker inspect --format '{{.State.Status}}|{{.Config.Image}}|{{.Image}}|{{range .Mounts}}{{.Type}}:{{.Name}}@{{.Destination}}:{{.RW}}{{end}}' $instances[0]
+              if ($LASTEXITCODE -or $running -cnotmatch '^(running|exited|created)\|postgres:18\.7\|(sha256:[a-f0-9]{64})\|volume:cp6-dev_pg-data@/var/lib/postgresql:true$' -or
+                  $Matches[2] -cne $image) { throw 'DEV PostgreSQL 状态、镜像或挂载不符。' }
+              if ($Matches[1] -ne 'running') {
+                  Write-Host '已核实停止容器，工具版本和就绪检查留待锁内启动后执行。'
+              } else {
+                  $health = & docker inspect --format '{{.State.Health.Status}}' $instances[0]
+                  if ($LASTEXITCODE -or $health -cne 'healthy') { throw 'DEV PostgreSQL 健康状态不符。' }
+                  foreach ($tool in 'psql','pg_dump','pg_restore') {
+                      $version = & docker exec --user postgres $instances[0] $tool --version
+                      if ($LASTEXITCODE -ne 0 -or $version -notmatch '\b18\.7\b') { throw "容器内 $tool 版本不符。" }
+                  }
+              }
           }
           Write-Host "Deploy agent identity: $actualIdentity"
           Write-Host "Docker server: $dockerServerVersion ($dockerOsType)"

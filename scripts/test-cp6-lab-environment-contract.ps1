@@ -151,7 +151,7 @@ try {
     $db = $config.services.postgres
     if ($config.name -cne 'cp6-dev' -or $db.image -cne 'postgres:18.7' -or $db.ports -or
         $db.volumes[0].target -cne '/var/lib/postgresql' -or
-        $config.volumes.'pg-data'.name -cne 'cp6-dev_pg-data' -or
+        $config.volumes.'pg-data'.name -cne 'cp6-dev_pg-data' -or !$config.volumes.'pg-data'.external -or
         $db.environment.POSTGRES_DB -cne 'cp6_dev_pg' -or
         $db.environment.POSTGRES_HOST_AUTH_METHOD -cne 'scram-sha-256' -or !$db.healthcheck) {
         throw 'DEV 数据库镜像、卷、网络或认证不符合合同。'

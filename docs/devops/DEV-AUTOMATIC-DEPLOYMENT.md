@@ -5,10 +5,55 @@
 ## 切换当天按顺序执行
 
 1. **用户本人确认窗口和权限。** 核对本次部署批准、Azure `cp6-dev` 的 Exclusive lock、专用非管理员代理、无旧任务排队和可用的同 SHA 成功 main 制品。核实 `cp6-dev-secrets` 中原迁移、运行、备份、RabbitMQ、JWT 五项锁定值可用。三个数据库值须不同，不要展开或抄到命令行。手动核准 Azure 流水线运行，自动开关和触发器保持原状。若存在未批准的排队任务，先不要启用代理。
-2. **用户本人启动 Docker Desktop 的 Linux 引擎。** 在 PowerShell 7.4 以上执行 `docker info --format '{{.OSType}}'`、`docker compose version`，确认 Linux 和支持 raw env、`!reset` 的 Compose。运行 `docker volume ls --filter name=cp6-dev_pg-data`，首次应无该卷。若已存在，先核归属，不得清理或当空库使用。运行 `docker image inspect postgres:18.7 --format '{{.Id}}'`，如尚未准备，获准后执行 `docker pull postgres:18.7` 并重核。
-3. **准备独立备份目录并启用代理。** 由管理员执行 `New-Item -ItemType Directory -Force C:\CP6Backups\cp6-dev-pg`，限制为部署身份和授权管理员可读写，用 `icacls C:\CP6Backups\cp6-dev-pg` 核对 ACL 和剩余空间。用户在 `services.msc` 启用并启动已登记的部署代理，在 Azure 确认其 Online。手动运行已获准的 Agent Readiness，确认专用身份、工具、镜像和目录。首次无数据库容器时，登录和恢复在下一步实测。
-4. **执行获准的 DEV CD。** 在 Azure 的 Run pipeline → Resources 选择含 PostgreSQL 迁移的成功 main 制品，核对提交 SHA。进入锁后应先见 PostgreSQL 健康和 3 次连续独立登录，再见 `backup-readiness.json`、`database-backup.json`。确认 `restoreVerified` 和 `temporaryDatabaseRemoved` 都为真。转储留在独立目录，按证据中的精确文件路径运行 `Get-FileHash -Algorithm SHA256 -LiteralPath <转储路径>`，应与旁文件和证据相同。没有有效制品时停止，不能用本机构建顶替。
-5. **验收。** 执行 `docker ps --filter label=com.docker.compose.project=cp6-dev --format '{{.Names}} {{.Status}}'`。分别执行 `Invoke-RestMethod http://127.0.0.1:19991/health/live`、`Invoke-RestMethod http://127.0.0.1:19991/health/ready`，两者应为 Healthy。核对 `/health/release` 与 `http://127.0.0.1:18080/release.json` 的版本和 SHA 与制品一致，并核对 `cp6-dev-evidence-attempt-<轮次>` 中两个镜像的构建 ID 和运行 ID。确认管理员可登录并按本机流程处理首次账户，保持公网验证关闭，除非另有切换授权。
+2. **先离线核查自启风险。** 查上次关机前的全量清单、显式停止回执和之后的变更记录，按容器编号核对旧 DEV、私人根项目、演示站和 Tunnel 的最后状态与重启策略。对照 `deploy/lab/compose/compose.yaml`、根 `docker-compose.yml` 和 `deploy/demo/compose.yaml` 的 `restart`。采用 `unless-stopped` 的容器在引擎退出前若仍在运行，可能自行恢复并访问旧库。仅凭编排文件、引擎关闭或历史计数无法证明容器已显式停止。缺记录、记录过期、策略为 `always` 或有自启可能时，保持引擎和代理关闭，说明风险，请用户决定如何处理。不得为取证启动任何服务。
+3. **获准后由用户本人启动 Docker Desktop。** 启动后的第一件事是在 PowerShell 7.4 以上执行下列只读清单。引擎本来就在运行时也先执行。逐项对照离线记录，发现意外启动、编号不明、缺记录或命令失败，暂停并交用户决定，不自动停止、重启或改策略。
+
+```powershell
+function Get-ContainerInventory {
+    $ids = @(docker ps -a --no-trunc --format '{{.ID}}')
+    if ($LASTEXITCODE) { throw '无法列出全部容器。' }
+    foreach ($id in $ids) {
+        docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}|{{.Name}}|{{.Id}}|{{.HostConfig.RestartPolicy.Name}}|{{.State.Status}}|{{.State.StartedAt}}|{{.RestartCount}}' $id
+        if ($LASTEXITCODE) { throw '无法核实容器状态。' }
+    }
+}
+$inventory = @(Get-ContainerInventory)
+$inventory
+```
+
+4. **保存本次保护基线。** 核实项目和名称，除获准变更的 `cp6-dev` 外全部保留，含无项目标签、停止状态的容器。保存下列输出和时间，另逐项记下原本不存在的服务。不要沿用历史数字。
+
+```powershell
+function Get-ProtectedState([string[]]$Rows) {
+    foreach ($project in 'cp6','cp6-demo','cp6-public-tunnel') {
+        if (!($Rows -clike "$project|*")) { "$project|不存在" }
+    }
+    $Rows | Where-Object { $_ -and $_ -cnotlike 'cp6-dev|*' } | Sort-Object
+}
+$before = @(Get-ProtectedState $inventory)
+$before
+```
+
+5. **区分首次与重发。** 用 `docker info --format '{{.OSType}}'` 和 `docker compose version` 确认 Linux 与支持 raw env、`!reset` 的 Compose。用 `docker image inspect postgres:18.7 --format '{{.Id}}'` 核对预置镜像，缺少时另获准后拉取并重核。核对 `docker volume ls --filter name=cp6-dev_pg-data` 和上面的容器清单。只有获准首次切换且数据库服务容器和卷都不存在时，才在 Agent Readiness 和 DEV CD 两次手动运行中勾选 `firstDevDatabase`。重发保持默认关闭，容器和卷缺一即停。用 `docker volume inspect --format '{{.Driver}} {{index .Labels "com.docker.compose.project"}} {{index .Labels "com.docker.compose.volume"}}' cp6-dev_pg-data` 核对 `local cp6-dev pg-data`，用 `docker ps -a --no-trunc --filter volume=cp6-dev_pg-data` 核对唯一使用者。禁止清卷或改用首次模式绕过故障。
+6. **核对容量和访问控制。** 管理员在 Docker Desktop 的磁盘映像位置设置中确认实际数据目录和虚拟磁盘可用容量。核实两条路径及其祖先均无重定向。按下列命令查看宿主各盘余量。按源库规模给转储和临时恢复副本分别预留含增长、索引、日志和安全余量的空间，同盘时相加。虚拟磁盘内部也必须放得下恢复副本。无法确认或不足则停止。
+
+```powershell
+$data = Read-Host '已核实的 Docker 磁盘映像所在目录绝对路径'
+Get-PSDrive -Name (@('C', [IO.Path]::GetPathRoot($data).Substring(0,1)) | Sort-Object -Unique) |
+    Select-Object Name, @{Name='可用MiB'; Expression={[math]::Floor($_.Free / 1MB)}}
+Get-CimInstance Win32_OperatingSystem | Select-Object @{Name='可用内存MiB'; Expression={[math]::Floor($_.FreePhysicalMemory / 1024)}}
+```
+
+   将该现存目录、转储和恢复各自的正整数 MiB 预算写入非秘密流水线变量 `CP6_DEV_DOCKER_DATA_PATH`、`CP6_DEV_DUMP_MIB`、`CP6_DEV_RESTORE_MIB`。按现场规模核定，不能套用开发演练阈值。确认目标和容量后，管理员仅在独立目录不存在时执行 `New-Item -ItemType Directory C:\CP6Backups\cp6-dev-pg`，限部署身份和授权管理员读写，用 `icacls C:\CP6Backups\cp6-dev-pg` 核对 ACL。转储未加密，由授权管理员按敏感数据留存，不能上传或自动删除。
+
+7. **执行获准的检查和发布。** 用户在 `services.msc` 启用登记代理并确认 Online。按第 5 步运行 Agent Readiness，核实身份、工具、镜像和目录。仅在单独获准的 DEV CD 中从 Run pipeline → Resources 选择同 SHA 成功 main 制品。锁内先核实目标、内存、两盘预算和证据路径，再启动数据库。检查连续三次独立登录、`backup-readiness.json` 和 `database-backup.json`，确认 `restoreVerified` 和 `temporaryDatabaseRemoved` 都为真。用 `Get-FileHash -Algorithm SHA256 -LiteralPath <转储路径>` 对照旁文件和证据。
+8. **验收并复核保护项。** 核对 `docker ps --filter label=com.docker.compose.project=cp6-dev`。用 `Invoke-RestMethod` 请求 `http://127.0.0.1:19991/health/live` 和 `/health/ready`，均应为 Healthy。核对 `/health/release` 与 `http://127.0.0.1:18080/release.json` 的版本、SHA 和证据中两个镜像的构建及运行编号。确认管理员可登录，保持公网验证关闭。无论成功或失败，在原 PowerShell 会话执行下列复查，保存两份清单。原本缺失仍须缺失，原本停止仍须停止，编号、启动时间、重启次数和服务集合必须零变化。差异或无法取证均不通过，交用户决定。
+
+```powershell
+$after = @(Get-ProtectedState @(Get-ContainerInventory))
+$after
+Compare-Object -ReferenceObject $before -DifferenceObject $after -CaseSensitive
+```
 
 **失败处置。** 备份、校验、恢复或清理失败时尚未停旧应用，禁止继续迁移。保留证据和卷，核对空间、登录、权限和写入活动后再获准重试。迁移开始后保持维护窗口，禁止自动套回旧 API。身份不符或新应用部分启动时，经批准按项目及服务标签核实唯一容器，再用 `docker stop <已核实的 Web 容器 ID> <已核实的 API 容器 ID>` 停止对外服务。修复后前滚。临时库清理失败交管理员核查本轮实例，任何人工恢复、数据处置、重新部署都须另行授权。
 
@@ -36,9 +81,13 @@ GitHub `client-contract` 在 hosted Runner 完成 API/Web/客户端/Android/R2 s
 
 ## 锁内门禁与证据
 
+**恢复的时间边界。** 转储只覆盖 pg_dump 取快照时已经提交且可见的数据。快照之后、停应用之前提交的写入可能同时不在源摘要与恢复副本中。即使核对通过，从这份转储恢复也会丢失这段写入。核对不符会阻止迁移。恢复前须单独确认影响和补偿方案。
+
+**中断处置。** 创建临时库回包丢失、进程硬中断或清理失败时，由授权数据库管理员按本轮转储名末尾的随机编号、创建记录和实例归属核对 `cp6_verify_<编号>`，检查连接并另获批准后仅清理该库。宿主管理员核对受限临时配置目录和不完整的转储，隔离保留，禁止按前缀批量清理。中断不代表临时库已移除。
+
 Azure `lockBehavior: sequential` 取得环境锁后再次检查 main。宿主互斥量覆盖数据库准备、就绪、转储、恢复、基础设施、停应用、迁移、运行授权和健康检查。就绪要求可用内存至少 2048 MiB，间隔 10 秒，最多 600 秒，连续 3 次新建 psql 连接。登录与查询各限 5 秒。失败或低内存重新计数。
 
-容器内管理员使用 peer，首次只创建缺失的角色。以后不覆盖既有登录，异常权限或登录不符时停止，由授权管理员核查。独立集群内，只有专用备份登录拥有 `pg_read_all_data` 和 `BYPASSRLS`，保证含行级安全策略的表不漏行。不得将该身份用于 API。运行和迁移登录都没有这项豁免。
+容器内管理员使用 peer，仅首次空库建立三种登录。重发前核对角色完整性、成员关系、有效写权、对象所有权和建对象能力，任何漂移或登录不符立即交授权管理员核查，不自动修复。独立集群内，只有专用备份登录拥有 `pg_read_all_data` 和 `BYPASSRLS`，保证含行级安全策略的表不漏行。不得将该身份用于 API。运行和迁移登录都没有这项豁免。
 
 备份身份经 TCP 使用 `pg_dump --format=custom`。转储保留在独立目录，不上传 Azure，不自动清理。脚本只创建随机临时库，撤销公共访问，使用迁移身份执行 `pg_restore --exit-on-error --transaction-size=200`。分批避免耗尽共享锁，全部成功后才核对表数据、迁移历史与文件 SHA-256。无论成败，只删除本次创建的临时库。临时库不重新导入角色和 ACL。源库并发改变导致核对不符时按失败处理。没有成功证据的转储不得用于恢复。原 sqlcmd 查找和 .bak 导入已移除，旧导出脚本也不再适用。
 
@@ -79,5 +128,7 @@ Run #95 发布 `0.0.0-dev.92` / `47ca8441898af69d1e66bc1acb6c51129dbe9c18`；API
 StartedAt `2026-08-25T15:07:03Z`。这些是旧链当日证据。#95/#120/#121 及 #132→#133 不代表 PostgreSQL 已切换。历史 Tunnel 与快照操作已从现行步骤撤下，原始记录可查本页基线版本。
 
 ## 每次发布的留存项
+
+本地只使用 `$(Pipeline.Workspace)\cp6-dev-evidence\run-$(Build.BuildId)\attempt-$(System.StageAttempt)`。每轮只创建固定名称的新文件，已有目录、意外条目或重定向均停止。仅发布本轮已核实目录，早退未产生证据时保留任务日志。另存本次保护项前后清单和比较结果。
 
 保存 Azure Run ID、Environment 部署历史和 `cp6-dev-evidence-attempt-<N>`。其中 `backup-readiness.json` 记录内存、登录和连续计数，`database-backup.json` 记录文件长度、SHA-256、真实恢复核对和临时库清理，`deployment.json` 记录触发模式、CI/CD Run、镜像 ID、迁移和健康身份。`<N>` 使用只读的 `System.StageAttempt`。重试保留上轮证据，不能复用上次备份放行。

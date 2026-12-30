@@ -36,3 +36,6 @@ services:
 
 volumes:
   pg-data:
+    # 仅在宿主锁内确认首次空库后创建，重发时 Compose 不得补建缺失的卷。
+    name: cp6-dev_pg-data
+    external: true
