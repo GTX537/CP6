@@ -69,7 +69,7 @@ DEV-3 从 Main 的 `5c729c7c27e6765192e182dfa037e923113e1171` 开始。范围按
 
 ### 入口权限与锁
 
-以下每条人工路径从宿主开始。所有列出的模式均要求 USAGE，读表需 SELECT，调用函数需 EXECUTE。未授予业务角色恢复管理权限。旧机间来源、人工建单及普通读取继续使用甲段和 WP07-01 的权限清单。
+以下每条人工路径从宿主开始。所有列出的模式均要求 USAGE，读表需 SELECT，调用函数需 EXECUTE。未授予业务角色恢复管理权限。旧机间来源和人工建单继续使用甲段和 WP07-01 的权限清单。普通读取 `GET requests/{prId}`（不带 view）在此之外，业务版本大于 1 时还要 cp6_main_owner_v1.pr_changes 的 SELECT，用来取本版修订人和时间（PurchaseRequestSourceOwner.Queries.cs:230–233）。没有 operations 直接授权的只读组不会从 20270112100000 得到这项权限，须另行授予。`view=readiness` 不读该表。
 
 管理员须在启用的 `pur-pr` 菜单下逐项登记 `revise`、`history.read`、`approval.read`、`approval.submit`，再按职责分别授权。四项均不由种子默认授予角色。页面修订需要读历史版和修订权，读取人工授权选项还要 `pur-pr:add`，送审需要同时具备审批读取和提交权。所有操作都保留 `pur-pr:query` 和对象范围门。
 
@@ -97,6 +97,7 @@ DEV-3 从 Main 的 `5c729c7c27e6765192e182dfa037e923113e1171` 开始。范围按
 | 当前守卫与法人范围 | public."T_WebBusinessPartner" 需 SELECT 和 ROW SHARE 表锁。EXECUTE main_bp.use_guards_ready()，内层 SELECT pg_catalog.pg_trigger，EXECUTE current_setting、unnest、format、to_regclass。核 main_bp.guard_use_business_partner()、guard_use_scope_catalogue() 的触发器登记，不直接执行触发函数。main_bp.scopes、main_bp.use_writer_scopes 均需 SELECT，FOR SHARE 各需 UPDATE(legal_entity_key)。 |
 | 原件、伙伴及角色依赖 | main_bp.use_receipts 需 SELECT、INSERT。main_bp.option_values 取 FOR SHARE，需 SELECT、UPDATE(code)。逐个角色读 public."T_WebBusinessPartner"、main_bp.heads、main_bp.profile_revisions、main_bp.relations、main_bp.bases 和 public."M_Base"，均需 SELECT。M_Base 另取 FOR SHARE，需 UPDATE("BaseCd")，使用 rtrim。采购不带账户映射。 |
 | 有财务上下文及财务引用时 | 另核伙伴 query、finance-reference-read、字段与原人权限及提交前复验。BusinessPartnerFinanceReferenceReader.cs:75–170,351–382 读取 cp6_fin_mfg_v1.ledgers、members、contexts，伙伴身份 cp6_business_partner_identity_v1.heads、versions，适用时读 cp6_fin_gl_v1.roots。旧财务路径另读 public."T_WebBusinessPartner"、public."Fin_BankAccount"、cp6_bp_finance_ref_v1.scopes、links、versions、frontiers、guards，这七张表和上述三张账簿范围表取 SHARE NOWAIT。旧银行需 EXECUTE cp6_bp_finance_ref_v1.bank_proof(jsonb,uuid) → bank_material(jsonb)，内层用 encode、sha256、convert_to、jsonb_build_array。 |
+| 供应商付款银行来自正式银行主数据时 | 在上一行之外，GlAccountWorkflowOwnerV1.BankMapping 要求当前操作人有财务银行资料的查看动作及对应内容、字段披露权，缺权答 NOT_AUTHORIZED。账套共享门读 pg_catalog.pg_locks 并调用 pg_try_advisory_xact_lock_shared、hashtextextended。cp6_fin_gl_v1 需 roots、books、segments、versions、timelines、bank_proofs、bank_revocations、bank_formats、bank_secrets 的 SELECT，以及 lock_bank_file(uuid,uuid) 的 EXECUTE（已从 PUBLIC 收回）。cp6_file_content_v1 需 contents、heads、events、dispositions 的 SELECT。数据库权限缺任一项答 503 AUTHORITY_FENCE_UNAVAILABLE，重试不会成功。依据 GlAccountWorkflowOwnerV1.BankDisclosure.cs:47–79、.BankSources.cs、.SupplierBank.cs，GlAccountWorkflowStoreV1.cs，GlAccountScopeGateV1.cs:28–32，20261130103000_SupplierBeneficiaryBank.cs:75。这条路径未用普通角色实跑。 |
 
 前滚 20270112100000 只从 pr_slots、operations、pr_heads、pr_revisions 的直接授权交集授予变更原件权限，提交还需 pr_outbox 对应授权。无 PUBLIC 或成员展开授权。pr_changes 和 pr_submissions 的 UPDATE、DELETE、TRUNCATE 使用原 cp6_main_owner_v1.immutable() 语句级触发器，身份目录按对象登记。没有放宽未知对象检查。单一活动轮由每张申请唯一头上的状态和 last_submission 指向。原件按申请、轮次、命令和发件号防重，下一轮保留 replaces。乙二须共用控制版本和绑定入口，审批收件或状态文本不能代替生效事实。
 
@@ -125,8 +126,10 @@ DEV-3 从 Main 的 `5c729c7c27e6765192e182dfa037e923113e1171` 开始。范围按
 | 接续阶段 | 乙一复核余项 |
 | --- | --- |
 | 乙二 | F6 审批快照的 262144 字节上限目前只在提交时核对，校验可能显示可送审。乙二应在校验时提前提示，确需拆分的单据交丙段。F8 建单答复仍给固定 rowVersion，页面先重读当前版再修订，直接复用建单值可能返回 412，乙二接入时统一。 |
+| 乙二 | 独立审批人口径（主总控 2026-12-30 裁定）。乙一只排除当前版的修订人。乙二启用前改为排除上次批准应用之后所有版本的修订人，从未批准过的从建单起算，避免有人审批含自己改动的内容。生产未启用前不影响使用。 |
 | 乙二 | F9 修订和提交 POST 在对象存在但字段不可读时可能返回 403，缺对象返回 404，沿用普通读取差异，待统一披露口径。F10 OperLogFilter 对 POST 尝试写 public."Sys_OperLogs"，需 public 的 USAGE 和表 INSERT，失败不影响业务，不能代替 operations 的同事务审计。 |
 | 丙 | F7 计划交期为 UNKNOWN 时该行不能编辑，也不能送审，需计划端更正或丙段提供取消路径。丙段同时接续超限申请的拆分、重组和来源保护。 |
+| 丙 | 技术依据换版后，旧申请不能修订也不能送审，目前只能另建申请。丙段提供取消或按新技术依据重建的路径。 |
 
 本段覆盖 AC006–011、013、040、052–054 的修订与提交分支。既有估价分币种、计价单位展示，不作为成交价。AC054 的真实拆分新版交丙联验。乙二负责 AC014–018、036、039、042、047 的决定、撤回、恢复和真实登记，丙、丁、R1 及其余原 AC 仍逐行按甲段出口表 37–41 行，真实 PO 缺参加者分支由丁承担。直接下游 WP14-04 接来料链，WP14-06 接财务处置，WP14-08 接撤权与未明恢复，WP14-09 接前滚存量与旧写者切换。不关闭整卡。
 
