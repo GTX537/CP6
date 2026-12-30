@@ -145,7 +145,7 @@ public sealed partial class SpaceExcelCadApplyService
             scope.Job.LastErrorCode, scope.Job.LastErrorSummary);
     }
 
-    private static SpaceExcelCadApplyJobPayload ReadOriginalPayload(SpaceJob job)
+    internal static SpaceExcelCadApplyJobPayload ReadOriginalPayload(SpaceJob job)
     {
         var payload = DeserializePayload(job.PayloadJson);
         if (Hash(job.PayloadJson) != job.InputHash)
@@ -153,7 +153,7 @@ public sealed partial class SpaceExcelCadApplyService
         if (payload.ExcelSourceId != job.SubjectId ||
             payload.CommandBatchId != DeterministicGuid("space-excel-cad-apply-batch-v1", payload.MatchJobId, payload.ArtifactPayloadSha256))
             throw ArtifactInvalid("The stored Apply Job does not match the requested chain.");
-        if (payload.SchemaVersion == SpaceExcelCadApplyVersions.PayloadSchemaVersion)
+        if (payload.SchemaVersion >= SpaceExcelCadApplyVersions.PayloadSchemaVersion)
             ParseOriginal<SpaceExcelCadApplyJobPayload>(job.PayloadJson);
         return payload;
     }
@@ -163,9 +163,11 @@ public sealed partial class SpaceExcelCadApplyService
     {
         var sealedHistory = result.SchemaVersion == SpaceExcelCadApplyVersions.SchemaVersion;
         var versionMatches = sealedHistory
-            ? payload.SchemaVersion == SpaceExcelCadApplyVersions.PayloadSchemaVersion && SpaceExcelCadApplyProof.HasSealedHistory(result)
-            : result is { SchemaVersion: SpaceExcelCadApplyVersions.LegacySchemaVersion, HistorySha256: null, HistoryCommandCount: 0 };
+            ? payload.SchemaVersion >= SpaceExcelCadApplyVersions.PayloadSchemaVersion && SpaceExcelCadApplyProof.HasSealedHistory(result)
+            : payload.Pinned == null &&
+              result is { SchemaVersion: SpaceExcelCadApplyVersions.LegacySchemaVersion, HistorySha256: null, HistoryCommandCount: 0 };
         if (!versionMatches || !SpaceExcelCadApplyProof.ResultMatches(result, payload, job.Id) ||
+            (payload.Pinned != null && result.ApplyPlanSha256 != SpaceExcelCadApplyEvidence.PlanHash(job.InputHash)) ||
             result.ConfirmedBy != job.RequestedBy || !SameStoredTime(result.ConfirmedAtUtc, job.RequestedAtUtc) ||
             result.AppliedAtUtc.Kind != DateTimeKind.Utc || !IsSha256(result.ApplyPlanSha256))
             throw ArtifactInvalid("The stored Apply result identity is invalid.");
@@ -247,6 +249,7 @@ public sealed partial class SpaceExcelCadApplyService
         }
         var rows = original.Preview.Rows.ToLookup(row => row.Disposition);
         if (original.TenantId != execution.TenantId || original.MatchJobId != payload.MatchJobId ||
+            (payload.Pinned is { } pins && !SpaceExcelCadApplyEvidence.MatchesOriginal(pins, original, stored, match.InputHash)) ||
             original.ModelVersionId != payload.ModelVersionId || original.ExcelSourceId != payload.ExcelSourceId ||
             original.FloorLogicalId != payload.FloorLogicalId || original.ExpectedContentRevision != payload.ExpectedContentRevision ||
             original.ArtifactPayloadSha256 != payload.ArtifactPayloadSha256 ||

@@ -289,14 +289,22 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 await Rejected(name);
             }
 
+            // 载荷二代可搭配两种结果，不能用带固定证据的三代载荷伪装旧协议。
+            var oldPayload = JsonNode.Parse(s.Job.PayloadJson)!.AsObject();
+            oldPayload.Remove("pinned");
+            oldPayload["schemaVersion"] = 2;
+            var v2 = oldPayload.ToJsonString();
+            var leasedJob = $"""UPDATE public."Space_Job" SET "PayloadJson"='{v2}',"InputHash"='{ExcelCadHash(Encoding.UTF8.GetBytes(v2))}' WHERE "Id"='{s.Job.Id}';""";
+            await evidence.Run(leasedJob);
+            Assert.Equal(original, await s.Read());
+            await evidence.Reset();
             // 旧协议没有历史摘要，也没有把编辑租约和内容版写进批次。
-            await evidence.Run(evidence.DropBatch +
+            await evidence.Run(leasedJob + evidence.DropBatch +
                 $"""UPDATE public."Space_JobStep" SET {ImportEvidence.Checkpoint(Legacy())} WHERE "Id"='{saved.Steps.Single().Id}'""");
             await Kept("旧版检查点");
             var oldBatch = $"""UPDATE public."Space_ElementCommandBatch" SET {ImportEvidence.Response(Legacy())},"ClientInstanceId"='{s.Input.MatchJobId}',"LeaseId"=NULL,"ExpectedContentRevision"=NULL,"ExpectedContentHash"=NULL,"ChangesetSha256"=NULL WHERE "Id"='{s.Fixture.BatchId}';""";
-            await evidence.Run(evidence.DropSteps + oldBatch);
+            await evidence.Run(leasedJob + evidence.DropSteps + oldBatch);
             await Kept("旧版批次");
-            var oldPayload = JsonNode.Parse(s.Job.PayloadJson)!.AsObject();
             oldPayload["schemaVersion"] = 1;
             oldPayload.Remove("leaseId");
             oldPayload.Remove("clientInstanceId");
@@ -515,7 +523,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         return space;
     }
 
-    private async Task WithImportCommit(Func<ImportCommitCase, Task> verify, bool loseAck = false, string? phase = null)
+    private async Task WithImportCommit(Func<ImportCommitCase, Task> verify, bool loseAck = false, string? phase = null,
+        bool template = false)
     {
         await using var writer = await Seed();
         var (site, _, _, _) = await SourceOriginal(writer);
@@ -539,7 +548,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         if (phase != null) settings[SpaceSourceMetadataWorkerFixture.PhaseVariable] = phase;
         await using var host = await AuthenticationApiProcess.Start(connection, settings);
         var actor = await Login(host, writer);
-        var fixture = await PrepareExcelCadWorkerApply(host, actor, db, execution, version, floor, lease, files, signals);
+        if (template)
+        {
+            var asset = SpaceAsset.CreateTenant(writer.Tenant, "RACK-PIN", "导入模板", "Rack", null, writer.User, DateTime.UtcNow);
+            db.AddRange(asset, SpaceAssetVersion.CreateReady(asset, 1, SpaceAssetFormat.Parametric, "{}", null, null,
+                new string('a', 64), writer.User, DateTime.UtcNow));
+            await db.SaveChangesAsync();
+            db.ChangeTracker.Clear();
+        }
+        var fixture = await PrepareExcelCadWorkerApply(host, actor, db, execution, version, floor, lease, files, signals,
+            template ? "rack-pin" : null);
         var job = await db.Jobs.AsNoTracking().SingleAsync(j => j.Id == fixture.JobId);
         var input = JsonSerializer.Deserialize<SpaceExcelCadApplyJobPayload>(job.PayloadJson, ExcelCadJson)!;
         db.ChangeTracker.Clear();

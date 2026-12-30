@@ -208,7 +208,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private static async Task<StartSpaceExcelCadMatchRequest> SeedExcelCadPreviewReady(SpaceContext space, SpaceDesignExecution execution,
         SpaceModelVersion version, SpaceFloorRevision floor, FileSystemSpaceFileStore store, SpaceExcelMappingProfileDto excelProfile,
         byte[]? workbook = null, Guid? uploadedExcel = null, Guid? uploadedCad = null,
-        SpaceCadUnit? manualUnit = null)
+        SpaceCadUnit? manualUnit = null, bool seedZone = true)
     {
         var tenant = execution.TenantId;
         const string workbookMediaType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -303,8 +303,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var artifact = SpaceArtifact.Create(tenant, version.Id, cadSource, previewFile,
             SpaceArtifactType.PreviewSet, SpaceCadPreviewSetVersions.ArtifactSchema);
         artifact.AttachToJob(cadParse);
-        var zone = SpaceZoneRevision.Create(tenant, version.Id, Guid.NewGuid(), floor.LogicalId, "Z1", 0, "Zone 1");
-        space.AddRange(previewFile, artifact, zone);
+        if (seedZone)
+            space.Add(SpaceZoneRevision.Create(tenant, version.Id, Guid.NewGuid(), floor.LogicalId, "Z1", 0, "Zone 1"));
+        space.AddRange(previewFile, artifact);
         await space.SaveChangesAsync();
         space.ChangeTracker.Clear();
         return new(excel.Id, preflight.Id, cadSource.Id, cadParse.Id, floor.LogicalId, version.ContentRevision);
