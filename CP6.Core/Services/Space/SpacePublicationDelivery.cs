@@ -34,7 +34,9 @@ public sealed partial class SpacePublicationParticipant
     private static OrderPriceCorrectionException Unavailable() => new("SPACE_DELIVERY_ORIGINAL_UNAVAILABLE", 503);
     private sealed record DeliveryInput(string Version, Guid PublicationId, PublicationDeliveryRequest Request);
     private sealed record DeliverySource(Guid DeliveryId, byte[] Raw, string RawSha, string PublicationDigest,
-        string ContentDigest, string SemanticDigest, Guid Warehouse, Guid Precheck, string Alias);
+        string ContentDigest, string SemanticDigest, Guid Warehouse, Guid Precheck, string Alias,
+        PublicationSealResult Seal, PublicationApproval Approval, Guid SealOperation, byte[] Snapshot,
+        SpacePublicationEnvelopeV1 Envelope);
 
     private static byte[] DeliveryBytes(Guid publication, PublicationDeliveryRequest request) =>
         Encode(new DeliveryInput(DeliveryCanonical, publication, request));
@@ -58,7 +60,11 @@ public sealed partial class SpacePublicationParticipant
         if (seal == null || seal.Publication != publication) throw registered ? Unavailable() : Hidden();
         // 新请求先核对封存的唯一目标。错误子键不能借另一个目标的原件故障探知登记状态。
         if (!registered && await db.Database.SqlQuery<bool>($"""
-            SELECT EXISTS(SELECT FROM cp6_space_publication_v1.targets
+            SELECT EXISTS(SELECT FROM cp6_space_gate_v1.bindings
+                WHERE tenant_id={Tenant} AND publication_id={publication} AND binding_id={seal.Binding}
+                    AND version_id={version} AND cardinality(target_ids)=1 AND NOT ({target}=ANY(target_ids))
+                    AND recorded_xact IS DISTINCT FROM pg_current_xact_id_if_assigned()
+                UNION ALL SELECT FROM cp6_space_publication_v1.targets
                 WHERE tenant_id={Tenant} AND publication_id={publication} AND target_id<>{target}
                     AND recorded_xact IS DISTINCT FROM pg_current_xact_id_if_assigned()) AS "Value"
             """).SingleAsync(ct)) throw Hidden();
@@ -112,7 +118,8 @@ public sealed partial class SpacePublicationParticipant
             envelope.MemberManifestDigest != result.MemberManifestDigest || cut.Members.Any(m => m == null) ||
             !p.Members.Order().SequenceEqual(cut.Members.Select(m => m.SourceLocationId).Order())) throw Unavailable();
         return new(stored.Delivery, stored.Raw, stored.Sha, result.IntentDigest, envelope.ContentDigest,
-            SpaceAdoptionWireV1.Semantic(p, cut), cut.WarehouseId, cut.OperationId, result.PublicationRef);
+            SpaceAdoptionWireV1.Semantic(p, cut), cut.WarehouseId, cut.OperationId, result.PublicationRef,
+            result, approval, seal.Operation, stored.Snapshot, envelope);
     }
 
     public Task<PublicationDeliveryResult> PrepareDeliveryAsync(Guid actor, Guid site, Guid model, Guid version,

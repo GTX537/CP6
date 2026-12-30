@@ -42,9 +42,32 @@ internal static partial class FormalQuoteRulesV1
         return 2 * remainder > denominator || 2 * remainder == denominator && !whole.IsEven ? whole + 1 : whole;
     }
 
+    private static BigInteger TaxRate(QuoteSourcesV1 sources)
+    {
+        var rate = Units(sources.TaxRate);
+        if (sources.TaxKind != (rate.IsZero ? "EXEMPT" : "ONE_RATE_EXCLUSIVE") || rate > 100 * Scale)
+            throw Invalid("QUOTE_TAX_INVALID");
+        return rate;
+    }
+
+    // 封版取整行右端点。拆分用两个端点之差，税的基数始终是已经舍入的净额。
+    private static (BigInteger Net, BigInteger Tax) Endpoint(
+        BigInteger quantity, BigInteger price, BigInteger rate, BigInteger minor)
+    {
+        var product = quantity * price;
+        if (product >= InputLimit * Scale) throw Invalid("QUOTE_AMOUNT_OVERFLOW");
+        var net = Round(product * minor, Scale * Scale);
+        return (net, Round(net * rate, 100 * Scale));
+    }
+
     private static string Amount(BigInteger value, int digits)
     {
         if (value >= MoneyLimit * BigInteger.Pow(10, digits)) throw Invalid("QUOTE_AMOUNT_OVERFLOW");
+        return FormatUnits(value, digits);
+    }
+
+    private static string FormatUnits(BigInteger value, int digits)
+    {
         var text = value.ToString(CultureInfo.InvariantCulture).PadLeft(digits + 1, '0');
         return digits == 0 ? text : text.Insert(text.Length - digits, ".").TrimEnd('0').TrimEnd('.');
     }
@@ -127,9 +150,7 @@ internal static partial class FormalQuoteRulesV1
             !Code(fx.BaseCurrency, 8) || fx.QuoteCurrency != body.Currency || fx.QuoteCurrency == fx.BaseCurrency ||
             !decimal.TryParse(fx.Rate, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var factor) || factor <= 0))
             throw Invalid("QUOTE_FX_INVALID");
-        var rate = Units(sources.TaxRate);
-        if (sources.TaxKind != (rate.IsZero ? "EXEMPT" : "ONE_RATE_EXCLUSIVE") || rate > 100 * Scale)
-            throw Invalid("QUOTE_TAX_INVALID");
+        var rate = TaxRate(sources);
         var byId = sources.Lines.ToDictionary(source => source.LineId);
         var digits = sources.MinorDigits;
         var minor = BigInteger.Pow(10, digits);
@@ -162,10 +183,7 @@ internal static partial class FormalQuoteRulesV1
                 "ESTIMATE_PROPOSED" => line.Estimate == null,
                 _ => true
             }) throw Invalid("QUOTE_PRICE_SOURCE_INVALID");
-            var product = quantity * price;
-            if (product >= InputLimit * Scale) throw Invalid("QUOTE_AMOUNT_OVERFLOW");
-            var lineNet = Round(product * minor, Scale * Scale);
-            var lineTax = Round(lineNet * rate, 100 * Scale);
+            var (lineNet, lineTax) = Endpoint(quantity, price, rate, minor);
             totals.Add(new(line.LineId, Amount(lineNet, digits), Amount(lineTax, digits), Amount(lineNet + lineTax, digits)));
             net += lineNet;
             tax += lineTax;
