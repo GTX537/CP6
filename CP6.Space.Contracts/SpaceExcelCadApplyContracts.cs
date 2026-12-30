@@ -5,6 +5,7 @@ public static class SpaceExcelCadApplyVersions
     public const int SchemaVersion = 2;
     public const int LegacySchemaVersion = 1;
     public const int PayloadSchemaVersion = 2;
+    public const int PinnedPayloadSchemaVersion = 3;
 }
 
 public static class SpaceExcelCadCompensationDirections

@@ -41,7 +41,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private static async Task EnableRevision(Harness h)
     {
         var menu = await h.Db.Sys_Menus.SingleAsync(x => x.MenuKey == "pur-pr");
-        foreach (var action in new[] { "revise", "history.read", "approval.read", "approval.submit" })
+        foreach (var action in new[] { "revise", "history.read", "approval.read", "approval.submit", "withdraw", "approval.apply" })
         {
             h.Db.Sys_MenuActions.Add(new() { MenuId = menu.MenuId, ActionCode = action, ActionName = action });
             h.Db.Sys_RoleActions.Add(new() { MenuId = menu.MenuId, RoleId = 72, ActionCode = action });
@@ -357,12 +357,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(0,await db.SqlQuery<int>($"""
             SELECT count(*)::int AS "Value" FROM pg_class c JOIN pg_namespace n ON c.relnamespace=n.oid,
                 LATERAL aclexplode(c.relacl) a
-            WHERE n.nspname='cp6_main_owner_v1' AND c.relname IN ('pr_changes','pr_submissions')
+            WHERE n.nspname='cp6_main_owner_v1' AND c.relname IN ('pr_changes','pr_submissions','pr_decision_streams','pr_decision_inbox',
+                'pr_approval_quarantine','pr_application_receipts','pr_withdrawals')
                 AND (a.grantee=0 OR a.grantee IN (SELECT oid FROM pg_roles WHERE rolname IN ({version},{member})))
             """).SingleAsync());
         var id = Guid.NewGuid();
         var source = new IsolatedPrApproval(h.Tenant,pr,h.User,f.Manual.Lines[0]);
-        var api = RevisionController(PrOwner(h,h.Db,f.Participant,approval:source),id);
+        var workflow=new DecisionRegistry(source,h.Tenant,pr,h.User);
+        var owner=PrOwner(h,h.Db,f.Participant,approval:workflow);
+        var api=RevisionController(owner,id);
+        workflow.Trusted=api.HttpContext;
         roles.CommandText = $"SET ROLE {member}";
         await roles.ExecuteNonQueryAsync();
         try
@@ -373,11 +377,41 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var context = RevisionValue(await api.ApprovalContext(pr,default));
             var submit = Guid.NewGuid();
             api.Request.Headers["Idempotency-Key"] = submit.ToString("D");
-            RevisionValue(await api.Submit(pr,SubmitBody(submit,context),default),202);
+            var accepted=RevisionValue(await api.Submit(pr,SubmitBody(submit,context),default),202);
             RevisionValue(await api.Original(submit,default,pr));
+            var sent=CP6.Core.Services.Oa.ApprovalSubmissionWireV2.Parse(await owner.Submission(pr,
+                accepted.GetProperty("submissionId").GetGuid(),default)).Value;
+            var example=new DecisionCase(f,pr,owner,source,workflow,sent,api);
+            var raw=example.Issue();
+            RevisionValue(await example.Receive(raw));
+            source.Technical=false;
+            var blocked=await example.Apply(raw);
+            Assert.Equal("BLOCKED",blocked.GetProperty("application").GetString());
+            var voidId=Guid.NewGuid();
+            RevisionValue(await VoidRound(api,pr,VoidBody(voidId,blocked),example.Tag),201);
+            RevisionValue(await api.Original(voidId,default,pr));
+            Assert.Equal("STALE",(await example.Apply(raw)).GetProperty("application").GetString());
+            source.Technical=true;
+            var second=RevisionValue(await api.Revision(pr,"2",default));
+            await ReviseFrom(owner,pr,second,"重新核对技术依据");
+            var again=Guid.NewGuid();
+            api.Request.Headers["Idempotency-Key"]=again.ToString("D");
+            var resubmitted=RevisionValue(await api.Submit(pr,SubmitBody(again,RevisionValue(
+                await api.ApprovalContext(pr,default))),default),202);
+            var replacement=CP6.Core.Services.Oa.ApprovalSubmissionWireV2.Parse(await owner.Submission(pr,
+                resubmitted.GetProperty("submissionId").GetGuid(),default)).Value;
+            Assert.Equal(sent.SubmissionId,replacement.ReplacesSubmissionId);
+            example=example with { Sent=replacement };
+            // 模拟来源默认固定实例。下一轮须由新的 OA 实例签发，不能复用已作废轮的实例。
+            var issued=CP6.Core.Services.Oa.ApprovalDecisionWireV2.Parse(example.Issue()).Value;
+            raw=workflow.Sign(issued with { InstanceId=Guid.NewGuid() });
+            RevisionValue(await example.Receive(raw));
+            Assert.Equal("APPLIED",(await example.Apply(raw)).GetProperty("application").GetString());
+            Assert.Equal("APPLIED",(await example.View()).GetProperty("application").GetString());
             roles.CommandText = $"RESET ROLE; REVOKE {group} FROM {member}; SET ROLE {member}";
             await roles.ExecuteNonQueryAsync();
             RevisionFailure(await api.Revision(pr,"1",default),404,"NOT_FOUND");
+            RevisionFailure(await api.ApprovalView(pr,default),404,"NOT_FOUND");
             RevisionFailure(await api.Original(submit,default,pr),404,"NOT_FOUND");
         }
         finally { await db.ExecuteSqlRawAsync("RESET ROLE"); }
