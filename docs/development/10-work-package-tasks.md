@@ -13,10 +13,10 @@
 | WP07 采购执行 | 16 | 7 | [查看卡片](../../docs/development/task-plans/WP07.md) |
 | WP08 制造执行 | 22 | 7 | [查看卡片](../../docs/development/task-plans/WP08.md) |
 | WP09 质量管理 | 15 | 4 | [查看卡片](../../docs/development/task-plans/WP09.md) |
-| WP10 仓储与物流 | 66 | 25 | [查看卡片](../../docs/development/task-plans/WP10.md) |
+| WP10 仓储与物流 | 67 | 25 | [查看卡片](../../docs/development/task-plans/WP10.md) |
 | WP11 财务核算与结算 | 69 | 13 | [查看卡片](../../docs/development/task-plans/WP11.md) |
 | WP12 流程与审批 | 23 | 5 | [查看卡片](../../docs/development/task-plans/WP12.md) |
-| WP13 空间设计与运营 | 17 | 8 | [查看卡片](../../docs/development/task-plans/WP13.md) |
+| WP13 空间设计与运营 | 18 | 8 | [查看卡片](../../docs/development/task-plans/WP13.md) |
 | WP14 全链集成与交付验证 | 11 | 0 | [查看卡片](../../docs/development/task-plans/WP14.md) |
 
 ## 目标关闭门
@@ -75,7 +75,7 @@
 | QA-IQC-01 | WP09-03, WP09-04, WP09-13, WP09-14, WP09-15 |
 | QA-IPQC-01 | WP09-05, WP09-06 |
 | QA-NCR-01 | WP09-07, WP09-08, WP09-09, WP09-10, WP09-12 |
-| WMS-MASTER-01 | WP10-01, WP10-06, WP10-47, WP10-49, WP10-50, WP10-51, WP10-57, WP10-58 |
+| WMS-MASTER-01 | WP10-01, WP10-06, WP10-47, WP10-49, WP10-50, WP10-51, WP10-57, WP10-58, WP10-67 |
 | WMS-STOCK-01 | WP10-02, WP10-03, WP10-04, WP10-05, WP10-46, WP10-47, WP10-53, WP10-59, WP10-60, WP10-61, WP10-64, WP10-65, WP10-66 |
 | WMS-TRANSFER-01 | WP10-10, WP10-11, WP10-63 |
 | WMS-RSV-01 | WP10-07, WP10-08, WP10-54, WP10-55, WP10-56, WP10-62, WP10-66 |
@@ -145,7 +145,7 @@
 | SPACE-MASTER-01 | WP13-01, WP13-03 |
 | SPACE-DES-01 | WP13-02, WP13-10, WP13-12 |
 | SPACE-IMPORT-01 | WP13-06, WP13-07 |
-| SPACE-PUB-01 | WP13-08, WP13-09, WP13-10, WP13-11 |
+| SPACE-PUB-01 | WP13-08, WP13-09, WP13-10, WP13-11, WP13-18 |
 | SPACE-PLAN-01 | WP13-13 |
 | SPACE-OPS-01 | WP13-14, WP13-15 |
 | SPACE-EXT-01 | WP13-04, WP13-05 |

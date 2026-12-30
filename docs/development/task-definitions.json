@@ -36663,7 +36663,8 @@
         "WP13-16",
         "WP13-17",
         "WP14-01",
-        "WP10-63"
+        "WP10-63",
+        "WP13-18"
       ],
       "external_prerequisites": [
         "工程用途许可与偏离已交付",
@@ -36709,6 +36710,14 @@
           ],
           "mode": "TASK_DELIVERY",
           "condition": "核当前技术控制、两端授权及真实来源采用，预检不授执行。"
+        },
+        {
+          "requirement": "空间交付生产独立签发、撤销、执行保护与发送宿主",
+          "task_ids": [
+            "WP13-18"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "核实实际采用版本和原件，未交付不得以模拟结果代验。"
         }
       ],
       "source_refs": [
@@ -37094,7 +37103,8 @@
         "WP13-17",
         "WP14-01",
         "WP10-63",
-        "WP11-69"
+        "WP11-69",
+        "WP10-67"
       ],
       "external_prerequisites": [
         "本轮各真实Owner接口和恢复入口已交付"
@@ -37152,6 +37162,14 @@
           ],
           "mode": "TASK_DELIVERY",
           "condition": "联验真实资金撤权、签发过期、迟到、未明与跨域原键恢复，模拟故障回归不能抵扣真源项。"
+        },
+        {
+          "requirement": "仓库确认未收证明与原交付同内容重发",
+          "task_ids": [
+            "WP10-67"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "核实实际采用版本和原件，未交付不得以模拟结果代验。"
         }
       ],
       "source_refs": [
@@ -37957,6 +37975,177 @@
         "commit": "ca1a9fd1c6bacbe697041cf0286c75a54c34a75e",
         "path": "handoffs/CP6-DEV-20261012/tasks/WP04-42/replies/20261225T212300Z-coord-supplement-authorization/MESSAGE.md",
         "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/454"
+      }
+    },
+    {
+      "id": "WP10-67",
+      "package_id": "WP10",
+      "title": "仓库确认未收证明与原交付同内容重发",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "WMS-MASTER-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "WP10-50",
+        "WP13-09"
+      ],
+      "exclusive_resources": [
+        "Main:WMS-MASTER-01",
+        "Main:warehouse-master",
+        "Main:space-publication",
+        "Main:space-wms-adapter",
+        "file:Main:CP6.Core/Services/Wms/SpaceTargetAdoptionContractV1.cs",
+        "file:Main:CP6.Core/Services/Wms/SpaceTargetAdoptionService.Intake.cs",
+        "file:Main:CP6.Core/Services/Wms/SpaceTargetAdoptionService.DeliveryProof.cs",
+        "file:Main:CP6.Core/Services/Space/SpacePublicationTransport.cs",
+        "file:Main:CP6.Core/Services/Space/SpacePublicationResume.cs",
+        "file:Main:cp6.web/src/views/space/lifecycle/usePublicationDelivery.ts",
+        "file:Main:cp6.web/src/views/space/lifecycle/SpacePublicationDelivery.vue",
+        "file:Main:CP6.Tests/Wms/SpaceTargetAdoptionRacePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/SpacePublicationResumePostgreSqlTests.cs"
+      ],
+      "external_prerequisites": [],
+      "scope": [
+        "仓库对已认领但收件未明的原交付核验原号、目标和原内容，提交“确认未收到”的证明，同时挡住迟到的原包。",
+        "只凭同一交付的已提交有效证明开放 REDISPATCH_SAME_CONTENT，沿用原字节、摘要和消费定位，查明已采用后不再重发。"
+      ],
+      "outputs": [
+        "交付仓库未收证明、迟到原包拦截及原号查回，接入原交付续办和页面。",
+        "提交隔离 PostgreSQL 收件竞争、重发与恢复正反例及页面证据。"
+      ],
+      "code_paths": [
+        "CP6.Core/Services/Wms/SpaceTargetAdoptionContractV1.cs",
+        "CP6.Core/Services/Wms/SpaceTargetAdoptionService.Intake.cs",
+        "CP6.Core/Services/Wms/SpaceTargetAdoptionService.DeliveryProof.cs",
+        "CP6.Core/Services/Space/SpacePublicationTransport.cs",
+        "CP6.Core/Services/Space/SpacePublicationResume.cs",
+        "cp6.web/src/views/space/lifecycle/usePublicationDelivery.ts",
+        "cp6.web/src/views/space/lifecycle/SpacePublicationDelivery.vue",
+        "CP6.Tests/Wms/SpaceTargetAdoptionRacePostgreSqlTests.cs",
+        "CP6.Tests/Erp/SpacePublicationResumePostgreSqlTests.cs"
+      ],
+      "new_paths": [],
+      "acceptance_positive": [
+        "证明提交后可按原号核实，同一交付按原内容重发，迟到原包与重发包最多收件一次。",
+        "原包先被接收时不能再出未收证明，失答后查回原收件或采用结果。"
+      ],
+      "acceptance_negative": [
+        "查无、无权、超时、归档缺口、未提交或错配的证明都不能开启重发。",
+        "换号、改内容、重复使用已失效证明或已采用后重发均拒绝，不重复收件或应用。"
+      ],
+      "notes": "独立补卡，保留 WP13-09 原验收与全部下游。WP14-08 负责后续跨域联验。",
+      "prerequisite_bindings": [
+        {
+          "requirement": "已采用的上游合同",
+          "task_ids": [
+            "WP10-50",
+            "WP13-09"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "核对仓库原生收件、原号查询和固定交付合同，明确未收证明与迟到原包如何互斥。"
+        }
+      ],
+      "source_refs": [
+        "docs/development/08-postgresql-baseline.md",
+        "docs/design-handbook/modules/SPACE-PUB-01.md",
+        "docs/design-handbook/modules/WMS-MASTER-01.md",
+        "docs/development/evidence/WP10-50/DELIVERY.md",
+        "docs/development/evidence/WP13-09/DELIVERY.md"
+      ],
+      "split_parent": null,
+      "supplemental_authorization": {
+        "commit": "2a71c2ae0d28515b6ff64cd398b31c97445d67c2",
+        "path": "handoffs/CP6-DEV-20261012/tasks/WP10-67/replies/20261230T180957Z-coord-supplement-authorization/MESSAGE.md",
+        "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/456"
+      }
+    },
+    {
+      "id": "WP13-18",
+      "package_id": "WP13",
+      "title": "空间交付生产独立签发、撤销、执行保护与发送宿主",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "SPACE-PUB-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "WP13-08",
+        "WP13-09"
+      ],
+      "exclusive_resources": [
+        "Main:space-publication",
+        "Main:space-wms-adapter",
+        "Main:dependency-injection",
+        "file:Main:CP6.WebApi/Program.cs",
+        "file:Main:CP6.Core/Services/Space/SpacePublicationDeliveryAuthority.cs",
+        "file:Main:CP6.Core/Services/Space/SpacePublicationDeliveryAuthorizationReader.cs",
+        "file:Main:CP6.Core/Services/Space/SpacePublicationTransport.cs",
+        "file:Main:CP6.Space.Infrastructure/SpacePublicationDeliveryService.cs",
+        "file:Main:CP6.Tests/Erp/SpacePublicationDeliveryAuthorityPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/SpacePublicationTransportPostgreSqlTests.cs"
+      ],
+      "external_prerequisites": [
+        "独立签发方未定，缺少真实来源接口和版本、签发信任、撤销与最终执行保护合同。提供方补齐可核验原件并经总控核实后方可解阻，生产保持等待独立批准。"
+      ],
+      "scope": [
+        "对接真实独立 SOURCE_DELIVER 签发与撤销，核对当前授权、有效期、原交付内容和目标，执行保护持续到最终决定点。",
+        "在正式宿主装配受保护的原交付发送程序，沿用已提交队头、原号、原内容和 WMS 原结果查询。"
+      ],
+      "outputs": [
+        "交付真实来源适配、独立签发与撤销核验、执行保护和发送宿主注册。",
+        "提供真实来源合同与版本、授权联验记录、撤销和失效拒绝及发送原号查回证据。"
+      ],
+      "code_paths": [
+        "CP6.WebApi/Program.cs",
+        "CP6.Core/Services/Space/SpacePublicationDeliveryAuthority.cs",
+        "CP6.Core/Services/Space/SpacePublicationDeliveryAuthorizationReader.cs",
+        "CP6.Core/Services/Space/SpacePublicationTransport.cs",
+        "CP6.Space.Infrastructure/SpacePublicationDeliveryService.cs",
+        "CP6.Tests/Erp/SpacePublicationDeliveryAuthorityPostgreSqlTests.cs",
+        "CP6.Tests/Erp/SpacePublicationTransportPostgreSqlTests.cs"
+      ],
+      "new_paths": [],
+      "acceptance_positive": [
+        "真实独立批准与原交付一致、保护有效，原队头通过末检后由宿主发送固定内容，按原号可核对。",
+        "撤销在最终决定前生效时拦住发送，保留原决定和可核对的等待或暂停原因。"
+      ],
+      "acceptance_negative": [
+        "封存票、手填引用、OA 结果或测试提供方均不能代替生产独立批准。",
+        "签发方不明、来源不可用、授权过期或撤销、目标或内容错配、无法保护时均不发送。隔离样本不作真实验收。"
+      ],
+      "notes": "独立补卡，保留 WP13-09 原验收与全部下游。WP14-07 负责后续跨域联验。",
+      "prerequisite_bindings": [
+        {
+          "requirement": "已采用的上游合同",
+          "task_ids": [
+            "WP13-08",
+            "WP13-09"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "核对封存与固定交付版本，确认独立签发方、真实批准来源和撤销、执行保护合同后再接入。"
+        },
+        {
+          "requirement": "独立签发方和真实来源合同",
+          "task_ids": [],
+          "mode": "EXTERNAL_EVIDENCE",
+          "condition": "独立签发方未定，缺少真实来源接口和版本、签发信任、撤销与最终执行保护合同。提供方补齐可核验原件并经总控核实后方可解阻，生产保持等待独立批准。"
+        }
+      ],
+      "source_refs": [
+        "docs/development/08-postgresql-baseline.md",
+        "docs/design-handbook/modules/SPACE-PUB-01.md",
+        "docs/design-handbook/modules/WMS-MASTER-01.md",
+        "docs/development/evidence/WP10-50/DELIVERY.md",
+        "docs/development/evidence/WP13-09/DELIVERY.md"
+      ],
+      "split_parent": null,
+      "supplemental_authorization": {
+        "commit": "2a71c2ae0d28515b6ff64cd398b31c97445d67c2",
+        "path": "handoffs/CP6-DEV-20261012/tasks/WP13-18/replies/20261230T180957Z-coord-supplement-authorization/MESSAGE.md",
+        "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/456"
       }
     }
   ]
