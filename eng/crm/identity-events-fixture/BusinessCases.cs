@@ -46,7 +46,40 @@ sealed partial class IdentitySqlFixture
         var target = Guid.NewGuid();
         db.Sys_Depts.Add(new Sys_Dept { Id = target, TenantId = tenant, DeptCode = "TARGET", DeptName = "Fixture target", Path = $"/{target:D}/" });
         await db.SaveChangesAsync();
-        await new DeptService(db).MoveAsync(root.Id, target, "fixture");
+        if (db.Database.IsNpgsql())
+        {
+            // 旧写入口在 PostgreSQL 停用。通过当前命令取得预览与版本，提交后重读整个子树。
+            var actor = await db.Sys_Users.Select(x => x.Id).SingleAsync();
+            var menu = await db.Sys_Menus.SingleOrDefaultAsync(x => x.MenuKey == "pub-dept");
+            if (menu is null)
+            {
+                menu = new Sys_Menu { MenuId = 9902, MenuKey = "pub-dept", MenuName = "部门" };
+                db.Sys_Menus.Add(menu);
+            }
+            foreach (var action in new[] { "query", "edit" })
+            {
+                if (!await db.Sys_MenuActions.AnyAsync(x => x.MenuId == menu.MenuId && x.ActionCode == action))
+                    db.Sys_MenuActions.Add(new() { MenuId = menu.MenuId, ActionCode = action, ActionName = action });
+                db.Sys_RoleActions.Add(new() { RoleId = 7, MenuId = menu.MenuId, ActionCode = action });
+            }
+            await db.SaveChangesAsync();
+            db.ChangeTracker.Clear();
+            Task<Guid> Actor(CancellationToken _) => Task.FromResult(actor);
+            var permissions = new DepartmentPermissions(new PermissionAggregator(db), actor);
+            var service = new IamDepartmentAdministrationV1(db, new IamAdministrationV1(db, permissions, protection));
+            var preview = await service.PreviewAsync(root.Id, target, Actor, default);
+            var result = await service.ChangeAsync("dept-move", new IamDepartmentCommandV1
+            {
+                Id = root.Id, ParentId = target, OperationId = Guid.NewGuid(), Reason = "核对部门移动后的身份快照",
+                ExpectedVersion = preview.Version, ExpectedReferencesVersion = preview.ReferencesVersion,
+                ExpectedTreeVersion = preview.TreeVersion, PreviewVersion = preview.PreviewVersion
+            }, Actor, default);
+            Require(result.EntityId == root.Id && result.TreeVersion != preview.TreeVersion, "部门移动未更新组织树版本");
+            db.ChangeTracker.Clear();
+            root = await db.Sys_Depts.SingleAsync(x => x.Id == root.Id);
+            child = await db.Sys_Depts.SingleAsync(x => x.Id == child.Id);
+        }
+        else await new DeptService(db).MoveAsync(root.Id, target, "fixture");
         foreach (var department in new[] { root, child })
         {
             var row = await SnapshotAsync(tenant, $"department:{department.Id:D}");
@@ -54,6 +87,14 @@ sealed partial class IdentitySqlFixture
             using var data = JsonDocument.Parse(row.PayloadJson);
             Require(data.RootElement.GetProperty("path").GetString() == department.Path && department.Path.StartsWith($"/{target:D}/"), "descendant path snapshot differs");
         }
+    }
+
+    private sealed class DepartmentPermissions(PermissionAggregator permissions, Guid actor) : ICurrentPermissionContext
+    {
+        public Task<UserPermissionContext> GetAsync() => permissions.BuildAsync(actor);
+        public Task<UserPermissionContext> PrewarmAsync(Guid userId) => permissions.BuildAsync(userId);
+        public void Invalidate(Guid userId) { }
+        public void InvalidateByRole(int roleId) { }
     }
 
     public async Task RoleChangesAsync()

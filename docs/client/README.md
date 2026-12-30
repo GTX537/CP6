@@ -222,10 +222,9 @@ dotnet tool restore
   -Configuration Release
 ```
 
-Production WMS persistence behavior is additionally gated by
-`.github/workflows/wms-production-sql.yml`. It runs
-`WmsProductionSqlServerTests` on SQL Server 2022, including source-document
-area filtering and the warehouse-wide slotting authorization boundary.
+受保护标签的候选流程与手动流程 `.github/workflows/wms-production-sql.yml` 共用
+PostgreSQL 18.7 隔离库测试入口。保留历史类名 `WmsProductionSqlServerTests`，
+覆盖来源单据区域过滤和整仓上架策略的授权边界。
 
 Run the native startup contract directly while developing authentication,
 bootstrap, packaging protocols, or client navigation:
@@ -279,22 +278,24 @@ and its referenced MSIX. `-AllowLoopbackHttp` is restricted to loopback test
 servers. `-SkipArtifactDownload` is diagnostic only and is not release
 acceptance evidence.
 
-## SQL Server integration tests
+## PostgreSQL 集成测试
 
-The production transaction tests require SQL Server and intentionally do not
-fall back to EF InMemory:
+在已经构建 Release 测试项目的仓库根目录执行。须提前准备仅监听环回地址、
+允许本机测试用户 `postgres` 创建数据库的临时 PostgreSQL 18 服务，并让
+`psql` 可用。下例端口仅供独占的隔离实例使用。
 
 ```powershell
-$env:CP6_TEST_SQLSERVER = "Server=localhost\KOUSQLSERVER;Database=master;Trusted_Connection=True;TrustServerCertificate=True"
-dotnet test CP6.Tests/CP6.Tests.csproj --filter FullyQualifiedName~WmsProductionSqlServerTests
+./scripts/Invoke-WmsPostgreSql.ps1 -Suite Wms -Port 55952
 ```
 
-The fixture creates a uniquely named temporary database, migrates it from
-empty to the latest schema, executes the tests, and drops it afterwards. The
-suite covers the seven serial lifecycle operations, controlled conversion and
-downgrade prevention, same-number serials on different products, default LPN
-mixing denial, LPN cycle prevention, idempotent whole-tree movement, and
-pack/split/merge/unpack integrity.
+脚本新建并标记专用数据库。夹具在迁移前核对库名、用途和归属，随临时实例回收。
+单独运行测试而未选择 WMS 隔离库时按约定跳过。指定提供程序或连接后，缺项或归属
+不符均失败。候选作业逐项核对 8 条仓库用例和 17 条事务回归，任何跳过均不接受。
+报告保留在 `evidence/sql/wms-sql.trx`。覆盖序列号生命周期、受控转换和禁止降级、
+跨产品同号、LPN 防混装和防环、整树移动幂等、装箱、拆分、合并及拆箱的完整性。
+
+手动流程另用独立数据库执行 CRM OIDC 关系库用例和 C02 身份事务用例。
+这两组的证据不替代候选签名、发布审批或实际部署验证。
 
 ## OpenAPI contract check
 

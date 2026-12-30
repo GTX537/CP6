@@ -1,6 +1,6 @@
 # PG-ONLY-01 交付说明
 
-本轮只执行 2026-12-30 PostgreSQL 决定的第一步。基线为 `04ddb6c5ff01d2ca6057ae5de8390ff886f41036`，分支为 `codex/pg-only-01`。原派工的验收出口和证据见下文。基线台账与任务定义均未登记该临时编号，无可列出的直接依赖边，未写台账。
+本卡只执行 2026-12-30 PostgreSQL 决定的第一步。分支为 `codex/pg-only-01`。首轮基线为 `04ddb6c5ff01d2ca6057ae5de8390ff886f41036`，下文保留首轮实测记录。接合主线后的候选流程、复验与剩余出口见 [R1 复核](#r1-复核)。基线台账与任务定义均未登记该临时编号，无可列出的直接依赖边，未写台账。
 
 ## 部署影响
 
@@ -12,7 +12,7 @@
 | 设计期、Space 默认注册 | 四个工厂共用配置入口和 PostgreSQL 缺省连接，保留命令行覆盖环境的顺序。Space 单参数注册使用 PostgreSQL。 | `DatabaseDesignTimeConfiguration.cs:38–42`、`CP6ContextDesignFactory.cs:13–51`、`SpaceContextDesignFactory.cs:12–18`、`SpaceInfrastructureRegistration.cs:38–57` |
 | 四条链 | 使用 `CP6.Persistence.PostgreSql` 和 `public`。Core 使用 `__EFMigrationsHistory`，Space、IdentityPriority、ErpIntegration 分别追加同名后缀。初始化依次执行四条链，两个队列不再使用旧 Core 的归属。 | `DatabaseMigrationProfile.cs:20–38`、`Program.cs:1906–1924` |
 | 离线模型对照 | 保留显式构造的旧模型、底层连接适配器及 SQL 方言分支供现有离线对照。启动与迁移归属均独立拒绝旧引擎。旧编译开关从两个项目及开发脚本移除。 | `DatabaseRuntimeSupport.cs:7–11`、`DatabaseModelCompatibilityTests.cs:66–89,122–183,350–364` |
-| R2 候选 | 仅替换取值目录，仍按 14 位时间排序并排除 Designer。Core 末项为 `20270112100000_PurchaseRequestRevisionsV1`。Space 的较晚迁移不参与。 | `.github/workflows/r2-candidate.yml:359–361,379` → `scripts/test-r2-artifacts.ps1:460,583` 的 `Database.LatestMigration` → `scripts/test-r2-deployment.ps1:174,245–246` 与 `Program.cs:3955–3975` 的 Core 已应用历史末项比较。触发仍是受保护版本标签。 |
+| R2 候选 | Core 末项按 14 位时间排序并排除 Designer，Space 不参与。首轮末项为 `20270112100000_PurchaseRequestRevisionsV1`。R1 改用 PostgreSQL 执行集成检查。 | `.github/workflows/r2-candidate.yml:356–358,376` → `scripts/test-r2-artifacts.ps1:460,583` 的 `Database.LatestMigration` → `scripts/test-r2-deployment.ps1:174,245–246` 与 `Program.cs:3955–3975` 的 Core 已应用历史末项比较。触发仍是受保护版本标签。 |
 
 没有新增或修改 HTTP 业务入口、角色、表、函数、触发器或状态机。宿主恢复准入、身份目录、强制审计、原件读权、保存点、重试和页面状态的权限与流程清单不适用。这里改变的是连接前的数据库选择以及启动时的迁移归属。
 
@@ -143,6 +143,44 @@ CP6.Tests 在同一发现命令下由 9,452 项变为 9,426 项，净减 26。�
 | `eng/crm/legacy-exit-tests/LegacyExitModelTests.cs:54` | `ForwardMigrationPreservesPhysicalTablesAndRejectsRollback` | 1 | 移除。只验证退出迁移的空操作、拒绝回滚和历史 SQL。 |
 | `eng/crm/legacy-exit-tests/LegacyExitSqlTests.cs:20` | `SimulatedUpgradeRetainsTwentyPopulatedTablesAndCurrentIdentityErpIsolation` | 1 | 改验。保留二十张表的前后对照、租户隔离与 ERP 关联。改用既有旧模型夹具，移除模拟升级，不再生成原升级验收结论。 |
 
+## R1 复核
+
+本轮从 `657bc1ff89096339a28700f551d94f4d935ae474` 开始，已接合 `origin/main@87294e479efaffdb897e9b201b3f5edbbeceb797`。首轮只改了迁移末项。旧作业仍会用已经没有迁移的程序集创建 SQL Server 测试库，导致候选缺少签名归档所需的数据库报告。
+
+| 入口 | 原行为 | 本轮行为 |
+|---|---|---|
+| 受保护标签候选、手动集成 | SQL Server 2022，设置旧库变量，按类名筛选 | `postgres:18.7` 服务只映射到 runner 环回地址。共用 `scripts/Invoke-WmsPostgreSql.ps1`，为每套测试新建并标记 WP6 隔离库。WMS 核对提供程序、库名、用途、归属和迁移历史后执行。未选择时普通发现可跳过，选了但缺连接则失败。 |
+| WMS 报告 | 按进程退出码上传，可能接受跳过 | `eng/database-compatibility/required-cases.json` 的 `wms-business` 覆盖主文件 8 条、另一分部类 `WmsProductionLocalTransactionTests.cs` 的 17 条。保留全部 25 条的历史名称和断言。每组最多 4 条，逐组检查 TRX 计数、名称和结果，合并原结果、定义、执行关联后再核一次。上传名 `sql-evidence`、路径 `evidence/sql/wms-sql.trx`、下游 `SqlIntegrationReport` 不变。 |
+| 手动 CRM OIDC、C02 | 整个 OIDC 项目和 C02 默认旧库命令 | 选择 `GrantStoreRelationalTests` 及 `provider-case PostgreSql all-provider`，对应登记的 27 条和 28 条（含安装）。保留两份上传名。C02 允许 PostgreSQL 基线后继续前滚，仍核对首项、已知前缀、全部已应用项、待迁移项和模型。独立 HTTP 夹具可指定环回端口。 |
+| 发布合同与演示站 | 候选依赖源码、集成和镜像作业，演示编排使用 SQL Server 副本 | 触发、标签、权限、依赖、签名、审批、发布权威不变。演示编排只补停用说明，未操作站点。没有新增宿主请求、表、函数、触发器、权限、回执恢复或业务状态。 |
+
+### PostgreSQL 的业务准入与原断言
+
+**当前阻塞候选。** 旧迁移依赖已解除。主文件 8 条中有 4 条的预期与现行 PostgreSQL 合同冲突。仅补齐测试用户和角色不能恢复这些业务效果。未改生产代码，未模拟数据库提供程序、绕过 Owner、跳过测试或把拒绝结果改判为业务成功。
+
+| 原断言 | 现行入口与证据 | 继续验收所需决定 |
+|---|---|---|
+| `Move_ConcurrentClaim_PartialCompletion_AndReplay_AreAtomic` 要求部分完成后扣减库存、生成余单并幂等重放 | `MobileTaskV2Service.Owner.cs:73–82` 拒绝旧命令。即使已授权也返回 `MOBILE_OWNER_ADOPTION_UNPROVEN`。新协议 `MobileWorkPostgreSqlTests.cs:146–149,167` 要求零派发、无库存流水。 | 由业务 Owner 明确可产生原库存效果的受控入口。不能用零派发代替部分完成。 |
+| `Replenish_SourceAndMoveTask_StayTransactionalThroughCompletion` 要求原补货单生成移动任务并一同完成 | `ReplenishService.Owner.cs:54–74` 禁止旧写入，`ReplenishOwnerPostgreSqlTests.cs:197–220` 要求授权后仍拒绝。新执行协议使用审批与调拨。 | 确定原移动任务与调拨的等价验收，或另行交付受控操作。 |
+| `SourceDocumentScopes_TranslateAndFailClosedOnSqlServer` 要求旧补货与上架策略读写路径按范围工作 | `ReplenishService.Owner.cs:39` 先查实际 Owner，`SlottingService.Owner.cs:13–23` 对旧查询要求新版本、对分析命令拒绝。 | 确定版本化读入口及分析授权的验收映射。 |
+| `FeatureFlagApproval_EnforcesUniquePending_IdempotentReplay_AndAtomicApply` 要求同步审批生效 | `WmsFeatureFlagChangeService.cs:179–187` 在 PostgreSQL 保留决定并记为 `Failed / REQUIRED_FENCED`，不会创建开关行。 | 由开关审批 Owner 提供能完成原审批效果的路径，不能直接翻转开关。 |
+| 同类事务回归中要求沿用调用方本地或环境事务的用例 | `OperationsOwnerV1.cs:255–269`、`IamAdministrationV1.cs:80–82` 禁止外层事务。 | 保留原断言，需单独决定如何验收原子性、回滚与调用方归属。 |
+
+### 本轮验证与复用
+
+原件在 `D:/CP6-test-artifacts/PG-ONLY-01/b-20261230T145253Z/`。本机为 PostgreSQL 18.6，流程固定 18.7。只在环回隔离库验证，未运行容器、Actions、签名、发布或部署。两份流程共用的脚本使用 WP6 归属入口和已登记清单，测试并发为 1。各项按用例名去重，未把安装步骤的重复执行计作新增样本。
+
+| 项目 | 结果 | 原件 |
+|---|---|---|
+| 构建 | Release、/m:2，十项目和 OIDC、C02 独立项目均成功。额外项目使用证据目录。夹具修订后按影响重编，均为零错误，有警告。 | `build-main.log`、`build-crm.log`、`build-crm2.log`、`build-fixtures3.log`、`build-rollback.log` |
+| 接合后的数据库 | 空库安装及 DatabaseInit 2/2。Core 402、Space 9、IdentityPriority 1、ErpIntegration 4，均无待迁移项。候选脚本与实库 Core 末项同为 `20270117100000_QuoteAllocationLedgerV1`。身份目录 2/2，夹具选择 9/9。 | `fresh`、`identity`、`selection` 各自的 `results/p001.trx`，`guard-reports.log:16` |
+| WMS | 原 8 条实跑 8 条，通过 4 条（序列号三条、LPN 整树一条）。同类事务 17 条通过 11 条，另 6 条要求调用方事务。共 15/25，零跳过。首次 25 条全部失败，补入真实角色、范围、字段与 Owner 后通过 11 条。另 4 条保存后故障由 Owner 包装，复测同时核对外层错误、同一注入异常对象、保存次数与回滚后的全部原件，通过 4/4。 | `pass/sql/`、`retry/sql/`、`final/sql/wms-sql.trx`（11 通过、14 失败），最后四条独立原件 `rollback/sql/wms-1.trx`，去重见 `coverage-rollback.json`。没有改写旧报告。 |
+| OIDC | 27/27。先通过 18 条。补齐租户及原认证记录，区分并发失败与提交后重用，复测 8 条转绿。登出触发器会先撤销原认证，最后一条核对必须重新认证及撤销原件后通过。 | `pass/oidc/`、`retry/oidc/`、`final/oidc/oidc-12.trx` |
+| C02 | 28/28，含安装与 27 项业务。逐项调用当前 PostgreSQL 入口。修复读取器接口注册、跨租户游标前置条件及部门移动的版本化写入，原 HTTP 状态、游标拒绝、子树路径及快照版本断言保留。 | `pass/c02/*/summary.json`、`retry/c02/1/summary.json`、`final/c02/{6,11}/summary.json`、`guard-coverage.log` |
+| 报告检查 | 未配置和仅旧变量均跳过且被门禁拒绝，显式缺连接直接失败。零条、空文件、漏项、重复、陌生用例、跳过和失败均被拒绝。只读提取 R2 原函数及参数绑定核实文件名、长度、摘要。该函数本身只检查文件，测试结果由上游门禁阻断。 | `guard-reports.log`、`final-r2-report.json`、`guard-reports-final.log:2–4`。后者在额外汇总不同格式时遇到类型错误，修复外部汇总程序后复用原始结果，见 `guard-coverage.log`。 |
+
+首轮其余成功项引用上文 `20261230T124100Z` 的配置与模型、Core 权限、Space 业务及工具报告，未重跑同输入或整个解决方案。本轮没有执行完整 CRM 同进程组合、全量回归、实际标签发布或生产库演练。主线采用前须先解决上表业务合同，重新核实候选并独立复核。
+
 ## 第二、三步剩余出口
 
 下列为开发和复验工时的初估，不含排队、评审、真实环境切换和外部审批。没有把后续工作登记为完成，也未为它们指定未经台账确认的卡号。旧合同、脚本和环境的使用决定须由总控另行安排。
@@ -157,7 +195,18 @@ CP6.Tests 在同一发现命令下由 9,452 项变为 9,426 项，净减 26。�
 | 3.3 | 核对候选、集成报告、部署身份、环境选择和工具依赖。发布规则变更单独决策，不能以本卡替代签名、制品、审批或真实验收。 | 12–20 小时 |
 | 3.4 | 更新有效操作说明与开发入口，给过期说明加历史边界。既有审计证据、归档和决定保留。 | 8–16 小时 |
 
-**优先核对的已知断点。** `CP6.Tests/Persistence/IdentitySnapshotBatchSqlServerTests.cs` 的专用夹具仍断言 140 条旧链。`CP6.Tests/Oa/OaP0HistoricalSqlServerTests.cs` 依赖旧历史末项，业务逻辑仍保留。兼容矩阵 `eng/database-compatibility/required-cases.json` 的旧 Space、OIDC 专用筛选与 136 条历史升级门禁不能再用于当前候选。独立 MigrationProbe 的旧链数量、SqlUpgrade、RawOrder、RuntimeProbe 的 WorkSlotClaim 及 DatabaseTransfer、CRM 专用 SQL 工具均未获运行验收。R2 下游还要求既有数据库验收报告，本次只修正迁移末项。
+### R1 对旧迁移消费者的复查
+
+核对工作流、脚本、项目、迁移路径及迁移 API 调用。仓库内候选和日常验证的直接断点为上述两份流程的数据库作业。下列独立入口按前述步骤承接，不以停用或源代码核对代替实测。
+
+| 承接 | 入口和影响 |
+|---|---|
+| 2.3 | `IdentitySnapshotBatchSqlServerTests` 要求旧链 140 条，`OaP0HistoricalSqlServerTests` 要求旧历史末项。Space 各 SQL Server 专用建库、脚本和历史升级夹具见下方逐文件清单。保留业务判据，移植到 PostgreSQL 后再退出旧入口。 |
+| 3.1 | `scripts/Test-Cp6DatabaseCompatibility.ps1`、`scripts/database-compatibility/` 和 `required-cases.json` 中旧提供程序、旧 Space/OIDC 筛选、历史脚本及升级要求不能直接对当前树执行。136 条历史基线读取的是指定归档源码。保留该归档，另行处理 MigrationProbe 的旧链计数、SqlUpgrade、RawOrder、RuntimeProbe 的 WorkSlotClaim 和 DatabaseTransfer。 |
+| 3.1 | `eng/crm/` 下的 ERP 旧 SQL 测试与 live 初始化、身份 live 和默认初始化仍走旧库。`source-fence-rehearsal/New-SourceRestore.ps1` 与源库围栏依赖 CrmFoundation，已在读取连接前停用。OIDC 的 `ServiceTokenHttpSqlTests` 仅有 SQL Server 建表入口，C02 原历史升级和 `GdprPurgeAsync` 不在现有 PostgreSQL 清单。手动作业不调用这些旧入口，第三步补齐相应 PostgreSQL 专项，不能把当前关系库测试计作上述验收。 |
+| 3.2 | `scripts/verify-oa-p0.ps1` 的旧库阶段、`invoke-oa-p0-staging-drill.ps1` 的历史扩库和回退演练、`tools/Invoke-SpaceGaReleaseRehearsal.ps1` 和 `CP6.Space.CadStartAcceptance` 的专用旧库建表需重新设计。Space GA 证据流程只核验记录。旧清单工具里用于匹配历史输入的路径和合成样例不要求恢复迁移。 |
+| 3.2、3.4 | `deploy/demo/README.md` 和 `deploy/demo/compose.yaml` 保留历史 SQL Server 副本做法并标明停用。现有 DEV、Lab、根编排、演示副本、备份和导入依赖须单独安排新库、对账、切换和回退。 |
+| 3.3 | `client-contract.yml` 和候选源码门按当前设计工厂选择 PostgreSQL 迁移程序集。部署检查 `test-r2-deployment.ps1:514` 的 `sqlserver` 是既有检查名，`CP6.WebApi/Program.cs:148–151` 注册的 `DatabaseReadinessHealthCheck` 调用当前上下文的 `CanConnectAsync`，不读取旧迁移。保留检查名及相应合同，实际部署仍须独立审批和验收。 |
 
 ### 逐文件核对范围
 
@@ -282,10 +331,11 @@ CP6.Tests 在同一发现命令下由 9,452 项变为 9,426 项，净减 26。�
 - `tools/CP6.DatabaseTransfer/` 下的 `CP6.DatabaseTransfer.csproj`、`Program.cs`
 - `tools/CP6.Space.CadStartAcceptance/` 下的 `Program.cs`
 
-#### 3.2 编排、环境配置和历史部署脚本（10 个文件）
+#### 3.2 编排、环境配置和历史部署脚本（11 个文件）
 
 - 仓库根目录下的 `.env.example`、`docker-compose.yml`、`docker-start.bat`
 - `deploy/` 下的 `export-langs.sql`、`import-langs.sql`
+- `deploy/demo/` 下的 `compose.yaml`（历史 SQL Server 副本）
 - `deploy/production/sql/main-sync-20260808/` 下的 `00-preflight.sql`、`01-cp6-context.sql`、`02-space-context.sql`、`03-postflight.sql`
 - `k8s/` 下的 `db-deployment.yaml`
 
@@ -308,10 +358,11 @@ CP6.Tests 在同一发现命令下由 9,452 项变为 9,426 项，净减 26。�
 - `.github/workflows/` 下的 `r2-candidate.yml`、`wms-production-sql.yml`
 - `scripts/` 下的 `check-workflows.mjs`
 
-#### 3.4 使用说明与当前合同（80 个文件）
+#### 3.4 使用说明与当前合同（81 个文件）
 
 - 仓库根目录下的 `DEVELOPMENT-GUIDE.md`、`README.md`
 - `deploy/` 下的 `runbook.md`
+- `deploy/demo/` 下的 `README.md`（停用说明和后续演示方案）
 - `deploy/lab/` 下的 `README.md`
 - `deploy/production/sql/main-sync-20260808/` 下的 `README.md`
 - `docs/approval/` 下的 `01-org-model.md`、`02-form-runtime.md`、`08-data-storage.md`、`README.md`
