@@ -21,7 +21,8 @@ public sealed partial class FormalQuoteOwnerV1(CP6Context db, OperationsOwnerV1 
     EstimateSheetPriceOwnerV2? estimates = null, IQuotationService? legacy = null,
     BusinessPartnerWorkspaceV1? partners = null, FxPublicationOwnerV1? rates = null,
     IQuoteFinanceContextV1? financeContext = null, ICommercialIntakeV1? intake = null,
-    IQuoteCustomerEvidenceV1? customerEvidence = null, IQuoteAcceptanceAssessmentV1? assessments = null)
+    IQuoteCustomerEvidenceV1? customerEvidence = null, IQuoteAcceptanceAssessmentV1? assessments = null,
+    IQuoteSalesCreationV1? salesCreation = null)
 {
     public const string Resource = "erp-quotation";
     private sealed record Ticket(Guid Tenant, Guid Environment, Guid Actor, Guid Root, long Revision, string Mode,
@@ -224,7 +225,8 @@ public sealed partial class FormalQuoteOwnerV1(CP6Context db, OperationsOwnerV1 
         if (observed.Mode != Mode || observed.RequestDigest != frozen || !observed.HeldUntilTransactionEnd ||
             !Hash(observed.Watermark) || observed.State != "CURRENT") throw Invalid("QUOTE_SOURCE_STALE", 412);
         var snapshot = OperationsOwnerV1.Freeze(observed);
-        var totals = Calculate(body, snapshot.Sources, partnerValidation == null ? Now : await partnerValidation.DatabaseTime(ct));
+        var totals = partnerValidation == null ? Calculate(body, snapshot.Sources, Now) :
+            partnerValidation.Recalculate(body, snapshot.Sources, await partnerValidation.DatabaseTime(ct));
         access.AtCommit(async last =>
         {
             var confirmed = await Commercial.ObserveAsync(db, Native, OperationsOwnerV1.Freeze(request), last);

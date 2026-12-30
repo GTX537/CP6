@@ -22,7 +22,8 @@ public sealed partial class BusinessPartnerWorkspaceV1
 
     internal sealed record QuoteMapping(BpUseMappingProof Proof, BpUseSourceRef[] References,
         Func<CancellationToken, Task> Verify, string Generation, Func<CancellationToken, Task> RequireHeld,
-        Action<DateTimeOffset> CheckTerms, Guid? RenewalId, Func<CancellationToken, Task>? CheckRenewal = null);
+        Action<DateTimeOffset> CheckTerms, Guid? RenewalId, Func<CancellationToken, Task>? CheckRenewal = null,
+        BpUseSourceRef[]? AcceptedReferences = null);
 
     private Task<string> QuoteMappingGeneration(CancellationToken ct) =>
         db.Database.SqlQueryRaw<string>("""
@@ -79,22 +80,51 @@ public sealed partial class BusinessPartnerWorkspaceV1
         var original = await FindMappingEvent(legal, account, null, revision, false, ct);
         if (original == null || RequireMappingEvent(original).BpKey != code) throw BpUseScopeGate.Unproven();
         await MappingAccess(read, legal, false, ct);
+        var initial = observation;
+        async Task<RenewalEnvelope> BoundRenewal(Guid id)
+        {
+            var envelope = await OpenRenewal(id, legal, ct);
+            var candidate = envelope.Proof;
+            var expected = new BpMappingRenewalCommandV1(candidate.Binding.Command.CommandId, legal, account,
+                proof.Partner, revision, current.SemanticHash);
+            if (candidate.Binding != RenewalBinding(expected, candidate.Binding.Actor, selected, initial) ||
+                envelope.Observation.Code != initial.Code || candidate.SourceAsOf <= initial.SourceAsOf)
+                throw BpUseScopeGate.Unproven();
+            VerifyQuoteAccount(account, selected.Account, envelope.Observation, mappingAuthority, candidate.TrustHash);
+            return envelope;
+        }
+        BpUseSourceRef[] References(MappingAccount accountProof, BpMappingRenewalV1? certificate)
+        {
+            BpUseSourceRef[] refs = [source.Request, source.Result,
+                new(selected.Account.Authority, account.ToString("D"), accountProof.IdentityVersion, accountProof.BodyHash, AccountIdentityPurpose),
+                new(selected.Decision.Authority, signed.DecisionId.ToString("D"), Revision(signed.Position), signed.Digest, DecisionAuthorityPurpose),
+                new(DirectoryOwner, original.EventId.ToString("D"), Revision(revision), original.BodyHash, "ACCOUNT_BUSINESS_PARTNER")];
+            return certificate == null ? refs : [.. refs, certificate.Reference];
+        }
         BpMappingRenewalV1? renewal = null;
+        BpUseSourceRef[]? accepted = null;
         if (renewalId is { } id)
         {
             // 在同一法人门内先持伙伴及其依赖，再按指定编号开封。原观察保留为关系的身份依据。
             if (holdPartner != null) await holdPartner();
             else await RequireRenewalPartner(access, proof.Partner, legal, code, ct);
             await RequireRenewalGuards(ct);
-            var envelope = await OpenRenewal(id, legal, ct);
+            RenewalEnvelope envelope;
+            try { envelope = await BoundRenewal(id); }
+            catch (OrderPriceCorrectionException e) when (validation.Preview?.RenewalId == id &&
+                e.Message == "OWNER_PARTICIPANT_UNPROVEN")
+            {
+                // 查无此号和其他账户的证明同体，不披露其归属，也不回退到原观察。
+                throw FormalQuoteRulesV1.Invalid("QUOTE_MAPPING_RENEWAL_INVALID", 409);
+            }
             renewal = envelope.Proof;
-            var expected = new BpMappingRenewalCommandV1(renewal.Binding.Command.CommandId, legal, account,
-                proof.Partner, revision, current.SemanticHash);
-            if (renewal.Binding != RenewalBinding(expected, renewal.Binding.Actor, selected, observation) ||
-                envelope.Observation.Code != observation.Code || renewal.SourceAsOf <= observation.SourceAsOf)
-                throw BpUseScopeGate.Unproven();
             observation = envelope.Observation;
-            VerifyQuoteAccount(account, selected.Account, observation, mappingAuthority, renewal.TrustHash);
+            if (validation.Preview is { } preview && preview.AcceptedRenewalId != id)
+            {
+                // 历史引用须逐项匹配原接受。旧证只证明当时用过什么，当前期限始终核本次选证。
+                var prior = preview.AcceptedRenewalId is Guid old ? await BoundRenewal(old) : null;
+                accepted = References(prior?.Observation ?? initial, prior?.Proof);
+            }
         }
 
         var generation = Guid.NewGuid().ToString("D");
@@ -123,6 +153,9 @@ public sealed partial class BusinessPartnerWorkspaceV1
 
         void CheckTerms(DateTimeOffset at)
         {
+            if (validation.Preview is { } preview && at >= observation.Expires)
+                throw FormalQuoteRulesV1.Invalid(preview.RenewalId == null
+                    ? "QUOTE_MAPPING_EXPIRED" : "QUOTE_MAPPING_RENEWAL_EXPIRED", 409);
             if (renewal != null)
             {
                 RenewalTerms(at, renewal, selected, mappingAuthority);
@@ -132,16 +165,13 @@ public sealed partial class BusinessPartnerWorkspaceV1
                 !VerifyCurrentOwnerSelection(signed, selected.Decision, mappingAuthority, account, selected.Scope, revision,
                     code, observation.IdentityVersion, at)) throw BpUseScopeGate.Unproven();
         }
-        var mapping = new QuoteMapping(proof, [source.Request, source.Result,
-            new(selected.Account.Authority, account.ToString("D"), observation.IdentityVersion, observation.BodyHash, AccountIdentityPurpose),
-            new(selected.Decision.Authority, signed.DecisionId.ToString("D"), Revision(signed.Position), signed.Digest, DecisionAuthorityPurpose),
-            new(DirectoryOwner, original.EventId.ToString("D"), Revision(revision), original.BodyHash, "ACCOUNT_BUSINESS_PARTNER")],
-            Verify, generation, RequireHeld, CheckTerms, renewalId);
+        var mapping = new QuoteMapping(proof, References(observation, renewal), Verify, generation, RequireHeld,
+            CheckTerms, renewalId, AcceptedReferences: accepted);
         if (renewal != null)
         {
             Task CheckRenewal(CancellationToken last) => RequireConsistentObservations(legal, account, observation, last);
             await CheckRenewal(ct);
-            mapping = mapping with { References = [.. mapping.References, renewal.Reference], CheckRenewal = CheckRenewal };
+            mapping = mapping with { CheckRenewal = CheckRenewal };
         }
         if (previous != null || renewal != null)
         {

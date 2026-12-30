@@ -171,9 +171,22 @@ public sealed partial class FormalQuoteOwnerV1
         // 每次外层尝试独有。保存点回退后，终检仍须看到旧证明失效，直至同根重取成功。
         internal CommercialIntakeService.QuoteSource? Intake { get; set; }
         internal BusinessPartnerWorkspaceV1.QuoteMapping? Mapping { get; set; }
+        internal OrderPreviewTerms? Preview { get; set; }
 
-        internal Task<DateTimeOffset> DatabaseTime(CancellationToken ct) =>
-            context.Database.SqlQueryRaw<DateTimeOffset>("""SELECT pg_catalog.clock_timestamp() AS "Value" """).SingleAsync(ct);
+        internal async Task<DateTimeOffset> DatabaseTime(CancellationToken ct)
+        {
+            var at = await context.Database.SqlQueryRaw<DateTimeOffset>("""SELECT pg_catalog.clock_timestamp() AS "Value" """)
+                .SingleAsync(ct);
+            // 预览从首次复算到提交前共用此时钟。报价和各项来源可能同时到期，先报告报价本身。
+            if (Preview != null && at >= Preview.ValidUntil) throw Invalid("QUOTE_EXPIRED", 409);
+            return at;
+        }
+
+        internal QuoteTotalsV1 Recalculate(QuoteBodyV1 body, QuoteSourcesV1 sources, DateTimeOffset at)
+        {
+            if (Preview != null && sources.ValidUntil <= at) throw Invalid("QUOTE_SOURCE_EXPIRED", 409);
+            return Calculate(body, sources, at);
+        }
 
         internal async Task<DateTimeOffset> Validate(Guid actor, CancellationToken ct)
         {
@@ -312,7 +325,8 @@ public sealed partial class FormalQuoteOwnerV1
         if (continuation != ExpectedEffect(command)) throw BpUseScopeGate.Unproven();
         Match(seal.Receipt, command.IfMatch);
         if (command.SealDigest != version.Digest || candidate.Receipt.ETag != seal.Receipt.ETag) throw Invalid("QUOTE_STALE", 412);
-        var voters = await approval.CheckQuoteVoters(state, ct);
+        var orderPreview = validation.Preview != null;
+        var voters = await approval.CheckQuoteVoters(state, ct, orderPreview);
         if (plannedVoters != voters) throw BpUseScopeGate.LockUnproven();
         if (issue != null) await store.Hold("offer-business", command.QuoteId, ct);
         var chain = await store.Trace(seal, ct);
@@ -355,13 +369,15 @@ public sealed partial class FormalQuoteOwnerV1
         // 员工不在 BP 法人门内。普通报价角色只有读权，按同一员工主键和行版本做乐观复核。
         var staff = MasterDataService.ActiveStaffs(db).Where(s => s.StaffCd == state.Body.StaffCd &&
             s.BaseCd == state.Body.BaseCd && s.TenantId == state.TenantId).Select(s => new { s.Id, s.RowVersion });
-        var initial = await staff.SingleOrDefaultAsync(ct) ?? throw Missing();
-        if (initial.RowVersion is not { Length: 8 }) throw Missing();
+        OrderPriceCorrectionException StaffRefusal(bool inactive) => !orderPreview ? Missing() :
+            Invalid(inactive ? "QUOTE_SALESPERSON_DISABLED" : "QUOTE_SALESPERSON_CHANGED", 409);
+        var initial = await staff.SingleOrDefaultAsync(ct) ?? throw StaffRefusal(true);
+        if (initial.RowVersion is not { Length: 8 }) throw StaffRefusal(false);
         validation.CheckStaff = async last =>
         {
             var current = await staff.SingleOrDefaultAsync(last);
             if (current == null || current.Id != initial.Id || !initial.RowVersion.AsSpan().SequenceEqual(current.RowVersion))
-                throw Missing();
+                throw StaffRefusal(current == null);
         };
 
         async Task<string> Recheck(CancellationToken token)
@@ -382,7 +398,7 @@ public sealed partial class FormalQuoteOwnerV1
             validation.CheckTerms = at =>
             {
                 if (origin.ValidUntil <= at) throw Unavailable();
-                Calculate(state.Body, observed.Observation.Sources, at);
+                validation.Recalculate(state.Body, observed.Observation.Sources, at);
                 if (at < current.ObservedAt || current.Basis!.ValidUntil <= at)
                     throw Invalid("QUOTE_ENGINEERING_CHANGED", 412);
             };
@@ -415,7 +431,7 @@ public sealed partial class FormalQuoteOwnerV1
         {
             await prepared.Verify(last);
             if (await origins.HoldOriginAsync(db, Native, trusted.Quote, trusted.Creation, last) != trusted ||
-                await approval.CheckQuoteVoters(state, last) != voters) throw BpUseScopeGate.Unproven();
+                await approval.CheckQuoteVoters(state, last, orderPreview) != voters) throw BpUseScopeGate.Unproven();
         });
         issue?.Capture?.Invoke(evidence, prepared.At(at));
         if (issue?.HiddenCollision == true && prior != null)
