@@ -27,7 +27,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         await using var writer = await Seed();
         await using var administrator = await TenantManagementSeed();
-        var menu = await GrantSpaceDesignActions(writer, "model:edit", SpaceSourceUploadAction);
+        var menu = await GrantSpaceDesignActions(writer, "model:edit", "model:read", SpaceSourceUploadAction);
 
         var connection = writer.Db.Database.GetConnectionString()!;
         var execution = new SpaceDesignExecution(writer.Tenant, writer.User);
@@ -62,9 +62,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
         if (scenario == "artifact-first")
         {
-            // The background lease belongs to the accepted Job, even if the submitter now has zero Space actions.
+            // 原作业已受理。先核全量授权，再撤去申请人的全部空间动作，后台仍只允许写隔离制品。
             var actions = await writer.Db.Sys_RoleActions.Where(row => row.RoleId == 72 && row.MenuId == menu).ToArrayAsync();
-            Assert.Equal(2, actions.Length);
+            Assert.Equal(new[] { "model:edit", "model:read", SpaceSourceUploadAction }.Order(StringComparer.Ordinal),
+                actions.Select(a => a.ActionCode).Order(StringComparer.Ordinal));
             writer.Db.Sys_RoleActions.RemoveRange(actions);
             await writer.Db.SaveChangesAsync();
         }

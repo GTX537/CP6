@@ -139,6 +139,14 @@ public sealed partial class SpaceExcelCadApplyService(
             var now = RequireUtcNow();
             if (job is null)
             {
+                // 历史受理仍按原键恢复。新确认不能越过资格、后继审核或来源变更。
+                if (authority.Artifact.Import is not { ProviderStatus: SpaceImportProof.Qualified } proof ||
+                    proof.Reviews.Count != 0 ||
+                    !SpaceImportPreviewService.Approved(services, execution.TenantId, proof.SiteId,
+                        proof.ProviderKey, proof.ProviderVersion, proof.Cad) ||
+                    !await SpaceImportPreviewService.CurrentAsync(context, authority.Version, authority.Artifact, cancellationToken) ||
+                    await SpaceImportPreviewService.SuccessorAsync(context, matchJobId, cancellationToken) != null)
+                    throw ArtifactInvalid("来源、审核前驱或提供方资格未核实，请重新预览。");
                 job = SpaceJob.CreateQueued(
                     execution.TenantId,
                     enqueue.JobType,

@@ -12,7 +12,11 @@ public sealed record SpaceExcelWorkbookCell(
 
 public sealed record SpaceExcelWorkbookRow(
     int RowNumber,
-    IReadOnlyDictionary<int, SpaceExcelWorkbookCell> Cells);
+    IReadOnlyDictionary<int, SpaceExcelWorkbookCell> Cells)
+{
+    // 仅用于审核副本的货架投影。原单元格及其映射仍按上传时的内容保留。
+    internal (decimal X, decimal Y)? ReviewedRackMillimeters { get; init; }
+}
 
 public sealed record SpaceExcelWorkbookSheet(
     string Name,
@@ -422,9 +426,12 @@ public sealed class SpaceExcelPreflightValidator
                 continue;
             }
 
-            var raw = string.IsNullOrWhiteSpace(cell?.Value)
-                ? selector.Mapping.DefaultValue
-                : cell!.Value!.Trim();
+            // 审核值已经是目标单位，不能反算回来源单位，也不能再做来源枚举替换和倍率换算。
+            decimal? reviewed = mapping.TargetSheet == "Racks" && sourceRow.ReviewedRackMillimeters is { } point
+                ? target.Field switch { "XMm" => point.X, "YMm" => point.Y, _ => null }
+                : null;
+            var raw = reviewed?.ToString(CultureInfo.InvariantCulture) ??
+                (string.IsNullOrWhiteSpace(cell?.Value) ? selector.Mapping.DefaultValue : cell!.Value!.Trim());
             if (string.IsNullOrWhiteSpace(raw))
             {
                 values[target.Field] = null;
@@ -444,7 +451,8 @@ public sealed class SpaceExcelPreflightValidator
                 continue;
             }
 
-            raw = ApplyEnumConversion(raw, selector.Mapping.EnumConversions);
+            if (!reviewed.HasValue)
+                raw = ApplyEnumConversion(raw, selector.Mapping.EnumConversions);
             if (!TryCanonicalValue(target.DataType, raw, out var canonical, out var number))
             {
                 findings.Add(Finding(
@@ -460,7 +468,7 @@ public sealed class SpaceExcelPreflightValidator
                 continue;
             }
 
-            if (number.HasValue && selector.Mapping.UnitConversionMultiplier.HasValue)
+            if (!reviewed.HasValue && number.HasValue && selector.Mapping.UnitConversionMultiplier.HasValue)
             {
                 try
                 {

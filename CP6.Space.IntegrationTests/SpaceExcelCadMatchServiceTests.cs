@@ -51,6 +51,25 @@ public sealed class SpaceExcelCadMatchServiceTests
     }
 
     [Fact]
+    public async Task Import_metadata_damage_blocks_new_match_and_keeps_old_preview_readable()
+    {
+        await using var fixture = await CreateFixtureAsync();
+        var old = await ProduceSucceededMatchAsync(fixture, "previous");
+        var source = await fixture.Context.Sources.SingleAsync(s => s.Id == fixture.Request.CadSourceId);
+        fixture.Context.Entry(source).Property(s => s.TransformJson).CurrentValue = "{}";
+        await fixture.Context.SaveChangesAsync();
+        var rejected = await Assert.ThrowsAsync<SpaceProblemException>(() =>
+            fixture.Service.StartAsync(fixture.Version.Id, fixture.Request, "bad-coordinates"));
+        Assert.Equal(422, rejected.StatusCode);
+        Assert.Contains("坐标", rejected.Detail);
+        Assert.Single(await fixture.Context.Jobs.Where(j => j.JobType == SpaceJobType.ExcelCadMatch).ToListAsync());
+        var preview = await fixture.Service.GetAsync(fixture.Version.Id, old.JobId, null, null, null, false, 5, null);
+        Assert.False(preview.ImportPreview!.IsCurrent);
+        Assert.False(preview.CanConfirm);
+        Assert.Equal(old.Artifact.ArtifactPayloadSha256, preview.ArtifactPayloadSha256);
+    }
+
+    [Fact]
     public async Task Start_rejects_content_revision_drift_before_queueing()
     {
         await using var fixture = await CreateFixtureAsync();
@@ -1328,7 +1347,7 @@ public sealed class SpaceExcelCadMatchServiceTests
             1,
             new string('d', 64));
         var preflight = SucceededJob(
-            tenantId,
+            context, tenantId,
             execution.ActorId,
             SpaceJobType.ExcelPreview,
             excel.Id,
@@ -1351,10 +1370,10 @@ public sealed class SpaceExcelCadMatchServiceTests
             cadAuthority.Preview.MappingPreviewSha256,
             version.ContentRevision,
             version.ContentHash,
-            PreferredProviderKey: null,
-            ExpectedSemanticPreviewSha256: null);
+            PreferredProviderKey: "fixture",
+            ExpectedSemanticPreviewSha256: null, PreferredProviderVersion: "1.0");
         var cadParse = SucceededJob(
-            tenantId,
+            context, tenantId,
             execution.ActorId,
             SpaceJobType.CadParse,
             cad.Id,
@@ -1494,7 +1513,7 @@ public sealed class SpaceExcelCadMatchServiceTests
         fixture.InitialFloorRevision);
 
     private static SpaceJob SucceededJob(
-        Guid tenantId,
+        SpaceContext context, Guid tenantId,
         Guid actorId,
         SpaceJobType type,
         Guid subjectId,
@@ -1515,10 +1534,11 @@ public sealed class SpaceExcelCadMatchServiceTests
             payloadJson);
         var attempt = job.Claim(
             "test-worker",
-            "test-processor",
+            type == SpaceJobType.ExcelPreview ? SpaceExcelPreflightJobProcessor.Version : SpaceCadParseJobProcessor.Version,
             Now,
             TimeSpan.FromMinutes(5));
         attempt.Succeed(Now);
+        context.JobAttempts.Add(attempt);
         job.Complete(
             attempt.Id,
             attempt.WorkerId,
@@ -2137,9 +2157,13 @@ public sealed class SpaceExcelCadMatchServiceTests
     private sealed class FileServiceProvider(
         MemoryFileStore files,
         ISpaceExcelBindingAuthorityResolver? bindingAuthority = null) :
-        IServiceProvider
+        IServiceProvider, ISpaceImportQualification
     {
+        public bool IsApproved(Guid tenantId, Guid siteId, string provider, string version, Guid mappingId,
+            int mappingVersion, string definitionSha256) => provider == "fixture" && version == "1.0";
+
         public object? GetService(Type serviceType) =>
+            serviceType == typeof(ISpaceImportQualification) ? this :
             serviceType == typeof(ISpaceFileStore) ||
             serviceType == typeof(ISpaceQuarantineStore)
                 ? files

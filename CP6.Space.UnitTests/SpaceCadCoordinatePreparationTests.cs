@@ -47,6 +47,43 @@ public sealed class SpaceCadCoordinatePreparationTests
     }
 
     [Fact]
+    public void Import_preview_preserves_unknown_detection_and_requires_an_explicit_unit()
+    {
+        var request = Request();
+        var package = Package(request, unit: SpaceCadUnit.Unknown, scaleToMillimeters: null,
+            startX: 0, endX: 2_000);
+        var confirmation = Confirmation(request.SourceSha256);
+        Assert.Throws<InvalidDataException>(() => SpaceCadCoordinatePreparation.Prepare(request, package,
+            confirmation with { ConfirmedUnit = SpaceCadUnit.Unknown }));
+        Assert.Throws<InvalidDataException>(() => SpaceCadCoordinatePreparation.Prepare(request, package,
+            confirmation with { UnitConfirmed = false }));
+        var metadata = SpaceCadCoordinatePreparation.Prepare(request, package, confirmation).Metadata;
+        Assert.Equal(SpaceCadUnit.Unknown, metadata.DetectedUnit);
+        Assert.Null(metadata.DetectedScaleToMillimeters);
+        Assert.Equal(package.Document.Bounds, metadata.SourceBounds);
+        Assert.Equal(1m, metadata.ConfirmedScaleToMillimeters);
+        Assert.NotEmpty(SpaceCadCoordinatePreparation.SerializeMetadata(metadata));
+        foreach (var bad in new[]
+        {
+            metadata with { DetectedScaleToMillimeters = 1m },
+            metadata with { DetectedUnit = SpaceCadUnit.Millimeter },
+            metadata with { ConfirmedUnit = SpaceCadUnit.Unknown },
+            metadata with { ConfirmedScaleToMillimeters = 1000m },
+            metadata with { UnitConfirmed = false }
+        })
+            Assert.Throws<InvalidDataException>(() => SpaceCadCoordinatePreparation.SerializeMetadata(bad));
+    }
+
+    [Fact]
+    public void Import_preview_rejects_inconsistent_detected_scale_before_preparation()
+    {
+        var request = Request();
+        var package = Package(request, unit: SpaceCadUnit.Meter, scaleToMillimeters: 1m);
+        Assert.Throws<InvalidDataException>(() =>
+            SpaceCadCoordinatePreparation.Prepare(request, package, Confirmation(request.SourceSha256)));
+    }
+
+    [Fact]
     public void Analysis_reports_raw_source_bounds_separately_from_suggested_millimeters()
     {
         var request = Request();
