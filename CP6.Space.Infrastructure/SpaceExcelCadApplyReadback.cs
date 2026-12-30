@@ -115,6 +115,7 @@ public sealed partial class SpaceExcelCadApplyService
 
         // 两样都没有只说明还不能证明，不表示已经回滚。保留作业原状态，结果留空。
         SpaceExcelCadApplyResultV1? result = null;
+        IReadOnlyList<SpaceImportReviewV1>? reviews = null;
         if (steps.Length != 0 || batch is not null)
         {
             var records = new List<SpaceExcelCadApplyResultV1>(steps.Length + 1);
@@ -136,15 +137,15 @@ public sealed partial class SpaceExcelCadApplyService
                     item.JobType == SpaceJobType.ExcelCadApply && item.SubjectType == SpaceJobSubjectType.ModelSource &&
                     item.SubjectId == scope.Job.SubjectId, ct) ?? throw ArtifactInvalid("原命令批次不属于任何应用作业。");
             }
-            await ValidateOriginalAsync(owner, scope.Source, owner == scope.Job ? payload : ReadOriginalPayload(owner), batch, result, ct);
+            reviews = await ValidateOriginalAsync(owner, scope.Source, owner == scope.Job ? payload : ReadOriginalPayload(owner), batch, result, ct);
             if (owner != scope.Job) result = null;
         }
-        if (result == null && payload.Pinned?.Reviews != null)
-            await ValidateOriginalArtifactAsync(payload, null, ct);
+        if (result == null)
+            reviews = payload.Pinned?.ReviewCount == null ? null : await ValidateOriginalArtifactAsync(payload, null, ct);
 
         return new SpaceExcelCadApplyDto(matchJobId, applyJobId, payload.CommandBatchId, scope.Job.Status.ToString(),
             payload.ExpectedContentRevision, result, IdempotentReplay: scope.Job.AttemptCount > 1,
-            scope.Job.LastErrorCode, scope.Job.LastErrorSummary) { Reviews = payload.Pinned?.Reviews };
+            scope.Job.LastErrorCode, scope.Job.LastErrorSummary) { Reviews = reviews };
     }
 
     internal static SpaceExcelCadApplyJobPayload ReadOriginalPayload(SpaceJob job)
@@ -160,7 +161,7 @@ public sealed partial class SpaceExcelCadApplyService
         return payload;
     }
 
-    private async Task ValidateOriginalAsync(SpaceJob job, SpaceModelSource source, SpaceExcelCadApplyJobPayload payload,
+    private async Task<IReadOnlyList<SpaceImportReviewV1>?> ValidateOriginalAsync(SpaceJob job, SpaceModelSource source, SpaceExcelCadApplyJobPayload payload,
         SpaceElementCommandBatch? batch, SpaceExcelCadApplyResultV1 result, CancellationToken ct)
     {
         var sealedHistory = result.SchemaVersion == SpaceExcelCadApplyVersions.SchemaVersion;
@@ -198,7 +199,7 @@ public sealed partial class SpaceExcelCadApplyService
         if ((source.State != SpaceSourceState.Imported || source.ImportedCommandBatchId != payload.CommandBatchId) &&
             !(sealedHistory && await WasUndoneAsync(payload, result, ct)))
             throw ArtifactInvalid("来源没有关联到原命令批次。");
-        await ValidateOriginalArtifactAsync(payload, result, ct);
+        return await ValidateOriginalArtifactAsync(payload, result, ct);
     }
 
     // 撤销会解除来源与原批次的关联。原结果仍成立，但要有同一作业、同一历史的撤销批次作证。
@@ -220,7 +221,7 @@ public sealed partial class SpaceExcelCadApplyService
         });
     }
 
-    private async Task ValidateOriginalArtifactAsync(SpaceExcelCadApplyJobPayload payload, SpaceExcelCadApplyResultV1? result,
+    private async Task<IReadOnlyList<SpaceImportReviewV1>?> ValidateOriginalArtifactAsync(SpaceExcelCadApplyJobPayload payload, SpaceExcelCadApplyResultV1? result,
         CancellationToken ct)
     {
         var match = await context.Jobs.AsNoTracking().SingleOrDefaultAsync(item => item.Id == payload.MatchJobId, ct);
@@ -259,6 +260,7 @@ public sealed partial class SpaceExcelCadApplyService
                 result.UpdatedRackCount != rows[SpaceExcelCadMatchDisposition.Update].Count() ||
                 result.UnchangedRackCount != rows[SpaceExcelCadMatchDisposition.Unchanged].Count()))
             throw ArtifactInvalid("原应用结果与匹配制品不一致。");
+        return payload.Pinned?.ReviewCount == null ? null : original.Import!.Reviews;
     }
 
     private static T ParseOriginal<T>(string? json) where T : class

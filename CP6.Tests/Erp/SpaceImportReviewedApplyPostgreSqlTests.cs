@@ -1,4 +1,8 @@
+using System.Data.Common;
+using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using ClosedXML.Excel;
 using CP6.Entity.DomainModels.Sys;
 using CP6.Space.Application;
@@ -31,8 +35,40 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         ExerciseReviewedImport(ReviewProbe.Successor);
 
     [CurrentPermissionPostgresFact]
-    public Task SpaceReviewedGuard_rejected_rack_cannot_omit_bound_location() =>
+    public Task SpaceReviewedGuard_rejected_rack_preserves_bound_location_and_allows_others() =>
         ExerciseReviewedImport(ReviewProbe.Protected);
+
+    [CurrentPermissionPostgresFact]
+    public Task SpaceReviewedScale_three_hundred_full_reasons_confirm_execute_and_read_back() =>
+        ExerciseReviewedImport(ReviewProbe.Large);
+
+    [CurrentPermissionPostgresFact]
+    public Task SpaceReviewedScale_oversized_template_set_warns_before_review() =>
+        ExerciseReviewedImport(ReviewProbe.Capacity);
+
+    [CurrentPermissionPostgresFact]
+    public Task SpaceReviewedScale_accepted_rack_omitting_bound_location_stops_whole_batch() =>
+        ExerciseReviewedImport(ReviewProbe.Omitted);
+
+    [CurrentPermissionPostgresFact]
+    public Task SpaceReviewedScale_slash_in_rack_code_preserves_only_accepted_level_attributes() =>
+        ExerciseReviewedImport(ReviewProbe.Slash);
+
+    [CurrentPermissionPostgresFact]
+    public Task SpaceReviewedRace_conflict_after_rejection_requires_workbook_change() =>
+        ExerciseReviewedImport(ReviewProbe.Conflict);
+
+    [CurrentPermissionPostgresFact]
+    public Task SpaceReviewedRace_second_successor_after_file_check_stops_confirmation() =>
+        ExerciseReviewedImport(ReviewProbe.Branch);
+
+    [CurrentPermissionPostgresFact]
+    public Task SpaceReviewedRace_changed_parent_digest_after_file_check_stops_execution() =>
+        ExerciseReviewedImport(ReviewProbe.Digest);
+
+    [CurrentPermissionPostgresFact]
+    public Task SpaceReviewedRace_reviewer_revoked_after_file_check_stops_execution() =>
+        ExerciseReviewedImport(ReviewProbe.LateRevoke);
 
     [CurrentPermissionPostgresFact]
     public Task SpaceReviewedGuard_missing_level_identifies_rack_before_queue() =>
@@ -46,7 +82,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     public Task SpaceReviewedGuard_reviewer_loses_access_after_queue() =>
         ExerciseReviewedImport(ReviewProbe.Revoked);
 
-    private enum ReviewProbe { Mixed, Gates, Rollback, Successor, Protected, Missing, Draft, Revoked }
+    private enum ReviewProbe { Mixed, Gates, Rollback, Successor, Protected, Missing, Draft, Revoked,
+        Large, Capacity, Omitted, Slash, Conflict, Branch, Digest, LateRevoke }
 
     private async Task ExerciseReviewedImport(ReviewProbe probe)
     {
@@ -59,18 +96,35 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var owner = new SpaceDesignExecution(writer.Tenant, writer.User);
         var peer = new SpaceDesignExecution(writer.Tenant, other.Id);
         var connection = writer.Db.Database.GetConnectionString()!;
+        var race = new ReviewTransactionProbe();
         await using var db = SpaceDesignContext(connection, owner);
         await using var reviewer = SpaceDesignContext(connection, peer);
         await db.Database.MigrateAsync();
         var (version, floor, lease) = await SeedSpaceDesignDraft(db, owner, site);
         var zone = SpaceZoneRevision.Create(writer.Tenant, version.Id, Guid.NewGuid(), floor.LogicalId, "Z1", 0, "一区");
-        var rack = SpaceRackRevision.Create(writer.Tenant, version.Id, Guid.NewGuid(), floor.LogicalId, zone.LogicalId, "R-002");
+        var secondCode = probe == ReviewProbe.Slash ? "A/1" : "R-002";
+        var thirdCode = probe switch { ReviewProbe.Slash => "A", ReviewProbe.Conflict => "H:160", _ => "R-003" };
+        var rack = SpaceRackRevision.Create(writer.Tenant, version.Id, Guid.NewGuid(), floor.LogicalId, zone.LogicalId, secondCode);
         rack.ConfigureGeometry(2400, 0, 0, 0, 1000, 1200, 5000);
         var asset = SpaceAsset.CreateTenant(writer.Tenant, "PIN", "原货架模板", "Rack", null, writer.User, DateTime.UtcNow);
         var firstVersion = SpaceAssetVersion.CreateReady(asset, 1, SpaceAssetFormat.Parametric, "{}", null, null,
             new string('a', 64), writer.User, DateTime.UtcNow);
         db.AddRange(zone, rack, asset, firstVersion);
-        if (probe == ReviewProbe.Protected)
+        if (probe is ReviewProbe.Large or ReviewProbe.Capacity)
+        {
+            for (var i = 3; i <= 300; ++i)
+            {
+                var existing = SpaceRackRevision.Create(writer.Tenant, version.Id, Guid.NewGuid(),
+                    floor.LogicalId, zone.LogicalId, $"R-{i:D3}");
+                existing.ConfigureGeometry(i * 1800 - 100, 0, 0, 0, 1000, 1200, 5000);
+                db.Add(existing);
+                if (probe != ReviewProbe.Capacity) continue;
+                var template = SpaceAsset.CreateTenant(writer.Tenant, $"PIN-{i}", $"模板{i}", "Rack", null, writer.User, DateTime.UtcNow);
+                db.AddRange(template, SpaceAssetVersion.CreateReady(template, 1, SpaceAssetFormat.Parametric, "{}", null,
+                    null, new string('c', 64), writer.User, DateTime.UtcNow));
+            }
+        }
+        if (probe is ReviewProbe.Protected or ReviewProbe.Omitted)
         {
             db.Add(SpaceRackLevelRevision.Create(writer.Tenant, version.Id, Guid.NewGuid(), rack.LogicalId,
                 1, 0, 800, 1, 2, 1000, 600));
@@ -84,13 +138,22 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var mappings = new SpaceExcelMappingService(db, owner, clock);
         using var core = ImportCore(connection);
         var workerAuthority = new SpaceArtifactWriteAuthority(core.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System);
-        using var services = new ServiceCollection().AddSingleton<ISpaceFileStore>(store)
+        var reads = new ReviewedFiles(store);
+        using var services = new ServiceCollection().AddSingleton<ISpaceFileStore>(reads)
             .AddSingleton<ISpaceQuarantineStore>(store).AddSingleton<ISpaceExcelMappingService>(mappings)
             .AddSingleton<ISpaceArtifactWriteAuthority>(workerAuthority)
             .AddSingleton<ISpaceImportQualification, SimulatedImportQualification>().BuildServiceProvider();
         var profile = await mappings.GetProfileAsync(SpaceExcelMappingService.SystemStandardProfileId, 1);
-        var data = ReviewedWorkbook(floor.FloorCode, profile.Definition, probe == ReviewProbe.Missing);
+        var data = ReviewedWorkbook(floor.FloorCode, profile.Definition, probe, secondCode, thirdCode);
         var request = await SeedExcelCadPreviewReady(db, owner, version, floor, store, profile, data, seedZone: false);
+        if (probe is ReviewProbe.Protected or ReviewProbe.Omitted)
+        {
+            db.Add(SpaceLocationExternalBinding.Create(writer.Tenant, Guid.NewGuid(), await db.LocationRevisions.SingleAsync(),
+                "fixture", "W1", "external-2", SpaceLocationBindingMode.WmsPrimary,
+                await db.Sources.SingleAsync(s => s.Id == request.ExcelSourceId), "原绑定"));
+            await db.SaveChangesAsync();
+            db.ChangeTracker.Clear();
+        }
         var access = new UnderlayTestSiteAccess(site);
         var authority = new ImportAuthority(writer.User);
         var matches = new SpaceExcelCadMatchService(db, owner, access, new ImportCursor(), services, clock, authority);
@@ -100,22 +163,47 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var matcher = new SpaceExcelCadMatchJobStepExecutor(db, services, reader, mappings, workerAuthority);
         var apply = new SpaceExcelCadApplyService(db, owner, access, services, clock, authority);
         var parent = await Produce((await matches.StartAsync(version.Id, request, "start")).JobId);
+        if (probe == ReviewProbe.Capacity)
+        {
+            Assert.False(parent.CanConfirm);
+            Assert.Contains("容量", parent.LastErrorSummary);
+            var error = await Assert.ThrowsAsync<SpaceProblemException>(() => Decide(parent, "R-001", "Accept"));
+            Assert.Contains("分批", error.Message);
+            Assert.Single(await db.Jobs.Where(j => j.JobType == SpaceJobType.ExcelCadMatch).ToArrayAsync());
+            return;
+        }
+        if (probe == ReviewProbe.Conflict)
+        {
+            var remaining = await Decide(parent, thirdCode, "Reject");
+            var row = remaining.Rows.Single(r => r.Values.RackCode == "R-001");
+            Assert.Contains("TargetClaimedByMultipleExcelRows", row.DifferenceFields);
+            var error = await Assert.ThrowsAsync<SpaceProblemException>(() => Decide(remaining, "R-001", "Accept"));
+            Assert.Contains("工作簿", error.Message);
+            Assert.Contains("重新匹配", error.Message);
+            Assert.DoesNotContain("校正", error.Message);
+            return;
+        }
         var first = await Decide(parent, "R-001", "Accept");
-        var second = await Decide(first, "R-002", "Correct", 2750);
+        if (probe == ReviewProbe.Large)
+        {
+            await LargeImport(first);
+            return;
+        }
+        var second = await Decide(first, secondCode, "Correct", 2750);
         if (probe == ReviewProbe.Gates)
         {
             await Refuse(second, "R-003");
             Assert.False((await Read(second.JobId)).CanConfirm);
         }
-        var last = await Decide(second, "R-003", "Reject");
-        if (probe is ReviewProbe.Protected or ReviewProbe.Missing or ReviewProbe.Draft)
+        var last = await Decide(second, thirdCode, "Reject");
+        if (probe == ReviewProbe.Protected)
+            last = await Decide(last, secondCode, "Reject");
+        if (probe is ReviewProbe.Omitted or ReviewProbe.Missing or ReviewProbe.Draft)
         {
-            if (probe == ReviewProbe.Protected)
+            if (probe == ReviewProbe.Omitted)
             {
-                last = await Decide(last, "R-002", "Reject");
-                await Refuse(last, "L-002");
-                var bound = await db.LocationRevisions.AsNoTracking().SingleAsync();
-                Assert.Equal(SpaceExternalBindingState.Bound, bound.ExternalBindingState);
+                var row = last.Rows.Single(r => r.Values.RackCode == secondCode);
+                await Refuse(last, $"第 {row.RowNumber} 行货架「R-002」遗漏已绑定库位「L-002」");
             }
             else if (probe == ReviewProbe.Draft)
             {
@@ -146,8 +234,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 new string('b', 64), writer.User, DateTime.UtcNow));
             await db.SaveChangesAsync();
             db.ChangeTracker.Clear();
-            await Refuse(last, "模板");
+            await Refuse(last, "请重新接受使用模板「PIN」的行");
             Assert.False((await Read(last.JobId)).CanConfirm);
+            last = await Decide(last, "R-001", "Accept");
+            Assert.True(last.CanConfirm);
             await Freezer(writer).FreezeAsync(await ReadyInput(writer, db, site, version.Id));
             var frozen = await Assert.ThrowsAsync<SpaceProblemException>(() => Confirm(last));
             Assert.Equal("SOURCE_VERSION_FROZEN", frozen.Code);
@@ -156,7 +246,27 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             return;
         }
 
-        Assert.True(last.CanConfirm);
+        Assert.True(last.CanConfirm, last.LastErrorSummary);
+        if (probe == ReviewProbe.Branch)
+        {
+            ArmRace(async () =>
+            {
+                var prior = await reviewer.Jobs.AsNoTracking().SingleAsync(j => j.Id == first.JobId);
+                reviewer.Add(SpaceJob.CreateQueued(writer.Tenant, prior.JobType, prior.SubjectType, prior.SubjectId,
+                    prior.BusinessKey, prior.InputHash, 50, 5, other.Id, DateTime.UtcNow, Guid.NewGuid(), prior.PayloadJson));
+                await reviewer.SaveChangesAsync();
+            });
+            await using var guarded = new SpaceContext(new DbContextOptionsBuilder<SpaceContext>()
+                .UseNpgsql(connection).AddInterceptors(race).Options, owner, clock);
+            var contender = new SpaceExcelCadApplyService(guarded, owner, access, services, clock, authority);
+            var error = await Assert.ThrowsAsync<SpaceProblemException>(() =>
+                contender.ConfirmAsync(version.Id, last.JobId, Request(last), "confirm"));
+            Assert.Contains("后继", error.Message);
+            Assert.True(race.Fired);
+            Assert.False(await db.Jobs.AnyAsync(j => j.JobType == SpaceJobType.ExcelCadApply));
+            await Unchanged();
+            return;
+        }
         Assert.False((await Read(first.JobId)).CanConfirm);
         var confirmation = Request(last);
         if (probe == ReviewProbe.Mixed)
@@ -182,28 +292,29 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var job = await db.Jobs.AsNoTracking().SingleAsync(x => x.JobType == SpaceJobType.ExcelCadApply);
         Assert.Equal(queued.ApplyJobId, job.Id);
         var decisions = last.ImportPreview!.Reviews;
-        Assert.Equal(new[] { "Accept", "Correct", "Reject" }, decisions.Select(x => x.Decision));
+        Assert.Equal(new[] { "Accept", "Correct", "Reject" }, decisions.Take(3).Select(x => x.Decision));
         Assert.All(decisions, x => Assert.Equal(other.Id, x.ActorId));
         using var payload = JsonDocument.Parse(job.PayloadJson);
         Assert.Equal(4, payload.RootElement.GetProperty("schemaVersion").GetInt32());
-        Assert.Equal(decisions.ToArray(), payload.RootElement.GetProperty("pinned").GetProperty("reviews")
-            .Deserialize<SpaceImportReviewV1[]>(ExcelCadJson));
         if (probe == ReviewProbe.Mixed)
         {
+            AssertReviewPins(payload.RootElement, decisions);
             var pending = await apply.GetAsync(version.Id, last.JobId, job.Id);
             Assert.Null(pending.Result);
             Assert.Equal(decisions.ToArray(), JsonSerializer.SerializeToElement(pending, ExcelCadJson)
                 .GetProperty("reviews").Deserialize<SpaceImportReviewV1[]>(ExcelCadJson));
             // 即使作业正文和输入摘要被一起替换，也不能把另一份决定显示成已受理的审核。
-            var altered = JsonSerializer.Deserialize<SpaceExcelCadApplyJobPayload>(job.PayloadJson, ExcelCadJson)!;
-            var changes = decisions.ToArray();
-            changes[1] = changes[1] with { Reason = "另一份决定" };
-            var json = JsonSerializer.Serialize(altered with { Pinned = altered.Pinned! with { Reviews = changes } }, ExcelCadJson);
             try
             {
-                await SetPayload(json, ExcelCadHash(System.Text.Encoding.UTF8.GetBytes(json)));
-                var mismatch = await Assert.ThrowsAsync<SpaceProblemException>(() => apply.GetAsync(version.Id, last.JobId, job.Id));
-                Assert.Equal(SpaceErrorCodes.ExcelCadApplyArtifactInvalid, mismatch.Code);
+                foreach (var field in new[] { "reviewCount", "reviewsSha256" })
+                {
+                    var altered = JsonNode.Parse(job.PayloadJson)!;
+                    altered["pinned"]![field] = field == "reviewCount" ? JsonValue.Create(2) : JsonValue.Create(new string('0', 64));
+                    var json = altered.ToJsonString(ExcelCadJson);
+                    await SetPayload(json, ExcelCadHash(Encoding.UTF8.GetBytes(json)));
+                    var mismatch = await Assert.ThrowsAsync<SpaceProblemException>(() => apply.GetAsync(version.Id, last.JobId, job.Id));
+                    Assert.Equal(SpaceErrorCodes.ExcelCadApplyArtifactInvalid, mismatch.Code);
+                }
             }
             finally { await SetPayload(job.PayloadJson, job.InputHash); }
 
@@ -214,11 +325,31 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
         var fault = new SecondReviewedCommandFailure();
         await using var workerDb = new SpaceContext(new DbContextOptionsBuilder<SpaceContext>()
-            .UseNpgsql(connection).AddInterceptors(fault).Options, owner, clock);
+            .UseNpgsql(connection).AddInterceptors(fault, race).Options, owner, clock);
         var executor = new SpaceExcelCadApplyJobStepExecutor(workerDb, services, reader,
             new SpaceExcelMappingService(workerDb, owner, clock), clock, workerAuthority);
         Task Execute() => RunExcelCadFixtureStep(workerDb, job.Id, SpaceExcelCadApplyJobProcessor.Version,
             SpaceExcelCadApplyJobProcessor.ApplyConfirmedArtifact, executor.ExecuteAsync);
+        if (probe is ReviewProbe.Digest or ReviewProbe.LateRevoke)
+        {
+            ArmRace(async () =>
+            {
+                if (probe == ReviewProbe.Digest)
+                    Assert.Equal(1, await reviewer.Database.ExecuteSqlAsync($"""
+                        UPDATE public."Space_File" SET "Sha256"={new string('d', 64)} WHERE "Id"={parent.ImportPreview!.ArtifactFileId}
+                        """));
+                else
+                {
+                    other.Enable = false;
+                    await writer.Db.SaveChangesAsync();
+                }
+            });
+            var error = await Assert.ThrowsAsync<SpaceJobProcessingException>(Execute);
+            Assert.True(race.Fired);
+            Assert.Contains(probe == ReviewProbe.Digest ? "父预览" : "审核人", error.Message);
+            await Unchanged();
+            return;
+        }
         if (probe == ReviewProbe.Revoked)
         {
             other.Enable = false;
@@ -253,17 +384,24 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await Unchanged();
             return;
         }
+        var before = probe == ReviewProbe.Protected ? await ProtectedSnapshot() : null;
         await Execute();
         var receipt = await apply.GetAsync(version.Id, last.JobId, job.Id);
         Assert.Equal(queued.CommandBatchId, receipt.Result?.CommandBatchId);
         Assert.Equal(1, receipt.Result!.CreatedRackCount);
-        Assert.Equal(1, receipt.Result.UpdatedRackCount);
+        Assert.Equal(probe == ReviewProbe.Protected ? 0 : 1, receipt.Result.UpdatedRackCount);
         Assert.Equal(decisions.ToArray(), JsonSerializer.SerializeToElement(receipt, ExcelCadJson)
             .GetProperty("reviews").Deserialize<SpaceImportReviewV1[]>(ExcelCadJson));
         var saved = await db.RackRevisions.AsNoTracking().OrderBy(r => r.RackCode).ToArrayAsync();
-        Assert.Equal(new[] { "R-001", "R-002" }, saved.Select(r => r.RackCode));
-        Assert.Equal(firstVersion.Id, saved[0].TemplateVersionId);
-        Assert.Equal((rack.LogicalId, 2750, 30), (saved[1].LogicalId, saved[1].X, saved[1].Y));
+        Assert.Equal(2, saved.Length);
+        Assert.Equal(firstVersion.Id, saved.Single(r => r.RackCode == "R-001").TemplateVersionId);
+        var savedSecond = saved.Single(r => r.RackCode == secondCode);
+        if (probe == ReviewProbe.Protected)
+            Assert.Equal(before, await ProtectedSnapshot());
+        else Assert.Equal((rack.LogicalId, 2750, 30), (savedSecond.LogicalId, savedSecond.X, savedSecond.Y));
+        if (probe == ReviewProbe.Slash)
+            Assert.Equal((await db.RackLevelRevisions.SingleAsync(l => l.RackLogicalId == rack.LogicalId)).LogicalId,
+                (await db.DesignAttributes.SingleAsync()).ObjectLogicalId);
         Assert.Equal(2, await db.RackLevelRevisions.CountAsync());
         Assert.Equal(new[] { "L-001", "L-002" }, await db.LocationRevisions.OrderBy(l => l.LocationCode)
             .Select(l => l.LocationCode).ToArrayAsync());
@@ -271,6 +409,120 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(job.Id, (await Confirm(last)).ApplyJobId);
         Assert.Single(await db.ElementCommandBatches.ToArrayAsync());
         Assert.Empty(await db.WmsReceipts.ToArrayAsync());
+
+        async Task LargeImport(SpaceExcelCadMatchDto initial)
+        {
+            // 首行走真实审核，其余均为接受，沿用首行审核后的完整投影，逐份封存原件。
+            var source = await db.Sources.AsNoTracking().SingleAsync(s => s.Id == request.ExcelSourceId);
+            var seed = await db.Jobs.AsNoTracking().SingleAsync(j => j.Id == initial.JobId);
+            var basis = JsonSerializer.Deserialize<SpaceExcelCadMatchJobPayload>(seed.PayloadJson, ExcelCadJson)!;
+            var file = await db.Files.AsNoTracking().SingleAsync(f => f.Id == initial.ImportPreview!.ArtifactFileId);
+            await using var stream = await store.OpenQuarantinedReadAsync(writer.Tenant, file.Id, file.StorageKey);
+            using var text = new StreamReader(stream);
+            var current = SpaceExcelCadMatchArtifact.Deserialize(await text.ReadToEndAsync());
+            Assert.Equal(300, current.Preview.Rows.Count);
+            var parents = new HashSet<Guid> { parent.ImportPreview!.ArtifactFileId };
+            foreach (var row in current.Preview.Rows.Skip(1))
+            {
+                parents.Add(file.Id);
+                var now = DateTime.UtcNow;
+                var review = new SpaceImportReviewV1(current.MatchJobId, current.ArtifactPayloadSha256,
+                    row.ExcelRowId, row.MatchEvidenceSha256, "Accept", new string('审', 500), other.Id, now,
+                    row.Values, row.Values);
+                var input = basis with { Review = review, ReviewTemplate = null };
+                var json = JsonSerializer.Serialize(input, ExcelCadJson);
+                var business = ExcelCadHash(Encoding.UTF8.GetBytes($"space-import-review-v1/{current.MatchJobId:D}"));
+                var child = SpaceJob.CreateQueued(writer.Tenant, SpaceJobType.ExcelCadMatch, SpaceJobSubjectType.ModelSource,
+                    source.Id, business, ExcelCadHash(Encoding.UTF8.GetBytes(json)), 50, 5, other.Id, now, Guid.NewGuid(), json);
+                var attempt = child.Claim("fixture", SpaceExcelCadMatchJobProcessor.Version, now, TimeSpan.FromMinutes(1));
+                attempt.Succeed(now);
+                child.Complete(attempt.Id, attempt.WorkerId, now, "{}");
+                current = SpaceExcelCadMatchArtifact.Create(writer.Tenant, child.Id, input, current.CadPreviewSetArtifactId,
+                    other.Id, now, current.Preview, current.Import! with { Reviews = [..current.Import.Reviews, review] });
+                file = await WriteExcelCadFixtureFile(store, writer.Tenant, "review.json", "application/json",
+                    SpaceFileRetentionClass.Artifact, Encoding.UTF8.GetBytes(SpaceExcelCadMatchArtifact.Serialize(current)));
+                var artifact = SpaceArtifact.Create(writer.Tenant, version.Id, source, file,
+                    SpaceArtifactType.ExcelCadMatchPreview, SpaceExcelCadMatchArtifactVersions.ArtifactSchema);
+                artifact.AttachToJob(child);
+                db.AddRange(child, attempt, file, artifact);
+                if (parents.Count % 25 == 0)
+                {
+                    await db.SaveChangesAsync();
+                    db.ChangeTracker.Clear();
+                }
+            }
+            Assert.Equal(300, parents.Count);
+            using var timer = new ReviewRootTimer();
+            reads.Timer = timer;
+            reads.Parents = parents;
+            var page = await Read(current.MatchJobId);
+            var viewTime = Report("查看");
+            Assert.True(page.CanConfirm, page.LastErrorSummary);
+            var accepted = await Confirm(page);
+            var confirmTime = Report("确认");
+            var queuedJob = await db.Jobs.AsNoTracking().SingleAsync(j => j.Id == accepted.ApplyJobId);
+            output.WriteLine($"审核 300 行，每行 500 字，应用载荷 {queuedJob.PayloadJson.Length} 字符，末份制品 {file.SizeBytes} 字节");
+            Assert.InRange(queuedJob.PayloadJson.Length, 1, 65536);
+            using var document = JsonDocument.Parse(queuedJob.PayloadJson);
+            AssertReviewPins(document.RootElement, current.Import!.Reviews);
+            var pending = await apply.GetAsync(version.Id, page.JobId, queuedJob.Id);
+            Assert.Equal(current.Import.Reviews.ToArray(), pending.Reviews!.ToArray());
+            timer.Times.Clear();
+            await using var worker = SpaceDesignContext(connection, owner);
+            var engine = new SpaceExcelCadApplyJobStepExecutor(worker, services, reader,
+                new SpaceExcelMappingService(worker, owner, clock), clock, workerAuthority);
+            await RunExcelCadFixtureStep(worker, queuedJob.Id, SpaceExcelCadApplyJobProcessor.Version,
+                SpaceExcelCadApplyJobProcessor.ApplyConfirmedArtifact, engine.ExecuteAsync);
+            var workerTime = Report("执行");
+            var restored = await apply.GetAsync(version.Id, page.JobId, queuedJob.Id);
+            Assert.Equal(accepted.CommandBatchId, restored.Result!.CommandBatchId);
+            Assert.Equal(current.Import.Reviews.ToArray(), restored.Reviews!.ToArray());
+            var savedRows = await db.RackRevisions.AsNoTracking().ToDictionaryAsync(r => r.RackCode);
+            Assert.Equal(300, savedRows.Count);
+            var levels = await db.RackLevelRevisions.AsNoTracking().ToDictionaryAsync(l => l.RackLogicalId);
+            var locations = await db.LocationRevisions.AsNoTracking().ToDictionaryAsync(l => l.LocationCode);
+            Assert.Equal(300, levels.Count);
+            Assert.Equal(300, locations.Count);
+            foreach (var decision in restored.Reviews)
+            {
+                Assert.Equal(500, decision.Reason.Length);
+                var actual = savedRows[decision.After.RackCode!];
+                Assert.Equal(decision.After.XMillimeters, (decimal?)actual.X);
+                Assert.Equal(decision.After.YMillimeters, (decimal?)actual.Y);
+                Assert.Equal(decision.After.WidthMillimeters, (decimal?)actual.Width);
+                Assert.Equal(decision.After.HeightMillimeters, (decimal?)actual.Height);
+                Assert.Equal(decision.After.DepthMillimeters, (decimal?)actual.Depth);
+                Assert.Equal(1, levels[actual.LogicalId].LevelNo);
+                Assert.Equal(actual.LogicalId, locations["L-" + actual.RackCode[2..]].RackLogicalId);
+            }
+            Assert.True(viewTime > 0 && confirmTime > 0 && workerTime > 0);
+            Assert.Equal(900, reads.ParentReads);
+            Assert.Equal(0, reads.LockedParents);
+
+            double Report(string stage)
+            {
+                Assert.NotEmpty(timer.Times);
+                var ms = timer.Times.Sum();
+                output.WriteLine($"{stage}认证根持锁 {ms:F2} 毫秒，共 {timer.Times.Count} 笔，最长 {timer.Times.Max():F2} 毫秒，持锁期间累计读取父制品 {reads.LockedParents} 份");
+                timer.Times.Clear();
+                return ms;
+            }
+        }
+
+        async Task<string> ProtectedSnapshot() => JsonSerializer.Serialize(new
+        {
+            Rack = await db.RackRevisions.AsNoTracking().SingleAsync(r => r.LogicalId == rack.LogicalId),
+            Level = await db.RackLevelRevisions.AsNoTracking().SingleAsync(l => l.RackLogicalId == rack.LogicalId),
+            Location = await db.LocationRevisions.AsNoTracking().SingleAsync(l => l.LocationCode == "L-002"),
+            Binding = await db.LocationExternalBindings.AsNoTracking().SingleAsync()
+        });
+
+        void ArmRace(Func<Task> change)
+        {
+            reads.Opened.Clear();
+            race.WhenStarting = () => reads.Opened.Contains(parent.ImportPreview!.ArtifactFileId) ? change() :
+                throw new InvalidOperationException("进入事务前尚未读完父制品。");
+        }
 
         async Task<SpaceExcelCadMatchDto> Produce(Guid id)
         {
@@ -284,7 +536,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         {
             var row = page.Rows.Single(r => r.Values.RackCode == code);
             var body = request with { Review = new(page.JobId, page.ArtifactPayloadSha256!, row.ExcelRowId,
-                row.MatchEvidenceSha256, decision, "现场复核 " + code, x, x.HasValue ? 30 : null) };
+                row.MatchEvidenceSha256, decision, probe == ReviewProbe.Large ? new string('核', 500) : "现场复核 " + code,
+                x, x.HasValue ? 30 : null) };
             var op = Guid.NewGuid();
             var response = await reviews.StartAsync(version.Id, body, op.ToString("D"));
             Assert.Equal(response.JobId, (await reviews.StartAsync(version.Id, body, op.ToString("D"))).JobId);
@@ -314,6 +567,92 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
     }
 
+    private static void AssertReviewPins(JsonElement payload, IReadOnlyList<SpaceImportReviewV1> reviews)
+    {
+        var pins = payload.GetProperty("pinned");
+        Assert.False(pins.TryGetProperty("reviews", out _));
+        Assert.Equal(reviews.Count, pins.GetProperty("reviewCount").GetInt32());
+        Assert.Equal(ExcelCadHash(JsonSerializer.SerializeToUtf8Bytes(reviews, ExcelCadJson)),
+            pins.GetProperty("reviewsSha256").GetString());
+    }
+
+    private sealed class ReviewTransactionProbe : DbTransactionInterceptor
+    {
+        public Func<Task>? WhenStarting { get; set; }
+        public bool Fired { get; private set; }
+
+        public override async ValueTask<InterceptionResult<DbTransaction>> TransactionStartingAsync(DbConnection connection,
+            TransactionStartingEventData eventData, InterceptionResult<DbTransaction> result, CancellationToken ct = default)
+        {
+            if (WhenStarting != null && eventData.IsolationLevel == System.Data.IsolationLevel.Serializable)
+            {
+                var act = WhenStarting;
+                WhenStarting = null;
+                await act();
+                Fired = true;
+            }
+            return result;
+        }
+    }
+
+    private sealed class ReviewedFiles(ISpaceFileStore inner) : ISpaceFileStore
+    {
+        public HashSet<Guid> Opened { get; } = [];
+        public HashSet<Guid> Parents { get; set; } = [];
+        public ReviewRootTimer? Timer { get; set; }
+        public int ParentReads { get; private set; }
+        public int LockedParents { get; private set; }
+
+        public Task<Stream> OpenQuarantinedReadAsync(Guid tenantId, Guid fileId, string storageKey, CancellationToken ct = default)
+        {
+            Opened.Add(fileId);
+            if (Parents.Contains(fileId))
+            {
+                ++ParentReads;
+                if (Timer?.Held == true) ++LockedParents;
+            }
+            return inner.OpenQuarantinedReadAsync(tenantId, fileId, storageKey, ct);
+        }
+
+        public Task DeleteAsync(Guid tenantId, Guid fileId, string storageKey, CancellationToken ct = default) =>
+            inner.DeleteAsync(tenantId, fileId, storageKey, ct);
+    }
+
+    // 从数据库返回 acquire 到同一事务提交完成。只记时长，不记录命令正文或参数。
+    private sealed class ReviewRootTimer : IObserver<DiagnosticListener>, IObserver<KeyValuePair<string, object?>>, IDisposable
+    {
+        private readonly List<IDisposable> subscriptions = [];
+        private readonly Stopwatch elapsed = new();
+        private DbTransaction? active;
+        public bool Held => active != null;
+        public List<double> Times { get; } = [];
+
+        public ReviewRootTimer() => subscriptions.Add(DiagnosticListener.AllListeners.Subscribe(this));
+        public void OnNext(DiagnosticListener listener)
+        {
+            if (listener.Name == "Microsoft.EntityFrameworkCore")
+                subscriptions.Add(listener.Subscribe(this, name => name == RelationalEventId.CommandExecuted.Name ||
+                    name == RelationalEventId.TransactionCommitted.Name));
+        }
+        public void OnNext(KeyValuePair<string, object?> evt)
+        {
+            if (evt.Value is CommandExecutedEventData command &&
+                command.Command.CommandText.Contains("cp6_authentication_v1.acquire()", StringComparison.Ordinal))
+            {
+                active = command.Command.Transaction;
+                elapsed.Restart();
+            }
+            if (evt.Value is TransactionEndEventData end && end.Transaction == active)
+            {
+                Times.Add(elapsed.Elapsed.TotalMilliseconds);
+                active = null;
+            }
+        }
+        public void OnCompleted() { }
+        public void OnError(Exception error) => throw error;
+        public void Dispose() { foreach (var item in subscriptions) item.Dispose(); }
+    }
+
     private sealed class SecondReviewedCommandFailure : SaveChangesInterceptor
     {
         internal bool Armed { get; set; }
@@ -333,24 +672,40 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
     }
 
-    private static byte[] ReviewedWorkbook(string floor, SpaceExcelMappingDefinitionDto definition, bool missingLevel)
+    private static byte[] ReviewedWorkbook(string floor, SpaceExcelMappingDefinitionDto definition, ReviewProbe probe,
+        string secondCode, string thirdCode)
     {
         using var original = new MemoryStream(BuildApplyHierarchyWorkbook(floor, definition, "PIN"));
         using var workbook = new XLWorkbook(original);
         foreach (var sheet in definition.Sheets.Where(s => s.TargetSheet is "Racks" or "RackLevels" or "Locations"))
         {
             var tab = workbook.Worksheet(sheet.SourceSheet);
-            for (var row = 2; row <= 3; ++row)
+            for (var row = 2; row <= (probe is ReviewProbe.Large or ReviewProbe.Capacity ? 300 : 3); ++row)
             for (var column = 0; column < sheet.Columns.Count; ++column)
             {
-                if (missingLevel && sheet.TargetSheet != "Racks") continue;
+                if (probe == ReviewProbe.Missing && sheet.TargetSheet != "Racks" ||
+                    probe == ReviewProbe.Omitted && sheet.TargetSheet == "Locations") continue;
                 tab.Cell(sheet.DataStartRow + row - 1, column + 1).Value = sheet.Columns[column].TargetField switch
                 {
-                    "RackCode" => $"R-{row:D3}",
+                    "RackCode" => row == 2 ? secondCode : row == 3 ? thirdCode : $"R-{row:D3}",
                     "LocationCode" => $"L-{row:D3}",
                     "XMm" => (row * 1800).ToString(),
-                    "RackTemplateCode" => row == 3 ? "UNUSED" : "",
+                    "RackTemplateCode" when probe == ReviewProbe.Capacity && row > 2 => $"PIN-{row}",
+                    "RackTemplateCode" => row == 3 && probe != ReviewProbe.Large ? "UNUSED" : "",
                     _ => tab.Cell(sheet.DataStartRow, column + 1).GetString()
+                };
+            }
+        }
+        if (probe == ReviewProbe.Slash)
+        {
+            var sheet = definition.Sheets.Single(s => s.TargetSheet == "Attributes");
+            var tab = workbook.Worksheet(sheet.SourceSheet);
+            for (var i = 0; i < sheet.Columns.Count; ++i)
+            {
+                tab.Cell(sheet.DataStartRow, i + 1).Value = sheet.Columns[i].TargetField switch
+                {
+                    "ObjectType" => "RackLevel", "BusinessKey" => "A/1/1", "Namespace" => "Custom",
+                    "Key" => "color", "Value" => "蓝", _ => ""
                 };
             }
         }

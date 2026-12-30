@@ -32,7 +32,10 @@ public sealed record SpaceExcelCadApplyPins(
     IReadOnlyList<SpaceExcelCadTemplatePin> Templates)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public IReadOnlyList<SpaceImportReviewV1>? Reviews { get; init; }
+    public int? ReviewCount { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ReviewsSha256 { get; init; }
 }
 
 public sealed record SpaceExcelCadTemplatePin(

@@ -59,11 +59,15 @@ public sealed class SpaceExcelCadMatchService(
                     scope.Payload.PreflightJobId != request.PreflightJobId || scope.Payload.CadParseJobId != request.CadParseJobId ||
                     await SpaceImportPreviewService.SuccessorAsync(context, change.ParentJobId, cancellationToken) != null)
                     throw SpaceImportPreviewService.Stale();
-                var parent = (await CompletedAsync(scope, cancellationToken)).Value;
+                var completed = await CompletedAsync(scope, cancellationToken);
+                var parent = completed.Value;
                 if (parent.Import?.SiteId != model.SiteId ||
                     !await SpaceImportPreviewService.CurrentAsync(context, scope.Version, parent, cancellationToken))
                     throw SpaceImportPreviewService.Stale();
                 review = SpaceImportPreviewService.Review(parent, change, execution.ActorId, now);
+                if (review.Decision != "Reject" && await SpaceExcelCadApplyEvidence.ExceedsCapacityAsync(
+                        context, services, parent, completed.File, review, cancellationToken))
+                    throw Invalid(SpaceExcelCadApplyEvidence.CapacityMessage);
             }
             var payload = new SpaceExcelCadMatchJobPayload(SpaceExcelCadMatchArtifactVersions.SchemaVersion,
                 versionId, request.ExcelSourceId, request.PreflightJobId, request.CadSourceId, request.CadParseJobId,
@@ -214,8 +218,20 @@ public sealed class SpaceExcelCadMatchService(
         EnsureExecutionContext();
         if (versionId == Guid.Empty || jobId == Guid.Empty)
             throw NotFound();
-        return await RunAsync(false, async () =>
+
+        // 先过完整读门。仅对已逐行审完且仍有资格的预览，在两次授权快照之间核父文件。
+        Completed? candidate = null;
+        Completed? verified = null;
+        SpaceReviewedImport? chain = null;
+        var result = await RunAsync(false, ReadPageAsync, cancellationToken);
+        if (candidate == null) return result;
+        verified = candidate;
+        chain = await SpaceReviewedImport.PrepareAsync(context, services, verified.Value, cancellationToken);
+        return await RunAsync(false, ReadPageAsync, cancellationToken);
+
+        async Task<SpaceExcelCadMatchDto> ReadPageAsync()
         {
+            candidate = null;
             limit = NormalizeLimit(limit);
             var parsedDisposition = ParseDisposition(disposition);
             var scope = await LoadReadableJobAsync(
@@ -229,7 +245,7 @@ public sealed class SpaceExcelCadMatchService(
                 return Empty(scope.Job, scope.Payload);
             }
 
-            var persisted = await CompletedAsync(scope, cancellationToken);
+            var persisted = await CompletedAsync(scope, cancellationToken, verified);
             var artifact = persisted.Value;
             var normalizedRack = NormalizeOptional(rackCode, 100, "rackCode");
             var normalizedSource = NormalizeOptional(sourceRef, 500, "sourceRef");
@@ -282,11 +298,17 @@ public sealed class SpaceExcelCadMatchService(
                     proof.OriginalProjectionSha256, proof.Members.Count, proof.Findings.Count, current,
                     successor?.Id, proof.Reviews);
             }
-            var eligible = current && approved && successor == null &&
-                (artifact.Import is { Reviews.Count: > 0 }
-                    ? await SpaceExcelCadApplyEvidence.CanConfirmReviewedAsync(context, services, artifact,
-                        scope.Payload, cancellationToken)
-                    : artifact.Preview.CanConfirm);
+            var oversized = current && successor == null && await SpaceExcelCadApplyEvidence.ExceedsCapacityAsync(
+                context, services, artifact, persisted.File, null, cancellationToken);
+            var eligible = !oversized && current && approved && successor == null;
+            if (eligible && artifact.Import is { Reviews.Count: > 0 } reviewed)
+            {
+                if (chain == null && reviewed.Reviews.Select(r => r.ExcelRowId).Distinct().Count() == artifact.Preview.Rows.Count)
+                    candidate = persisted;
+                eligible = chain != null && await SpaceExcelCadApplyEvidence.CanConfirmReviewedAsync(
+                    context, services, artifact, scope.Payload, chain, cancellationToken);
+            }
+            else eligible = eligible && artifact.Preview.CanConfirm;
             return new SpaceExcelCadMatchDto(
                 scope.Job.Id,
                 versionId,
@@ -307,14 +329,15 @@ public sealed class SpaceExcelCadMatchService(
                 page.Items.Count,
                 nextCursor,
                 page.Items,
-                scope.Job.LastErrorCode,
-                scope.Job.LastErrorSummary) { ImportPreview = details };
-        }, cancellationToken);
+                oversized ? SpaceErrorCodes.ExcelCadMatchInvalid : scope.Job.LastErrorCode,
+                oversized ? SpaceExcelCadApplyEvidence.CapacityMessage : scope.Job.LastErrorSummary) { ImportPreview = details };
+        }
     }
 
     private sealed record Completed(SpaceArtifact Artifact, SpaceFile File, SpaceExcelCadMatchArtifactV1 Value);
 
-    private async Task<Completed> CompletedAsync(ReadableJob scope, CancellationToken cancellationToken)
+    private async Task<Completed> CompletedAsync(ReadableJob scope, CancellationToken cancellationToken,
+        Completed? verified = null)
     {
         var jobId = scope.Job.Id;
         var versionId = scope.Version.Id;
@@ -349,7 +372,11 @@ public sealed class SpaceExcelCadMatchService(
                 "The persisted Match Artifact identity is inconsistent.");
         }
 
-        var artifact = await ReadArtifactAsync(
+        if (verified != null && (verified.Artifact.Id != persisted.Artifact.Id || verified.File.Id != persisted.File.Id ||
+            verified.File.StorageKey != persisted.File.StorageKey || verified.File.SizeBytes != persisted.File.SizeBytes ||
+            verified.File.Sha256 != persisted.File.Sha256))
+            throw SpaceImportPreviewService.Stale();
+        var artifact = verified?.Value ?? await ReadArtifactAsync(
             persisted.File,
             cancellationToken);
         if (artifact.TenantId != execution.TenantId ||

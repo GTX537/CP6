@@ -101,11 +101,11 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
         }
         var profile = await LoadMappingAsync(input, cancellationToken);
         var projection = SpaceExcelCadMatching.ProjectWorkbook(profile, workbook);
-        if (pins?.Reviews is { } reviews)
+        if (pins?.ReviewCount != null)
         {
             if (projection.WorkbookProjectionSha256 != input.Artifact.Import!.OriginalProjectionSha256)
                 throw Invalid("审核前的工作簿投影已变化，请重新匹配并审核。");
-            var corrected = SpaceImportProof.Correct(workbook, projection, input.Artifact.Preview, reviews);
+            var corrected = SpaceImportProof.Correct(workbook, projection, input.Artifact.Preview, input.Artifact.Import.Reviews);
             projection = SpaceExcelCadMatching.ProjectWorkbook(profile, corrected);
         }
         if (!projection.WorkbookProjectionSha256.Equals(
@@ -145,7 +145,8 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
         }
         var planSha256 = SpaceExcelCadApplyEvidence.PlanHash(input.Job.InputHash);
         var selection = SpaceImportSelection.From(input.Artifact);
-        if (pins.Reviews != null) projection = selection.Filter(projection);
+        if (pins.ReviewCount != null) projection = selection.Filter(projection);
+        var chain = await SpaceReviewedImport.PrepareAsync(context, services, input.Artifact, cancellationToken);
 
         try
         {
@@ -177,6 +178,7 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
             var state = await LoadWritableStateAsync(
                 input,
                 pins,
+                chain,
                 cancellationToken);
             ValidateEditorSnapshot(input, state);
             var applyRows = BuildApplyRows(input, state, selection.Racks);
@@ -526,7 +528,7 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
 
     private static void ValidateConfirmable(ImmutableInput input)
     {
-        if (input.Payload.Pinned?.Reviews != null)
+        if (input.Payload.Pinned?.ReviewCount != null)
         {
             SpaceImportSelection.From(input.Artifact).Validate(input.Artifact);
             return;
@@ -590,6 +592,7 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
     private async Task<WritableState> LoadWritableStateAsync(
         ImmutableInput input,
         SpaceExcelCadApplyPins pins,
+        SpaceReviewedImport? chain,
         CancellationToken cancellationToken)
     {
         var version = await context.Versions.SingleOrDefaultAsync(
@@ -647,8 +650,8 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
                 version, input.Artifact, cancellationToken);
             if (matchHash != pins.MatchInputSha256)
                 throw Invalid("原匹配输入已变化，请重新匹配。");
-            if (pins.Reviews != null)
-                await SpaceReviewedImport.VerifyAsync(context, services, input.Artifact, matchInput, pins.Templates, cancellationToken);
+            if (pins.ReviewCount != null)
+                await SpaceReviewedImport.VerifyAsync(context, services, chain, input.Artifact, matchInput, pins.Templates, cancellationToken);
             await SpaceExcelCadApplyEvidence.VerifyTemplatesAsync(context, pins.Templates, cancellationToken);
             var current = await SpaceExcelCadApplyEvidence.BindingAuthorityAsync(services, input.Artifact, cancellationToken);
             if (current != pins.BindingAuthority)

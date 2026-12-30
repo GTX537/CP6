@@ -13,6 +13,8 @@ internal static class SpaceExcelCadApplyEvidence
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static readonly StringComparer Codes = StringComparer.OrdinalIgnoreCase;
     internal const string Rematch = "原预览缺少版本化证据，请重新匹配后确认。";
+    internal const int MaximumPayloadLength = 65_536;
+    internal const string CapacityMessage = "本次选中的模板和来源证据超过作业容量，请先拒绝不应用的行或分批匹配。";
 
     internal static string PlanHash(string inputHash) => Hash($"space-excel-cad-apply-plan-v3\n{inputHash}");
 
@@ -23,14 +25,10 @@ internal static class SpaceExcelCadApplyEvidence
         var p = payload.Pinned;
         if (payload.SchemaVersion == SpaceExcelCadApplyVersions.ReviewedPayloadSchemaVersion)
         {
-            if (p?.Reviews is not { Count: > 0 } reviews || reviews.Any(r => r == null ||
-                r.ParentJobId == Guid.Empty || r.ActorId == Guid.Empty || r.ReviewedAtUtc.Kind != DateTimeKind.Utc ||
-                r.ReviewedAtUtc == default || !IsSha256(r.ArtifactPayloadSha256) || !IsSha256(r.MatchEvidenceSha256) ||
-                string.IsNullOrWhiteSpace(r.ExcelRowId) || r.Before == null || r.After == null ||
-                r.Decision is not ("Accept" or "Reject" or "Correct") || string.IsNullOrWhiteSpace(r.Reason)))
+            if (p?.ReviewCount is not > 0 || !IsSha256(p.ReviewsSha256))
                 return false;
         }
-        else if (p?.Reviews != null) return false;
+        else if (p?.ReviewCount != null || p?.ReviewsSha256 != null) return false;
         return p is not null && p.SiteId != Guid.Empty && p.ArtifactFileId != Guid.Empty &&
             p.CadArtifactId != Guid.Empty && p.CadArtifactFileId != Guid.Empty &&
             IsSha256(p.MatchInputSha256) && IsSha256(p.ArtifactFileSha256) && IsSha256(p.ProposalSha256) &&
@@ -64,12 +62,16 @@ internal static class SpaceExcelCadApplyEvidence
         p.Excel == proof.Excel && p.Cad == proof.Cad && p.CadArtifactId == artifact.CadPreviewSetArtifactId &&
         p.CadArtifactFileId == proof.CadArtifactFileId && p.CadArtifactFileSha256 == proof.CadArtifactFileSha256 &&
         p.PreviewSetSha256 == proof.PreviewSetSha256 &&
-        (p.Reviews == null ? proof.Reviews.Count == 0 : p.Reviews.SequenceEqual(proof.Reviews)) &&
+        (p.ReviewCount == null ? proof.Reviews.Count == 0 :
+            p.ReviewCount == proof.Reviews.Count && p.ReviewsSha256 == ReviewDigest(proof.Reviews)) &&
         p.Templates.Select(t => t.Code).SequenceEqual(TemplateCodes(artifact), Codes);
+
+    private static string ReviewDigest(IReadOnlyList<SpaceImportReviewV1> reviews) =>
+        Hash(JsonSerializer.Serialize(reviews, Json));
 
     internal static async Task<SpaceExcelCadApplyPins> CaptureAsync(SpaceContext db, IServiceProvider services,
         ISpaceExcelMappingService mappings, SpaceModelVersion version, SpaceExcelCadMatchArtifactV1 artifact,
-        SpaceFile file, IReadOnlyList<SpaceExcelCadTemplatePin>? originalTemplates, CancellationToken ct)
+        SpaceFile file, SpaceReviewedImport? chain, IReadOnlyList<SpaceExcelCadTemplatePin>? originalTemplates, CancellationToken ct)
     {
         var proof = artifact.Import ?? throw new InvalidDataException(Rematch);
         var (matchHash, input) = await VerifySourcesAsync(db, services, mappings, version, artifact, ct);
@@ -77,31 +79,78 @@ internal static class SpaceExcelCadApplyEvidence
         var templates = originalTemplates ?? await SelectTemplatesAsync(db, TemplateCodes(artifact), ct);
         if (proof.Reviews.Count > 0)
         {
-            await SpaceReviewedImport.VerifyAsync(db, services, artifact, input, templates, ct);
-            if (originalTemplates != null &&
-                !templates.SequenceEqual(await SelectTemplatesAsync(db, TemplateCodes(artifact), ct)))
-                throw new InvalidDataException("重试时审核对应的模板已变化，请重新匹配并审核。");
+            await SpaceReviewedImport.VerifyAsync(db, services, chain, artifact, input, templates, ct);
+            if (originalTemplates != null)
+            {
+                var current = await SelectTemplatesAsync(db, TemplateCodes(artifact), ct);
+                if (templates.Except(current).FirstOrDefault() is { } changed)
+                    throw new InvalidDataException(SpaceReviewedImport.TemplateChanged(changed.Code));
+            }
         }
         await VerifyTemplatesAsync(db, templates, ct);
         var locations = await db.LocationRevisions.AsNoTracking().Where(x => x.ModelVersionId == version.Id).ToArrayAsync(ct);
         var bindings = await db.LocationExternalBindings.AsNoTracking().Where(x => x.ModelVersionId == version.Id).ToArrayAsync(ct);
         var authority = await BindingAuthorityAsync(services, artifact, ct);
         var evidence = await BindingsAsync(db, version.Id, artifact, locations, bindings, authority, ct);
+        return Pins(artifact, file, matchHash, evidence.Digest, authority, templates, proof.Reviews.Count,
+            proof.Reviews.Count == 0 ? null : ReviewDigest(proof.Reviews));
+    }
+
+    private static SpaceExcelCadApplyPins Pins(SpaceExcelCadMatchArtifactV1 artifact, SpaceFile file,
+        string matchHash, string bindingHash, SpaceExcelBindingAuthority? authority,
+        IReadOnlyList<SpaceExcelCadTemplatePin> templates, int reviewCount, string? reviewsHash)
+    {
+        var proof = artifact.Import!;
         return new(proof.SiteId, matchHash, file.Id, file.Sha256!, artifact.Preview.MatchPreviewSha256,
             artifact.Preview.WorkbookProjectionSha256, artifact.Preview.EditorSnapshotSha256, proof.Excel, proof.Cad,
             artifact.CadPreviewSetArtifactId, proof.CadArtifactFileId, proof.CadArtifactFileSha256, proof.PreviewSetSha256,
-            evidence.Digest, authority, templates) { Reviews = proof.Reviews.Count == 0 ? null : proof.Reviews };
+            bindingHash, authority, templates)
+        {
+            ReviewCount = reviewCount == 0 ? null : reviewCount,
+            ReviewsSha256 = reviewsHash
+        };
+    }
+
+    // 查看和受理审核时按正式载荷计长。尚未分配的编号及摘要长度固定，不写入任何预估值。
+    internal static async Task<bool> ExceedsCapacityAsync(SpaceContext db, IServiceProvider services,
+        SpaceExcelCadMatchArtifactV1 artifact, SpaceFile file, SpaceImportReviewV1? next, CancellationToken ct)
+    {
+        if (artifact.Import is not { } proof) return false;
+        if (next != null)
+            artifact = artifact with { Import = proof with { Reviews = [..proof.Reviews, next] } };
+        var codes = TemplateCodes(artifact);
+        var templates = await SelectTemplatesAsync(db, codes, ct, availableOnly: true);
+        SpaceExcelBindingAuthority? authority;
+        try { authority = await BindingAuthorityAsync(services, artifact, ct); }
+        catch (InvalidDataException) { authority = null; } // 缺少绑定依据由原资格门处理，不能挡住拒绝行。
+        var reviews = artifact.Import!.Reviews;
+        // 已开始审核时，为每个未审行至少留出一次决定的计数位。
+        var count = reviews.Count == 0 ? 0 :
+            reviews.Count + artifact.Preview.Rows.Count - reviews.Select(r => r.ExcelRowId).Distinct().Count();
+        var digest = artifact.ArtifactPayloadSha256;
+        var pins = Pins(artifact, file, digest, digest, authority, templates, count, count == 0 ? null : digest);
+        var request = new ConfirmSpaceExcelCadMatchRequest(true, Guid.Empty, digest, artifact.ExpectedContentRevision,
+            Guid.Empty, Guid.Empty, long.MaxValue);
+        var payload = BuildPayload(artifact, request, Guid.Empty, pins);
+        var size = JsonSerializer.Serialize(payload, Json).Length;
+        if (size <= MaximumPayloadLength) return false;
+        // 楼层修订最多占 19 位，仅边界附近需要读取实际位数。
+        if (size > MaximumPayloadLength + 18) return true;
+        var floorRevision = await db.FloorRevisions.AsNoTracking().Where(f =>
+            f.ModelVersionId == artifact.ModelVersionId && f.LogicalId == artifact.FloorLogicalId)
+            .Select(f => f.Revision).SingleOrDefaultAsync(ct);
+        return JsonSerializer.Serialize(payload with { ExpectedFloorRevision = floorRevision }, Json).Length > MaximumPayloadLength;
     }
 
     internal static async Task<bool> CanConfirmReviewedAsync(SpaceContext db, IServiceProvider services,
-        SpaceExcelCadMatchArtifactV1 artifact, SpaceExcelCadMatchJobPayload input, CancellationToken ct)
+        SpaceExcelCadMatchArtifactV1 artifact, SpaceExcelCadMatchJobPayload input, SpaceReviewedImport chain, CancellationToken ct)
     {
         if (services.GetService(typeof(ISpaceArtifactWriteAuthority)) == null) return false;
         try
         {
             SpaceImportSelection.From(artifact).Validate(artifact);
             var templates = await SelectTemplatesAsync(db, TemplateCodes(artifact), ct);
-            await SpaceReviewedImport.VerifyAsync(db, services, artifact, input, templates, ct);
+            await SpaceReviewedImport.VerifyAsync(db, services, chain, artifact, input, templates, ct);
             var authority = await BindingAuthorityAsync(services, artifact, ct);
             var locations = await db.LocationRevisions.AsNoTracking().Where(x => x.ModelVersionId == artifact.ModelVersionId).ToArrayAsync(ct);
             var bindings = await db.LocationExternalBindings.AsNoTracking().Where(x => x.ModelVersionId == artifact.ModelVersionId).ToArrayAsync(ct);
@@ -266,7 +315,7 @@ internal static class SpaceExcelCadApplyEvidence
         var targetIds = targets.Values.Where(id => id.HasValue).Select(id => id!.Value).ToHashSet();
         if (proof.Reviews.Count > 0)
         {
-            var affected = artifact.Preview.Rows.Where(r => r.EditorLogicalId.HasValue)
+            var affected = selection.Racks.Where(r => r.EditorLogicalId.HasValue)
                 .ToLookup(r => r.EditorLogicalId!.Value);
             var bound = bindings.Select(b => b.LocationLogicalId).ToHashSet();
             foreach (var location in locations.Where(l => l.RackLogicalId.HasValue && !targetIds.Contains(l.LogicalId) &&
@@ -345,7 +394,7 @@ internal static class SpaceExcelCadApplyEvidence
     }
 
     private static async Task<SpaceExcelCadTemplatePin[]> SelectTemplatesAsync(SpaceContext db,
-        string[] codes, CancellationToken ct)
+        string[] codes, CancellationToken ct, bool availableOnly = false)
     {
         if (codes.Length == 0) return [];
         var assets = (await db.Assets.AsNoTracking().Where(a => a.Status == SpaceAssetStatus.Active)
@@ -356,6 +405,7 @@ internal static class SpaceExcelCadApplyEvidence
             var visible = assets[code];
             var scope = visible.Any(a => a.Scope == SpaceAssetScope.Tenant) ? SpaceAssetScope.Tenant : SpaceAssetScope.System;
             var preferred = visible.Where(a => a.Scope == scope).ToArray();
+            if (availableOnly && preferred.Length != 1) continue;
             if (preferred.Length != 1)
                 throw new InvalidDataException("货架模板不存在、已撤回或不唯一，请核对模板并重新匹配。");
             selected.Add(preferred[0]);
@@ -365,7 +415,7 @@ internal static class SpaceExcelCadApplyEvidence
             .Where(v => ids.Contains(v.AssetId) && v.Status == SpaceAssetVersionStatus.Ready)
             .GroupBy(v => v.AssetId).Select(g => g.OrderByDescending(v => v.VersionNo).First())
             .ToDictionaryAsync(v => v.AssetId, ct);
-        return selected.Select(a => versions.TryGetValue(a.Id, out var v)
+        return selected.Where(a => !availableOnly || versions.ContainsKey(a.Id)).Select(a => versions.TryGetValue(a.Id, out var v)
             ? Template(a, v) : throw new InvalidDataException("货架模板没有就绪版本，请核对模板并重新匹配。")).ToArray();
     }
 

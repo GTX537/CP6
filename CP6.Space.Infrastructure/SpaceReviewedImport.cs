@@ -34,13 +34,18 @@ internal sealed record SpaceImportSelection(
             "Attributes" when Codes.Equals(Field(m, "ObjectType"), SpaceDesignAttributeObjectTypes.Location) =>
                 !locations.Contains(Field(m, "BusinessKey")),
             "Attributes" when Codes.Equals(Field(m, "ObjectType"), SpaceDesignAttributeObjectTypes.RackLevel) =>
-                !rejected.Contains(Field(m, "BusinessKey")?.Split('/')[0]),
+                !rejected.Contains(LevelRackCode(Field(m, "BusinessKey"))),
             "Attributes" when Codes.Equals(Field(m, "ObjectType"), SpaceDesignAttributeObjectTypes.Rack) =>
                 !rejected.Contains(Field(m, "BusinessKey")),
             _ => true
         }).ToArray();
         return new(racks, members);
     }
+
+    internal static string? SharedTarget(SpaceExcelCadRackMatchV1 row) =>
+        row.DifferenceFields.Contains("TargetClaimedByMultipleExcelRows")
+            ? $"{row.SourceSheet} 第 {row.RowNumber} 行与其他行指向同一图纸或草稿货架。拒绝其中一行仍会冲突，请修改工作簿中的货架编码后重新匹配。"
+            : null;
 
     internal void Validate(SpaceExcelCadMatchArtifactV1 artifact)
     {
@@ -51,6 +56,7 @@ internal sealed record SpaceImportSelection(
         foreach (var row in Racks)
         {
             var line = $"{row.SourceSheet} 第 {row.RowNumber} 行货架「{row.Values.RackCode}」";
+            if (SharedTarget(row) is { } conflict) throw new InvalidDataException(conflict);
             if (!reviewed.Contains(row.ExcelRowId))
                 throw new InvalidDataException($"{line}尚未审核，请逐行核对后确认。");
             if (row.Disposition is not (SpaceExcelCadMatchDisposition.New or SpaceExcelCadMatchDisposition.Update
@@ -78,61 +84,151 @@ internal sealed record SpaceImportSelection(
     }
 
     private static string? Field(SpaceImportMemberV1 m, string name) => m.Values.GetValueOrDefault(name)?.Trim();
+
+    private static string? LevelRackCode(string? key)
+    {
+        var separator = key?.LastIndexOf('/') ?? -1;
+        return separator > 0 ? key![..separator] : null;
+    }
 }
 
-internal static class SpaceReviewedImport
+internal sealed class SpaceReviewedImport
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private const string Broken = "审核记录与父预览或唯一后继不一致，请重新匹配并审核。";
 
-    internal static async Task VerifyAsync(SpaceContext db, IServiceProvider services,
+    private sealed record Parent(Guid JobId, Guid ArtifactId, Guid ActorId, DateTime RequestedAt,
+        string InputHash, SpaceFile File)
+    {
+        internal bool Matches(Parent other) => JobId == other.JobId && ArtifactId == other.ArtifactId &&
+            ActorId == other.ActorId && RequestedAt == other.RequestedAt && InputHash == other.InputHash &&
+            File.Id == other.File.Id && File.StorageKey == other.File.StorageKey &&
+            File.SizeBytes == other.File.SizeBytes && File.Sha256 == other.File.Sha256;
+    }
+
+    private readonly Dictionary<Guid, Parent> parents = [];
+    private readonly string headDigest;
+    private string? failure;
+
+    private SpaceReviewedImport(string digest) => headDigest = digest;
+
+    // 逐份核对不可变原件，只保留文件和作业的元数据。原键回放不依赖父文件仍可读。
+    internal static async Task<SpaceReviewedImport?> PrepareAsync(SpaceContext db, IServiceProvider services,
+        SpaceExcelCadMatchArtifactV1 artifact, CancellationToken ct)
+    {
+        if (artifact.Import is not { Reviews.Count: > 0 } proof) return null;
+        var chain = new SpaceReviewedImport(artifact.ArtifactPayloadSha256);
+        try
+        {
+            if (services.GetService(typeof(ISpaceFileStore)) is not ISpaceFileStore store)
+                throw new InvalidDataException("无法读取审核原件，请核对文件存储后重试。");
+            var ids = proof.Reviews.Select(r => r.ParentJobId).ToArray();
+            if (ids.Contains(artifact.MatchJobId) || ids.Distinct().Count() != ids.Length)
+                throw new InvalidDataException(Broken);
+            foreach (var row in await ParentsAsync(db, artifact, ids, ct))
+                if (!chain.parents.TryAdd(row.JobId, row)) throw new InvalidDataException(Broken);
+
+            for (var index = proof.Reviews.Count - 1; index >= 0; index--)
+            {
+                var decision = proof.Reviews[index];
+                var row = chain.parents[decision.ParentJobId];
+                await using var stream = await SpaceImportPreviewService.OpenVerifiedAsync(store, row.File, ct);
+                using var reader = new StreamReader(stream);
+                var parent = SpaceExcelCadMatchArtifact.Deserialize(await reader.ReadToEndAsync(ct));
+                if (parent.TenantId != db.CurrentTenantId || parent.MatchJobId != row.JobId ||
+                    parent.RequestedBy != row.ActorId || !SameTime(row.RequestedAt, parent.RequestedAtUtc) ||
+                    parent.ModelVersionId != artifact.ModelVersionId || parent.FloorLogicalId != artifact.FloorLogicalId ||
+                    parent.ExpectedContentRevision != artifact.ExpectedContentRevision ||
+                    parent.CadPreviewSetArtifactId != artifact.CadPreviewSetArtifactId ||
+                    parent.Import is not { } prior || parent.ArtifactPayloadSha256 != decision.ArtifactPayloadSha256 ||
+                    prior.SiteId != proof.SiteId || prior.Excel != proof.Excel || prior.Cad != proof.Cad ||
+                    prior.CadArtifactFileId != proof.CadArtifactFileId || prior.CadArtifactFileSha256 != proof.CadArtifactFileSha256 ||
+                    prior.PreviewSetSha256 != proof.PreviewSetSha256 || prior.OriginalProjectionSha256 != proof.OriginalProjectionSha256 ||
+                    prior.Editor.SnapshotSha256 != proof.Editor.SnapshotSha256 || prior.Reviews.Count != index ||
+                    !prior.Reviews.SequenceEqual(proof.Reviews.Take(index)) ||
+                    parent.Preview.Rows.SingleOrDefault(r => r.ExcelRowId == decision.ExcelRowId &&
+                        r.MatchEvidenceSha256 == decision.MatchEvidenceSha256)?.Values != decision.Before)
+                    throw new InvalidDataException(Broken);
+                // 后继关闭了封存的确认标记，图纸资格取自同一条链的根。
+                if (index == 0 && (!parent.Preview.CadReadyForConfirmation || parent.Preview.CadBlockingCount != 0))
+                    throw new InvalidDataException("原图纸预览尚未通过确认检查，请核对图纸后重新匹配。");
+            }
+        }
+        catch (InvalidDataException e) { chain.failure = e.Message; }
+        catch (IOException) { chain.failure = "审核所依据的父预览文件缺失，请重新匹配。"; }
+        return chain;
+    }
+
+    private static async Task<Parent[]> ParentsAsync(SpaceContext db, SpaceExcelCadMatchArtifactV1 artifact,
+        Guid[] ids, CancellationToken ct)
+    {
+        var rows = await (from j in db.Jobs.AsNoTracking()
+            join a in db.Artifacts.AsNoTracking() on j.Id equals a.JobId
+            join f in db.Files.AsNoTracking() on a.FileId equals f.Id
+            where ids.Contains(j.Id) && j.JobType == SpaceJobType.ExcelCadMatch && j.Status == SpaceJobStatus.Succeeded &&
+                j.SubjectType == SpaceJobSubjectType.ModelSource && j.SubjectId == artifact.ExcelSourceId &&
+                a.ArtifactType == SpaceArtifactType.ExcelCadMatchPreview
+            select new { j.Id, j.RequestedBy, j.RequestedAtUtc, j.InputHash, Artifact = a, File = f }).ToArrayAsync(ct);
+        if (rows.Length != ids.Length || rows.Any(row =>
+                row.Artifact.ModelVersionId != artifact.ModelVersionId || row.Artifact.SourceId != artifact.ExcelSourceId ||
+                row.Artifact.SchemaVersion != SpaceExcelCadMatchArtifactVersions.ArtifactSchema ||
+                row.File.State != SpaceFileState.Clean || row.File.IsDeleted ||
+                row.File.SizeBytes is < 1 or > 200L * 1024 * 1024 || !IsSha256(row.File.Sha256)))
+            throw new InvalidDataException(Broken);
+        return rows.Select(row => new Parent(row.Id, row.Artifact.Id, row.RequestedBy,
+            row.RequestedAtUtc, row.InputHash, row.File)).ToArray();
+    }
+
+    // 在当前事务快照里批量重核每一条边和受理记录。这里不打开文件，也不按行发起查询。
+    internal static async Task VerifyAsync(SpaceContext db, IServiceProvider services, SpaceReviewedImport? chain,
         SpaceExcelCadMatchArtifactV1 artifact, SpaceExcelCadMatchJobPayload input,
         IReadOnlyList<SpaceExcelCadTemplatePin> templates, CancellationToken ct)
     {
+        if (chain == null || chain.headDigest != artifact.ArtifactPayloadSha256) throw new InvalidDataException(Broken);
+        if (chain.failure != null) throw new InvalidDataException(chain.failure);
         var proof = artifact.Import!;
-        if (services.GetService(typeof(ISpaceFileStore)) is not ISpaceFileStore store)
-            throw new InvalidDataException("无法读取审核原件，请核对文件存储后重试。");
-        var child = artifact;
+        var parentIds = chain.parents.Keys.ToArray();
+        var current = await ParentsAsync(db, artifact, parentIds, ct);
+        if (current.Select(p => p.JobId).Distinct().Count() != parentIds.Length ||
+            current.Any(p => !chain.parents[p.JobId].Matches(p))) throw new InvalidDataException(Broken);
+
+        var keys = proof.Reviews.Select(r => SpaceImportPreviewService.ReviewKey(r.ParentJobId)).ToArray();
+        var root = proof.Reviews[0].ParentJobId;
+        var jobs = await SpaceImportPreviewService.LiveMatches(db)
+            .Where(j => j.Id == root || keys.Contains(j.BusinessKey))
+            .Select(j => new { j.Id, j.Status, j.BusinessKey, j.RequestedBy, j.RequestedAtUtc, j.SubjectType,
+                j.SubjectId, j.PayloadJson, j.InputHash }).ToDictionaryAsync(j => j.Id, ct);
+        if (jobs.Count != keys.Length + 1 || artifact.RequestedBy != proof.Reviews[^1].ActorId ||
+            !SameTime(artifact.RequestedAtUtc, proof.Reviews[^1].ReviewedAtUtc)) throw new InvalidDataException(Broken);
+
         var latest = new HashSet<string>();
-        var parents = new HashSet<Guid> { artifact.MatchJobId };
-        for (var index = proof.Reviews.Count - 1; index >= 0; index--)
+        var templateSet = templates.ToHashSet();
+        for (var position = proof.Reviews.Count; position >= 0; position--)
         {
-            var decision = proof.Reviews[index];
-            var successors = await SpaceImportPreviewService.Successors(db, decision.ParentJobId).Take(2).ToArrayAsync(ct);
-            if (successors.Length != 1 || !parents.Add(decision.ParentJobId))
-                throw new InvalidDataException(Broken);
-            var successor = successors[0];
-            if (successor.Id != child.MatchJobId ||
-                successor.Status != SpaceJobStatus.Succeeded || successor.RequestedBy != decision.ActorId ||
-                child.RequestedBy != decision.ActorId || successor.SubjectId != artifact.ExcelSourceId ||
-                successor.SubjectType != SpaceJobSubjectType.ModelSource || Hash(successor.PayloadJson) != successor.InputHash ||
-                !SameTime(successor.RequestedAtUtc, decision.ReviewedAtUtc) || !SameTime(child.RequestedAtUtc, decision.ReviewedAtUtc))
-                throw new InvalidDataException(Broken);
-            var payload = JsonSerializer.Deserialize<SpaceExcelCadMatchJobPayload>(successor.PayloadJson, Json);
-            if (payload?.Review != decision || !SameInput(payload, input))
-                throw new InvalidDataException(Broken);
+            var id = position == proof.Reviews.Count ? artifact.MatchJobId : proof.Reviews[position].ParentJobId;
+            if (!jobs.TryGetValue(id, out var job) || job.Status != SpaceJobStatus.Succeeded ||
+                job.SubjectId != artifact.ExcelSourceId || job.SubjectType != SpaceJobSubjectType.ModelSource ||
+                Hash(job.PayloadJson) != job.InputHash ||
+                JsonSerializer.Deserialize<SpaceExcelCadMatchJobPayload>(job.PayloadJson, Json) is not { } payload ||
+                !SameInput(payload, input)) throw new InvalidDataException(Broken);
+            if (position == 0)
+            {
+                if (payload.Review != null || keys.Contains(job.BusinessKey)) throw new InvalidDataException(Broken);
+                break;
+            }
+            var decision = proof.Reviews[position - 1];
+            if (job.BusinessKey != keys[position - 1] || payload.Review != decision || job.RequestedBy != decision.ActorId ||
+                !SameTime(job.RequestedAtUtc, decision.ReviewedAtUtc)) throw new InvalidDataException(Broken);
             if (latest.Add(decision.ExcelRowId) && decision.Decision != "Reject" &&
                 !string.IsNullOrWhiteSpace(decision.After.RackTemplateCode) &&
-                (payload.ReviewTemplate == null || !templates.Contains(payload.ReviewTemplate) ||
+                (payload.ReviewTemplate == null || !templateSet.Contains(payload.ReviewTemplate) ||
                  !StringComparer.OrdinalIgnoreCase.Equals(payload.ReviewTemplate.Code, decision.After.RackTemplateCode)))
-                throw new InvalidDataException($"货架「{decision.After.RackCode}」审核时的模板版本缺失或已变化，请重新匹配并审核。");
-
-            var parent = await ParentAsync(db, store, decision.ParentJobId, input, ct);
-            if (parent.Import is not { } prior || parent.ArtifactPayloadSha256 != decision.ArtifactPayloadSha256 ||
-                prior.SiteId != proof.SiteId || prior.Excel != proof.Excel || prior.Cad != proof.Cad ||
-                prior.CadArtifactFileId != proof.CadArtifactFileId || prior.CadArtifactFileSha256 != proof.CadArtifactFileSha256 ||
-                prior.PreviewSetSha256 != proof.PreviewSetSha256 || prior.OriginalProjectionSha256 != proof.OriginalProjectionSha256 ||
-                prior.Editor.SnapshotSha256 != proof.Editor.SnapshotSha256 || prior.Reviews.Count != index ||
-                !prior.Reviews.SequenceEqual(proof.Reviews.Take(index)) ||
-                parent.Preview.Rows.SingleOrDefault(r => r.ExcelRowId == decision.ExcelRowId &&
-                    r.MatchEvidenceSha256 == decision.MatchEvidenceSha256)?.Values != decision.Before)
-                throw new InvalidDataException(Broken);
-            child = parent;
+                throw new InvalidDataException(TemplateChanged(decision.After.RackTemplateCode));
         }
         // 输入摘要和申请人还须与作业受理事务留下的独立记录相符。
         if (db.Database.IsNpgsql())
         {
-            var ids = parents.ToArray();
+            var ids = jobs.Keys.ToArray();
             var count = await db.Database.SqlQuery<long>($"""
                 SELECT count(*) AS "Value" FROM cp6_space_gate_v1.job_inputs i
                 JOIN public."Space_Job" j ON j."TenantId"=i.tenant_id AND j."Id"=i.job_id
@@ -142,9 +238,6 @@ internal static class SpaceReviewedImport
                 """).SingleAsync(ct);
             if (count != ids.Length) throw new InvalidDataException(Broken);
         }
-        // WP13-06 的后继刻意关闭了封存的确认标记，真实的 CAD 资格取自同一链的根预览。
-        if (!child.Preview.CadReadyForConfirmation || child.Preview.CadBlockingCount != 0)
-            throw new InvalidDataException("原图纸预览尚未通过确认检查，请核对图纸后重新匹配。");
         if (services.GetService(typeof(ISpaceArtifactWriteAuthority)) is not ISpaceArtifactWriteAuthority authority)
             throw new SpaceJobProcessingException(SpaceJobFailureKind.Transient, "SPACE_DESIGN_AUTHORITY_REQUIRED",
                 "暂时无法核实审核人权限，请稍后按原编号重试。");
@@ -165,36 +258,6 @@ internal static class SpaceReviewedImport
     private static bool SameInput(SpaceExcelCadMatchJobPayload a, SpaceExcelCadMatchJobPayload b) =>
         (a with { Review = null, ReviewTemplate = null }) == (b with { Review = null, ReviewTemplate = null });
 
-    private static async Task<SpaceExcelCadMatchArtifactV1> ParentAsync(SpaceContext db, ISpaceFileStore store,
-        Guid id, SpaceExcelCadMatchJobPayload input, CancellationToken ct)
-    {
-        var matches = await (from j in db.Jobs.AsNoTracking()
-            join a in db.Artifacts.AsNoTracking() on j.Id equals a.JobId
-            join f in db.Files.AsNoTracking() on a.FileId equals f.Id
-            where j.Id == id && j.JobType == SpaceJobType.ExcelCadMatch && j.Status == SpaceJobStatus.Succeeded &&
-                j.SubjectType == SpaceJobSubjectType.ModelSource && j.SubjectId == input.ExcelSourceId &&
-                a.ArtifactType == SpaceArtifactType.ExcelCadMatchPreview
-            select new { Job = j, Artifact = a, File = f }).Take(2).ToArrayAsync(ct);
-        if (matches.Length != 1) throw new InvalidDataException(Broken);
-        var row = matches[0];
-        if (row.Artifact.ModelVersionId != input.ModelVersionId || row.Artifact.SourceId != input.ExcelSourceId ||
-            row.Artifact.SchemaVersion != SpaceExcelCadMatchArtifactVersions.ArtifactSchema ||
-            row.File.SizeBytes is < 1 or > 200L * 1024 * 1024 || Hash(row.Job.PayloadJson) != row.Job.InputHash ||
-            JsonSerializer.Deserialize<SpaceExcelCadMatchJobPayload>(row.Job.PayloadJson, Json) is not { } payload ||
-            !SameInput(payload, input))
-            throw new InvalidDataException(Broken);
-        try
-        {
-            await using var stream = await SpaceImportPreviewService.OpenVerifiedAsync(store, row.File, ct);
-            using var reader = new StreamReader(stream);
-            var parent = SpaceExcelCadMatchArtifact.Deserialize(await reader.ReadToEndAsync(ct));
-            if (parent.TenantId != db.CurrentTenantId || parent.MatchJobId != id || parent.RequestedBy != row.Job.RequestedBy ||
-                parent.ModelVersionId != input.ModelVersionId || parent.FloorLogicalId != input.FloorLogicalId ||
-                parent.ExpectedContentRevision != input.ExpectedContentRevision || parent.CadPreviewSetArtifactId != input.Input?.CadArtifactId ||
-                parent.Import == null || parent.Import.Reviews.LastOrDefault() != payload.Review)
-                throw new InvalidDataException(Broken);
-            return parent;
-        }
-        catch (IOException e) { throw new InvalidDataException("审核所依据的父预览文件缺失，请重新匹配。", e); }
-    }
+    internal static string TemplateChanged(string code) =>
+        $"审核时的模板版本缺失或已变化，请重新接受使用模板「{code}」的行，其他行无需重审。";
 }

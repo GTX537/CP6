@@ -29,10 +29,12 @@ internal static class SpaceImportPreviewService
     internal static IQueryable<SpaceJob> Successors(SpaceContext db, Guid parent)
     {
         var key = ReviewKey(parent);
-        return db.Jobs.AsNoTracking().Where(x => x.JobType == SpaceJobType.ExcelCadMatch &&
-            x.BusinessKey == key && (x.Status == SpaceJobStatus.Queued || x.Status == SpaceJobStatus.Running ||
-                                     x.Status == SpaceJobStatus.Succeeded));
+        return LiveMatches(db).Where(x => x.BusinessKey == key);
     }
+
+    internal static IQueryable<SpaceJob> LiveMatches(SpaceContext db) =>
+        db.Jobs.AsNoTracking().Where(x => x.JobType == SpaceJobType.ExcelCadMatch &&
+            (x.Status == SpaceJobStatus.Queued || x.Status == SpaceJobStatus.Running || x.Status == SpaceJobStatus.Succeeded));
 
     internal static async Task<bool> CurrentAsync(SpaceContext db, SpaceModelVersion version,
         SpaceExcelCadMatchArtifactV1 artifact, CancellationToken ct)
@@ -167,6 +169,9 @@ internal static class SpaceImportPreviewService
             parent.Preview.Rows.SingleOrDefault(x => x.ExcelRowId == input.ExcelRowId) is not { } row ||
             row.MatchEvidenceSha256 != input.MatchEvidenceSha256)
             throw Stale();
+        if (input.Decision == "Accept" && SpaceImportSelection.SharedTarget(row) is { } conflict)
+            throw new SpaceProblemException(SpaceErrorCodes.ExcelCadMatchInvalid, 422, conflict,
+                recoveryAction: "correct-match-inputs");
         if (input.Decision is not ("Correct" or "Accept" or "Reject") || string.IsNullOrWhiteSpace(input.Reason) ||
             input.Reason.Length > 500 || input.Reason.Any(char.IsControl) ||
             input.Decision != "Correct" && (input.XMillimeters != null || input.YMillimeters != null) ||
