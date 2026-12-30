@@ -55,6 +55,14 @@ public sealed class PrSourceController : ControllerBase
     public Task<IActionResult> ApprovalContext(Guid prId,CancellationToken ct) =>
         Reply(()=>Owner.Validation(prId,true,ct),hideUnreadable:true);
 
+    [HttpGet("/api/pur/pr/v1/requests/{prId:guid}/approval-view")]
+    public Task<IActionResult> ApprovalView(Guid prId,CancellationToken ct) =>
+        Reply(()=>Owner.ApprovalView(prId,ct),hideUnreadable:true);
+
+    [HttpPost("/api/pur/pr/v1/requests/{prId:guid}/withdraw")]
+    public Task<IActionResult> Withdraw(Guid prId,[FromBody] JsonElement body,CancellationToken ct) =>
+        Reply(()=>Owner.Withdraw(prId,Request.Headers["Idempotency-Key"].ToString(),Request.Headers.IfMatch.ToString(),body,ct),true,true);
+
     [HttpPost("/api/pur/pr/v1/requests/{prId:guid}/revisions")]
     public Task<IActionResult> Revise(Guid prId,[FromBody] JsonElement body,CancellationToken ct) =>
         Reply(()=>Owner.Change(prId,Request.Headers["Idempotency-Key"].ToString(),body,false,ct),true,true);
@@ -65,7 +73,9 @@ public sealed class PrSourceController : ControllerBase
 
     [HttpPost("/api/pur/pr/v1/requests/{prId:guid}/commands/{commandId:guid}/check")]
     public Task<IActionResult> Check(Guid prId,Guid commandId,[FromBody] JsonElement body,CancellationToken ct) =>
-        Reply(()=>Owner.Change(prId,commandId.ToString("D"),body,body.ValueKind==JsonValueKind.Object && body.TryGetProperty("policyLocator",out _),ct,true),hideUnreadable:true);
+        Reply(()=>Request.Headers.ContainsKey("If-Match")
+            ? Owner.Withdraw(prId,commandId.ToString("D"),Request.Headers.IfMatch.ToString(),body,ct,true)
+            : Owner.Change(prId,commandId.ToString("D"),body,body.ValueKind==JsonValueKind.Object && body.TryGetProperty("policyLocator",out _),ct,true),hideUnreadable:true);
 
     [HttpGet("/api/pur/pr/v1/requests/{prId:guid}")]
     public Task<IActionResult> Draft(Guid prId, CancellationToken ct) =>
@@ -93,6 +103,41 @@ public sealed class PrSourceController : ControllerBase
 
     [AllowAnonymous, ApiExplorerSettings(IgnoreApi = true), HttpGet("/internal/pur/pr/v1/requests/{prId:guid}/source-state")]
     public Task<IActionResult> SourceState(Guid prId, CancellationToken ct) => Machine(c => Owner.ReadDraft(prId,c,ct));
+
+    [AllowAnonymous, ApiExplorerSettings(IgnoreApi = true), HttpPost(PurchaseRequestSourceOwner.DecisionRoute)]
+    public Task<IActionResult> Decision(CancellationToken ct) => DecisionReply(async ()=>
+    {
+        using var bytes=new MemoryStream();
+        var buffer=new byte[8192];
+        int count;
+        while ((count=await Request.Body.ReadAsync(buffer,ct))>0)
+        {
+            if (bytes.Length+count>1048576) throw PrIntakeWire.Error("DECISION_SHAPE_INVALID",422);
+            bytes.Write(buffer,0,count);
+        }
+        return await Owner.ReceiveDecision(HttpContext,bytes.ToArray(),ct);
+    });
+
+    [AllowAnonymous, ApiExplorerSettings(IgnoreApi = true), HttpGet(PurchaseRequestSourceOwner.DecisionRoute+"/{eventId:guid}")]
+    public Task<IActionResult> DecisionOriginal(Guid eventId,CancellationToken ct) =>
+        DecisionReply(()=>Owner.DecisionOriginal(HttpContext,eventId,ct));
+
+    private Task<IActionResult> DecisionReply(Func<Task<CP6.Core.Services.Wms.ApprovalFactReceiveResultV2>> read) =>
+        Reply(async ()=>
+        {
+            var received=await read();
+            Response.StatusCode=received.Status;
+            return JsonSerializer.Deserialize<JsonElement>(CP6.Core.Services.Oa.ApprovalCanonicalV2.Bytes(received.Body));
+        },machine:true);
+
+    [AllowAnonymous, ApiExplorerSettings(IgnoreApi = true), HttpGet(PurchaseRequestSourceOwner.ApplicationRoute+"{receiptStreamId:guid}/receipts")]
+    public Task<IActionResult> Receipts(Guid receiptStreamId,CancellationToken ct,[FromQuery] string afterRevision="0",
+        [FromQuery] int limit=20,[FromQuery] string? cursor=null) =>
+        Reply(()=>Owner.ReadReceipts(HttpContext,receiptStreamId,false,afterRevision,limit,cursor,ct));
+
+    [AllowAnonymous, ApiExplorerSettings(IgnoreApi = true), HttpGet(PurchaseRequestSourceOwner.ApplicationRoute+"{receiptStreamId:guid}/result")]
+    public Task<IActionResult> ApplicationResult(Guid receiptStreamId,CancellationToken ct) =>
+        Reply(()=>Owner.ReadReceipts(HttpContext,receiptStreamId,true,"0",20,null,ct));
 
     private Task<IActionResult> Machine(Func<PrPlanningCaller,Task<JsonElement>> body, bool created = false) => Reply(async () =>
     {
@@ -123,12 +168,13 @@ public sealed class PrSourceController : ControllerBase
         return await body(new(tenant,issuer,client,jti,DateTimeOffset.FromUnixTimeSeconds(expires)));
     },created);
 
-    private async Task<IActionResult> Reply(Func<Task<JsonElement>> work, bool created = false, bool hideUnreadable = false, bool complete = false)
+    private async Task<IActionResult> Reply(Func<Task<JsonElement>> work, bool created = false, bool hideUnreadable = false, bool complete = false, bool machine = false)
     {
+        Response.Headers.CacheControl="no-store";
         try
         {
             var result = await work();
-            var status = created && result.GetProperty("outcome").GetString() is "UNKNOWN" or "PENDING" ? 202
+            var status = machine ? Response.StatusCode : created && result.GetProperty("outcome").GetString() is "UNKNOWN" or "PENDING" ? 202
                 : created && !result.GetProperty("replayed").GetBoolean() ? 201 : 200;
             return new JsonResult(result) { StatusCode = status };
         }
@@ -148,6 +194,7 @@ public sealed class PrSourceController : ControllerBase
             return StatusCode(404, new { code = "NOT_FOUND", status = 404, title = "当前范围内未找到申请" });
         }
         catch (OrderPriceCorrectionException e) { return Failure(e.Message,e.Status,(e.InnerException as PrFieldConflicts)?.Paths); }
+        catch (ScopeAuthorizationExceptionV1 e) { return Failure(e.Message,e.Status); }
         catch (IamAdministrationExceptionV1 e) { return Failure(e.Message,e.Status); }
         catch (PostgresException e) when (e.SqlState == "23505" && e.ConstraintName is "pr_roots_tenant_id_owner_root_key_generation_key"
             or "pr_roots_tenant_id_source_ref_key" or "pr_slots_tenant_id_source_kind_natural_key_key")

@@ -17,7 +17,14 @@ internal sealed record PrApprovalLine(Guid Id, PrDraftLine Line);
 internal sealed record PrApprovalRequest(Guid Tenant, string Environment, Guid Pr, Guid Actor, Guid Creator,
     ApprovalSubjectV2 Subject, PrApprovalLine[] Lines, PrNativeRef? Requester, PrNativeRef? Department, string Legal, string Site,
     PrNativeRef ReviewedPolicy, Guid[] SeparationSubjects);
-internal sealed record PrApprovalLineProof(Guid Id, PrTechnicalBasis? CurrentBasis, bool SourceCurrent, bool SupplyProven);
+internal sealed record PrChangeImpact(PrNativeRef Notice,PrNativeRef? ImplementedNotice,PrNativeRef? Receipt)
+{
+    private static bool Verified(PrNativeRef? value) => value is { Owner:"PLM" } &&
+        !string.IsNullOrWhiteSpace(value.Id) && !string.IsNullOrWhiteSpace(value.Version);
+    internal bool Resolved => Verified(Notice) && ImplementedNotice==Notice && Verified(Receipt);
+}
+internal sealed record PrApprovalLineProof(Guid Id, PrTechnicalBasis? CurrentBasis, bool SourceCurrent, bool SupplyProven,
+    PrChangeImpact? Impact=null);
 internal sealed record PrApprovalProof(PrApprovalRequest Request, Guid Reviewer, Guid Policy, string Version,
     DateTimeOffset Until, bool? AllowSourcing, PrApprovalLineProof[] Lines, string Route);
 
@@ -108,7 +115,7 @@ public sealed partial class PurchaseRequestSourceOwner
         return new(reference,proof.Version,ApprovalDigest(Canonical(Element(new { reference, proof.AllowSourcing, proof.Route }))));
     }
 
-    private async Task<Appraisal> Assess(Access a,Frame f,Option[] options,PlanReview? plan,CancellationToken ct,bool revising=false)
+    private async Task<Appraisal> Assess(Access a,Frame f,Option[] options,PlanReview? plan,CancellationToken ct,bool revising=false,Guid? starter=null)
     {
         var h=f.Head;
         var rows=await db.Database.SqlQuery<CurrentLine>($"""
@@ -123,9 +130,10 @@ public sealed partial class PurchaseRequestSourceOwner
         var executions=await ReadExecutions(f.Pr,ct);
         var lines=rows.Select(row=>new PrApprovalLine(row.Id,Parse<PrDraftLine>(JsonSerializer.Deserialize<JsonElement>(row.Body)))).ToArray();
         var blockers=new List<string>();
+        if (h.Body.Length>262144) blockers.Add("SNAPSHOT_SCHEMA_INVALID");
         var warnings=new List<string>();
         var requester=f.Content.GetProperty("requesterRef").Deserialize<PrNativeRef>(WireJson);
-        var separated=new HashSet<Guid>{h.Creator,a.Actor.UserId};
+        var separated=new HashSet<Guid>{h.Creator,starter??a.Actor.UserId};
         if (requester!=null)
         {
             if (Guid.TryParse(requester.Id,out var user) && user!=Guid.Empty) separated.Add(user);
@@ -135,9 +143,11 @@ public sealed partial class PurchaseRequestSourceOwner
         if (h.Revision>1 && ApprovalSource!=null)
             separated.UnionWith(await db.Database.SqlQuery<Guid>($"""
                 SELECT subject AS "Value" FROM cp6_main_owner_v1.pr_changes
-                WHERE tenant_id={Tenant} AND pr_id={f.Pr} AND revision={h.Revision} AND kind='REVISE'
+                WHERE tenant_id={Tenant} AND pr_id={f.Pr} AND kind='REVISE' AND revision<={h.Revision}
+                  AND revision>COALESCE((SELECT max(revision) FROM cp6_main_owner_v1.pr_application_receipts
+                    WHERE tenant_id={Tenant} AND pr_id={f.Pr} AND decision='APPROVED' AND application='APPLIED'),0)
                 """).ToArrayAsync(ct));
-        var request=new PrApprovalRequest(Tenant,a.Environment,f.Pr,a.Actor.UserId,h.Creator,Binding(f.Pr,h.Revision,h.Body).Subject,lines,
+        var request=new PrApprovalRequest(Tenant,a.Environment,f.Pr,starter??a.Actor.UserId,h.Creator,Binding(f.Pr,h.Revision,h.Body).Subject,lines,
             requester,f.Content.GetProperty("departmentRef").Deserialize<PrNativeRef>(WireJson),h.Legal,h.Site,
             PolicyRef(f.Grant),separated.Order().ToArray());
         var proof=ApprovalSource?.Resolve(request);
@@ -167,7 +177,7 @@ public sealed partial class PurchaseRequestSourceOwner
             var issues=report.GetProperty("blockers").EnumerateArray().Select(x=>x.GetString()!).ToList();
             var evidence=proof?.Lines[i];
             if (evidence!=null && (evidence.Id!=row.Id || !evidence.SourceCurrent)) issues.Add("SOURCE_VERSION_CHANGED");
-            if (evidence?.CurrentBasis!=line.TechnicalBasis || line.TechnicalBasis.Result is not ("APPLICABLE" or "NOT_APPLICABLE_WITH_BASIS")
+            if (evidence?.CurrentBasis!=line.TechnicalBasis || evidence?.Impact is { Resolved:false } || line.TechnicalBasis.Result is not ("APPLICABLE" or "NOT_APPLICABLE_WITH_BASIS")
                 || issues.Any(x=>x.StartsWith("TECHNICAL_",StringComparison.Ordinal))) issues.Add("TECHNICAL_BASIS_UNRESOLVED");
             if (proof!=null)
             {
@@ -200,9 +210,12 @@ public sealed partial class PurchaseRequestSourceOwner
         var canSubmit=check.Blockers.Length==0;
         if (context)
         {
-            var policy=check.Policy ?? throw Error("NOT_CONFIGURED",503);
+            var active=f.Control.Last.HasValue && f.Head.State=="SUBMITTED";
+            var policy=active
+                ? (await FrozenSubmission(a.Environment,pr,f.Control.Last!.Value,t)).Policy
+                : check.Policy ?? throw Error("NOT_CONFIGURED",503);
             return Element(new { prId=pr,subject.BusinessRevision,rowVersion,subject.ContentDigest,policyLocator=policy.Ref.Id,
-                policyRef=policy.Ref,policyDigest=policy.Digest,round=Sequence(f.Control.Round+1),
+                policyRef=policy.Ref,policyDigest=policy.Digest,round=Sequence(active ? f.Control.Round : f.Control.Round+1),
                 oaSubjectQuery=new { subject.BusinessOwner,subject.BizType,subject.SubjectKind,subject.SubjectId },
                 actions=canSubmit ? new[]{"SUBMIT"} : [],asOf=Now(clock.GetUtcNow()) });
         }

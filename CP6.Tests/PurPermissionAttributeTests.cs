@@ -75,11 +75,17 @@ public class PurPermissionAttributeTests
         ("GET", "/api/pur/pr/v1/requests/{prId:guid}/revisions/{revision}"),
         ("GET", "/api/pur/pr/v1/requests/{prId:guid}/validation"),
         ("GET", "/api/pur/pr/v1/requests/{prId:guid}/approval-context"),
+        ("GET", "/api/pur/pr/v1/requests/{prId:guid}/approval-view"),
+        ("POST", "/api/pur/pr/v1/requests/{prId:guid}/withdraw"),
         ("POST", "/api/pur/pr/v1/requests/{prId:guid}/revisions"),
         ("POST", "/api/pur/pr/v1/requests/{prId:guid}/submit"),
         ("POST", "/api/pur/pr/v1/requests/{prId:guid}/commands/{commandId:guid}/check"),
         ("GET", "/api/pur/pr/v1/commands/{commandId:guid}"),
         ("GET", "/api/pur/pr/v1/requests/{prId:guid}"),
+        ("POST", "/internal/main-procurement/approval-results/v2"),
+        ("GET", "/internal/main-procurement/approval-results/v2/{eventId:guid}"),
+        ("GET", "/internal/main-procurement/approval-application-streams/{receiptStreamId:guid}/receipts"),
+        ("GET", "/internal/main-procurement/approval-application-streams/{receiptStreamId:guid}/result"),
         ("POST", "/internal/pur/pr/v1/plan-intakes"),
         ("GET", "/internal/pur/pr/v1/plan-intakes/by-request/{convertRequestId:guid}"),
         ("POST", "/internal/pur/pr/v1/plan-intakes/by-source-allocation"),
@@ -188,6 +194,10 @@ public class PurPermissionAttributeTests
 
     private static readonly HashSet<HttpIdentity> AnonymousMachineEndpoints = new()
     {
+        ("POST", "/internal/main-procurement/approval-results/v2"),
+        ("GET", "/internal/main-procurement/approval-results/v2/{eventId:guid}"),
+        ("GET", "/internal/main-procurement/approval-application-streams/{receiptStreamId:guid}/receipts"),
+        ("GET", "/internal/main-procurement/approval-application-streams/{receiptStreamId:guid}/result"),
         ("POST", "/internal/pur/pr/v1/plan-intakes"),
         ("GET", "/internal/pur/pr/v1/plan-intakes/by-request/{convertRequestId:guid}"),
         ("POST", "/internal/pur/pr/v1/plan-intakes/by-source-allocation"),
