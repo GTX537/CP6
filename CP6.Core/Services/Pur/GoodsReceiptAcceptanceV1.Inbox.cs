@@ -83,6 +83,7 @@ public sealed partial class GoodsReceiptAcceptanceV1
             var notice = await new StockIqcStoreV1(db, task.Environment).Received(input.MessageId, token);
             if (notice?.Task.Id != task.Id || history.Find(notice.Decision.Reference.Id) == null) throw Missing();
             var stock = await StockResult(reader, task, notice.Decision, token) ?? throw Missing();
+            if (stock.ApplicationId == null && stock.State != "SUPERSEDED") throw Missing();
             var body = GoodsReceiptStoreV1.Serialize(stock);
             return await Store.Receive(reader.ActorId, Stock, new(task.Receipt, task.Part, task.Id, input.MessageId,
                 input.MessageId, Hash(new { task.Part, notice.Decision.Reference }), notice.Decision.Sequence,
@@ -92,16 +93,7 @@ public sealed partial class GoodsReceiptAcceptanceV1
     private async Task<StockIqcReceiptV1?> StockResult(OperationsAccessV1 reader, IqcFrozenTaskV1 task,
         IqcDecisionV1 decision, CancellationToken ct)
     {
-        var stock = await reader.SourceAsync(OperationsOwnerV1.Stock, ct);
-        var store = new StockIqcStoreV1(db, task.Environment);
-        var cut = await StockCommittedCutV1.Capture(db, ct);
-        var pools = await store.Pools(task.StockRoot, cut, ct);
-        if (pools.Length == 0) return null;
-        await StockQuantityControlV1.RequireReadablePools(stock, pools, ct);
-        var notice = await store.Received(decision.StockKey, ct);
-        if (notice == null) return null;
-        if (notice.Task.Id != task.Id || notice.Decision.Reference != decision.Reference) throw Missing();
-        return (await store.Result(notice, cut, ct))?.Receipt;
+        return await new StockIqcApplicationV1(db, owner, scope, iqc).ReadWithin(reader, task, decision, ct);
     }
 
     public Task<GrIngressV1> IngressAsync(Guid message, CancellationToken ct) =>
@@ -117,7 +109,8 @@ public sealed partial class GoodsReceiptAcceptanceV1
                 var (task, history) = await iqc.StockHistoryAsync(db, reader, row.TaskId, token);
                 var notice = await new StockIqcStoreV1(db, task.Environment).Received(message, token);
                 if (notice?.Task.Id != task.Id || history.Find(notice.Decision.Reference.Id) == null ||
-                    await StockResult(reader, task, notice.Decision, token) == null) throw Missing();
+                    await StockResult(reader, task, notice.Decision, token) is not { } observed ||
+                    observed.ApplicationId == null && observed.State != "SUPERSEDED") throw Missing();
                 return row.Ack;
             }
             var original = await iqc.CommercialOriginal(reader, row.TaskId, row.Original, token);

@@ -95,7 +95,7 @@ internal static class StockMoveQualityResultV1
         var selected = spans.Where(s => s.Ordinal == 0 && s.Root == task.StockRoot)
             .Select(s => new ReturnStockSpanV1(s.Root, RmaRangeSetV1.Text(s.Start), RmaRangeSetV1.Text(s.End))).ToArray();
         if (selected.Length == 0) return null;
-        var local = StockIqcUseV1.Local(selected);
+        var local = notice.Scale.Inspection(StockIqcUseV1.Local(selected));
         var map = task.Context.Mapping;
         if (map.LocalUnit != map.CanonicalUnit) return null;
         return new(effect, result.SemanticDigest, map.LocalUnit, local,

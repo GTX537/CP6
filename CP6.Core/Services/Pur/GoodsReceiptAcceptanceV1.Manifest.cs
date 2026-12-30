@@ -29,17 +29,22 @@ public sealed partial class GoodsReceiptAcceptanceV1
             await Disclose(reader, id, token);
             if (kind != "RECEIPT") throw Missing();
             var receipt = await purchase.ReadScopeVersion(reader, id, version, token);
-            var lines = receipt.Parts.OrderBy(p => p.Id).SelectMany(part =>
-            {
-                var amount = receipt.Amounts.Single(a => a.PartId == part.Id);
-                var effective = receipt.Scope.Single(s => s.PartId == part.Id).Effective;
-                return effective.Select(range => new GrAllocationSliceV1(part.Id, amount.PhysicalRoot ?? throw Missing(),
-                    part.PoLineId, part.ScheduleId, part.PortionId, amount.CoordinateUnit, range, part.ArrivalRange, null));
-            }).ToArray();
-            var reference = Original(id, version.ToString(CultureInfo.InvariantCulture),
-                new { receipt.Id, receipt.PoRevisionId, receipt.StockOperation, receipt.ScopeTag, lines });
-            return new GrAllocationManifestV1(id, receipt.PoId, receipt.PoRevisionId, receipt.StockOperation ?? throw Missing(),
-                kind, version, receipt.ScopeVersion, receipt.ScopeTag, reference, lines);
+            return ReceiptManifest(receipt, version);
         }, t), ct);
+    }
+
+    private static GrAllocationManifestV1 ReceiptManifest(GoodsReceiptViewV1 receipt, long version)
+    {
+        var lines = receipt.Parts.OrderBy(p => p.Id).SelectMany(part =>
+        {
+            var amount = receipt.Amounts.Single(a => a.PartId == part.Id);
+            var effective = receipt.Scope.Single(s => s.PartId == part.Id).Effective;
+            return effective.Select(range => new GrAllocationSliceV1(part.Id, amount.PhysicalRoot ?? throw Missing(),
+                part.PoLineId, part.ScheduleId, part.PortionId, amount.CoordinateUnit, range, part.ArrivalRange, null));
+        }).ToArray();
+        var reference = Original(receipt.Id, version.ToString(CultureInfo.InvariantCulture),
+            new { receipt.Id, receipt.PoRevisionId, receipt.StockOperation, receipt.ScopeTag, lines });
+        return new(receipt.Id, receipt.PoId, receipt.PoRevisionId, receipt.StockOperation ?? throw Missing(),
+            "RECEIPT", version, receipt.ScopeVersion, receipt.ScopeTag, reference, lines);
     }
 }

@@ -428,6 +428,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 Assert.Equal("70.000000", (await gr.ReadAsync(id, default)).PoAccepted);
                 Assert.Equal(70m, Measure(await gr.ManifestAsync(id, "ACCEPTANCE", 1, default)));
                 Assert.Equal(result.ApplicationId, (await gr.SupplyAsync(id, default)).Fact!.Id);
+            var basis = await gr.HandoffAsync(id, next.Task.Part, "2", "1", default);
+            Assert.Equal(result.ApplicationId, Guid.Parse(basis.AcceptanceRef.Id));
+            Assert.Equal(2, basis.ReceiptSlices.Length);
+            Assert.Equal(70m, basis.AcceptedRanges.Sum(r =>
+                InboundReceiptContractV1.Quantity(r.To) - InboundReceiptContractV1.Quantity(r.From)));
+            Assert.False(basis.CreatesMatchOrReturnPermission);
                 await Sql($"RESET ROLE; REVOKE {group} FROM {member}; SET ROLE {member}");
                 Assert.False(await db.Database.SqlQuery<bool>($"""
                     SELECT has_table_privilege({member},c.oid,'SELECT,INSERT') AS "Value"
@@ -437,6 +443,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 var denied = await Record.ExceptionAsync(() => gr.QueryAsync(id, key, default));
                 Assert.True(denied is OrderPriceCorrectionException { Status: 404 } ||
                     denied?.GetBaseException() is PostgresException { SqlState: "42501" });
+            foreach (Func<Task> read in new Func<Task>[] {
+                () => gr.ReadAsync(id, default), () => gr.HandoffAsync(id, next.Task.Part, "2", "1", default),
+                () => gr.ApplyAsync(id, Guid.NewGuid(), ready.Tag, input, default) })
+            {
+                var refused = await Record.ExceptionAsync(read);
+                Assert.True(refused is OrderPriceCorrectionException { Status: 404 } ||
+                    refused?.GetBaseException() is PostgresException { SqlState: "42501" });
+            }
             }
             finally { await Sql("RESET ROLE"); }
             Assert.Equal(1, await AcceptanceCommands(f));

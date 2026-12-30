@@ -23,9 +23,11 @@
       <dl>
         <div><dt>{{ t('专业决定') }}</dt><dd>{{ label(view.professional) }}</dd></div>
         <div><dt>{{ t('收货验收') }}</dt><dd>{{ label(view.commercial) }}</dd></div>
-        <div><dt>{{ t('库存应用') }}</dt><dd>{{ label(view.stock) }}</dd></div>
-        <div><dt>{{ t('当前可用') }}</dt><dd>{{ view.available ?? t('未知') }}</dd></div>
+        <div><dt>{{ t('库存应用') }}</dt><dd>{{ stockLabel(view.stock) }}</dd></div>
+        <div><dt>{{ t('当前可用') }}</dt><dd>{{ view.available ?? t('未知') }} {{ view.available ? view.lines[0]?.unit : '' }}</dd></div>
       </dl>
+      <p v-if="view.available == null" class="explanation">{{ t(availabilityReason(view)) }}</p>
+      <p v-if="view.commercial === 'PENDING'">{{ t(view.professional === 'DECIDED' ? '等待采购收到完整检验决定' : '等待各批次完成检验') }}</p>
       <p>{{ t('所需范围版本') }} {{ view.requiredScope }} · {{ t('已投影版本') }} {{ view.projectedScope ?? '—' }}
         · {{ t('订单验收') }} {{ label(view.po) }} {{ view.poAccepted ?? '' }}</p>
       <div class="lines">
@@ -37,7 +39,7 @@
             <td>{{ line.partId }}</td><td>{{ line.effective }} {{ line.unit }}</td>
             <td>{{ label(line.professional) }}</td><td>{{ line.accepted ?? '—' }}</td>
             <td>{{ line.rejected ?? '—' }}</td><td>{{ line.hold ?? '—' }}</td>
-            <td>{{ line.pending ?? '—' }}</td><td>{{ label(line.stock) }}</td>
+            <td>{{ line.pending ?? '—' }}</td><td>{{ stockLabel(line.stock) }}</td>
           </tr></tbody>
         </table>
       </div>
@@ -79,8 +81,27 @@ const states: Record<string, string> = {
   APPLIED: '已应用', REASSESS: '待重新评定', EMPTY_SCOPE: '全部作废', GAP: '等待补齐前序决定',
   CONFLICT: '原件冲突', PRECISION_BLOCKED: '数量无法精确转换', SUPERSEDED: '已被替代',
   APPLIED_WITH_NONCURRENT_SUBJECTS: '已应用，含非现存量',
+  UNIT_NOT_EXACT: '单位换算无法精确到八位小数，不能应用',
 }
 const label = (state: string) => t(states[state] ?? '未知')
+const stockStates: Record<string, string> = {
+  PENDING: '等待库存收到检验决定', RECEIVED: '库存已收到，等待应用', GAP: '等待补齐前序决定',
+  PENDING_SOURCE: '等待库存来源', APPLIED: '已应用', APPLIED_WITH_NONCURRENT_SUBJECTS: '已应用，含非现存量',
+  SUPERSEDED: '已被替代', MIXED: '各叶状态不同', UNIT_NOT_EXACT: '库存已收到，单位换算无法精确到八位小数，不能应用',
+  UNKNOWN: '库存应用依据不完整',
+}
+const stockLabel = (state: string) => t(stockStates[state] ?? '库存状态暂无法识别，请刷新后核对')
+function availabilityReason(current: AcceptanceView) {
+  if (current.commercial === 'UNIT_NOT_EXACT') return '请核对采购单位、实收单位和检验分区，不能舍入后应用'
+  if (current.commercial === 'REASSESS' || current.professional === 'WITHDRAWN') return '范围或决定已变化，等待重新评定'
+  if (current.commercial === 'CONFLICT') return '验收原件冲突，请核对来源'
+  if (current.professional === 'EMPTY_SCOPE') return '收货范围已全部作废'
+  if (current.lines.some(line => line.stock === 'UNKNOWN')) return '请核对库存应用原件及使用记录后刷新'
+  if (current.lines.some(line => !Object.hasOwn(stockStates, line.stock))) return '库存状态暂无法识别，请刷新后核对'
+  if (current.lines.some(line => !['APPLIED', 'APPLIED_WITH_NONCURRENT_SUBJECTS'].includes(line.stock)))
+    return '等待各批次库存质量应用完成'
+  return '库存限制或归属依据不完整，无法确认可用量'
+}
 const intent = useOperationsIntent(() => {
   clearPanel()
   settled.value = undefined
@@ -197,6 +218,7 @@ const reasons: Record<string, string> = {
   GR_CONFLICT: '专业原件冲突，请核对来源', GR_GAP: '等待补齐前序决定',
   GR_REASSESS: '待重新评定', IQC_CURRENT_BLOCKED: '检验决定已失效，请重新评定',
   GR_ACCEPTANCE_CONFLICT: '请求或验收原件冲突，请核实后刷新',
+  UNIT_NOT_EXACT: '单位换算无法精确到八位小数，不能应用',
 }
 function finishUnwritten(original: AcceptanceIntent, reason: string) {
   discard(original)

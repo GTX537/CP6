@@ -1,4 +1,5 @@
 using System.Globalization;
+using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Wms;
 using CP6.Core.Services.Wms.StockKernel;
@@ -46,7 +47,9 @@ public sealed partial class GoodsReceiptAcceptanceV1
                 ? "REASSESS" : "PENDING" :
             ingress != "RECEIVED" ? ingress :
             projected != null && projected.ScopeTag == receipt.ScopeTag && projected.Heads == heads
-                ? "APPLIED" : required.Count == 0 ? "EMPTY_SCOPE" : "READY";
+            ? "APPLIED" : required.Count == 0 ? "EMPTY_SCOPE" :
+            active.Any(o => !StockIqcScaleV1.For(o.Task, receipt.Amounts.Single(a => a.PartId == o.Task.Part))
+                .CanPartition(o.Task, o.Decision)) ? "UNIT_NOT_EXACT" : "READY";
         return new(receipt, active, sources, heads, ingress, state, projected, order, complete);
     }
 
@@ -54,19 +57,38 @@ public sealed partial class GoodsReceiptAcceptanceV1
         Execute(t => Visit(null, async (reader, cut, token) =>
             await Display(reader, await Inspect(reader, id, cut, token), token), t), ct);
 
+    // 仅在展示和供给读取时区分缺证与未收到。授权错误照常隐藏，库存原件查询和写入仍须全部证明。
+    private async Task<(string State, bool Applied)> StockAxis(OperationsAccessV1 reader,
+        GrInspectionOriginalV1? original, CancellationToken ct)
+    {
+        if (original == null) return ("PENDING", false);
+        try
+        {
+            var result = await StockResult(reader, original.Task, original.Decision, ct);
+            return (result?.State ?? "PENDING", result?.ApplicationId != null);
+        }
+        catch (OrderPriceCorrectionException e) when (e.Message is "STOCK_QUALITY_INPUT_CONFLICT" or
+            "STOCK_QUALITY_ORIGINAL_UNPROVEN" or "GR_QUALITY_SCOPE_MISMATCH" or "UNIT_NOT_EXACT")
+        {
+            return ("UNKNOWN", false);
+        }
+    }
+
     private async Task<GrAcceptanceViewV1> Display(OperationsAccessV1 reader, Inspection status, CancellationToken ct)
     {
         var receipt = status.Receipt;
         var lines = new List<GrAcceptanceLineV1>();
+        var applications = new HashSet<Guid>();
         foreach (var part in receipt.Parts)
         {
             var amount = receipt.Amounts.Single(a => a.PartId == part.Id);
             var original = status.Originals.SingleOrDefault(o => o.Task.Part == part.Id);
             var line = status.Applied ? status.Projected!.Lines.Single(l => l.PartId == part.Id) : null;
-            var stock = original == null ? null : await StockResult(reader, original.Task, original.Decision, ct);
+            var stock = await StockAxis(reader, original, ct);
+            if (stock.Applied) applications.Add(part.Id);
             var professional = original?.State ?? (Quantity(amount.EffectiveQuantity) == 0 ? "EMPTY_SCOPE" : "PENDING");
             lines.Add(new(part.Id, amount.EffectiveQuantity, amount.CoordinateUnit.Id, original?.Task.Id,
-                original?.Decision.Reference.Id, professional, stock?.State ?? "PENDING",
+                original?.Decision.Reference.Id, professional, stock.State,
                 line?.Accepted, line?.Rejected, line?.Hold, line?.Pending));
         }
         var accepted = status.Applied && receipt.Amounts.Select(a => a.CoordinateUnit).Distinct().Count() == 1
@@ -79,7 +101,7 @@ public sealed partial class GoodsReceiptAcceptanceV1
             Tag(receipt, status.Heads, status.Projected?.Id), status.Heads, status.Applied ? status.Projected!.Id : null,
             status.State is "READY" or "EMPTY_SCOPE" ? ApplicationId(receipt, status.Heads) : null,
             Axis(lines.Select(l => l.Professional)), status.State, Axis(lines.Select(l => l.Stock)), po,
-            accepted, poAccepted, await Available(reader, status, ct), lines.ToArray());
+            accepted, poAccepted, await Available(reader, status, ct, applications), lines.ToArray());
 
         static string Axis(IEnumerable<string> states) => states.Distinct().ToArray() is [var state] ? state : "MIXED";
     }
@@ -116,9 +138,10 @@ public sealed partial class GoodsReceiptAcceptanceV1
         }, t), ct);
 
     // 只采库存 Owner 在相同可串行化快照、明确用途下证明的数量。混池、跨池或缺任一限制均不猜分摊。
-    private async Task<string?> Available(OperationsAccessV1 reader, Inspection status, CancellationToken ct)
+    private async Task<string?> Available(OperationsAccessV1 reader, Inspection status, CancellationToken ct,
+        HashSet<Guid>? applications = null)
     {
-        if (Controls == null || status.State is "CONFLICT" or "REASSESS" ||
+        if (Controls == null || status.State is "CONFLICT" or "REASSESS" or "UNIT_NOT_EXACT" ||
             status.Receipt.Amounts.Select(a => a.CoordinateUnit).Distinct().Count() != 1 ||
             status.Originals.Length != status.Receipt.Parts.Length || !status.Complete) return null;
         var stock = await (await reader.SourceAsync(OperationsOwnerV1.Stock, ct)).ForStockQualitySnapshot(scope, ct);
@@ -129,7 +152,9 @@ public sealed partial class GoodsReceiptAcceptanceV1
         var total = 0m;
         foreach (var original in status.Originals)
         {
-            if ((await StockResult(reader, original.Task, original.Decision, ct))?.ApplicationId == null) return null;
+            if (applications == null
+                ? !(await StockAxis(reader, original, ct)).Applied
+                : !applications.Contains(original.Task.Part)) return null;
             var root = original.Task.StockRoot;
             if (await store.Pools(root, cut, ct) is not [var pool] || !pools.Add(pool)) return null;
             var physical = await StockAvailabilityProjectionV1.Physical(db, pool, cut, ct);

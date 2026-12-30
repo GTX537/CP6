@@ -1,4 +1,5 @@
 using System.Data;
+using CP6.Core.EFDbContext;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Wms;
 using CP6.Core.Services.Wms.StockKernel;
@@ -21,6 +22,25 @@ public sealed partial class GoodsReceiptProviderV1
         GoodsReceiptRangeResolutionV1[] Changes)
     {
         internal GoodsReceiptRangeResolutionV1? Last => Changes.LastOrDefault();
+    }
+
+    // 库存收件、写入终检和历史回读共用不可变实收。只读已经提交的原叶，不在库存锁后回取采购写锁。
+    internal static async Task<StockIqcScaleV1> StockScale(CP6Context context, IqcFrozenTaskV1 task,
+        string cut, CancellationToken ct)
+    {
+        var originals = new GoodsReceiptStoreV1(context);
+        var row = await originals.Receipt(task.Receipt, cut, ct) ?? throw Hidden();
+        var receipt = Read<GoodsReceiptFrozenV1>(row.Body);
+        var facts = (await originals.Facts(task.Receipt, cut, ct)).Where(f => f.Kind != "VOID").ToArray();
+        var grant = Read<StoredGrant>((facts.SingleOrDefault(f => f.Kind == "GRANT") ?? throw Hidden()).Body);
+        var posted = ValidatePostedGrant(receipt, grant, facts);
+        var leaf = PostedLeaves(posted, View(receipt, facts)).SingleOrDefault(l => l.Part.Id == task.Part) ?? throw Hidden();
+        if (row.Digest != receipt.IntentHash || receipt.Environment != task.Environment ||
+            leaf.ReceiptId != task.Receipt || leaf.StockOperation != task.StockOperation ||
+            !MatchesPurchaseSource(leaf.Part.Source, task.Source) || leaf.Amount.Quality != "PENDING" ||
+            leaf.Part.Unit != task.Unit || Quantity(leaf.Part.Quantity) != Quantity(task.Context.Mapping.LocalExtent))
+            throw Hidden();
+        return StockIqcScaleV1.For(task, leaf.Amount);
     }
 
     private static StockScope TraceStockScope(PostedGrant posted, Fact[] facts, Guid part)

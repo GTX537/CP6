@@ -3812,6 +3812,7 @@
     "20270105110000_PurchaseInspectionSuccessorCycleV1",
     "20270106100000_TransferManagedMoveV1",
     "20270106110000_QuoteAcceptanceFactV1",
-    "20270107100000_QuoteDecisionStopV1"
+    "20270107100000_QuoteDecisionStopV1",
+    "20270110100000_GoodsReceiptResumeIndexV1"
   ]
 }

@@ -30,7 +30,8 @@ internal sealed partial class StockMoveBatchV1
         command = id;
     }
 
-    internal (QualityEffectIdentityV1 Effect, QualityRangeV1[] Local) SelectUse(IqcFrozenTaskV1 task, IqcDecisionV1 decision)
+    internal (QualityEffectIdentityV1 Effect, QualityRangeV1[] Local) SelectUse(IqcFrozenTaskV1 task, IqcDecisionV1 decision,
+        GoodsReceiptLineAmountsV1 amount)
     {
         var selected = effects.Where(e => e.Spans.Any(s => s.RootId == task.StockRoot)).ToArray();
         var wire = IqcQualityNoticeV1.Wire(decision.Reference);
@@ -45,7 +46,7 @@ internal sealed partial class StockMoveBatchV1
         {
             Source = GoodsReceiptProviderV1.CanonicalPurchaseSource(task.Source) ?? throw StockMoveAdmissionV1.Hidden()
         };
-        return (effect, StockIqcUseV1.Local(spans));
+        return (effect, StockIqcScaleV1.For(task, amount).Inspection(StockIqcUseV1.Local(spans)));
     }
 
     internal void AddInspection(Guid root, IqcInspectionOwnerV1.StockGuard guard)

@@ -64,7 +64,7 @@ internal sealed class StockIqcResultSourceV1(CP6Context db, OperationsOwnerV1 ow
                 var accepted = result.Slices.Where(s => s is { PoolId: not null, Quality: "ACCEPTED" })
                     .Select(s => new QualityRangeV1(s.From, s.To)).ToArray();
                 if (result.Receipt.DecisionRef != notice.Decision.Reference || result.Receipt.PartId != notice.Task.Part ||
-                    accepted.Length == 0 || !QualityEffectCoordinatesV1.Covers(accepted, local)) return null;
+                    accepted.Length == 0 || !QualityEffectCoordinatesV1.Covers(notice.Scale.Inspection(accepted), local)) return null;
             }
         }
         return new(db.Database.CurrentTransaction!, effect, local.ToArray(),
@@ -151,7 +151,7 @@ internal sealed class StockIqcResultSourceV1(CP6Context db, OperationsOwnerV1 ow
         }
         if (spans.Length == 0 || spans.Any(span => span.RootId != notice.Task.StockRoot) ||
             await reader.InventoryTransactions().CountAsync(item => movements.Contains(item.Id), ct) != movements.Length) return null;
-        var local = StockIqcUseV1.Local(spans);
+        var local = notice.Scale.Inspection(StockIqcUseV1.Local(spans));
         var mapping = notice.Task.Context.Mapping;
         var canonical = QualityEffectCoordinatesV1.Image(mapping, local, amount => amount, false);
         return new(effect, digest, mapping.LocalUnit, local, canonical, [new(Consumer, original.Id, "1", original.Digest)]);

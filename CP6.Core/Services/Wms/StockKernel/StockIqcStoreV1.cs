@@ -16,7 +16,8 @@ public sealed record StockIqcReceiptV1(Guid TaskId, Guid MessageId, Guid Decisio
     string PhysicalDelta, string SemanticDigest, EngineeringSourceRefV1 DecisionRef,
     string? CurrentHold = null, string? NoncurrentHold = null);
 
-internal sealed record StockIqcNoticeV1(IqcFrozenTaskV1 Task, IqcDecisionV1 Decision, IqcDeliveryV1 Delivery)
+internal sealed record StockIqcNoticeV1(IqcFrozenTaskV1 Task, IqcDecisionV1 Decision, IqcDeliveryV1 Delivery,
+    StockIqcScaleV1 Scale)
 {
     internal QualityEffectIdentityV1 Effect => new(StockIqcStoreV1.Consumer, Delivery.Key.ToString("D"), "QUALITY_APPLY",
         Task.Source, Task.Part.ToString("D"));
@@ -37,8 +38,10 @@ internal sealed record StockIqcNoticeV1(IqcFrozenTaskV1 Task, IqcDecisionV1 Deci
 
     internal StockIqcReceiptV1 Applied(StockIqcSliceV1[] slices)
     {
-        static decimal Measure(StockIqcSliceV1 slice) =>
-            InboundReceiptContractV1.Quantity(slice.To) - InboundReceiptContractV1.Quantity(slice.From);
+        // 库存切片保留实收坐标。回执须在原任务单位守恒，每一个在库边界都要能精确还原。
+        decimal Measure(StockIqcSliceV1 slice) =>
+            Scale.Inspection(InboundReceiptContractV1.Quantity(slice.To)) -
+            Scale.Inspection(InboundReceiptContractV1.Quantity(slice.From));
         var current = slices.Where(slice => slice.PoolId.HasValue).Sum(Measure);
         var holds = slices.Where(slice => slice.Quality == "HOLD").ToArray();
         return Receipt(slices.Any(slice => slice.PoolId == null) ? "APPLIED_WITH_NONCURRENT_SUBJECTS" : "APPLIED",
@@ -84,7 +87,8 @@ internal sealed class StockIqcStoreV1(CP6Context db, Guid environment)
         var entry = history.Find(delivery.DecisionId) ?? throw Invalid();
         if (task.Environment != environment || task.Id != taskId) throw Invalid();
         IqcQualityNoticeV1.RequireStockOriginal(db.CurrentTenantId, task, entry, delivery);
-        return new(task, entry.Decision!, delivery);
+        var cut = await StockCommittedCutV1.Capture(db, ct);
+        return new(task, entry.Decision!, delivery, await GoodsReceiptProviderV1.StockScale(db, task, cut.For(db), ct));
     }
 
     internal async Task Accept(OperationsAccessV1 reader, StockIqcNoticeV1 notice, CancellationToken ct)
@@ -233,16 +237,15 @@ internal sealed class StockIqcStoreV1(CP6Context db, Guid environment)
 
     internal static StockIqcSliceV1[] Split(StockIqcNoticeV1 notice, StockAvailabilityProjectionV1.Located[] positions)
     {
-        var domain = QualityPolicyRules.Ranges(notice.Task.Context.LocalRanges);
-        var extent = InboundReceiptContractV1.Quantity(notice.Task.Context.Mapping.LocalExtent);
-        if (domain[0].From < 0 || domain[^1].To > extent ||
-            domain.Sum(r => r.To - r.From) != InboundReceiptContractV1.Quantity(notice.Task.Quantity) ||
+        var local = QualityPolicyRules.Ranges(notice.Task.Context.LocalRanges);
+        if (local[0].From < 0 || local[^1].To > notice.Scale.Purchased ||
+            local.Sum(r => r.To - r.From) != InboundReceiptContractV1.Quantity(notice.Task.Quantity) ||
             !QualityEffectCoordinatesV1.Normalize(notice.Decision.Partition.Select(s => s.Range).ToArray())
                 .SequenceEqual(QualityEffectCoordinatesV1.Normalize(notice.Task.Context.CanonicalRanges))) throw Invalid();
-        var spans = notice.Decision.Partition.SelectMany(segment =>
-            IqcQualityNoticeV1.Local(notice.Task.Context.Mapping, segment).Select(range =>
-                (From: InboundReceiptContractV1.Quantity(range.From), To: InboundReceiptContractV1.Quantity(range.To), segment.Quality)))
-            .OrderBy(span => span.From).ToArray();
+        var extent = notice.Scale.Received;
+        var domain = local.Select(r => (From: notice.Scale.Stock(r.From), To: notice.Scale.Stock(r.To))).ToArray();
+        var spans = notice.Scale.Partition(notice.Task, notice.Decision).Select(s =>
+            (From: InboundReceiptContractV1.Quantity(s.From), To: InboundReceiptContractV1.Quantity(s.To), s.Quality));
         var occupied = positions.OrderBy(position => position.Start).ToArray();
         if (occupied.Where((item, index) => item.Root != notice.Task.StockRoot || item.Balance != 1 ||
             item.Start < 0 || item.End <= item.Start || item.End > extent ||
