@@ -46,7 +46,17 @@ internal sealed partial class StockMoveBatchV1
         {
             Source = GoodsReceiptProviderV1.CanonicalPurchaseSource(task.Source) ?? throw StockMoveAdmissionV1.Hidden()
         };
-        return (effect, StockIqcScaleV1.For(task, amount).Inspection(StockIqcUseV1.Local(spans)));
+        var scale = StockIqcScaleV1.For(task, amount);
+        var physical = StockIqcUseV1.Local(spans);
+        if (scale.WholeUnits(task))
+        {
+            var accepted = scale.Partition(task, decision).Where(s => s.Quality == "ACCEPTED")
+                .Select(s => new QualityRangeV1(QualityEffectCoordinatesV1.Text(InboundReceiptContractV1.Quantity(s.From)),
+                    QualityEffectCoordinatesV1.Text(InboundReceiptContractV1.Quantity(s.To)))).ToArray();
+            if (accepted.Length == 0 || !QualityEffectCoordinatesV1.Covers(accepted, physical))
+                throw Error("STOCK_MOVE_QUALITY_UNPROVEN", 409);
+        }
+        return (effect, scale.InspectionForUse(task, physical));
     }
 
     internal void AddInspection(Guid root, IqcInspectionOwnerV1.StockGuard guard)

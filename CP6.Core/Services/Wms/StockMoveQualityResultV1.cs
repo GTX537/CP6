@@ -23,7 +23,8 @@ internal static class StockMoveQualityResultV1
     private sealed record Span(string Line, int Ordinal, Guid Root, decimal Start, decimal End, string Account);
 
     internal static async Task<QualityConsumerProofV1?> Read(CP6Context db, OperationsAccessV1 reader, Guid command,
-        StockPostingOriginalV1 original, StockIqcNoticeV1 notice, QualityEffectIdentityV1 effect, CancellationToken ct)
+        StockPostingOriginalV1 original, StockIqcNoticeV1 notice, StockIqcResultV1 application,
+        QualityEffectIdentityV1 effect, CancellationToken ct)
     {
         var row = await db.Database.SqlQuery<Posted>($"""
             SELECT r.intent_id AS "Intent", r.body AS "Body", r.original_intent AS "Original",
@@ -95,7 +96,14 @@ internal static class StockMoveQualityResultV1
         var selected = spans.Where(s => s.Ordinal == 0 && s.Root == task.StockRoot)
             .Select(s => new ReturnStockSpanV1(s.Root, RmaRangeSetV1.Text(s.Start), RmaRangeSetV1.Text(s.End))).ToArray();
         if (selected.Length == 0) return null;
-        var local = notice.Scale.Inspection(StockIqcUseV1.Local(selected));
+        var physical = StockIqcUseV1.Local(selected);
+        if (notice.Scale.WholeUnits(task))
+        {
+            // 已应用的合格切片可能只含一箱的在库部分。实际出腿必须全部落在这些切片内。
+            var accepted = application.AcceptedOnHand();
+            if (accepted.Length == 0 || !QualityEffectCoordinatesV1.Covers(accepted, physical)) return null;
+        }
+        var local = notice.Scale.InspectionForUse(task, physical);
         var map = task.Context.Mapping;
         if (map.LocalUnit != map.CanonicalUnit) return null;
         return new(effect, result.SemanticDigest, map.LocalUnit, local,

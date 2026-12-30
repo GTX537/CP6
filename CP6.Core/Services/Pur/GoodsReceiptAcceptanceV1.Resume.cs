@@ -87,24 +87,40 @@ public sealed partial class GoodsReceiptAcceptanceV1
         if (view.Commercial is not ("READY" or "EMPTY_SCOPE")) return view;
         // 仅同一后台实例失败后的同一原号沿用租约。写门仍须在取锁后和提交前核实代次、主体与到期。
         var request = ResumeKey(view);
-        var claim = ResumeLease?.Request == request ? ResumeLease.Claim : await ClaimAsync(id, ct);
-        if (resumeIdentity != null) ResumeLease = new(request, claim);
-        try { await ResumeClaimAsync(claim, view, ct); }
-        catch (OrderPriceCorrectionException error) when (error.Message == "GR_OUTCOME_UNKNOWN")
+        var cached = ResumeLease?.Request == request ? ResumeLease.Claim : null;
+        var claim = cached ?? await ClaimAsync(id, ct);
+        while (true)
         {
-            // 已发 COMMIT，只查原号和原正文。未证实登记时保留未知结果。
-            var registration = await ResolveAsync(id, ResumeKey(view), view.Tag, new(view.Heads), ct);
-            if (registration.Result == null) throw;
+            if (resumeIdentity != null) ResumeLease = new(request, claim);
+            try
+            {
+                await ResumeClaimAsync(claim, view, ct);
+                break;
+            }
+            catch (OrderPriceCorrectionException error) when (cached != null && error.Message == "GR_LEASE_STALE")
+            {
+                // 旧租约的应用已经回滚。只补领一次，期间若有其他续办者接手，不能抢回代次。
+                ResumeLease = null;
+                claim = await ClaimAsync(id, ct, cached);
+                cached = null;
+            }
+            catch (OrderPriceCorrectionException error) when (error.Message == "GR_OUTCOME_UNKNOWN")
+            {
+                // 已发 COMMIT，只查原号和原正文。未证实登记时保留未知结果。
+                var registration = await ResolveAsync(id, request, view.Tag, new(view.Heads), ct);
+                if (registration.Result == null) throw;
+                break;
+            }
         }
         return await ReadAsync(id, ct);
     }
 
-    internal Task<GrClaimV1> ClaimAsync(Guid id, CancellationToken ct) =>
+    internal Task<GrClaimV1> ClaimAsync(Guid id, CancellationToken ct, GrClaimV1? expired = null) =>
         Execute(t => Visit("acceptance.apply", async (reader, _, token) =>
         {
             await Disclose(reader, id, token);
             await Receipts.HoldReceipt(id, token);
-            return await Store.Claim(id, reader.ActorId, token);
+            return await Store.Claim(id, reader.ActorId, token, expired);
         }, t), ct);
 
     private static Guid ResumeKey(GrAcceptanceViewV1 view) =>

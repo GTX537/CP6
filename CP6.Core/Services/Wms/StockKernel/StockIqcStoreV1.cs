@@ -67,7 +67,11 @@ internal sealed record StockIqcNoticeV1(IqcFrozenTaskV1 Task, IqcDecisionV1 Deci
 
 internal sealed record StockIqcSliceV1(string From, string To, string Quality, Guid? PoolId);
 internal sealed record StockIqcResultV1(StockIqcReceiptV1 Receipt, Guid Actor, Guid Environment,
-    EngineeringSourceRefV1 Decision, string InputDigest, StockIqcSliceV1[] Slices);
+    EngineeringSourceRefV1 Decision, string InputDigest, StockIqcSliceV1[] Slices)
+{
+    internal QualityRangeV1[] AcceptedOnHand() => Slices.Where(s => s is { PoolId: not null, Quality: "ACCEPTED" })
+        .Select(s => new QualityRangeV1(s.From, s.To)).ToArray();
+}
 
 internal sealed class StockIqcStoreV1(CP6Context db, Guid environment)
 {

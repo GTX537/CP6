@@ -143,6 +143,25 @@ it('丙段换算除不尽时展示原因且不能应用', async () => {
   expect(panel.text()).toContain('未知')
 })
 
+it('零头换算只标明受阻批次，库存未收件也能按批处理', async () => {
+  const other = crypto.randomUUID()
+  const source = { ...receipt, amounts: [...receipt.amounts, { ...receipt.amounts[0]!, partId: other }] }
+  const blocked = { ...ready.lines[0]!, partId: other.toUpperCase(), conversionError: 'UNIT_NOT_EXACT' as const }
+  const view = { ...ready, commercial: 'UNIT_NOT_EXACT', targetApplicationId: null, lines: [ready.lines[0]!, blocked] }
+  vi.spyOn(acceptanceApi, 'read').mockResolvedValue(view)
+  const panel = mount(GoodsReceiptAcceptance, { props: { receipt: source }, global: { directives: { permission: {} } } })
+  await flushPromises()
+  const messages = panel.findAll('[data-test="conversion-error"]')
+  expect(messages).toHaveLength(1)
+  expect(messages[0]!.text()).toContain(other.toUpperCase())
+  expect(messages[0]!.text()).not.toContain(partId)
+  expect(messages[0]!.text()).toContain('撤回后按能除尽的边界重新判定，或作废该批')
+  expect(panel.find('[data-test="apply"]').exists()).toBe(false)
+  expect(panel.text()).toContain('等待库存收到检验决定')
+  expect(validView({ ...view, lines: [view.lines[0], { ...blocked, conversionError: '未知' }] }, source)).toBe(false)
+  expect(validView({ ...ready, lines: [{ ...ready.lines[0], conversionError: 'UNIT_NOT_EXACT' }] }, receipt)).toBe(false)
+})
+
 it('丙段库存已应用仍须独立说明缺少可用量证据', async () => {
   const stock = 'APPLIED'
   vi.spyOn(acceptanceApi, 'read').mockResolvedValue({ ...ready, stock, lines: [{ ...ready.lines[0]!, stock }] })

@@ -430,7 +430,7 @@ build-green2 与 build-tests 的 CP6.Core.dll、CP6.WebApi.dll 摘要分别相�
 
 ### 已知限制
 
-- **同一张收货单一批作废后，另一批若还没做完首次检验，就不能继续采测和签发**。普通检验准入见到任何作废都会拒绝，整单因此暂时凑不齐决定。这是原有问题，由主总控另立补卡。
+- **同一张收货单一批作废后，另一批若还没做完首次检验，就不能继续采测和签发**。普通检验准入见到任何作废都会拒绝，整单因此暂时凑不齐决定。按丙段 R1 派工由 WP09-15 承接。
 - **不同单位的库存质量应用未打通**。[库存分区](../../../../CP6.Core/Services/Wms/StockKernel/StockIqcStoreV1.cs)仍拿采购单位的检验范围直接比库存基准坐标，不核单位。以下均为静态核对，未实跑，商业验收不受影响。库存数字大于采购数字时（10 箱等于 100 件，按件存）会拒绝，库存状态停在待处理，可用量为空。库存数字小于采购数字时（100 件等于 10 箱，按箱存）不会拒绝，会按错的位置应用：检验 0–90 件合格、90–100 件拒收，库存 10 箱却全部落进合格段，拒收的 1 箱没被挡住。生产尚未接入其余库存限制来源，可用量仍为空，所以现在还不会放行。主总控定在丙段优先处理，换算接通前先按单位不同拦住，本轮未改。
 
 ### 验证
@@ -465,17 +465,19 @@ build-green2 与 build-tests 的 CP6.Core.dll、CP6.WebApi.dll 摘要分别相�
 
 ### 读写边界和数量
 
-- [采购原叶](../../../../CP6.Core/Services/Pur/GoodsReceiptProviderV1.StockScope.cs)从已提交的收货、许可、实收核对单、叶、操作、来源、原根和两种单位。[换算](../../../../CP6.Core/Services/Wms/StockKernel/StockIqcScaleV1.cs)按原采购上界和原实收量调用既有整数刻度除法。更正只排除原坐标上的区间。库存分区、在库位置、排除段与其他限制都用库存坐标。回执中的在库、非在库及 HOLD 仍按任务单位守恒。拒绝在八位内无法精确表示的边界，错误码为 UNIT_NOT_EXACT。PO 六位限制沿用 PRECISION_BLOCKED。未改变任务、信封、摘要或既存结果。
-- [质量应用](../../../../CP6.Core/Services/Wms/StockKernel/StockIqcStoreV1.cs)在合并实物位置前换算完整分区和有效域。[预留和消耗](../../../../CP6.Core/Services/Wms/StockKernel/StockIqcUseV1.cs)在实收坐标检查占用、限制和切片，送专业终检、登记及回读 Use 时精确换回检验坐标。普通移动在批次准入、已应用段检查及原结果读取三处使用同一换算。多周期的普通移动与使用保留原有拒绝，分别由 WP10-65、WP10-66 承接新准入。
+- [采购原叶](../../../../CP6.Core/Services/Pur/GoodsReceiptProviderV1.StockScope.cs)核对已提交的收货、许可、实收核对单、叶、操作、来源、原根和两种单位。[换算](../../../../CP6.Core/Services/Wms/StockKernel/StockIqcScaleV1.cs)始终使用原采购上界和原实收量。更正只排除原坐标上的区间。商业验收与[库存质量应用](../../../../CP6.Core/Services/Wms/StockKernel/StockIqcStoreV1.cs)的分区边界必须精确到八位，除不尽报 UNIT_NOT_EXACT。库存回执中的在库、非在库及 HOLD 按任务单位守恒。PO 六位限制沿用 PRECISION_BLOCKED。
+- [普通使用](../../../../CP6.Core/Services/Wms/StockKernel/StockIqcUseV1.cs)的预留、分配、拣配、发运、消耗及[普通移动](../../../../CP6.Core/Services/Wms/StockKernel/StockMoveQualityUseV1.cs)按实际库存区间记账。丙段 R1 对异单位、按件检验的合格货，把每段触及的检验单位用整数商和余数向外取整，同一命令内求并集。合格段和未结义务逐箱核，碰到一箱未合格就整笔拒绝。库存坐标另核实物覆盖、占用和限制。用途按原消息及命令分别登记，撤回可定位同一箱内的多笔用途。原结果按实际库存腿重新计算同一区间。质量应用、同单位以及非计件的精确换算保持不变。多周期的普通移动与使用仍由 WP10-65、WP10-66 承接新准入。
 - [页面读门](../../../../CP6.Core/Services/Pur/GoodsReceiptAcceptanceV1.Read.cs)和供给读取都在外层 Serializable 事务内。按任务及 STOCK 原消息，经 [ReadWithin](../../../../CP6.Core/Services/Wms/StockIqcApplicationV1.cs) 共用库存授权、历史池、已提交入站、实发链、执行、出站及使用证明。RECEIVED、GAP、PENDING_SOURCE 均无应用编号，不能写成已应用观察。读门不补链、不领租、不获取 source.resume。可用量另按 RESERVE、PRODUCTION 核实同一快照的在库、占用、质量、召回、盘点、技术和库位。作废仍在库部分独立拦截。没有限制提供者、缺证、混根、多池或范围未齐时不返回可用数字。生产未配置的限制源继续未知。
 - [逐行交接](../../../../CP6.Core/Services/Pur/GoodsReceiptAcceptanceV1.Handoff.cs)使用 GET /api/pur/gr/v1/receipts/{id}/lines/{lineId}/handoff-basis。lineId 为收货叶编号。可指定 scopeVersion 与 basisRevision，不指定时取当前。同快照按普通验收与 PO 商业读权核单及子键，范围、逐叶证明、分区、应用和订单投影必须一致。不可见与不存在同为 404，未形成当前完整依据或版本不符为 409 GR_ACCEPTANCE_SCOPE_CONFLICT。原币及原商业摘要取自已发布 PO 版本。返回原份额、换算引用、实收切片、已接受区间和专业依据。估价政策和金额无独立原件时为 PENDING，分量留空。createsMatchOrReturnPermission 固定为 false，无可开票或可退余额。
-- [验收页](../../../../cp6.web/src/views/pur/GoodsReceiptAcceptance.vue)分列专业、收货验收、库存应用和当前可用。未知库存代码只显示提示，不显示未经证实的数量。换算受阻时不发新申请。发新号、重试、查询、核对、结束、刷新、换单、换人和存储事件继续使用上文原编号表。没有新草稿或第二个发号入口。必需字段缺失、两边同缺及不符都不能认作匹配。
+- [验收页](../../../../cp6.web/src/views/pur/GoodsReceiptAcceptance.vue)分列专业、收货验收、库存应用和当前可用。未知库存代码只显示提示，不显示未经证实的数量。换算受阻时不发新申请。商业先收到决定时，服务端仅在受阻叶返回 conversionError。库存先收到时按该叶库存状态提示。页面列出批次编号，提示撤回后按能除尽的边界重新判定，或作废该批。发新号、重试、查询、核对、结束、刷新、换单、换人和存储事件继续使用上文原编号表。没有新草稿或第二个发号入口。必需字段缺失、两边同缺及不符都不能认作匹配。
 - [扫描](../../../../CP6.Core/Services/Pur/GoodsReceiptAcceptanceV1.Resume.cs)按已提交最新应用比较更正范围版和逐叶签发序号。旧事件不再使已办完的单反复入选。新增一次前滚迁移 20270110100000_GoodsReceiptResumeIndexV1。原主键按租户、事件类型和事件号查重，缺收货单检索列。部分索引按租户、收货单、类型和事件号覆盖两个触发类型。只登记迁移名，不增表、触发器、函数或授权。
-- [后台](../../../../CP6.Core/Services/Pur/GoodsReceiptResumeWorkerV1.cs)对不精确分区在领租前返回稳定状态。实例按已提交触发事件数等待新输入，重启或缓存淘汰后重新只读判断。暂时失败从 15 秒开始倍增，至多一小时。同实例同输入同请求失败时沿用原租约，真实代次、主体和时限始终由数据库复核。失效后不能沿用。日志仅给收货单号、分类和间隔，不输出异常正文、人员、租户、法人或信封。
+- [后台](../../../../CP6.Core/Services/Pur/GoodsReceiptResumeWorkerV1.cs)对不精确分区在领租前返回稳定状态。实例按已提交触发事件数等待新输入，重启或缓存淘汰后重新只读判断。暂时失败从 15 秒开始倍增，至多一小时。同实例同输入同请求失败时沿用原租约，真实代次、主体和时限由数据库复核。缓存租约过期时，回滚后在同一次扫描内按原编号补领一次。收货根锁下若发现其他续办者已领取新代次，不抢回。未知提交仍仅查原号。日志仅给收货单号、分类和间隔，不输出异常正文、人员、租户、法人或信封。
 
 ### 入口、锁和权限
 
 以下各行按入口组合，命名模式均需 USAGE，读对象需 SELECT，调用者执行的函数及内层函数需 EXECUTE。定义者函数在定义者权限下访问表，行锁需相应列的 UPDATE。普通组隔离夹具以较宽的读和执行权覆盖各来源，不能据此认定已验证生产最小权限。
+
+HTTP 请求在认证前经 [恢复准入](../../../../CP6.WebApi/Middleware/PrivacyRestoreAdmissionMiddlewareV1.cs)。普通库需 pg_catalog 的 USAGE、pg_database 的 SELECT、current_database() 和 shobj_description(oid,text) 的 EXECUTE。恢复标记有效时另由候选连接读 cp6_privacy_disposition_v1.restore_admission，两端核库身份并执行 inet_server_addr()、inet_server_port()。独立控制源执行下表身份锁，读环境、restore_epoch 和 restore_outcomes，持锁至响应完成。恢复专用权限不授予普通业务角色，准入失败返回 503 且不缓存。详见[恢复分支](../../../../CP6.Core/Services/Platform/PrivacyRestoreAdmissionV1.cs)。本次均为采购和库存路径，不经 Space 审计或空间任务。后台扫描沿用独立服务身份。
 
 | 路径 | 判定、对象与取锁 |
 | --- | --- |
@@ -489,7 +491,7 @@ build-green2 与 build-tests 的 CP6.Core.dll、CP6.WebApi.dll 摘要分别相�
 
 ### 限制与后续归属
 
-[LocalEffective](../../../../CP6.Core/Services/Mes/QualityPolicyOwnerV1.Reassessment.cs) 的重检映射只接受可精确反算为整数检验单位的边界。非计件物料部分作废后，现有重评和重检也不支持按连续量重新采测，本段未放宽。另一批尚未完成初检就发生作废时，仍不能继续采测和签发，由主总控另立补卡。尚无已登记的补卡号。
+[LocalEffective](../../../../CP6.Core/Services/Mes/QualityPolicyOwnerV1.Reassessment.cs) 的重检映射只接受可精确反算为整数检验单位的边界。按箱收、按件用不改变重检条件。非计件物料部分作废后，现有重评和重检也不支持按连续量重新采测。另一批尚未完成初检就发生作废时，仍不能继续采测和签发，按丙段 R1 派工由 WP09-15 承接。
 
 [直接后继表](#原验收后续出口与采用边界)按本轮任务定义复核，11 条均未放行。WP06-05 汇总和去重，WP07-08 发票及 AP，WP07-10 退货，WP07-13、WP07-15 委外，WP07-14 匹配来源和财务准入，WP08-13 追加领料，WP14-04、WP14-06、WP14-08、WP14-09 分别负责采购、财务、跨域恢复和迁移联验。估价另由 WP11-35 负责。这里的只读原件不决定下游准入。
 
@@ -511,7 +513,7 @@ build-green2 与 build-tests 的 CP6.Core.dll、CP6.WebApi.dll 摘要分别相�
 | build-green、green-units | 构建 0 错误、317 警告。3/3。10 箱实收 100，原分区 90，通过真实预留后 60，更正后商业 70、PO 7、可用 40。反向 100 个采购单位实收 10，拒收尾段不可预留，预留 3 后可用 6。9 折 3 在第 8 个边界除不尽，两个 Owner 均拒绝，后台两次扫描跨模拟两小时无租约、应用、PO 或命令。 |
 | green-flow | 4/4。初验 80 中 70 合格，库存已收尚未应用无可用量，应用后 70，预留 30 后 40，更正排除另 5 后 35。两批 4 和 6 分别折为 40 和 60，第二批作废 10 后验收 30 和 40，PO 7。隔离 HTTP 按大写行号查原件，核对错误范围、错误依据版、更正后旧投影、撤权同形。事务前注入两次故障，15、30 秒退避，沿用一份租约，完成后退出扫描，更正后重入。 |
 | role、catalog | 3/3 和 2/2。普通成员从身份锁前到应用、查回和逐行交接，撤组后无权。迁移前后旧实收及许可摘要相同，索引有效。按动词和模板登记 GET。实际打包迁移与 Core 目录、身份依赖目录均通过。在派工基线上验证，未包含接合后的其他迁移。 |
-| prior、stock | 3/3 和 3/3。首期 commercial_first、stock_first_http 和乙段 bad_item_backoff。另跑 Wp1046_ordinary_reservation、Wp1064_history_cut、Wp1064_P80_later_first，含撤回、两次真实跨库位移动、历史池失权和后版先到恢复。新单位的预留正反均实跑，异单位消耗与移动只核代码路径，未作该组合实测。 |
+| prior、stock | 3/3 和 3/3。首期 commercial_first、stock_first_http 和乙段 bad_item_backoff。另跑 Wp1046_ordinary_reservation、Wp1064_history_cut、Wp1064_P80_later_first，含撤回、两次真实跨库位移动、历史池失权和后版先到恢复。丙段首轮的异单位预留只测了整箱边界。该轮消耗和移动实测使用相同单位，零头组合另见下方 R1。 |
 | 页面首轮 | web-red 限定本轮新增 6 例，均失败。web-green 验收组件 142/142，webtype-green 退出 0。模拟传输与浏览器并发，保留首期真实服务端样本。没有重新进行真实浏览器双窗口测试。 |
 | 补充缺证探针 | build-red-proof 只加用例，0 错误、240 警告，业务程序集与 build-green 一致。red-proof 只隐藏库存执行与两份 Use 的共同提交证据，旧读取从 RequireUses 抛 STOCK_QUALITY_INPUT_CONFLICT，整页失败。web-red-proof 单例原先仅显示无法识别。 |
 | build-final、green-proof | 最终十项目构建 0 错误、317 警告。仅对展示和供给处理已识别的库存证据错误，原件查询和写入仍严格拒绝。2/2，W_proof_gap 实际补链、隐藏证据、恢复原件，另复测受影响的 commercial_first。前者在恢复后再次查到同一个应用和 70 的可用量。 |
@@ -521,3 +523,18 @@ build-green2 与 build-tests 的 CP6.Core.dll、CP6.WebApi.dll 摘要分别相�
 后端成功记录合计 20 次，19 个不同用例。其中 18 个 PostgreSQL 例，1 个路由反射例。零跳过。verified-groups.json 按各组 TRX 与 summary.json 复核。build-green 的成功组在补探针前执行，build-red-proof 只更改测试。最终后端差异限于 GoodsReceiptAcceptanceV1.Read.cs 的库存缺证展示与 GoodsReceiptAcceptanceV1.Inbox.cs 的观察原件判定。green-proof 覆盖改动路径及原商业先行观察。其他路径按变更影响复用本轮结果，未把全部组写成最终程序集重跑。业务变更、测试与迁移清单见本卡 Git 差异。
 
 实测走隔离真实实收、签发、GR、PO、库存应用、预留、供给读取与 HTTP 处理。到货来源、采购初始原件、单位比例、更正依据、技术资料、专业人员资格、非质量限制和需求来源由隔离夹具提供。拦截器仅用于安排时序、失败、共同提交证据短暂不可见及丢应答。未接真实生产来源、执行全量回归、普通 Actions、部署或真实库迁移。本轮只提交派工基线上的更改。运行中本地 origin/main 新增 20270108100000_QuoteAcceptanceCorrectionV1，与本卡共同追加身份目录末尾。接合时保留两条迁移并在接合结果复验目录。
+
+### WP07-07v 丙段返工 R1
+
+证据在 D:/CP6-test-artifacts/WP07-07/v-20261230T030206Z/。开工头为 4562ee4a6a2ed6060f081c2de723d9b98084d8fa。DEV-2 仅用 55471–55479 端口的隔离 PostgreSQL 18，逐步经 heavy-guard，十项目 Release /m:2，测试复用该步程序集，按 --no-build、--jobs 1 串行执行。筛选见 filters.json，原件见各组 results/p001.trx、summary.json 及页面日志。
+
+| 检查 | 实测 |
+| --- | --- |
+| build-red、red、web-red | 构建 0 错误、317 警告。新增 [5 条数据库用例](../../../../CP6.Tests/Erp/GoodsReceiptPartialBoxPostgreSqlTests.cs)均失败。预留 15 件和分段移动被整数校验拒绝，12 件取 10 件在精确除法处被拒。旧租约过期后没有应用，商业受阻未标批次。页面新例找不到批次提示。 |
+| build-green、green | 构建 0 错误、317 警告。5/5，无跳过。10 箱 100 件，末箱拒收。跨界 [85,95) 被拒，可用仍为 90。[0,15) 和 [15,18) 各自登记为 [0,2) 和 [1,2) 箱，可用剩 72。消耗 [23,36) 后实物 87，已占 18。撤回影响含两条预留、消耗和质量应用，再申请原段及第二箱剩余段均被拒。 |
+| 同组其他断言 | 12 件一箱预留 10 件成功，可用剩 2。一次移动 [1,4) 和 [6,10)，合计移动 7 件，检验用途只记 [0,1) 一次。预留、消耗和移动均由另一连接按原命令回读，与 IQC、质量政策两份用途证据核对。两批分界只有第二批不精确，库存未收件时仍能识别。模拟缓存租约过期，下一次扫描内补领，累计两次领租、一条应用、一条 PO 投影、一条命令。 |
+| web-green | [验收组件](../../../../cp6.web/src/views/pur/GoodsReceiptAcceptance.spec.ts)定向 2/2，其他 142 条未选。对照库存已收到与尚未收到，检查大写批次编号、错码、不可应用和操作建议。 |
+| regression-units | 4/4。Wp0707_W_boxes、Wp0707_W_smaller、Wp0707_W_inexact、Wp0707_W_completed。覆盖整箱预留和更正、100 件折 10 箱、八位除不尽时两个应用均拒绝、未过期租约沿用和完成后退出扫描。 |
+| regression-stock | 2/2。Wp1046_ordinary_reservation 包含同单位预留、消耗、限制和撤回。Wp1064_history_cut 包含普通移动及同根历史库位读权。 |
+
+本轮绿态后端 11 个不同用例，无跳过。verified-groups.json 核过 TRX 与汇总。真实路径包括隔离库实收、签发、质量应用、普通库存操作、使用证据及原结果读取。外部到货、采购初始资料、单位比例、需求、非质量限制、移动授权及专业资格由夹具提供。租约测试通过拦截器模拟首次写入失败和到期，页面使用模拟传输。同单位及连续量的额外换算断言直接调用换算方法。未单独实跑异单位分配、拣配、发运或连续量完整业务流程，未做真实浏览器联调和全量回归。本轮未改表、迁移、权限动作或路由。

@@ -4,6 +4,7 @@ import { canonicalGrId, type GrProviderView } from './goodsReceiptProvider'
 export interface AcceptanceLine {
   partId: string; effective: string; unit: string; taskId: string | null; decisionId: string | null
   professional: string; stock: string; accepted: string | null; rejected: string | null; hold: string | null; pending: string | null
+  conversionError?: 'UNIT_NOT_EXACT' | null
 }
 export interface AcceptanceView {
   receiptId: string; requiredScope: string; projectedScope: string | null; scopeTag: string; tag: string; heads: string
@@ -87,6 +88,8 @@ export function validView(value: unknown, original: GrProviderView): value is Ac
     if (!object(line) || !part || !amount || !eight.test(text(line, 'effective')) ||
       line.effective !== amount.effectiveQuantity || !text(line, 'unit') || line.unit !== amount.coordinateUnit?.id ||
       !professional.includes(text(line, 'professional')) || !stockCode.test(text(line, 'stock')) || line.stock === 'MIXED' ||
+      (line.conversionError != null && (state !== 'UNIT_NOT_EXACT' || line.professional !== 'DECIDED' ||
+        text(line, 'conversionError') !== 'UNIT_NOT_EXACT')) ||
       (value.available != null && !['APPLIED', 'APPLIED_WITH_NONCURRENT_SUBJECTS'].includes(text(line, 'stock'))) ||
       (line.taskId != null && !uuid(line, 'taskId')) || (line.decisionId != null && !uuid(line, 'decisionId')) ||
       (!!line.taskId !== !!line.decisionId) || (line.professional === 'DECIDED' && !line.decisionId) ||

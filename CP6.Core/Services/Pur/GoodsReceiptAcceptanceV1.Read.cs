@@ -14,7 +14,7 @@ public sealed partial class GoodsReceiptAcceptanceV1
 
     private sealed record Inspection(GoodsReceiptViewV1 Receipt, GrInspectionOriginalV1[] Originals,
         GrAcceptanceSourceV1[] Sources, string Heads, string Ingress, string State, GrAcceptanceFactV1? Projected,
-        PoAcceptanceSnapshotV1? Order, bool Complete)
+        PoAcceptanceSnapshotV1? Order, bool Complete, HashSet<Guid> Inexact)
     {
         internal bool Applied => State == "APPLIED";
     }
@@ -47,10 +47,13 @@ public sealed partial class GoodsReceiptAcceptanceV1
                 ? "REASSESS" : "PENDING" :
             ingress != "RECEIVED" ? ingress :
             projected != null && projected.ScopeTag == receipt.ScopeTag && projected.Heads == heads
-            ? "APPLIED" : required.Count == 0 ? "EMPTY_SCOPE" :
-            active.Any(o => !StockIqcScaleV1.For(o.Task, receipt.Amounts.Single(a => a.PartId == o.Task.Part))
-                .CanPartition(o.Task, o.Decision)) ? "UNIT_NOT_EXACT" : "READY";
-        return new(receipt, active, sources, heads, ingress, state, projected, order, complete);
+            ? "APPLIED" : required.Count == 0 ? "EMPTY_SCOPE" : "READY";
+        // 商业可能先收到决定。按原叶保留换算失败的批次，不改写库存收件状态。
+        HashSet<Guid> inexact = state == "READY" ? active.Where(o =>
+                !StockIqcScaleV1.For(o.Task, receipt.Amounts.Single(a => a.PartId == o.Task.Part)).CanPartition(o.Task, o.Decision))
+            .Select(o => o.Task.Part).ToHashSet() : [];
+        if (inexact.Count > 0) state = "UNIT_NOT_EXACT";
+        return new(receipt, active, sources, heads, ingress, state, projected, order, complete, inexact);
     }
 
     public Task<GrAcceptanceViewV1> ReadAsync(Guid id, CancellationToken ct) =>
@@ -89,7 +92,8 @@ public sealed partial class GoodsReceiptAcceptanceV1
             var professional = original?.State ?? (Quantity(amount.EffectiveQuantity) == 0 ? "EMPTY_SCOPE" : "PENDING");
             lines.Add(new(part.Id, amount.EffectiveQuantity, amount.CoordinateUnit.Id, original?.Task.Id,
                 original?.Decision.Reference.Id, professional, stock.State,
-                line?.Accepted, line?.Rejected, line?.Hold, line?.Pending));
+                line?.Accepted, line?.Rejected, line?.Hold, line?.Pending,
+                status.Inexact.Contains(part.Id) ? "UNIT_NOT_EXACT" : null));
         }
         var accepted = status.Applied && receipt.Amounts.Select(a => a.CoordinateUnit).Distinct().Count() == 1
             ? Fixed(lines.Sum(l => Quantity(l.Accepted))) : null;

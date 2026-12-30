@@ -99,7 +99,7 @@ internal sealed class StockIqcUseV1(CP6Context db, ScopeAuthorizationFenceV1 sco
         var effect = Ordinary(notice.Task, decision, command, use.Action);
         var physical = Local(spans);
         var guard = await iqc.FinalCurrentGuardAsync(db, reader, lease, task, effect,
-            notice.Scale.Inspection(physical), address.BusinessDigest, ct, address);
+            notice.Scale.InspectionForUse(notice.Task, physical), address.BusinessDigest, ct, address);
         if (guard.Decision != decision.Reference) throw Blocked();
         var cut = await StockCommittedCutV1.Capture(db, ct);
         var pools = await store.Pools(root, cut, ct);

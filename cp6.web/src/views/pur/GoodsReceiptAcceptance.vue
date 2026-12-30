@@ -27,6 +27,9 @@
         <div><dt>{{ t('当前可用') }}</dt><dd>{{ view.available ?? t('未知') }} {{ view.available ? view.lines[0]?.unit : '' }}</dd></div>
       </dl>
       <p v-if="view.available == null" class="explanation">{{ t(availabilityReason(view)) }}</p>
+      <p v-for="line in blockedConversions" :key="line.partId" data-test="conversion-error" class="explanation">
+        {{ t('收货批次') }} {{ line.partId }} · {{ t('单位换算除不尽，请撤回后按能除尽的边界重新判定，或作废该批') }}
+      </p>
       <p v-if="view.commercial === 'PENDING'">{{ t(view.professional === 'DECIDED' ? '等待采购收到完整检验决定' : '等待各批次完成检验') }}</p>
       <p>{{ t('所需范围版本') }} {{ view.requiredScope }} · {{ t('已投影版本') }} {{ view.projectedScope ?? '—' }}
         · {{ t('订单验收') }} {{ label(view.po) }} {{ view.poAccepted ?? '' }}</p>
@@ -75,6 +78,8 @@ const settled = shallowRef<{ request: AcceptanceIntent; result?: AcceptanceResul
 const sameTarget = computed(() => !props.receipt || !pending.value ||
   canonicalGrId(props.receipt.id) === canonicalGrId(pending.value.receiptId))
 const view = shallowRef<AcceptanceView>()
+const blockedConversions = computed(() => view.value?.lines.filter(line =>
+  line.conversionError === 'UNIT_NOT_EXACT' || line.stock === 'UNIT_NOT_EXACT') ?? [])
 const notice = ref('')
 const states: Record<string, string> = {
   PENDING: '待处理', MIXED: '各叶状态不同', READY: '待应用', DECIDED: '已决定', WITHDRAWN: '已撤回',
