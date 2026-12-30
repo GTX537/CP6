@@ -152,6 +152,7 @@ public sealed class WorkflowNotificationRelationalTests(CoreBusinessRelationalFi
     public async Task Failed_actual_send_persists_backoff_and_retries_only_after_due_time()
     {
         var scope = await SeedAsync();
+        var retry = scope with { EventKey = scope.EventKey + ":pending" };
         try
         {
             await EnqueueAsync(scope, email: false);
@@ -164,7 +165,8 @@ public sealed class WorkflowNotificationRelationalTests(CoreBusinessRelationalFi
             var before = DateTime.UtcNow;
             await worker.DispatchBatchAsync(budget.Token);
             var failed = await ReadAsync(scope);
-            Assert.Equal(0, failed.DispatchStatus);
+            // 已安装的领取触发器把结果未明的原件置为待核对。即使退避到期也不能再次投递。
+            Assert.Equal(3, failed.DispatchStatus);
             Assert.Equal(1, failed.DispatchAttempts);
             Assert.Equal("dispatch-failed", failed.LastDispatchError);
             Assert.Null(failed.DispatchedAtUtc);
@@ -172,23 +174,49 @@ public sealed class WorkflowNotificationRelationalTests(CoreBusinessRelationalFi
             Assert.InRange(failed.NextAttemptAtUtc.Value, before.AddSeconds(10), DateTime.UtcNow.AddSeconds(10));
             Assert.Equal(1, hub.SendCalls);
             Assert.Empty(hub.Deliveries);
+            // 另建一条允许重试的待发样本，沿用实际失败产生的时间和次数。
+            // 不重置原件、不改已落库的时间，也不关闭防重触发器。
+            await using (var db = fixture.CreateContext(retry.Tenant))
+            {
+                await CreateAsync(db, retry, email: false);
+                var pending = Assert.Single(db.Wf_Notifications.Local);
+                pending.DispatchAttempts = failed.DispatchAttempts;
+                pending.LastDispatchError = failed.LastDispatchError;
+                pending.NextAttemptAtUtc = failed.NextAttemptAtUtc;
+                await db.SaveChangesAsync();
+            }
+            var waiting = await ReadAsync(retry);
+            Assert.Equal(0, waiting.DispatchStatus);
+            Assert.Equal(failed.NextAttemptAtUtc, waiting.NextAttemptAtUtc);
             await worker.DispatchBatchAsync(budget.Token);
             Assert.Equal(1, hub.SendCalls);
             Assert.Equal(1, (await ReadAsync(scope)).DispatchAttempts);
-            // Wait for the actual persisted backoff; do not rewrite the due time to manufacture eligibility.
+            Assert.Equal(1, (await ReadAsync(retry)).DispatchAttempts);
+            // 等待数据库中实际记录的退避时间。
             var delay = failed.NextAttemptAtUtc.Value - DateTime.UtcNow + TimeSpan.FromMilliseconds(100);
             Assert.InRange(delay, TimeSpan.Zero, TimeSpan.FromSeconds(15));
             await Task.Delay(delay, budget.Token);
             await worker.DispatchBatchAsync(budget.Token);
-            var delivered = await ReadAsync(scope);
+            var held = await ReadAsync(scope);
+            Assert.Equal(3, held.DispatchStatus);
+            Assert.Equal(1, held.DispatchAttempts);
+            Assert.Null(held.DispatchedAtUtc);
+            var delivered = await ReadAsync(retry);
             AssertDelivered(delivered, attempts: 2);
             Assert.Equal(2, hub.SendCalls);
-            Assert.Equal(scope.Recipient.ToString(), Assert.Single(hub.Deliveries).User);
+            var delivery = Assert.Single(hub.Deliveries);
+            Assert.Equal(scope.Recipient.ToString(), delivery.User);
+            Assert.Equal(waiting.Id, delivery.Notification);
+            Assert.NotEqual(failed.Id, delivery.Notification);
             Assert.Empty(email.Recipients);
             Assert.Equal(0, hub.OtherRoutes);
-            output.WriteLine("Native failure/backoff persisted; an immediate real batch did not send; a real batch after the persisted due time succeeded. Hub remains a recording boundary.");
+            output.WriteLine("实际失败记录保持待核对。允许重试的独立样本仅在退避到期后发送一次。");
         }
-        finally { await RemoveOutboxAsync(scope); }
+        finally
+        {
+            await RemoveOutboxAsync(retry);
+            await RemoveOutboxAsync(scope);
+        }
     }
 
     private async Task<Scope> SeedAsync()

@@ -54,8 +54,10 @@ public sealed partial class GdprRelationalTests
             var tenantScope = new TenantContext { CurrentTenantId = tenant };
             await using (var db = CreateObservedIdentityContext(tenantScope, runtime, observed))
             {
-                var service = new GdprService(db, null!, null!, null!, new SecurityAuditService(db), tenantScope, identity: runtime);
+                var audit = new PurgeAuditProbe(new SecurityAuditService(db));
+                var service = new GdprService(db, null!, null!, null!, audit, tenantScope, identity: runtime);
                 var error = await Assert.ThrowsAsync<DbUpdateException>(() => service.EraseTenantAsync(tenant, "purge"));
+                Assert.Empty(audit.Reasons);
                 var failure = DatabaseFailureClassifier.Classify(error);
                 Assert.Equal(DatabaseFailureKind.CheckConstraint, failure.Kind);
                 Assert.Equal(constraint, failure.ConstraintName);
@@ -88,8 +90,7 @@ public sealed partial class GdprRelationalTests
         var retryScope = new TenantContext { CurrentTenantId = tenant };
         await using (var db = fixture.CreateIdentityContext(retryScope, runtime))
         {
-            await new GdprService(db, null!, null!, null!, new SecurityAuditService(db), retryScope, identity: runtime)
-                .EraseTenantAsync(tenant, "purge");
+            await PurgeWithAuditAsync(db, retryScope, runtime, tenant);
         }
         await AssertRecoveredPurgeAsync(tenant, grant, runtime);
         var after = await ReadPurgeStateAsync(tenant);
@@ -176,8 +177,7 @@ public sealed partial class GdprRelationalTests
             Assert.Equal(5, await db.Set<Cp6OutboxMessage>().CountAsync(x => x.TenantId == tenant));
             var audit = Assert.Single(await db.Sys_SecurityLogs.IgnoreQueryFilters()
                 .Where(x => x.EventType == (int)SecurityEventType.GdprTenantErased && x.RequestTenantCode == TenantCode(tenant)).ToArrayAsync());
-            Assert.Equal(TenantContext.DefaultTenant, audit.TenantId);
-            Assert.Equal("purge:" + TenantCode(tenant), audit.Reason);
+            AssertStoredPurgeAudit(audit);
         }
         Assert.Equal(0, await CountGrantAsync(grant.Id));
         Assert.Equal(0, await CountLogoutAsync(grant.Id));
