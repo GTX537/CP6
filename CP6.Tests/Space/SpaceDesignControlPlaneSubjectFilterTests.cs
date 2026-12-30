@@ -37,6 +37,8 @@ public sealed class SpaceDesignControlPlaneSubjectFilterTests
             (typeof(SpacePublicationController), nameof(SpacePublicationController.Seal), "PublicationSeal"),
             (typeof(SpacePublicationController), nameof(SpacePublicationController.Original), "PublicationOriginal"),
             (typeof(SpacePublicationController), nameof(SpacePublicationController.Lookup), "PublicationOperation"),
+            (typeof(SpacePublicationController), nameof(SpacePublicationController.PrepareDelivery), "PrepareDelivery"),
+            (typeof(SpacePublicationController), nameof(SpacePublicationController.Delivery), "Delivery"),
             (typeof(SpaceDesignV1Controller),
                 nameof(SpaceDesignV1Controller.GetScene), "Draft"),
             (typeof(SpaceDesignV1Controller),
@@ -119,6 +121,8 @@ public sealed class SpaceDesignControlPlaneSubjectFilterTests
     [InlineData(nameof(SpacePublicationController.Seal))]
     [InlineData(nameof(SpacePublicationController.Lookup))]
     [InlineData(nameof(SpacePublicationController.Original))]
+    [InlineData(nameof(SpacePublicationController.PrepareDelivery))]
+    [InlineData(nameof(SpacePublicationController.Delivery))]
     public async Task SpacePubHttp_external_subject_denied_before_binding_even_if_audit_fails(string method)
     {
         var filter = new SpaceDesignControlPlaneSubjectFilter(

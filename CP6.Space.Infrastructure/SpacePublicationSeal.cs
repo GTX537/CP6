@@ -43,10 +43,10 @@ public sealed partial class SpacePublicationFreezeService
         }, recoveryAction: error.Message == "REQUEST_CONTENT_CONFLICT" ? "lookup-original" : "restart-preview")
     };
 
-    private static void CheckKey(string key)
+    private static void CheckKey(string key, Func<SpaceProblemException>? invalid = null)
     {
         if (string.IsNullOrEmpty(key) || key.Contains('\0') || key.EnumerateRunes().Count() > 80)
-            throw SealInvalid();
+            throw invalid?.Invoke() ?? SealInvalid();
     }
 
     public Task<PublicationSealResult> LookupAsync(string operationKind, string targetKey, string operationKey,

@@ -91,7 +91,34 @@ public sealed class SpacePublicationController(SpacePublicationFreezeService ser
     [RequirePermission("space", "model:read", HideDeniedResource = true)]
     public Task<IActionResult> Lookup([FromQuery] string operationKind, [FromQuery] string targetKey,
         [FromQuery] string operationKey, CancellationToken ct) =>
-        Respond(() => service.LookupAsync(operationKind, targetKey, operationKey, ct));
+        operationKind == "SOURCE_DELIVER"
+            ? RespondDelivery(() => service.LookupDeliveryAsync(targetKey, operationKey, ct))
+            : Respond(() => service.LookupAsync(operationKind, targetKey, operationKey, ct));
+
+    // 已登记的原请求只需当前读权。新登记在服务内另核两项写权，等待授权不能答复已激活。
+    [HttpPost("publications/{id:guid}/deliveries")]
+    [RequirePermission("space", "model:read", HideDeniedResource = true)]
+    public Task<IActionResult> PrepareDelivery(Guid id, [FromBody] PublicationDeliveryRequest request,
+        CancellationToken ct) => RespondDelivery(() =>
+        {
+            var values = Request.Headers["Idempotency-Key"];
+            return service.PrepareDeliveryAsync(id, values.Count == 1 ? values[0]! : "", request, ct);
+        });
+
+    [HttpGet("deliveries/{id:guid}")]
+    [RequirePermission("space", "model:read", HideDeniedResource = true)]
+    public Task<IActionResult> Delivery(Guid id, CancellationToken ct) => RespondDelivery(() => service.DeliveryAsync(id, ct));
+
+    private Task<IActionResult> RespondDelivery(Func<Task<PublicationDeliveryResult>> operation)
+    {
+        // 问题详情中间件会清除响应头，原件和拒绝都不得缓存。
+        Response.OnStarting(() =>
+        {
+            Response.Headers.CacheControl = "no-store";
+            return Task.CompletedTask;
+        });
+        return Respond(operation);
+    }
 
     [HttpGet("publications/{id:guid}")]
     [RequirePermission("space", "model:read", HideDeniedResource = true)]
