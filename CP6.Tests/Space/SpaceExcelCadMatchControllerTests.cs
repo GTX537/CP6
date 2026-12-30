@@ -1,3 +1,4 @@
+using CP6.Core.Auth;
 using CP6.Space.Application;
 using CP6.Space.Contracts;
 using CP6.WebApi.Controllers.Space;
@@ -178,6 +179,25 @@ public sealed class SpaceExcelCadMatchControllerTests
 
         Assert.Same(response, result);
         apply.VerifyAll();
+    }
+
+    [Fact]
+    public void Get_confirmation_hides_unreadable_objects_like_the_review_lookup()
+    {
+        static string[] Disclosure(string name)
+        {
+            var method = typeof(SpaceExcelCadMatchController).GetMethod(name)!;
+            var permission = Assert.IsType<RequirePermissionAttribute>(
+                Assert.Single(method.GetCustomAttributes(typeof(RequirePermissionAttribute), false)));
+            Assert.True(permission.HideDeniedResource);
+            Assert.False(permission.UseProblemDetails);
+            return method.GetCustomAttributes(false).OfType<Microsoft.AspNetCore.Mvc.Filters.ExceptionFilterAttribute>()
+                .Select(filter => filter.GetType().Name).ToArray();
+        }
+
+        Assert.Equal(["ImportDisclosureAttribute"], Disclosure(nameof(SpaceExcelCadMatchController.GetConfirmation)));
+        Assert.Equal(Disclosure(nameof(SpaceExcelCadMatchController.LookupReview)),
+            Disclosure(nameof(SpaceExcelCadMatchController.GetConfirmation)));
     }
 
     [Fact]

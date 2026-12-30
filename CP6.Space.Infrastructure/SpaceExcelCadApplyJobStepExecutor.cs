@@ -1574,25 +1574,14 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
         var source = await context.Sources.AsNoTracking().Where(item => item.Id == input.Payload.ExcelSourceId)
             .Select(item => new { item.State, item.ImportedCommandBatchId })
             .SingleOrDefaultAsync(cancellationToken);
-        if (batch.ModelVersionId != input.Payload.ModelVersionId ||
-            batch.FloorLogicalId != input.Payload.FloorLogicalId ||
-            batch.ClientInstanceId != input.Payload.ClientInstanceId ||
-            batch.LeaseId != input.Payload.LeaseId ||
-            batch.ExpectedFloorRevision != input.Payload.ExpectedFloorRevision ||
-            batch.ExpectedContentRevision != input.Payload.ExpectedContentRevision ||
-            batch.ChangesetSha256 != planSha256 ||
-            !batch.RequestHash.Equals(planSha256, StringComparison.Ordinal) ||
-            batch.ResponseJson is null ||
-            batch.ResultFloorRevision != input.Payload.ExpectedFloorRevision + 1 ||
-            batch.ResultVersionContentRevision !=
-                input.Payload.ExpectedContentRevision + 1 ||
+        if (!SpaceExcelCadApplyProof.BatchMatches(batch, input.Payload, planSha256) ||
             source is null || source.State != SpaceSourceState.Imported ||
             source.ImportedCommandBatchId != input.Payload.CommandBatchId)
         {
             throw Invalid("The deterministic Apply command batch conflicts with stored state.");
         }
         var result = Deserialize<SpaceExcelCadApplyResultV1>(
-            batch.ResponseJson,
+            batch.ResponseJson!,
             "The stored Apply command batch response is invalid.");
         ValidateResult(input, result, planSha256);
         return result;
@@ -1604,24 +1593,9 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
         string planSha256)
     {
         if (result.SchemaVersion != SpaceExcelCadApplyVersions.SchemaVersion ||
-            result.MatchJobId != input.Payload.MatchJobId ||
-            result.ApplyJobId != input.Job.Id ||
-            result.ArtifactId != input.Payload.ArtifactId ||
-            result.ArtifactPayloadSha256 !=
-                input.Payload.ArtifactPayloadSha256 ||
-            result.ModelVersionId != input.Payload.ModelVersionId ||
-            result.ExcelSourceId != input.Payload.ExcelSourceId ||
-            result.FloorLogicalId != input.Payload.FloorLogicalId ||
-            result.CommandBatchId != input.Payload.CommandBatchId ||
-            result.ExpectedFloorRevision != input.Payload.ExpectedFloorRevision ||
-            result.ResultFloorRevision != input.Payload.ExpectedFloorRevision + 1 ||
-            result.ExpectedContentRevision !=
-                input.Payload.ExpectedContentRevision ||
-            result.ResultContentRevision !=
-                input.Payload.ExpectedContentRevision + 1 ||
+            !SpaceExcelCadApplyProof.ResultMatches(result, input.Payload, input.Job.Id) ||
             !result.ApplyPlanSha256.Equals(planSha256, StringComparison.Ordinal) ||
-            !SpaceExcelCadApplyService.IsSha256(result.HistorySha256) ||
-            result.HistoryCommandCount <= 0)
+            !SpaceExcelCadApplyProof.HasSealedHistory(result))
         {
             throw Invalid("The stored Apply result does not match its frozen input.");
         }
