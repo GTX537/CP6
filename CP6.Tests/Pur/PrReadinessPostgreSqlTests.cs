@@ -16,6 +16,57 @@ namespace CP6.Tests.Erp;
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     [CurrentPermissionPostgresFact]
+    public async Task WP07_02z_manual_readiness_distinguishes_reader_visibility_from_stale_registration()
+    {
+        await using var h = await Seed();
+        var f = await ConfigurePr(h);
+        var buyer = Guid.NewGuid();
+        var otherPolicy = Guid.NewGuid();
+        h.Db.Sys_Users.Add(new() { Id = buyer, UserName = "readiness-buyer", RoleId = 72 });
+        h.Db.Sys_RoleDataScopes.Add(new() { RoleId = 72, ResourceKey = "pur-pr", ScopeType = 5 });
+        await h.Db.SaveChangesAsync();
+        var db = h.Db.Database;
+        Assert.Equal(1, await db.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_main_owner_v1.pr_access
+            SELECT tenant_id,{buyer},legal,site,{otherPolicy},revision,requester,department,
+                   business_date,valid_until,can_read,false,false
+            FROM cp6_main_owner_v1.pr_access WHERE tenant_id={h.Tenant} AND subject={h.User}
+            """));
+        var saved = await f.Owner.CreateManual(Element(f.Manual with { Lines = [f.Manual.Lines[0]] }), default);
+        var pr = saved.GetProperty("resource").GetProperty("id").GetGuid();
+
+        async Task<string[]> SourceIssues(Guid reader)
+        {
+            var http = new DefaultHttpContext { User = CurrentPermissionContextTests.Principal(reader, h.Tenant) };
+            var owner = PrOwner(h with { User = reader, Http = http }, h.Db, f.Participant);
+            var view = await owner.ReadReadiness(pr, "", default);
+            Assert.False(view.GetProperty("canSubmit").GetBoolean());
+            foreach (var id in new[] { f.Policy, otherPolicy, f.Option })
+                Assert.DoesNotContain(id.ToString("D"), view.GetRawText(), StringComparison.OrdinalIgnoreCase);
+            return view.GetProperty("lines")[0].GetProperty("blockers").EnumerateArray()
+                .Select(code => code.GetString()!).Where(code => code.StartsWith("SOURCE_", StringComparison.Ordinal)).ToArray();
+        }
+
+        // 两人看到同一张申请，申请人的来源始终有效，直到最后一步才使登记失效。
+        var applicantIssues = await SourceIssues(h.User);
+        var buyerIssues = await SourceIssues(buyer);
+        Assert.Equal(1, await db.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_main_owner_v1.pr_manual_options SET disclose_value=false
+            WHERE tenant_id={h.Tenant} AND policy_id={f.Policy} AND option_id={f.Option}
+            """));
+        var hiddenIssues = await SourceIssues(h.User);
+        Assert.Equal(1, await db.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_main_owner_v1.pr_manual_options SET disclose_value=true,availability='STALE'
+            WHERE tenant_id={h.Tenant} AND policy_id={f.Policy} AND option_id={f.Option}
+            """));
+        var staleIssues = await SourceIssues(h.User);
+        Assert.Empty(applicantIssues);
+        Assert.Equal(new[] { "SOURCE_UNREGISTERED" }, staleIssues);
+        Assert.Equal(new[] { "SOURCE_VERIFICATION_RESTRICTED" }, buyerIssues);
+        Assert.Equal(buyerIssues, hiddenIssues);
+    }
+
+    [CurrentPermissionPostgresFact]
     public async Task WP07_02a_current_revision_accounts_for_whole_leaves_and_hides_unreadable_requests()
     {
         await using var h = await Seed();

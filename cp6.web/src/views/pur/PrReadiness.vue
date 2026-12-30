@@ -131,6 +131,7 @@ const reasons: Record<string, string> = {
   TECHNICAL_BASIS_BLOCKED: '技术依据已阻断，请联系技术负责人。', TECHNICAL_BASIS_MISSING: '缺少技术依据，请补齐本物料和用途的依据。',
   DATE_UNKNOWN: '交期约束未知，请核实要求日期。', SUPPLY_BASIS_MISSING: '缺少供应依据，请核实供应来源。',
   SUPPLY_BASIS_UNVERIFIED: '建议供应商尚无已核实的供应依据。',
+  SOURCE_VERIFICATION_RESTRICTED: '以你当前的权限无法核实来源，请由申请人或有权限的人核对',
   SOURCE_UNREGISTERED: '来源未登记或登记已失效，请核实当前来源。', SOURCE_VERSION_CHANGED: '来源版本已变更，请核对原始分配。',
   SHARE_INCONSISTENT: '份额记录不一致，数量未知，请核对来源分配。', SHARE_UNKNOWN: '份额去向未知，请核对原转换结果。',
   SHARE_RETURNED: '含已返还的份额。', SHARE_BLOCKED: '含已阻断的份额。', SHARE_IN_USE: '含已占用或已转单的份额。',

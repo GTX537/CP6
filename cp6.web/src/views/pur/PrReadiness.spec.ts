@@ -55,6 +55,20 @@ beforeEach(() => {
 })
 
 describe('登记采购申请只读核对', () => {
+  it('人工来源核实受限时提示由有权限的人核对，不误报登记失效', async () => {
+    const report = sample()
+    report.sourceKind = 'MANUAL'
+    report.lines[0]!.blockers = ['SOURCE_VERIFICATION_RESTRICTED']
+    api.get.mockResolvedValueOnce(report)
+    const { page } = open()
+    await flushPromises()
+    const panel = page.get('[aria-label="申请修订与份额"]')
+    expect(panel.text()).toContain('以你当前的权限无法核实来源，请由申请人或有权限的人核对')
+    expect(panel.text()).not.toContain('来源未登记或登记已失效')
+    expect(panel.text()).toContain('尚不能送审')
+    expect(panel.findAll('button').some(button => button.text() === '送审')).toBe(false)
+  })
+
   it('按 UUID 值打开本版，显示各桶、来源、估价和逐行阻断，不触发旧申请动作', async () => {
     const { page } = open()
     await flushPromises()

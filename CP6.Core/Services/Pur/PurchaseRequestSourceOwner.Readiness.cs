@@ -150,8 +150,8 @@ public sealed partial class PurchaseRequestSourceOwner
             && shares.All(s => s.TryGetProperty("grantRef", out var r) && r.TryGetProperty("id", out var key)
                 && Guid.TryParse(key.GetString(), out var id) && seen.Add(id) && byGrant.TryGetValue(id, out var leaf)
                 && MatchesLeaf(leaf, s, row, executions[id].ToArray(), revision));
-        if (kind == "MANUAL" && consistent && !CurrentManualSource(grant, line, leaves, shares, options))
-            blockers.Add("SOURCE_UNREGISTERED");
+        if (kind == "MANUAL" && consistent && CheckManualSource(grant, line, leaves, shares, options) is { } manualIssue)
+            blockers.Add(manualIssue);
         if (!consistent) blockers.Add("SHARE_INCONSISTENT");
         else
         {
@@ -183,16 +183,23 @@ public sealed partial class PurchaseRequestSourceOwner
         };
     }
 
-    private static bool CurrentManualSource(Grant grant, PrDraftLine line, CurrentLeaf[] leaves, JsonElement[] shares, Option[] options)
+    private static string? CheckManualSource(Grant grant, PrDraftLine line, CurrentLeaf[] leaves, JsonElement[] shares, Option[] options)
     {
-        if (leaves.Length == 0 || leaves.Any(l => !SamePolicyRef(ReadRef(l.Authorization), PolicyRef(grant)))) return false;
-        return shares.All(s =>
+        if (leaves.Length == 0) return "SOURCE_UNREGISTERED";
+        // 选项只来自查看人的当前政策，不能据此推断其他政策下的登记已失效。
+        const string restricted = "SOURCE_VERIFICATION_RESTRICTED";
+        if (leaves.Any(l => !SamePolicyRef(ReadRef(l.Authorization), PolicyRef(grant)))) return restricted;
+        foreach (var share in shares)
         {
-            var reference = Parse<PrNativeRef>(s.GetProperty("conversionEvidenceRef"));
-            return options.Any(o => o.Disclosed && o.Availability == "AVAILABLE" && SamePolicyRef(reference, OptionRef(o, grant))
-                && o.Item == line.ItemKey && o.Uom == line.UomCode && o.Purpose == line.Purpose
-                && Equal(o.Technical, line.TechnicalBasis) && Equal(o.Estimate, line.Estimate) && Equal(o.Supplier, line.SuggestedSupplierRef));
-        });
+            var reference = Parse<PrNativeRef>(share.GetProperty("conversionEvidenceRef"));
+            var option = options.FirstOrDefault(o => SamePolicyRef(reference, OptionRef(o, grant)));
+            if (option is { Disclosed: false }) return restricted;
+            if (option == null || option.Availability != "AVAILABLE" || option.Item != line.ItemKey
+                || option.Uom != line.UomCode || option.Purpose != line.Purpose
+                || !Equal(option.Technical, line.TechnicalBasis) || !Equal(option.Estimate, line.Estimate)
+                || !Equal(option.Supplier, line.SuggestedSupplierRef)) return "SOURCE_UNREGISTERED";
+        }
+        return null;
     }
 
     private static bool SamePolicyRef(PrNativeRef? actual, PrNativeRef expected) =>
