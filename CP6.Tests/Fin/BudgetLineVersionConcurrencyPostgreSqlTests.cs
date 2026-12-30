@@ -1,36 +1,18 @@
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Fin;
 using CP6.Entity.DomainModels.Fin;
-using CP6.Tests.Infra;
-using Microsoft.Data.SqlClient;
+using CP6.Tests.DatabaseCompatibility;
 using Microsoft.EntityFrameworkCore;
 
 namespace CP6.Tests.Fin;
 
-/// <summary>
-/// Executable proof that BudgetVersion is the aggregate concurrency boundary:
-/// two writers changing different BudgetLine buckets still serialize on the
-/// same native SQL Server rowversion token.
-/// </summary>
-public sealed class BudgetLineVersionConcurrencySqlServerTests : IDisposable
+/// <summary>同一预算版本下不同明细也必须竞争同一版本号。</summary>
+[Collection(CoreBusinessRelationalCollection.Name)]
+public sealed class BudgetLineVersionConcurrencyPostgreSqlTests(CoreBusinessRelationalFixture fixture)
 {
-    private readonly string? _connectionString;
+    private readonly Guid _tenant = Guid.NewGuid();
 
-    public BudgetLineVersionConcurrencySqlServerTests()
-    {
-        var configured = Environment.GetEnvironmentVariable(SqlServerFactAttribute.EnvVar);
-        if (string.IsNullOrWhiteSpace(configured)) return;
-
-        _connectionString = new SqlConnectionStringBuilder(configured)
-        {
-            InitialCatalog = $"CP6Test_FinBudget_{Guid.NewGuid():N}",
-        }.ConnectionString;
-
-        using var context = NewContext();
-        context.Database.EnsureCreated();
-    }
-
-    [SqlServerFact]
+    [CoreBusinessFact]
     public async Task Stale_version_token_rejects_second_writer_on_a_different_line()
     {
         var (versionId, firstAccountId, secondAccountId) = await SeedAsync();
@@ -122,9 +104,33 @@ public sealed class BudgetLineVersionConcurrencySqlServerTests : IDisposable
             .AnyAsync(l => l.Id == firstLine.Id));
     }
 
+    [CoreBusinessFact]
+    public async Task Duplicate_empty_dimensions_violate_the_native_unique_index()
+    {
+        var (version, account, _) = await SeedAsync();
+        await using var db = NewContext();
+        BudgetLine CreateLine()
+        {
+            var line = new BudgetLine { VersionId = version, AccountId = account, AnnualAmount = 1200m };
+            line.NormalizeKeys();
+            return line;
+        }
+
+        db.BudgetLines.Add(CreateLine());
+        await db.SaveChangesAsync();
+        db.BudgetLines.Add(CreateLine());
+        var failure = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        var error = Assert.IsType<Npgsql.PostgresException>(failure.InnerException);
+        Assert.Equal(Npgsql.PostgresErrorCodes.UniqueViolation, error.SqlState);
+        Assert.Equal("UX_Fin_BudgetLine_Dim", error.ConstraintName);
+        await using var check = NewContext();
+        Assert.Single(await check.BudgetLines.Where(l => l.VersionId == version).ToListAsync());
+    }
+
     private async Task<(Guid VersionId, Guid FirstAccountId, Guid SecondAccountId)> SeedAsync()
     {
         await using var context = NewContext();
+        context.Sys_Tenants.Add(new() { Id = _tenant, TenantCode = "budget-" + _tenant.ToString("N"), TenantName = "预算并发测试" });
         var budgetId = Guid.NewGuid();
         var budget = new Budget
         {
@@ -162,23 +168,8 @@ public sealed class BudgetLineVersionConcurrencySqlServerTests : IDisposable
 
     private CP6Context NewContext()
     {
-        var options = new DbContextOptionsBuilder<CP6Context>()
-            .UseSqlServer(_connectionString!)
-            .Options;
-        return new CP6Context(options);
-    }
-
-    public void Dispose()
-    {
-        if (_connectionString == null) return;
-        try
-        {
-            using var context = NewContext();
-            context.Database.EnsureDeleted();
-        }
-        catch
-        {
-            // Cleanup must not hide the concurrency assertion result.
-        }
+        var db = fixture.CreateContext(_tenant);
+        Assert.True(db.Database.IsNpgsql());
+        return db;
     }
 }

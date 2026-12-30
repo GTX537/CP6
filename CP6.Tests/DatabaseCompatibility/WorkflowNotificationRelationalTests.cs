@@ -318,9 +318,8 @@ public sealed class WorkflowNotificationRelationalTests(CoreBusinessRelationalFi
         {
             PhysicalConnections.Enqueue(connection switch
             {
-                Microsoft.Data.SqlClient.SqlConnection sql => "SqlServer:" + sql.ClientConnectionId,
                 Npgsql.NpgsqlConnection pg => "PostgreSql:" + pg.ProcessID,
-                _ => throw new InvalidOperationException("A native provider connection is required.")
+                _ => throw new InvalidOperationException("并发通知测试要求使用 PostgreSQL 连接。")
             });
             var count = Interlocked.Increment(ref arrivals);
             Assert.InRange(count, 1, 2);

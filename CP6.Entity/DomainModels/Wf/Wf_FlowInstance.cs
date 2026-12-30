@@ -41,7 +41,6 @@ public class Wf_FlowInstance : BaseTenantEntity
     public int Status { get; set; }
 
     /// <summary>流程变量（表单字段值快照，条件流转取值源）</summary>
-    [Column(TypeName = "nvarchar(max)")]
     public string VarsJson { get; set; } = "{}";
 
     /// <summary>发起人 → Sys_User.Id</summary>

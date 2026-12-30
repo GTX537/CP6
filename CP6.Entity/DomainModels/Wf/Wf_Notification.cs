@@ -37,8 +37,7 @@ public class Wf_Notification : BaseTenantEntity
     [MaxLength(200)]
     public string Title { get; set; } = string.Empty;
 
-    /// <summary>通知正文（nvarchar max，富文本/Markdown 可用）</summary>
-    [Column(TypeName = "nvarchar(max)")]
+    /// <summary>通知正文，支持富文本和 Markdown。</summary>
     public string Body { get; set; } = string.Empty;
 
     /// <summary>关联流程实例 → Wf_FlowInstance.Id（可空：系统级通知无实例）</summary>
