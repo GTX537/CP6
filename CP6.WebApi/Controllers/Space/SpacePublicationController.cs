@@ -149,6 +149,8 @@ public sealed class SpacePublicationController(SpacePublicationFreezeService ser
             var result = await operation();
             if (result is PublicationSealResponse seal)
                 return StatusCode(seal.Created ? StatusCodes.Status201Created : StatusCodes.Status200OK, seal.Result);
+            if (result is PublicationDeliveryResult { NewlyQueued: true })
+                return StatusCode(StatusCodes.Status202Accepted, result);
             return Ok(result);
         }
         catch (SpaceProblemException error) when (error.StatusCode == 404)

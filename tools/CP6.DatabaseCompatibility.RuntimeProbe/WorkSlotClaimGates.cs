@@ -17,17 +17,18 @@ internal static class WorkSlotClaimGates
         await fixture.VerifyOwnerAsync();
         await using var space = Space(fixture, Guid.NewGuid(), new FixtureClock(FixtureNow));
         var available = space.Database.GetMigrations().ToArray();
-        ProbeAssert.Require(available.Length == (fixture.IsPostgreSql ? 7 : 47)
+        ProbeAssert.Require(available.Length == (fixture.IsPostgreSql ? 8 : 47)
                 && (!fixture.IsPostgreSql || available[1] == "20261216030100_SpaceWarehouseFencesV1")
                 && (!fixture.IsPostgreSql || available[2] == "20261220162000_SpaceFrozenWriteGateV1")
                 && (!fixture.IsPostgreSql || available[3] == "20261223090000_SpaceS5AuthorizationV1")
                 && (!fixture.IsPostgreSql || available[4] == "20261225010000_SpacePublicationFreezeV1")
                 && (!fixture.IsPostgreSql || available[5] == "20261226010000_SpacePublicationSealV1")
+                && (!fixture.IsPostgreSql || available[6] == "20270110110000_SpacePublicationDeliveryV1")
                 && available[0] == (fixture.IsPostgreSql
                     ? "20261002161945_PostgreSqlSpaceBaselineV1"
                     : "20260726064940_SpaceE01S01ModelVersionBaseline")
                 && available[^1] == (fixture.IsPostgreSql
-                    ? "20270110110000_SpacePublicationDeliveryV1"
+                    ? "20270113100000_SpacePublicationActivationV1"
                     : "20260827053057_SpaceV1UnifiedDraftCreation"),
             "Only the known production Space migration chain may be installed for work-slot gates.");
         var before = (await space.Database.GetAppliedMigrationsAsync()).ToArray();

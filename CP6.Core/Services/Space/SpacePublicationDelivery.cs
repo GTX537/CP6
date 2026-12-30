@@ -23,6 +23,7 @@ public sealed record PublicationDeliveryResult(Guid PublicationId, Guid TargetId
     public string TargetKey => SpacePublicationParticipant.DeliveryKey(PublicationId, TargetId);
     public string WmsAdoption => "UNKNOWN";
     public string SemanticVersion => "wms-intent-v1";
+    [JsonIgnore] public bool NewlyQueued { get; init; }
 }
 
 public sealed partial class SpacePublicationParticipant
@@ -129,8 +130,19 @@ public sealed partial class SpacePublicationParticipant
             access.RequirePhysicalSiteSourceAccess(db);
             if (actor != access.ActorId) throw Hidden();
             await RequireAsync(actor, false, t);
-            // 与设计写者同序。公共图写锁已经串行化登记，数据库唯一约束同时阻止旁路分叉。
-            if (!await db.Database.SqlQuery<bool>($"""
+            var provider = DeliveryProvider;
+            // 授权路径先取租户目标，再进入模型根。未配置来源的原登记仍只需原来的共享锁。
+            if (provider != null)
+            {
+                await new SpaceFrozenWriteGateService(db, owner).HoldRootsAsync(site, model, version, t);
+                if (!await db.Database.SqlQuery<bool>($"""
+                    SELECT EXISTS(SELECT FROM public."Space_Model" m JOIN public."Space_ModelVersion" v
+                        ON v."TenantId"=m."TenantId" AND v."ModelId"=m."Id"
+                        WHERE m."TenantId"={Tenant} AND m."SiteId"={site} AND m."Id"={model}
+                          AND v."Id"={version} AND NOT m."IsDeleted" AND NOT v."IsDeleted") AS "Value"
+                    """).SingleAsync(t)) throw Hidden();
+            }
+            else if (!await db.Database.SqlQuery<bool>($"""
                 SELECT EXISTS(SELECT FROM public."Space_Model" WHERE "TenantId"={Tenant} AND "Id"={model}
                     AND "SiteId"={site} AND NOT "IsDeleted" FOR SHARE) AS "Value"
                 """).SingleAsync(t) || !await db.Database.SqlQuery<bool>($"""
@@ -167,21 +179,41 @@ public sealed partial class SpacePublicationParticipant
                     throw Unavailable();
                 await VerifyAttemptAsync(site, model, version, source, slot, last, t);
                 if (slot.Intent != intent) throw new OrderPriceCorrectionException("SOURCE_INTENT_CONFLICT", 409);
+                if (last.State == "QUEUED") throw new OrderPriceCorrectionException("SOURCE_DELIVERY_PENDING", 409);
             }
             var bytes = DeliveryBytes(publication, request);
             var attempt = new AttemptRow(publication, target, delivery, Guid.NewGuid(), (last?.Revision ?? 0) + 1,
                 key, actor, bytes, Digest(bytes), DeliveryCanonical, "HOLD_OWNER_GATE", false);
             var result = Materialize(source, slot, attempt);
+            DeliveryMaterial? material = null;
+            DeliveryAuthorization? authorization = null;
+            // 独立批准绑定已提交的原槽和消费者操作号。首次生成的定位不能在本事务内获批。
+            if (provider != null && slot.Committed)
+            {
+                material = await BuildDeliveryMaterialAsync(site, model, version, source, result, actor, request, provider, t);
+                await RequireCurrentDeliveryAsync(material, t);
+                await HoldDeliveryHeadAsync(delivery, t);
+                var head = await Attempts().Where(x => x.Delivery == delivery).OrderByDescending(x => x.Revision)
+                    .FirstOrDefaultAsync(t);
+                if (head == null || head.Attempt != last!.Attempt || !head.Committed || head.Revision != last.Revision)
+                    throw Unavailable();
+                authorization = await ReadDeliveryApprovalAsync(material.Binding, provider, null, t);
+                if (authorization != null) result = result with { TransportState = "QUEUED", NewlyQueued = true };
+            }
+            var proof = authorization == null ? null : Encode(authorization);
+            var authorizationSha = proof == null ? null : Digest(proof);
             await db.Database.ExecuteSqlInterpolatedAsync($"""
                 INSERT INTO cp6_space_publication_v1.delivery_attempts(tenant_id,publication_id,target_id,delivery_id,
                     operation_key,attempt_id,attempt_revision,actor_id,request,request_digest)
                 VALUES({Tenant},{publication},{target},{delivery},{key},{attempt.Attempt},{attempt.Revision},
                     {actor},{bytes},{attempt.Digest})
                 """, t);
+            if (proof != null) await AppendActivationAsync(attempt, proof, authorizationSha!, t);
             await new MainOwnerOperationJournalV1(db).Store(DeliveryOwner, DeliveryContract, attempt.Attempt, actor, bytes,
                 Evidence(result), Objects(site, model, version, attempt), new { result.OperationKind, result.TargetKey,
                     result.OperationKey, result.RequestDigest, result.AttemptId, result.AttemptRevision, actor, site,
-                    model, version, publication, target, delivery, intent, source.RawSha, result.TransportState }, t);
+                    model, version, publication, target, delivery, intent, source.RawSha, result.TransportState,
+                    AuthorizationSha = authorizationSha }, t);
             access.AtCommit(async final =>
             {
                 var persisted = await Attempts().SingleOrDefaultAsync(x => x.Attempt == attempt.Attempt, final);
@@ -191,6 +223,7 @@ public sealed partial class SpacePublicationParticipant
                 var checkedResult = await VerifyAttemptAsync(site, model, version, source, fixedSlot, persisted, final, staged: true);
                 if (!Encode(Evidence(checkedResult)).AsSpan().SequenceEqual(Encode(Evidence(result)))) throw Unavailable();
                 await RequireAsync(actor, true, final, seal: true);
+                if (authorization != null) await VerifyActivationAsync(material!, authorization, provider!, final);
             });
             return result;
         }, ct);

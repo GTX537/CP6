@@ -128,13 +128,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             """;
         await db.ExecuteSqlRawAsync(grants);
         await db.MigrateAsync();
-        Assert.Equal("20270110110000_SpacePublicationDeliveryV1", (await db.GetAppliedMigrationsAsync()).Last());
+        Assert.Equal("20270113100000_SpacePublicationActivationV1", (await db.GetAppliedMigrationsAsync()).Last());
         Assert.Equal(before, await Originals());
         Assert.True(await db.SqlQueryRaw<bool>("""
             SELECT indisvalid AND indisready AND indrelid='cp6_main_owner_v1.operations'::regclass AS "Value"
             FROM pg_index WHERE indexrelid='cp6_main_owner_v1.space_delivery_history'::regclass
             """).SingleAsync());
-        foreach (var table in new[] { "deliveries", "delivery_attempts" })
+        foreach (var table in new[] { "deliveries", "delivery_attempts", "delivery_activations",
+                     "delivery_observations", "delivery_queue" })
         {
             var name = "cp6_space_publication_v1." + table;
             Assert.True(await db.SqlQuery<bool>($"""
@@ -147,6 +148,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                         WHERE p.pronamespace='cp6_space_publication_v1'::regnamespace
                         AND a.grantee IN (0,to_regrole({prefix + "_member"}))) AS "Value"
                 """).SingleAsync());
+            if (table == "delivery_queue") continue;
             foreach (var sql in new[] { "UPDATE " + name + " SET delivery_id=delivery_id", "DELETE FROM " + name,
                          "TRUNCATE " + name + " CASCADE" })
                 Assert.Equal("23514", (await Assert.ThrowsAsync<PostgresException>(() => db.ExecuteSqlRawAsync(sql))).SqlState);
