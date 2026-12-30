@@ -1,5 +1,6 @@
 using CP6.Space.Contracts;
 using CP6.Space.Domain;
+using System.Text.Json.Serialization;
 
 namespace CP6.Space.Application;
 
@@ -15,7 +16,24 @@ public sealed record SpaceExcelCadApplyJobPayload(
     Guid LeaseId,
     long ExpectedFloorRevision,
     long ExpectedContentRevision,
-    Guid CommandBatchId);
+    Guid CommandBatchId)
+{
+    // 旧作业原字节不增加空字段。三代载荷必须包含固定证据。
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SpaceExcelCadApplyPins? Pinned { get; init; }
+}
+
+public sealed record SpaceExcelCadApplyPins(
+    Guid SiteId, string MatchInputSha256, Guid ArtifactFileId, string ArtifactFileSha256,
+    string ProposalSha256, string WorkbookProjectionSha256, string EditorSnapshotSha256,
+    SpaceImportSourceV1 Excel, SpaceImportSourceV1 Cad,
+    Guid CadArtifactId, Guid CadArtifactFileId, string CadArtifactFileSha256, string PreviewSetSha256,
+    string BindingsSha256, SpaceExcelBindingAuthority? BindingAuthority,
+    IReadOnlyList<SpaceExcelCadTemplatePin> Templates);
+
+public sealed record SpaceExcelCadTemplatePin(
+    string Code, Guid AssetId, SpaceAssetScope Scope, Guid OwnerTenantId,
+    Guid VersionId, long VersionNo, string ContentHash, string DefinitionSha256);
 
 public interface ISpaceExcelCadApplyJobStepExecutor
 {

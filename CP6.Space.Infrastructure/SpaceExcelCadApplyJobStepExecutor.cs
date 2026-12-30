@@ -31,7 +31,18 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
         EnsureLease(execution.Lease);
         try
         {
-            return await ExecuteCoreAsync(execution, cancellationToken);
+            for (var attempt = 1; ; attempt++)
+            {
+                try { return await ExecuteCoreAsync(execution, cancellationToken); }
+                catch (Exception error) when (context.Database.IsNpgsql() &&
+                    DatabaseFailureClassifier.Classify(error).CanRetryTransaction)
+                {
+                    context.ChangeTracker.Clear();
+                    if (attempt >= 3)
+                        throw Failure(SpaceJobFailureKind.Transient, SpaceErrorCodes.ConcurrencyConflict,
+                            "应用时发生并发冲突，请按原作业恢复。");
+                }
+            }
         }
         catch (Exception exception) when (exception is SpaceJobProcessingException or SpaceJobLeaseLostException)
         {
@@ -73,14 +84,20 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
             cancellationToken);
         ValidateConfirmable(input);
 
+        // 已提交结果按原输入恢复。此后发生的映射、模板、绑定变化不能改变原决定。
+        var pins = input.Payload.Pinned;
+        if (pins != null && await ReadBatchReplayAsync(input, SpaceExcelCadApplyEvidence.PlanHash(input.Job.InputHash),
+                cancellationToken) is { } committed)
+            return Output(committed);
         SpaceExcelWorkbookData workbook;
-        await using (var content = await files.OpenQuarantinedReadAsync(
-                         input.ExcelFile.TenantId,
-                         input.ExcelFile.Id,
-                         input.ExcelFile.StorageKey,
-                         cancellationToken))
+        try
         {
+            await using var content = await SpaceImportPreviewService.OpenVerifiedAsync(files, input.ExcelFile, cancellationToken);
             workbook = await workbookReader.ReadAsync(content, cancellationToken);
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException)
+        {
+            throw Invalid("Excel 来源文件缺失、损坏或摘要已变化，请重新匹配。");
         }
         var profile = await LoadMappingAsync(input, cancellationToken);
         var projection = SpaceExcelCadMatching.ProjectWorkbook(profile, workbook);
@@ -113,15 +130,13 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
                 "The Match Artifact row set no longer covers the workbook rack projection exactly.");
         }
 
-        var plan = BuildStablePlan(input, profile, projection);
-        var planJson = JsonSerializer.Serialize(plan, JsonOptions);
-        var planSha256 = Hash(planJson);
-        var existing = await ReadBatchReplayAsync(
-            input,
-            planSha256,
-            cancellationToken);
-        if (existing is not null)
-            return Output(existing);
+        if (pins == null)
+        {
+            var legacyHash = Hash(JsonSerializer.Serialize(BuildStablePlan(input, profile, projection), JsonOptions));
+            var previous = await ReadBatchReplayAsync(input, legacyHash, cancellationToken);
+            return previous != null ? Output(previous) : throw Invalid(SpaceExcelCadApplyEvidence.Rematch);
+        }
+        var planSha256 = SpaceExcelCadApplyEvidence.PlanHash(input.Job.InputHash);
 
         try
         {
@@ -132,7 +147,7 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
                 input.Payload.ModelVersionId,
                 input.Payload.FloorLogicalId,
                 cancellationToken);
-            existing = await ReadBatchReplayAsync(
+            var existing = await ReadBatchReplayAsync(
                 input,
                 planSha256,
                 cancellationToken);
@@ -142,11 +157,17 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
             await write.RequireDesignAsync(input.Payload.ModelVersionId, cancellationToken);
             var editLease = await LoadActiveEditLeaseAsync(input, cancellationToken);
             if (context.Database.IsNpgsql())
+            {
                 await EnsureCurrentMatchArtifactAsync(input, cancellationToken);
+                foreach (var fileId in new[] { pins.CadArtifactFileId, pins.Cad.FileId })
+                    if (await SpaceFileReferenceLock.LoadAsync(context, input.Job.TenantId, fileId,
+                            includeDeleted: false, cancellationToken) is not { State: SpaceFileState.Clean })
+                        throw Invalid("CAD 来源文件或预览制品不可用，请重新匹配。");
+            }
             input = input with { ExcelSource = await write.LockMetadataSourceAsync(input.ExcelSource, input.ExcelFile, cancellationToken) };
             var state = await LoadWritableStateAsync(
                 input,
-                projection,
+                pins,
                 cancellationToken);
             ValidateEditorSnapshot(input, state);
             var applyRows = BuildApplyRows(input, state);
@@ -328,26 +349,17 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
         var job = await context.Jobs.AsNoTracking().SingleOrDefaultAsync(
             item => item.Id == lease.JobId,
             cancellationToken) ?? throw Missing("The Apply Job was not found.");
-        var payload = Deserialize<SpaceExcelCadApplyJobPayload>(
-            job.PayloadJson,
-            "The frozen Apply payload is invalid.");
-        if (payload.SchemaVersion !=
-                SpaceExcelCadApplyVersions.PayloadSchemaVersion ||
-            payload.ExcelSourceId != lease.SubjectId ||
-            payload.ModelVersionId == Guid.Empty ||
-            payload.MatchJobId == Guid.Empty ||
-            payload.ArtifactId == Guid.Empty ||
-            !IsSha256(payload.ArtifactPayloadSha256) ||
-            payload.FloorLogicalId == Guid.Empty ||
-            payload.ClientInstanceId == Guid.Empty ||
-            payload.LeaseId == Guid.Empty ||
-            payload.ExpectedFloorRevision < 0 ||
-            payload.ExpectedContentRevision < 0 ||
-            payload.CommandBatchId == Guid.Empty ||
-            !Hash(job.PayloadJson).Equals(lease.InputHash, StringComparison.Ordinal))
+        SpaceExcelCadApplyJobPayload payload;
+        try { payload = SpaceExcelCadApplyService.ReadOriginalPayload(job); }
+        catch (SpaceProblemException e) when (e.Code == SpaceErrorCodes.ExcelCadApplyArtifactInvalid)
         {
-            throw Invalid("The frozen Apply payload identity is invalid.");
+            throw Invalid("应用作业原载荷或输入摘要不一致，请核对原作业。");
         }
+        if (payload.ExcelSourceId != lease.SubjectId || job.InputHash != lease.InputHash)
+            throw Invalid("应用作业与领取的来源或输入摘要不一致。");
+        if (payload.Pinned == null && (payload.SchemaVersion == 1 ||
+            !await context.ElementCommandBatches.AsNoTracking().AnyAsync(x => x.Id == payload.CommandBatchId, cancellationToken)))
+            throw Invalid(SpaceExcelCadApplyEvidence.Rematch);
 
         var matchJob = await context.Jobs.AsNoTracking().SingleOrDefaultAsync(
             item => item.Id == payload.MatchJobId,
@@ -390,9 +402,18 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
         {
             throw Invalid("The authoritative Match Artifact identity is invalid.");
         }
-        var artifact = SpaceExcelCadMatchArtifact.Deserialize(
-            await ReadVerifiedTextAsync(stored.File, files, cancellationToken));
+        SpaceExcelCadMatchArtifactV1 artifact;
+        try
+        {
+            artifact = SpaceExcelCadMatchArtifact.Deserialize(
+                await ReadVerifiedTextAsync(stored.File, files, cancellationToken));
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException)
+        {
+            throw Invalid("匹配制品缺失或内容摘要已变化，请重新匹配。");
+        }
         if (artifact.TenantId != lease.TenantId ||
+            (payload.Pinned is { } pins && !SpaceExcelCadApplyEvidence.MatchesOriginal(pins, artifact, stored.File, matchJob.InputHash)) ||
             artifact.MatchJobId != payload.MatchJobId ||
             artifact.ModelVersionId != payload.ModelVersionId ||
             artifact.ExcelSourceId != payload.ExcelSourceId ||
@@ -400,7 +421,7 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
             artifact.ExpectedContentRevision != payload.ExpectedContentRevision ||
             artifact.ArtifactPayloadSha256 != payload.ArtifactPayloadSha256)
         {
-            throw Invalid("The Match Artifact does not match the frozen Apply input.");
+            throw Invalid("匹配制品与确认时固定的提案、来源或版本不一致。");
         }
 
         var sources = context.Database.IsNpgsql() ? context.Sources.AsNoTracking() : context.Sources;
@@ -436,7 +457,7 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
             source.MappingProfileId != preflightPayload.MappingProfileId ||
             source.MappingProfileVersion != preflightPayload.MappingProfileVersion)
         {
-            throw Invalid("The Excel preflight no longer matches the source chain.");
+            throw Invalid("Excel 预检、来源或映射版本与原确认不一致，请重新匹配。");
         }
         return new ImmutableInput(
             job,
@@ -477,9 +498,9 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
                 input.PreflightPayload.MappingProfileVersion,
                 cancellationToken);
         }
-        catch (SpaceProblemException)
+        catch (SpaceProblemException error) when (error.StatusCode == 404)
         {
-            throw Invalid("The pinned Excel mapping profile no longer exists.");
+            throw Invalid("固定的 Excel 映射版本不存在，请重新匹配。");
         }
         if (!profile.DefinitionHash.Equals(
                 input.PreflightPayload.MappingDefinitionHash,
@@ -488,7 +509,7 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
                 input.Artifact.Preview.MappingDefinitionSha256,
                 StringComparison.Ordinal))
         {
-            throw Invalid("The pinned Excel mapping definition changed.");
+            throw Invalid("固定的 Excel 映射定义已变化，请重新匹配。");
         }
         return profile;
     }
@@ -553,7 +574,7 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
 
     private async Task<WritableState> LoadWritableStateAsync(
         ImmutableInput input,
-        SpaceExcelWorkbookProjectionV1 projection,
+        SpaceExcelCadApplyPins pins,
         CancellationToken cancellationToken)
     {
         var version = await context.Versions.SingleOrDefaultAsync(
@@ -604,23 +625,22 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
         var designAttributes = await context.DesignAttributes
             .Where(item => item.ModelVersionId == input.Payload.ModelVersionId)
             .ToArrayAsync(cancellationToken);
-        SpaceExcelBindingAuthority? bindingAuthority = null;
-        if (projection.CanonicalRows.Any(item => item.TargetSheet == "Bindings"))
+        try
         {
-            var resolver = services.GetService(
-                    typeof(ISpaceExcelBindingAuthorityResolver)) as
-                ISpaceExcelBindingAuthorityResolver ?? throw Failure(
-                    SpaceJobFailureKind.Resource,
-                    SpaceErrorCodes.JobProcessorUnavailable,
-                    "The Excel binding authority resolver is not configured.");
-            bindingAuthority = await resolver.ResolveAsync(
-                model.SiteId,
-                cancellationToken) ?? throw Invalid(
-                "The target Site has no authoritative WMS warehouse identity.");
+            var matchHash = await SpaceExcelCadApplyEvidence.VerifySourcesAsync(context, services, mappings,
+                version, input.Artifact, cancellationToken);
+            if (matchHash != pins.MatchInputSha256)
+                throw Invalid("原匹配输入已变化，请重新匹配。");
+            await SpaceExcelCadApplyEvidence.VerifyTemplatesAsync(context, pins.Templates, cancellationToken);
+            var original = input.Artifact.Import!;
+            var current = await SpaceExcelCadApplyEvidence.BindingAuthorityAsync(services, original, cancellationToken);
+            if (current != pins.BindingAuthority ||
+                await SpaceExcelCadApplyEvidence.BindingsAsync(context, version.Id, original, locations,
+                    locationBindings, current, cancellationToken) != pins.BindingsSha256)
+                throw Invalid("站点、仓库或受保护绑定已变化，请重新匹配。");
         }
-        var templateVersions = await ResolveTemplateVersionsAsync(
-            projection,
-            cancellationToken);
+        catch (InvalidDataException error) { throw Invalid(error.Message); }
+        catch (JsonException) { throw Invalid("原匹配作业或映射定义不可读，请重新匹配。"); }
         return new WritableState(
             model,
             version,
@@ -631,71 +651,8 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
             locations,
             locationBindings,
             designAttributes,
-            bindingAuthority,
-            templateVersions);
-    }
-
-    private async Task<IReadOnlyDictionary<string, Guid>>
-        ResolveTemplateVersionsAsync(
-            SpaceExcelWorkbookProjectionV1 projection,
-            CancellationToken cancellationToken)
-    {
-        var codes = projection.CanonicalRows
-            .Where(item => item.TargetSheet == "Racks")
-            .Select(item => Value(item, "RackTemplateCode"))
-            .Where(item => item is not null)
-            .Select(item => item!)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-        if (codes.Length == 0)
-            return new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
-
-        var assets = await context.Assets.AsNoTracking()
-            .Where(item => item.Status == SpaceAssetStatus.Active)
-            .ToArrayAsync(cancellationToken);
-        var selected = new Dictionary<string, SpaceAsset>(
-            StringComparer.OrdinalIgnoreCase);
-        foreach (var code in codes)
-        {
-            var matches = assets
-                .Where(item => item.AssetCode.Equals(
-                    code,
-                    StringComparison.OrdinalIgnoreCase))
-                .ToArray();
-            var tenant = matches
-                .Where(item => item.Scope == SpaceAssetScope.Tenant)
-                .ToArray();
-            var system = matches
-                .Where(item => item.Scope == SpaceAssetScope.System)
-                .ToArray();
-            var preferred = tenant.Length == 0 ? system : tenant;
-            if (preferred.Length != 1)
-            {
-                throw Invalid(
-                    $"RackTemplateCode '{code}' does not resolve to one visible active asset.");
-            }
-            selected[code] = preferred[0];
-        }
-
-        var assetIds = selected.Values.Select(item => item.Id).ToArray();
-        var versions = await context.AssetVersions.AsNoTracking()
-            .Where(item =>
-                assetIds.Contains(item.AssetId) &&
-                item.Status == SpaceAssetVersionStatus.Ready)
-            .ToArrayAsync(cancellationToken);
-        var result = new Dictionary<string, Guid>(
-            StringComparer.OrdinalIgnoreCase);
-        foreach (var item in selected)
-        {
-            var latest = versions
-                .Where(version => version.AssetId == item.Value.Id)
-                .OrderByDescending(version => version.VersionNo)
-                .ThenBy(version => version.Id)
-                .FirstOrDefault() ?? throw Invalid(
-                    $"RackTemplateCode '{item.Key}' has no Ready immutable version.");
-            result[item.Key] = latest.Id;
-        }
-        return result;
+            pins.BindingAuthority,
+            pins.Templates.ToDictionary(t => t.Code, t => t.VersionId, StringComparer.OrdinalIgnoreCase));
     }
 
     private static void ValidateEditorSnapshot(
