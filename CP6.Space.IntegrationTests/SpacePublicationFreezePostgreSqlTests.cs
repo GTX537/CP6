@@ -50,7 +50,8 @@ public sealed class SpacePublicationFreezePostgreSqlTests(ITestOutputHelper outp
         Assert.Equal(originals, await Originals());
         Assert.Equal(new[] { "20261002161945_PostgreSqlSpaceBaselineV1", "20261216030100_SpaceWarehouseFencesV1",
             "20261220162000_SpaceFrozenWriteGateV1", "20261223090000_SpaceS5AuthorizationV1",
-            "20261225010000_SpacePublicationFreezeV1", "20261226010000_SpacePublicationSealV1" },
+            "20261225010000_SpacePublicationFreezeV1", "20261226010000_SpacePublicationSealV1",
+            "20270110110000_SpacePublicationDeliveryV1" },
             (await db.Database.GetAppliedMigrationsAsync()).ToArray());
         Assert.False(await sql.QuerySingleAsync<bool>("""
             SELECT EXISTS(
@@ -70,7 +71,7 @@ public sealed class SpacePublicationFreezePostgreSqlTests(ITestOutputHelper outp
             Publication = Guid.NewGuid(), Reservation = Guid.NewGuid() };
         const string count = "SELECT count(*) FROM cp6_space_publication_v1.reservations";
         await sql.ExecuteAsync("SET ROLE wp1308_member");
-        string[] sealedTables = ["seals", "targets", "source_refs", "commands", "outbox"];
+        string[] sealedTables = ["seals", "targets", "source_refs", "commands", "outbox", "deliveries", "delivery_attempts"];
         foreach (var table in sealedTables)
         {
             var name = "cp6_space_publication_v1." + table;

@@ -109,7 +109,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     private async Task<SealFixture> PrepareSeal(bool approved = true, int extraLocations = 0, string? member = null,
-        bool attributeGap = false)
+        bool attributeGap = false, bool beforeDelivery = false)
     {
         var database = await server.CreateIsolatedDatabaseAsync();
         var h = await SeedForDatabase(database);
@@ -196,7 +196,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 """;
             await db.Database.ExecuteSqlRawAsync(grants);
         }
-        await db.Database.MigrateAsync();
+        if (beforeDelivery) await db.GetService<IMigrator>().MigrateAsync("20261226010000_SpacePublicationSealV1");
+        else await db.Database.MigrateAsync();
         db.AddRange(model, old, version);
         var level = Guid.NewGuid();
         foreach (var v in new[] { old, version })

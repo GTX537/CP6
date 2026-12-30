@@ -82,6 +82,7 @@ public class SpacePermissionAttributeTests
             ["SpacePublicationController.Reservation"] = "space:model:read",
             ["SpacePublicationController.Original"] = "space:model:read",
             ["SpacePublicationController.Lookup"] = "space:model:read",
+            ["SpacePublicationController.Delivery"] = "space:model:read",
             ["SpaceDesignV1Controller.GetPublishedScene"] =
                 "space:model:read",
             ["SpaceDesignV1Controller.GetVersions"] = "space:model:read",
@@ -275,7 +276,7 @@ public class SpacePermissionAttributeTests
         var type = typeof(SpacePublicationController);
         Assert.Equal("api/space/publications/v1", type.GetCustomAttribute<RouteAttribute>()!.Template);
         var actions = ActionMethods(type).ToArray();
-        Assert.Equal(7, actions.Length);
+        Assert.Equal(9, actions.Length);
         foreach (var method in actions)
         {
             var post = method.GetCustomAttribute<HttpPostAttribute>();
@@ -284,6 +285,7 @@ public class SpacePermissionAttributeTests
             {
                 (true, "previews") or (false, "previews/{id}/items") or
                 (false, "versions/{versionId:guid}/reservation") or (false, "publications/{id:guid}") or
+                (true, "publications/{id:guid}/deliveries") or (false, "deliveries/{id:guid}") or
                 (false, "operations/lookup") or (true, "publications") => new[] { "space:model:read" },
                 (true, "reservations") => ["space:model:read", "space:source:publish"],
                 _ => throw new InvalidOperationException("未登记的发布入口。")
