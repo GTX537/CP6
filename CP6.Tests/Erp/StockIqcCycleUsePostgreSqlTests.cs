@@ -18,8 +18,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         private Task<DecisionFixture[]> SharedLotBoxes(params IInterceptor[] probes) =>
             SharedLotBoxes("14", "4", 12, null, probes);
 
+        private Task<DecisionFixture[]> SharedLotBoxes(string total, string first, int units, TimeProvider? time,
+            params IInterceptor[] probes) => SharedLotBoxes(total, first, units, time, false, probes);
+
         private async Task<DecisionFixture[]> SharedLotBoxes(string total, string first, int units, TimeProvider? time,
-            params IInterceptor[] probes)
+            bool independentSpecification, params IInterceptor[] probes)
         {
             var commit = new IqcLostCommitReply();
             QualityFixture professional = null!;
@@ -34,6 +37,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             if (time != null)
             {
                 var binding = policy.Plan.Bindings.Single();
+                if (independentSpecification)
+                {
+                    var create = professional.Create with { SpecificationId = Guid.NewGuid(), OperationId = Guid.NewGuid(),
+                        Body = professional.Create.Body! with { Name = "小批独立验收规格" } };
+                    var approved = await QualityApprove(h, professional with { Create = create }, "REAL");
+                    binding = binding with { Specification = approved.Version.Reference, SpecificationControl = approved.ControlReference };
+                }
                 var scope = binding.Scope with { Until = binding.Scope.Until.AddDays(3), Maximum = "5" };
                 var terms = policy.Terms with { AuthorizedScope = scope, Until = scope.Until };
                 var na = await PublishedQualitySource(h, "MASTER", "QAP-REQ-TECHNICAL-NA-1", terms, mode: "REAL");

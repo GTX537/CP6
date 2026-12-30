@@ -74,7 +74,12 @@ public sealed partial class QualityPolicyOwnerV1
         // Q48 先验证签发方全集，再按有效坐标选取实际成员。两份证明随重评原件保留。
         var policy = await ResolveCurrent(reader, Store(), population, ct, planned: true);
         if (policy.Mode != "REQUIRED" || policy.Plan == null || policy.Policy == null)
-            throw Error(policy.Reason ?? "IQC_INSPECTION_NOT_REQUIRED");
+        {
+            // 保留解析结论的来源。预留逐批取证要区分已返回的未知和同码的直接异常。
+            var error = Error(policy.Reason ?? "IQC_INSPECTION_NOT_REQUIRED");
+            if (policy.Mode == "UNKNOWN") error.Data[typeof(QualityPolicyResolutionV1)] = policy.Mode;
+            throw error;
+        }
         var context = task.Context with { PopulationQuantity = population.PopulationQuantity, PopulationRanges = canonical,
             LocalRanges = local, CanonicalRanges = canonical, DirectoryRevision = directory, DirectoryDigest = Digest(cut) };
         var current = context with { DirectoryRevision = live.Revision, DirectoryDigest = Digest(live) };

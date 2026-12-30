@@ -21,7 +21,7 @@ internal sealed class ReservationPurchaseQualityV1(CP6Context db, OperationsAcce
     internal bool Inspected(Guid root) => inspected?.Contains(root) == true;
     internal bool PurchaseRow(Guid row) => pools.Contains(row) || empty.Contains(row);
     internal bool Mixed(Guid row) => mixed.Contains(row);
-    internal bool Unproven(Guid root) => Batch == null || Batch.Unknown.Contains(root);
+    internal bool Unproven(Guid root) => Batch == null || Batch.Unknown.ContainsKey(root);
     private static OrderPriceCorrectionException Unknown() => new("STOCK_RESTRICTION_COVERAGE_UNKNOWN", 409);
 
     // 单独冻结已披露的采购质量头。整行资格还含路由、位置和外部限制，不能用它推断质量变化。

@@ -284,12 +284,11 @@ internal static class ReservationPlannerV1
             if(NeedsMultipleRoots())
             {
                 var singles=groups.SelectMany(group=>group.GroupBy(x=>x.Span.RootId)).Select(Take).ToArray();
-                var full=singles.FirstOrDefault(take=>take.Sum(Size)==qty);
-                // 采购批次夹在旧库存之间时，保留旧库存独立凑齐整单的出路。
-                full??=groups.Select(group=>Take(group.Where(x=>!quality!.Inspected(x.Span.RootId))))
-                    .FirstOrDefault(take=>take.Sum(Size)==qty);
-                // 补足和分配的最低量等于请求量，只有允许部分满足的新建才可取单根尾量。
-                chosen=full??singles.FirstOrDefault(take=>take.Sum(Size)>=minimum)??chosen;
+                // 同组旧库存可独立组合。先找整量，再按相同次序尝试客户允许的最低量。
+                var legacy=groups.Select(group=>Take(group.Where(x=>!quality!.Inspected(x.Span.RootId))));
+                var alternatives=singles.Concat(legacy).ToArray();
+                chosen=alternatives.FirstOrDefault(take=>take.Sum(Size)==qty)??
+                    alternatives.FirstOrDefault(take=>take.Sum(Size)>=minimum)??chosen;
             }
         }
         // 已整批作废的在库实物没有可补的依据，不能把它的排除原因当成整单的补救办法。
@@ -299,10 +298,12 @@ internal static class ReservationPlannerV1
         var candidates=sorted.Select(x=>{
             var p=x.Eligibility;
             var n=chosen.Where(y=>Overlap(y,x.Span)).Sum(Size);
+            var cause=quality?.Batch?.Unknown.GetValueOrDefault(p.Root);
+            string[] reasons=x.Reason==null?[]:cause==null || cause==x.Reason?[x.Reason]:[x.Reason,cause];
             return new RsvCandidate($"{p.Root:D}:{x.Span.From}:{x.Span.To}",p.Warehouse,p.Location,p.LotId,x.Span,
                 x.Reason==null?Text(Size(x.Span)):Zero,Text(n),Array.IndexOf(order,p.Warehouse)+1,
                 $"{p.ExpiryAt:O}/{p.ReceivedAt:O}/{p.LotId}",p.ExpiryKnowledge,p.ExpiryAt,p.ReceivedAt,p.Quality,
-                x.Reason!=null?"EXCLUDED":n>0?"SELECTED":"ELIGIBLE_NOT_SELECTED",x.Reason==null?[]:[x.Reason]);
+                x.Reason!=null?"EXCLUDED":n>0?"SELECTED":"ELIGIBLE_NOT_SELECTED",reasons);
         }).ToArray();
         return (candidates,chosen.ToArray(),blocked);
     }

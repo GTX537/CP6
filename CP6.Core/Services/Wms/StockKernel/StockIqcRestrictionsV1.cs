@@ -93,7 +93,7 @@ internal sealed class StockIqcRestrictionsV1(IqcInspectionOwnerV1 iqc, IStockRes
                 : await held.Resolve(root, cut, ct);
             if (proof.State == StockIqcStateV1.Unreadable) throw StockBirthDisclosureV1.Hidden();
             if (proof.State == StockIqcStateV1.Missing && held == null) return [];
-            if (held != null && held.Unknown.Contains(root)) heads.Add(new { root, state = "UNKNOWN" });
+            if (held != null && held.Unknown.ContainsKey(root)) heads.Add(new { root, state = "UNKNOWN" });
             if (proof.Chain is { } chain)
             {
                 tasks.AddRange(chain.Tasks.Select(t => t.Id));
