@@ -26,7 +26,7 @@ public sealed partial class IqcInspectionOwnerV1
         var task = TaskFrom(await Store.TaskAsync(taskId, ct) ?? throw Hidden());
         var observed = await Store.Read(task, ct);
         RequireTaskScope(gate, task, observed.Assignee);
-        var held = task.Cycle == null ? await Hold(reader, lease, task.Receipt, task.Part, ct) : null;
+        var held = await HoldTaskSource(reader, lease, task, "CURRENT", ct);
         if (held != null) await EngineeringBaselineSourceFenceV1.Begin(db, ct);
         _ = await View(reader, task, observed, ct);
         IqcObservationProgramV1? program = null;
@@ -46,7 +46,7 @@ public sealed partial class IqcInspectionOwnerV1
             await Qualify(token);
         }, ct);
         await Store.HoldTask(task.Part, ct);
-        if (held != null) RequireCurrent(task, held, context, program);
+        if (held != null) await RequireTaskCurrent(reader, gate, task, observed, held, context, program, ct, snapshotOnly: true);
         var current = await Store.Read(task, ct);
         RequireTaskScope(gate, task, current.Assignee);
         if (current.ExecutionState != "AWAITING_REVIEW" || current.Revision != observed.Revision ||
