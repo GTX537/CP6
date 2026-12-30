@@ -28,12 +28,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             internal ReturnStockSpanV1[] Recall = [];
             internal int Reads;
             internal Guid? Legacy;
+            internal Guid? NextLegacy;
             public async Task<RsvEvidence?> ResolveAsync(CP6Context db, OperationsAccessV1 actor, FulfilmentRefV1 reference,
                 string operation, FulfilmentRefV1? approval, bool write, CancellationToken ct)
             {
                 var e = await sales.ResolveAsync(db, actor, reference, operation, approval, write, ct);
                 return e == null ? null : e with { Eligibility = e.Eligibility.Select(x =>
-                    x.Root == Legacy ? x : x with { Quality = "PENDING" }).ToArray() };
+                    x.Root == Legacy || x.Root == NextLegacy ? x : x with { Quality = "PENDING" }).ToArray() };
             }
 
             private bool Owns(CP6Context db, OperationsAccessV1 actor) => ReferenceEquals(db, h.Db) && actor.OwnsContext(db) &&
@@ -49,7 +50,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             public async Task<StockRestrictionCoverageV1[]> ReadAsync(CP6Context db, OperationsAccessV1 actor,
                 StockAvailabilityQuestionV1 question, StockCommittedCutV1 cut, CancellationToken ct)
             {
-                if (Legacy != null) return await sales.ReadAsync(db, actor, question, cut, ct);
+                if (Legacy != null && (question.PoolId == sales.Rows[0] ||
+                    NextLegacy != null && question.PoolId == sales.Rows[^1]))
+                    return await sales.ReadAsync(db, actor, question, cut, ct);
                 if (question.RequestedUse is not { } use || !await CanUseAsync(db, actor, use, [question.PoolId], ct)) return [];
                 Reads++;
                 _ = cut.For(db);
@@ -118,7 +121,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
 
         private static async Task<ReservationApi> PurchaseApi(DecisionFixture f, string quantity = "30",
-            bool logical = false, bool withControls = true, DecisionFixture? second = null, bool legacy = false)
+            bool logical = false, bool withControls = true, DecisionFixture? second = null, bool legacy = false,
+            bool nextLegacy = false)
         {
             var h = f.Purchase.H;
             foreach (var action in new[] { "rsv-read", "rsv-register", "rsv-plan", "rsv-prepare", "rsv-commit", "rsv-allocate", "rsv-operation-read" })
@@ -144,10 +148,17 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 var other = await ReceiveExempt(f, dimensions, product, warehouse.Id, pool);
                 spans = [other.Span, .. spans];
                 rows = [other.Row, .. rows];
+                if (nextLegacy)
+                {
+                    var last = await ReceiveExempt(f, dimensions, product, warehouse.Id, pool, "40", "EXEMPT2");
+                    spans = [.. spans, last.Span];
+                    rows = [.. rows, last.Row];
+                }
             }
             var sales = new SimulatedReservationAuthority(h, dimensions, warehouse.Id, spans, rows)
                 { Mode = "REAL", Product = product, Quantity = quantity, Logical = logical };
-            var inputs = new ReservationInputs(h, sales) { Legacy = legacy ? spans[0].RootId : null };
+            var inputs = new ReservationInputs(h, sales) { Legacy = legacy ? spans[0].RootId : null,
+                NextLegacy = nextLegacy ? spans[^1].RootId : null };
             var services = new ServiceCollection().AddSingleton(h.Db).AddSingleton(f.Authority)
                 .AddSingleton(new StockMovementService(h.Db, new WmsSequenceService(h.Db), owner: f.Authority))
                 .AddSingleton(ScopeFence(h)).AddSingleton<IReservationAuthorityV1>(inputs);
@@ -159,11 +170,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
         // 免检与采购共用物料和批号。库存行质量状态不同，按实际入库规则放在两个库位。
         private static async Task<(ReturnStockSpanV1 Span, Guid Row)> ReceiveExempt(DecisionFixture f,
-            ReturnStockDimensionsV1 dimensions, string product, Guid warehouse, Guid pool)
+            ReturnStockDimensionsV1 dimensions, string product, Guid warehouse, Guid pool,
+            string quantity = "30", string locationCode = "EXEMPT")
         {
             var h = f.Purchase.H;
             var row = await h.Db.Stocks.AsNoTracking().SingleAsync(x => x.Id == pool);
-            var location = h.Db.Locations.Add(new() { WarehouseCd = row.WarehouseCd, LocationCd = "EXEMPT",
+            var location = h.Db.Locations.Add(new() { WarehouseCd = row.WarehouseCd, LocationCd = locationCode,
                 AreaCd = "A", LocationName = "隔离免检库位", IsPickable = true }).Entity;
             await h.Db.SaveChangesAsync();
             h.Db.ChangeTracker.Clear();
@@ -174,12 +186,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var src = new ReturnStockWireSourceV1(provider.Producer, "APPROVED", key, "1", key, "1");
             var use = new ReturnStockUseV1("RECEIVE", dimensions.OriginPurposeRef, null, null);
             var unit = dimensions.BaseUomRef;
-            var line = new { clientLineKey = key, inputQuantity = "30",
+            var line = new { clientLineKey = key, inputQuantity = quantity,
                 sourceUse = new ReturnStockSourceUseV1(src, Ref("allowance"), unit, null), dimensions,
                 destination = new ReturnStockPlaceV1("LOCATION", warehouse, location.Id),
                 qualityBasis = new ReturnStockQualityV1("EXPLICIT_SKIP", Ref("exempt")) };
-            var part = new ReturnStockPartV1(key, src, new(provider.Producer, key, "RECEIPT"), "30", unit,
-                "30", unit, Ref("allowance"), StockPostingBusinessV1.Line(line));
+            var part = new ReturnStockPartV1(key, src, new(provider.Producer, key, "RECEIPT"), quantity, unit,
+                quantity, unit, Ref("allowance"), StockPostingBusinessV1.Line(line));
             var manifest = new ReturnStockManifestV1("STK-SOURCE-EXECUTION-1", src, "RECEIPT", use.Action,
                 DateTimeOffset.UnixEpoch, [part], Ref("approval"), new("SIMULATED-SITE", Ref("site"), Ref("site").Digest));
             var request = new ReturnStockPlanRequestV1(src, Ref("manifest") with { Digest = RmaFormalStoreV1.Digest(manifest) },
@@ -188,7 +200,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var plan = new ReturnStockPlanRefV1(id, "1", RmaFormalStoreV1.Digest(request));
             provider.Plans.Add(id, new(new(h.Tenant, h.User, ScopeEnvironment, "REAL", null!), plan, new(provider.Producer, key),
                 manifest, request, manifest.AuthorityRef,
-                [new(key, dimensions, product, row.LotNo, row.OwnerCd, Ref("allowance"), unit, "30", use, Ref("purpose"),
+                [new(key, dimensions, product, row.LotNo, row.OwnerCd, Ref("allowance"), unit, quantity, use, Ref("purpose"),
                     Ref("exempt"), "RELEASED", null, null, [], [new(warehouse, location.Id, dimensions.SiteId, Ref("site"))])],
                 new Dictionary<FulfilmentRefV1, StockPostingConversionV1>()));
             var stock = new StockMovementService(h.Db, new WmsSequenceService(h.Db), owner: f.Authority);
@@ -196,7 +208,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 (a, t) => stock.PostSourceWithinOwnerAsync(a, provider, plan, id, t), default);
             var other = await h.Db.Stocks.AsNoTracking().SingleAsync(x =>
                 x.WarehouseCd == row.WarehouseCd && x.LocationCd == location.LocationCd && x.ProductCd == product);
-            return (new(Assert.Single(result.Result!.Roots).RootId, "0", "30"), other.Id);
+            return (new(Assert.Single(result.Result!.Roots).RootId, "0", quantity), other.Id);
         }
 
         private sealed class PartLocks : DbCommandInterceptor
@@ -219,6 +231,204 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var selected = plan.GetProperty("selectedSpans").Deserialize<ReturnStockSpanV1[]>(RmaJson)!;
             Assert.All(selected, span => Assert.Equal(root, span.RootId));
             Assert.Equal(quantity, selected.Sum(RsvRules.Size));
+        }
+
+        private sealed class PolicyTime : TimeProvider
+        {
+            internal bool Later;
+            public override DateTimeOffset GetUtcNow() => DateTimeOffset.UtcNow.AddDays(Later ? 2 : 0);
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp1066_R2_policy_expired_suspended_replaced_both_clocks()
+        {
+            var clock = new PolicyTime();
+            var database = new CommercialWindow();
+            var leaves = await SharedLotBoxes("14", "4", 12, clock, database);
+            await using var old = leaves.Single(x => x.Task.BaseSlots.Length == 10);
+            var good = leaves.Single(x => x != old);
+            Assert.NotEqual(old.Task.Policy.Policy, good.Task.Policy.Policy);
+            await ApplyLeafVoid(old, 1, [new("12","120")], [new("0","12")]);
+            var cycle = await SignStockCycle(old, [new("1","10","ACCEPTED")]);
+            await ApplyIssued(cycle);
+            await using var api = await PurchaseApi(cycle, "12", second: good);
+            var h = old.Purchase.H;
+            var first = await api.Create();
+            OnlyRoot(await api.Plan(first), old.Task.StockRoot, 12);
+            var author = IqcPolicyOwner(h, old.Professional, old.Purchase.Gr);
+            var id = old.Task.Policy.Policy!;
+            var active = await author.ReadAsync(id.Id, id.Version, null, default);
+            var failures = new List<string>();
+            async Task Reserve(Guid action, string scenario)
+            {
+                var error = await Record.ExceptionAsync(async () =>
+                {
+                    var plan = await api.Plan(action);
+                    OnlyRoot(plan, good.Task.StockRoot, 12);
+                    await api.Commit(action, await api.Prepare(action, plan));
+                });
+                if (error != null) failures.Add($"{scenario} {error.Message}");
+            }
+            database.Expired = clock.Later = true;
+            Assert.True(clock.GetUtcNow() >= old.Task.Context.Binding.Scope.Until);
+            Assert.True(clock.GetUtcNow() < good.Task.Context.Binding.Scope.Until);
+            await Reserve(first, "到期");
+            database.Expired = clock.Later = false;
+            var suspended = await PolicyStep(author, active, "SUSPEND");
+            Assert.Equal("SUSPENDED", suspended.Original.State);
+            api.Sales.Start = 12;
+            api.Sales.RequestNo = "SUSPEND";
+            await Reserve(await api.Create(), "停用");
+            var reviewer = IqcPolicyOwner(DecisionActor(h, old.Professional.First), old.Professional, old.Purchase.Gr);
+            var setup = new PolicyFixture(old.Professional, old.Policy.Plan, old.Policy.Terms, author, reviewer);
+            var next = await PolicyApproved(setup, "POLICY", active.Original.Input, suspended.Reference);
+            Assert.Equal(id.Version + 1, (await PolicyStep(author, next, "ACTIVATE")).Reference.Version);
+            api.Sales.Start = 24;
+            api.Sales.RequestNo = "REPLACE";
+            await Reserve(await api.Create(), "换版");
+            Assert.True(failures.Count == 0, string.Join("，", failures));
+            Assert.Equal(36m, await h.Db.Stocks.Where(x => api.Sales.Rows.Contains(x.Id)).SumAsync(x => x.AllocatedQty));
+            Assert.Equal(1, (await cycle.Author.DispositionAsync(cycle.Task.Id, default)).Uses);
+            Assert.Equal(4, (await good.Author.DispositionAsync(good.Task.Id, default)).Uses);
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp1066_R2_legacy_only_retry_and_cross_root_shortfall()
+        {
+            await using var f = Assert.Single(await SubmitMeasuredBatch(await server.CreateIsolatedDatabaseAsync(), "4", true,
+                (h, owner) => new StockIqcResultSourceV1(h.Db, owner, ScopeFence(h)), 4, [],
+                currentMove: true, policyMinimum: "1", unitsPerBox: 5));
+            await GrantAcceptance(f);
+            await Decide(f, await Approve(f, await Freeze(f, split: [new("0","4","ACCEPTED")])));
+            await ApplyIssued(f);
+            await using var api = await PurchaseApi(f, "45", legacy: true, nextLegacy: true);
+            var spans = api.Sales.Spans;
+            Assert.Equal(new[] { 30m, 20m, 40m }, spans.Select(RsvRules.Size));
+            api.Sales.Blocked = [spans[2]];
+            var cross = await api.Plan(await api.Create());
+            Assert.False(cross.GetProperty("canPrepare").GetBoolean());
+            Assert.Equal("CROSS_ROOT_NOT_SUPPORTED", cross.GetProperty("blockingReasons")[0].GetString());
+            api.Sales.Blocked = [];
+            api.Sales.RequestNo = "LEGACY";
+            api.Sales.Start = 45;
+            api.Sales.Quantity = "60";
+            var action = await api.Create();
+            var plan = await api.Plan(action);
+            Assert.True(plan.GetProperty("canPrepare").GetBoolean());
+            var chosen = plan.GetProperty("selectedSpans").Deserialize<ReturnStockSpanV1[]>(RmaJson)!;
+            Assert.Equal(new[] { (spans[0].RootId, 30m), (spans[2].RootId, 30m) },
+                chosen.Select(x => (x.RootId, RsvRules.Size(x))));
+            await api.Commit(action, await api.Prepare(action, plan));
+            Assert.Equal(1, (await f.Author.DispositionAsync(f.Task.Id, default)).Uses);
+            foreach (var row in api.Sales.Rows)
+                Assert.Equal(row == api.Sales.Rows[1] ? 0m : 30m,
+                    await f.Purchase.H.Db.Stocks.Where(x => x.Id == row).Select(x => x.AllocatedQty).SingleAsync());
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp1066_R2_void_on_hand_is_known_unavailable()
+        {
+            var leaves = await SharedLotBoxes("7", "3", 10, null);
+            await using var f = leaves.Single(x => x.Task.BaseSlots.Length == 3);
+            var good = leaves.Single(x => x != f);
+            await ApplyLeafVoid(f, 1, [], [new("0","30")]);
+            await using var api = await PurchaseApi(f, "60", second: good);
+            var full = await api.Plan(await api.Create());
+            Assert.False(full.GetProperty("canPrepare").GetBoolean());
+            Assert.Equal("INSUFFICIENT_ELIGIBLE", full.GetProperty("blockingReasons")[0].GetString());
+            api.Sales.Partial = true;
+            api.Sales.Start = 60;
+            api.Sales.RequestNo = "PARTIAL";
+            var action = await api.Create();
+            var plan = await api.Plan(action);
+            OnlyRoot(plan, good.Task.StockRoot, 40);
+            await api.Commit(action, await api.Prepare(action, plan));
+            var live = await good.Purchase.H.Db.Stocks.AsNoTracking().SingleAsync(x => x.Id == api.Sales.Rows[0]);
+            Assert.Equal(40m, live.AllocatedQty);
+            Assert.Equal(1, (await f.Author.DispositionAsync(f.Task.Id, default)).Uses);
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp1066_R2_cross_root_partial_respects_minimum()
+        {
+            var leaves = await SharedLotBoxes("17", "12", 4, null);
+            await using var large = leaves.Single(x => x.Task.BaseSlots.Length == 12);
+            var small = leaves.Single(x => x != large);
+            await using var api = await PurchaseApi(large, "60", second: small);
+            api.Sales.Partial = true;
+            api.Sales.Minimum = "50";
+            var denied = await api.Plan(await api.Create());
+            Assert.Equal("CROSS_ROOT_NOT_SUPPORTED", denied.GetProperty("blockingReasons")[0].GetString());
+            api.Sales.Minimum = "40";
+            api.Sales.Start = 60;
+            api.Sales.RequestNo = "MIN40";
+            var action = await api.Create();
+            var plan = await api.Plan(action);
+            OnlyRoot(plan, large.Task.StockRoot, 48);
+            Assert.Equal("12.00000000", plan.GetProperty("unfilledQuantity").GetString());
+            await api.Commit(action, await api.Prepare(action, plan));
+            Assert.Equal(48m, await large.Purchase.H.Db.Stocks.Where(x => x.Id == api.Sales.Rows[0]).SumAsync(x => x.AllocatedQty));
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp1066_R2_frozen_quality_change_successor_and_lost_reply()
+        {
+            var leaves = await SharedLotBoxes();
+            await using var f = leaves.Single(x => x.Task.BaseSlots.Length == 4);
+            var other = leaves.Single(x => x != f);
+            await using var api = await PurchaseApi(f, "30", second: other);
+            var action = await api.Create();
+            var plan = await api.Plan(action);
+            OnlyRoot(plan, f.Task.StockRoot, 30);
+            var prepared = await api.Prepare(action, plan);
+            api.Controls.Missing = StockRestrictionKindV1.Recall;
+            var temporary = await api.Commit(action, prepared, expect: 409);
+            Assert.Equal("CHECK_INPUT", temporary.GetProperty("recovery").GetProperty("action").GetString());
+            Assert.Equal(action, await api.Create());
+            api.Controls.Missing = null;
+            await ApplyLeafVoid(other, 1, [new("12","120")], [new("0","12")]);
+            var key = Guid.NewGuid();
+            var stale = await api.Commit(action, prepared, key, 409);
+            Assert.Equal("POOL_STALE", stale.GetProperty("code").GetString());
+            Assert.Equal("CREATE_SUCCESSOR", stale.GetProperty("recovery").GetProperty("action").GetString());
+            var refused = await api.Call("restore", new { commandKey = key });
+            Assert.Equal("REJECTED_FINAL", refused.GetProperty("status").GetString());
+            Assert.Equal("NO_NEW_EFFECT", refused.GetProperty("commitKnowledge").GetString());
+            Assert.Equal(JsonValueKind.Null, refused.GetProperty("stockOperationId").ValueKind);
+            var successor = await api.Create();
+            Assert.NotEqual(action, successor);
+            var next = await api.Plan(successor);
+            OnlyRoot(next, f.Task.StockRoot, 30);
+            var ready = await api.Prepare(successor, next);
+            var command = Guid.NewGuid();
+            f.Commit.Armed = true;
+            var lost = await api.Commit(successor, ready, command, 503);
+            Assert.Equal("LOOKUP_ORIGINAL", lost.GetProperty("recovery").GetProperty("action").GetString());
+            var found = await api.Call("restore", new { commandKey = command });
+            Assert.Equal("SUCCEEDED", found.GetProperty("status").GetString());
+            Assert.Equal(successor, found.GetProperty("actionId").GetGuid());
+            Assert.Equal("CREATE_SUCCESSOR", (await api.Commit(action, prepared, key, 409))
+                .GetProperty("recovery").GetProperty("action").GetString());
+            Assert.Equal(30m, await f.Purchase.H.Db.Stocks.Where(x => x.Id == api.Sales.Rows[0]).SumAsync(x => x.AllocatedQty));
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp1066_R2_last_window_check_reports_reservation_reason()
+        {
+            var clock = new AbortSecondLeg();
+            var leaves = await SharedLotBoxes(clock);
+            await using var f = leaves[0];
+            await using var api = await PurchaseApi(f, second: leaves[1]);
+            var action = await api.Create();
+            var ready = await api.Prepare(action, await api.Plan(action));
+            // 逐批、写前、两次提交回调之后，最后一次授权等待结束才越窗。
+            clock.ExpireAt = 5;
+            var late = await api.Commit(action, ready, expect: 409);
+            Assert.Equal(0, clock.ExpireAt);
+            Assert.Equal("STOCK_RESTRICTION_COVERAGE_UNKNOWN", late.GetProperty("code").GetString());
+            Assert.Equal("CHECK_INPUT", late.GetProperty("recovery").GetProperty("action").GetString());
+            Assert.Equal(0m, await f.Purchase.H.Db.Stocks.Where(x => x.Id == api.Sales.Rows[0]).SumAsync(x => x.AllocatedQty));
+            await api.Commit(action, ready);
         }
 
         [CurrentPermissionPostgresFact]
@@ -276,15 +486,21 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             OnlyRoot(plan, good.Task.StockRoot, 30);
             var ready = await api.Prepare(action, plan);
             clock.TwoHoursLater = false;
-            Assert.Equal("POOL_STALE", (await api.Commit(action, ready, expect: 409)).GetProperty("code").GetString());
+            var stale = await api.Commit(action, ready, expect: 409);
+            Assert.Equal("POOL_STALE", stale.GetProperty("code").GetString());
+            Assert.Equal("CREATE_SUCCESSOR", stale.GetProperty("recovery").GetProperty("action").GetString());
             clock.TwoHoursLater = true;
+            // 排除根恢复已使原冻结意图确定失效，即使再次越窗也只能走后继。
+            var successor = await api.Create();
+            Assert.NotEqual(action, successor);
+            var current = await api.Prepare(successor, await api.Plan(successor));
             api.Sales.Start = 30;
             api.Sales.RequestNo = "R2";
             api.Sales.Quantity = "60";
             api.Sales.Partial = true;
             var need = await api.Create();
             Assert.Equal("STOCK_RESTRICTION_COVERAGE_UNKNOWN", (await api.Plan(need, expect: 409)).GetProperty("code").GetString());
-            await api.Commit(action, ready);
+            await api.Commit(successor, current);
             Assert.Equal(30m, await good.Purchase.H.Db.Stocks.SumAsync(x => x.AllocatedQty));
             Assert.Equal(1, (await cycle.Author.DispositionAsync(cycle.Task.Id, default)).Uses);
         }

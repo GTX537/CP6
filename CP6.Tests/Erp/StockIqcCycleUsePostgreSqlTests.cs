@@ -15,21 +15,40 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     public sealed partial class PurchaseReceiptAdmissionPostgreSqlTests
     {
         // 两个实物根共用批号和库位。由采购原件指定库存批号，不在过账后改库存行。
-        private async Task<DecisionFixture[]> SharedLotBoxes(params IInterceptor[] probes)
+        private Task<DecisionFixture[]> SharedLotBoxes(params IInterceptor[] probes) =>
+            SharedLotBoxes("14", "4", 12, null, probes);
+
+        private async Task<DecisionFixture[]> SharedLotBoxes(string total, string first, int units, TimeProvider? time,
+            params IInterceptor[] probes)
         {
             var commit = new IqcLostCommitReply();
             QualityFixture professional = null!;
-            var purchase = await CreatePurchaseFixture(await server.CreateIsolatedDatabaseAsync(), "14", null,
-                async h => professional = await fixtures.QualitySetup(h), null, false, true, [commit, .. probes], "4", 12);
+            var purchase = await CreatePurchaseFixture(await server.CreateIsolatedDatabaseAsync(), total, null,
+                async h => professional = await fixtures.QualitySetup(h), null, false, true, [commit, .. probes], first, units);
             var h = purchase.H;
             foreach (var action in new[] { "query", "add", "edit", "judge", "cancel" })
                 await EngineeringAction(h, "wms-qc-inspection", action);
-            var policy = await PrepareIqcPolicy(h, professional, "3");
+            var policy = await PrepareIqcPolicy(h, professional, "3", technicalExtensionDays: time == null ? 0 : 4);
+            // 双时钟探针对小批使用独立的专业依据和更长的政策窗。
+            var small = policy;
+            if (time != null)
+            {
+                var binding = policy.Plan.Bindings.Single();
+                var scope = binding.Scope with { Until = binding.Scope.Until.AddDays(3), Maximum = "5" };
+                var terms = policy.Terms with { AuthorizedScope = scope, Until = scope.Until };
+                var na = await PublishedQualitySource(h, "MASTER", "QAP-REQ-TECHNICAL-NA-1", terms, mode: "REAL");
+                var standard = await PublishedQualitySource(h, "QUALITY", "QAP-STANDARD-1", terms, mode: "REAL");
+                small = new(policy.Plan with { Bindings = [binding with
+                    { Scope = scope, TechnicalNa = na, TechnicalNaControl = NaControl(na, 1, true) }],
+                    ProfessionalTerms = standard }, terms);
+                await ActivateIqcPolicy(h, professional, small, purchase.Gr);
+            }
             var commercialEnd = DateTimeOffset.UtcNow.AddHours(1);
             Assert.True(commercialEnd < policy.Terms.Until);
             purchase.Professional.IqcEvidence = basis =>
             {
-                var mapped = policy.FreezeLeaf(basis);
+                var mapped = (InboundReceiptContractV1.Quantity(basis.Commercial.Original.ReceiptQuantity) <= 5
+                    ? small : policy).FreezeLeaf(basis);
                 return mapped with { Commercial = mapped.Commercial with { ValidTo = commercialEnd } };
             };
             await ActivateIqcPolicy(h, professional, policy, purchase.Gr);
@@ -53,7 +72,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var simulation = new SimulatedIqcObservations(h, document);
             var technical = new IqcTechnicalProof();
             var qap = IqcPolicyOwner(h, professional, purchase.Gr, family, new IqcQualityResultReaderV1(h.Db, authority, [simulation]),
-                new StockIqcResultSourceV1(h.Db, authority, ScopeFence(h)), technical);
+                new StockIqcResultSourceV1(h.Db, authority, ScopeFence(h)), technical, time: time);
             foreach (var registration in family.AdditionalLeaves.Values.Prepend(family.Registration))
                 await QualityNative(h, (access, ct) => qap.CommitFamilyControlAsync(h.Db, access, family.Owner, registration, ct));
             var iqc = new IqcInspectionOwnerV1(h.Db, authority, ScopeFence(h), purchase.Gr, purchase.Inbound, qap, simulation);
@@ -65,7 +84,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 var candidate = candidates.Single(c => c.Part.Id == part.Id);
                 var id = (await iqc.RegisterAsync(Guid.NewGuid(), new(receipt.Id, part.Id, part.Source, candidate.ScopeTag), default)).TaskId!.Value;
                 var quantity = QualityEffectCoordinatesV1.Text(InboundReceiptContractV1.Quantity(part.Quantity));
-                var task = await SubmitSamples(h, iqc, id, document, professional.First, true, quantity, 10);
+                var task = await SubmitSamples(h, iqc, id, document, professional.First, true, quantity, 100);
                 leaves.Add(new(purchase, iqc, reviewer, simulation, task, commit, authority, new(h), policy, technical,
                     professional, family));
             }

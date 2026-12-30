@@ -39,12 +39,19 @@ internal sealed partial class ReservationSessionV1
     private async Task<JsonElement?> RejectSupersededPool(RsvRequest r,RsvAction a,RsvPreparation p,
         StockPostingSourceCutV1 cut,ReservationStockV1 source)
     {
-        // 已持有原请求、Claim 及库存来源锁。只裁决同一池的已提交版本确实向前推进的情况。
+        // 已持有原请求、Claim 及库存来源锁。质量决定可独立生效，不一定推进库存版本。
         // 选择器变更、临时拒绝、未观察或网络失败都不能单凭一个 409 转为此终态。
         var expected=p.Plan.Pool.Version;
         var observed=(await StockReservationPoolV1.Capture(db,access,r.Source.Dimensions,ct)).Version;
-        if(expected==observed)return null;
-        if(expected.PoolId!=observed.PoolId ||
+        if(expected==observed)
+        {
+            if(!await quality.ChangedSinceFreeze(r.Source,p.Plan,ct))return null;
+            access.AtCommit(async t=>{
+                if(!await quality.ChangedSinceFreeze(r.Source,p.Plan,t))
+                    throw Error("POOL_STALE",409);
+            });
+        }
+        else if(expected.PoolId!=observed.PoolId ||
             long.Parse(observed.Revision,CultureInfo.InvariantCulture)<=long.Parse(expected.Revision,CultureInfo.InvariantCulture))
             throw Error("INTEGRITY_RECONCILIATION_REQUIRED",409);
         await access.ActionAsync(OperationsOwnerV1.Stock,"edit",ct);

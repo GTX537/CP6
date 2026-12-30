@@ -26,6 +26,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         internal bool Readable {get;set;}=true;
         internal bool Technical {get;set;}=true;
         internal bool Partial {get;set;}
+        internal string Minimum {get;set;}="20";
         internal bool Simulation {get;set;}
         internal bool SimulationChange {get;set;}
         internal bool SimulationReceipt {get;set;}
@@ -49,7 +50,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             new(new("SIMULATED-SALES","order","1","share"),new(Text(Start),Text(Start+Qty(Quantity))),dimensions.BaseUomRef),
             Proof(Mode=="REAL" ? "grant/"+RequestNo : "grant"),StockReservationDomainV1.From(dimensions),Quantity,dimensions.BaseUomRef,null,Quantity,
             Logical?"LOGICAL_WITH_DEFERRED_BACKING":"BACKED_ONLY",Partial?"ALLOW_FINAL_PARTIAL":"REQUIRE_FULL",
-            Partial?"20":null,[warehouse],new("ANY",null),"SHIP",new("NOT_APPLICABLE",null,Proof("no-customer")),
+            Partial?Minimum:null,[warehouse],new("ANY",null),"SHIP",new("NOT_APPLICABLE",null,Proof("no-customer")),
             DateTimeOffset.UnixEpoch,Validity,Proof("domain"),Residual,Proof("control"),Proof("auth"),Simulation);
         internal FulfilmentRefV1 Reference
         {

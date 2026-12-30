@@ -170,6 +170,8 @@ internal static class ReservationPlannerV1
                     throw Error(Unknown,409);
             }
             var dependenciesForRow=ReferenceEquals(legacy,facts)?facts.Restrictions:[..facts.Restrictions,..legacy.Restrictions];
+            if(action.Kind==Create && purchase && ReservationPurchaseQualityV1.Inspection(member,facts.Restrictions) is {} inspection)
+                dependencies.Add(inspection);
             dependencies.Add(new("ELIGIBILITY",member.RowId.ToString("D"),member.Revision,
                 Hash("RSV-ELIGIBILITY-1",new {facts.Slices,restrictions=dependenciesForRow.OrderBy(x=>x.Kind)
                     .Select(x=>new {x.Kind,x.CompleteSource,x.Blocked,x.NativeHead}),
@@ -190,12 +192,13 @@ internal static class ReservationPlannerV1
                     (p.ExpiryKnowledge=="KNOWN")!=(p.ExpiryAt!=null))throw Error("CANDIDATE_EVIDENCE_UNKNOWN",409);
                 var inspected=quality?.Inspected(p.Root)==true;
                 var restrictions=inspected?facts.Restrictions:legacy.Restrictions;
-                var unknown=inspected && (restrictions.Length==0 || quality!.Unproven(p.Root));
+                var voided=inspected && quality!.Batch?.Voided.Contains(p.Root)==true;
+                var unknown=inspected && !voided && (restrictions.Length==0 || quality!.Unproven(p.Root));
                 var active=slice.Controls;
                 var usable=action.Kind==Allocate
                     ? active.Length==1 && active[0].SubjectId==action.ClaimId && active[0].State=="RESERVED"
                     : active.Length==0;
-                var reasons=!p.TechnicalUseAllowed || p.Purpose!=use.PurposeRef?"TECH_USE_BLOCKED":
+                var reasons=voided?"STOCK_RANGE_RESTRICTED":!p.TechnicalUseAllowed || p.Purpose!=use.PurposeRef?"TECH_USE_BLOCKED":
                     member.Blocked?"MASTER_BLOCKED":!inspected && p.Quality!="ACCEPTED"?"QUALITY_BLOCKED":
                     p.ExpiryAt is {} end && (end<=now || (end-s.NeedAt).TotalSeconds<route.MinimumShelfSeconds)?"EXPIRED":
                     !usable?"STOCK_RANGE_UNAVAILABLE":null;
@@ -209,7 +212,7 @@ internal static class ReservationPlannerV1
                 {
                     var segment=new ReturnStockSpanV1(p.Root,Text(points[i-1]),Text(points[i]));
                     var reason=reasons??(spans.Any(x=>Overlap(x,segment))?"STOCK_RANGE_RESTRICTED":unknown?Unknown:null);
-                    var gate=inspected ? p with { Quality=unknown || restrictions.Single(x=>x.Kind==StockRestrictionKindV1.Quality)
+                    var gate=inspected ? p with { Quality=voided || unknown || restrictions.Single(x=>x.Kind==StockRestrictionKindV1.Quality)
                         .Blocked.Any(x=>Overlap(x,segment))?"PENDING":"ACCEPTED" } : p;
                     result.Add(new(gate,segment,reason));
                 }
@@ -280,13 +283,19 @@ internal static class ReservationPlannerV1
             // 只在原自动选择需要跨采购根时重选。组内仍按原先后，不能跨仓或批号拼凑。
             if(NeedsMultipleRoots())
             {
-                var single=groups.SelectMany(group=>group.GroupBy(x=>x.Span.RootId))
-                    .Select(Take).FirstOrDefault(take=>take.Sum(Size)==qty);
-                if(single!=null)chosen=single;
+                var singles=groups.SelectMany(group=>group.GroupBy(x=>x.Span.RootId)).Select(Take).ToArray();
+                var full=singles.FirstOrDefault(take=>take.Sum(Size)==qty);
+                // 采购批次夹在旧库存之间时，保留旧库存独立凑齐整单的出路。
+                full??=groups.Select(group=>Take(group.Where(x=>!quality!.Inspected(x.Span.RootId))))
+                    .FirstOrDefault(take=>take.Sum(Size)==qty);
+                // 补足和分配的最低量等于请求量，只有允许部分满足的新建才可取单根尾量。
+                chosen=full??singles.FirstOrDefault(take=>take.Sum(Size)>=minimum)??chosen;
             }
         }
-        var blocked=chosen.Sum(Size)<minimum?sorted.FirstOrDefault(x=>x.Reason!=null)?.Reason??
-            (singleLot?"SINGLE_LOT_UNSATISFIED":"INSUFFICIENT_ELIGIBLE"):NeedsMultipleRoots()?CrossRoot:null;
+        // 已整批作废的在库实物没有可补的依据，不能把它的排除原因当成整单的补救办法。
+        bool Voided(Slice x)=>quality?.Batch?.Voided.Contains(x.Span.RootId)==true;
+        var blocked=chosen.Sum(Size)<minimum?sorted.FirstOrDefault(x=>x.Reason!=null && !Voided(x))?.Reason??
+            (singleLot && !sorted.Any(Voided)?"SINGLE_LOT_UNSATISFIED":"INSUFFICIENT_ELIGIBLE"):NeedsMultipleRoots()?CrossRoot:null;
         var candidates=sorted.Select(x=>{
             var p=x.Eligibility;
             var n=chosen.Where(y=>Overlap(y,x.Span)).Sum(Size);

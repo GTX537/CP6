@@ -14,11 +14,55 @@ namespace CP6.Core.Services.Wms;
 
 public sealed partial class IqcInspectionOwnerV1
 {
+    private enum ReservationCheck { Application, Basis, Program, Current }
+
+    // 仅在逐根取证处过滤。共享锁、确认头、实际使用和提交复核不走此表，未知原因原样中止。
+    private static bool LeafUnproven(ReservationCheck check, OrderPriceCorrectionException error)
+    {
+        if (error.Status is 400 or 401 or 403 or 404) return false;
+        if (error.Status >= 500)
+            return error.Status == 503 && error.Message is
+                "IQC_ORIGINAL_UNPROVEN" or "STOCK_QUALITY_ORIGINAL_UNPROVEN" or "IQC_OBSERVATION_HISTORY_UNPROVEN";
+        return error.Message switch
+        {
+            "STOCK_QUALITY_INPUT_CONFLICT" or "IQC_APPLICATION_MISMATCH" or "IQC_MAPPING_INCOMPLETE" or
+                "UNIT_NOT_EXACT" or "SCOPE_NOT_COVERED" => true,
+
+            // 初检按解析结果返回原因，重检直接抛出同一原因。停用后可能查不到任何适用规则。
+            "EXPIRED" or "NO_RULE" or "CONFLICT" or "INCOMPLETE_RULE_SET" or "IQC_INSPECTION_NOT_REQUIRED" or
+                "POLICY_SCOPE_MISMATCH" or "PLAN_NOT_FROZEN" or "PLAN_MISSING" or "PLAN_COVERAGE_GAP" or
+                "GROUND_MISSING" or "GROUND_NOT_APPROVED" or "GROUND_BASIS_MISSING" or "UNSUPPORTED_PLAN" or
+                "UNSUPPORTED_BUDGET" or "MANDATORY_NOT_WAIVABLE" or "NO_APPLICABLE_WAIVER" or
+                "WAIVER_AUTHORITY_MISSING" or "REQUIREMENT_NOT_APPLICABLE_UNPROVEN" => check == ReservationCheck.Basis,
+
+            "PROFESSIONAL_BASIS_MISSING" or "PROFESSIONAL_SCOPE_MISMATCH" or "PURPOSE_UNPROVEN" or
+                "SUPPLIER_SCOPE_UNPROVEN" or "QUALITY_REQUIREMENTS_INCOMPLETE" or "QUALITY_REQUIREMENT_SCOPE_MISMATCH" or
+                "QUALITY_REQUIREMENT_CONFLICT" or "TECHNICAL_BINDING_MISMATCH" or "TECHNICAL_MEMBER_CHANGED" or
+                "TECHNICAL_NA_UNPROVEN" or "TECHNICAL_NA_AUTHORITY_UNREGISTERED" => check == ReservationCheck.Basis,
+
+            "QAP_SOURCE_MISMATCH" or "QAP_SOURCE_UNAVAILABLE" or "SOURCE_QUANTITY_MISMATCH" or
+                "COMMERCIAL_POLICY_UNAVAILABLE" or "EFFECT_MAPPING_INCOMPLETE" or "EFFECT_MAPPING_UNAVAILABLE" or
+                "COORDINATE_NOT_AUTHORIZED" or "UNIT_SOURCE_CHANGED" or "DEV_CLAIM_SCOPE_MISMATCH" or
+                "INCOMPLETE_POPULATION" or "MEMBER_SET_INCOMPLETE" or "MEMBER_SET_CONFLICT" or
+                "FAMILY_CURRENT_UNAVAILABLE" => check == ReservationCheck.Basis,
+
+            "IQC_PROFESSIONAL_PROGRAM_UNPROVEN" or "IQC_OBSERVATION_PROGRAM_UNPROVEN" or
+                "IQC_SAMPLING_POPULATION_UNPROVEN" or "IQC_POINT_TEMPLATE_UNPROVEN" or "IQC_MEMBER_UNPROVEN" or
+                "IQC_REASSESSMENT_PREDECESSOR_REQUIRED" or "IQC_REASSESSMENT_INCOMPLETE" or "IQC_RESULT_INCOMPLETE" or
+                "IQC_REUSE_METHOD_MISMATCH" or "IQC_FAILED_OBSERVATION_REQUIRED" or "IQC_FAILED_REVIEW_REQUIRED"
+                => check is ReservationCheck.Basis or ReservationCheck.Program,
+            "STALE_FAMILY_PROOF" => check is ReservationCheck.Basis or ReservationCheck.Current,
+            "IQC_TASK_BASIS_CHANGED" or "IQC_REASSESSMENT_CHANGED" => check == ReservationCheck.Current,
+            _ => false
+        };
+    }
+
     // 只在当前预留事务内交接。计划和准备没有动作地址，不能由它们签发使用。
     internal sealed record ReservationBatch(
         Func<Guid, StockCommittedCutV1, CancellationToken, Task<StockIqcResolutionV1>> Resolve,
         Func<OperationsAccessV1, StockPostingSourceCutV1, Guid, ReturnStockUseV1, CancellationToken, Task<StockGuard>> Begin,
-        ReturnStockSpanV1[] Selected, IReadOnlySet<Guid> Unknown, Func<Guid, CancellationToken, Task> Select)
+        ReturnStockSpanV1[] Selected, IReadOnlySet<Guid> Unknown, IReadOnlySet<Guid> Voided,
+        Func<Guid, CancellationToken, Task> Select)
     {
         internal void RequireEffect(ReturnStockSpanV1[] actual)
         {
@@ -70,6 +114,7 @@ public sealed partial class IqcInspectionOwnerV1
 
         var proofs = new Dictionary<Guid, StockIqcResolutionV1>();
         var unknown = roots.ToHashSet();
+        var voided = new HashSet<Guid>();
         var candidates = new List<CommercialCheck>();
         foreach (var receipt in receipts)
         {
@@ -80,6 +125,15 @@ public sealed partial class IqcInspectionOwnerV1
                 var root = task.StockRoot;
                 var proof = await Observe(task, cut, ct);
                 proofs.Add(root, proof);
+                // 以本叶已锁定的作废范围为准。同单仍有其他有效叶时也要独立排除。
+                if (view.Commercial == "VOID_SUCCESSOR" && view.Scope.SingleOrDefault(s => s.PartId == task.Part)
+                    is { Effective.Length: 0, Excluded.Length: > 0 })
+                {
+                    if (proof.State == StockIqcStateV1.Current) throw StockIqcChainV1.Conflict();
+                    voided.Add(root);
+                    unknown.Remove(root);
+                    continue;
+                }
                 if (proof.State != StockIqcStateV1.Current) continue;
                 var chain = proof.Chain!;
                 var entry = chain.History.Current!;
@@ -133,8 +187,11 @@ public sealed partial class IqcInspectionOwnerV1
                     if (task.Cycle != null) throw StockIqcChainV1.Conflict();
                     plans[i] = await quality.PlanUnchangedCommercial(reader, b.Held, ct);
                 }
+                var resolution = plans[i].Resolution;
+                if (resolution.Mode != "REQUIRED")
+                    throw Invalid(resolution.Reason ?? "IQC_INSPECTION_NOT_REQUIRED");
             }
-            catch (OrderPriceCorrectionException e) when (MissingBasis(e))
+            catch (OrderPriceCorrectionException e) when (LeafUnproven(ReservationCheck.Basis, e))
             {
                 proofs[task.StockRoot] = proofs[task.StockRoot] with { State = StockIqcStateV1.Missing };
             }
@@ -147,7 +204,6 @@ public sealed partial class IqcInspectionOwnerV1
             var decision = b.Entry.Decision!;
             try
             {
-                if (plans[i].Resolution.Mode != "REQUIRED") throw StockIqcChainV1.Conflict();
                 programs[i] = await HoldProgram(reader, b.Held, plans[i].Resolution, ct);
                 object intent = decision.Reference;
                 if (address != null && selected.Contains(task.StockRoot))
@@ -166,7 +222,7 @@ public sealed partial class IqcInspectionOwnerV1
                 permissions[i] = await HoldAction(reader, DispositionRequest(task, b.Snapshot, "FINAL_CURRENT",
                     b.Entry.Packet, b.Entry.Review, intent), ct);
             }
-            catch (OrderPriceCorrectionException e) when (MissingBasis(e))
+            catch (OrderPriceCorrectionException e) when (LeafUnproven(ReservationCheck.Program, e))
             {
                 proofs[task.StockRoot] = proofs[task.StockRoot] with { State = StockIqcStateV1.Missing };
             }
@@ -183,11 +239,12 @@ public sealed partial class IqcInspectionOwnerV1
             var b = checks[i];
             var task = b.Task;
             var admission = policies[position];
+            // 锁后重读若发现头已推进或本事务暂存，必须中止。核对原批准是否仍适用才按单根处理。
+            var ready = prior[i] is { } pending ? await pending.Confirm(ct) : null;
             try
             {
-                if (prior[i] is { } pending)
+                if (ready != null)
                 {
-                    var ready = await pending.Confirm(ct);
                     await VerifyCycle(task, b.Reassessment!.History, ready, false, ct);
                     if (!MatchesCurrent(task, admission.Selection, programs[i], b.Trace!.Last!.ScopeTag,
                         b.Held.StockOperation, b.Held.StockRoot.RootId, b.Held.InboundRequest)) throw StockIqcChainV1.Conflict();
@@ -216,7 +273,7 @@ public sealed partial class IqcInspectionOwnerV1
                 }
                 windows.Add(task.StockRoot, (from, until));
             }
-            catch (OrderPriceCorrectionException e) when (MissingBasis(e))
+            catch (OrderPriceCorrectionException e) when (LeafUnproven(ReservationCheck.Current, e))
             {
                 proofs[task.StockRoot] = proofs[task.StockRoot] with { State = StockIqcStateV1.Missing };
             }
@@ -237,7 +294,7 @@ public sealed partial class IqcInspectionOwnerV1
             await StockIqcStoreV1.RequireReadableHistory(db, reader, roots, await StockCommittedCutV1.Capture(db, t), t);
             await CheckTime(t);
         });
-        return new(Resolve, Begin, spans.ToArray(), unknown, Select);
+        return new(Resolve, Begin, spans.ToArray(), unknown, voided, Select);
 
         Task<DateTimeOffset> Now(CancellationToken token) => db.Database.SqlQueryRaw<DateTimeOffset>(
             """SELECT pg_catalog.clock_timestamp() AS "Value" """).SingleAsync(token);
@@ -245,16 +302,11 @@ public sealed partial class IqcInspectionOwnerV1
         async Task Select(Guid root, CancellationToken token)
         {
             if (bound == root) return;
-            if (bound != null || !windows.TryGetValue(root, out var selectedWindow) || unknown.Contains(root) ||
+            if (bound != null || !windows.ContainsKey(root) || unknown.Contains(root) ||
                 address != null && !selected.Contains(root)) throw Invalid("POOL_STALE", 409);
             bound = root;
-            var (from, until) = selectedWindow;
-            if (reader.StockMoveWindow is { } existing)
-            {
-                if (existing.From > from) from = existing.From;
-                if (existing.Until < until) until = existing.Until;
-            }
-            reader.StockMoveWindow = (from, until);
+            // 最后一次授权等待之后仍由预留按相同数据库时点和相同原因复核。
+            reader.CheckReservationWindow = CheckTime;
             await RecheckAtCommit(reader, gate, checks.Single(b => b.Task.StockRoot == root), token);
         }
 
@@ -263,18 +315,12 @@ public sealed partial class IqcInspectionOwnerV1
             var now = await Now(token);
             if (windows.Any(x => unknown.Contains(x.Key) && now >= x.Value.From && now < x.Value.Until))
                 throw Invalid("POOL_STALE", 409);
-            if (bound is not { } root || reader.StockMoveWindow is not { } window) return;
+            if (bound is not { } root) return;
+            var window = windows[root];
             if (now < window.From || now >= window.Until)
                 throw Invalid(proofs[root].Chain!.Latest.Cycle is { } cycle && (now < cycle.From || now >= cycle.Until)
                     ? "IQC_CYCLE_EXPIRED" : "STOCK_RESTRICTION_COVERAGE_UNKNOWN", 409);
         }
-
-        // 只把能归属到本叶的依据问题降为不可选。失权、技术故障、整批锁或目录变化仍中止事务。
-        static bool MissingBasis(OrderPriceCorrectionException e) => e.Message is
-            "STOCK_QUALITY_INPUT_CONFLICT" or "IQC_ORIGINAL_UNPROVEN" or "STOCK_QUALITY_ORIGINAL_UNPROVEN" or
-            "IQC_OBSERVATION_HISTORY_UNPROVEN" or "IQC_TASK_BASIS_CHANGED" or "IQC_REASSESSMENT_CHANGED" or
-            "IQC_CYCLE_CHANGED" or "IQC_PROFESSIONAL_PROGRAM_UNPROVEN" or "QAP_SOURCE_MISMATCH" or
-            "STALE_FAMILY_PROOF" or "INCOMPLETE_POPULATION" or "MEMBER_SET_CONFLICT" or "SCOPE_NOT_COVERED";
 
         async Task<StockIqcResolutionV1> Observe(IqcFrozenTaskV1 anchor, StockCommittedCutV1 snapshot, CancellationToken token)
         {
@@ -283,7 +329,7 @@ public sealed partial class IqcInspectionOwnerV1
                 var chain = await StockChainAsync(reader, anchor, snapshot, token);
                 return await Application(chain, snapshot, token);
             }
-            catch (OrderPriceCorrectionException e) when (MissingBasis(e))
+            catch (OrderPriceCorrectionException e) when (LeafUnproven(ReservationCheck.Application, e))
             {
                 return new(StockIqcStateV1.Missing, snapshot);
             }
