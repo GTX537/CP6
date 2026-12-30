@@ -1420,6 +1420,13 @@
     {"name":"quality_spec_root","type":22,"table":"versions","schema":"cp6_quality_specification_v1","enabled":"O","argumentsHex":"","functionName":"before_change","argumentCount":0,"functionSchema":"cp6_authentication_v1","definitionSha256":"e8128c97c2bcc187afc7d170ca7a34353a958659a057c9b360494e04f0a62774","functionArguments":""},
     {"name":"quality_spec_validate","type":23,"table":"versions","schema":"cp6_quality_specification_v1","enabled":"O","argumentsHex":"","functionName":"validate","argumentCount":0,"functionSchema":"cp6_quality_specification_v1","definitionSha256":"eb917f3e7c827af83ae20bc4c41277ec2d75ce7ee5a18e07fd257f9c115be5ea","functionArguments":""},
     {"name":"zz_engineering_baseline_source","type":62,"table":"versions","schema":"cp6_quality_specification_v1","enabled":"O","argumentsHex":"7175616c69747900","functionName":"source_before_write","argumentCount":1,"functionSchema":"cp6_engineering_baseline_v1","definitionSha256":"93e61ac8e872daa2f2624652a3b9890be5b83f507a1ae75d4ebfc5a10d26b7fc","functionArguments":""},
+    {"name":"immutable","type":58,"table":"allocation_ranges","schema":"cp6_quote_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"64258e0406f0401df72794d7d8601fa347eb896c5f343deaab60761fdd08a027","functionArguments":""},
+    {"name":"immutable","type":58,"table":"allocation_releases","schema":"cp6_quote_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"66fbb32d0b7f2e6095a478ef726bafe44f3e268653d1c1782653d52f1b1f1bfa","functionArguments":""},
+    {"name":"immutable","type":58,"table":"allocation_sets","schema":"cp6_quote_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"23c6509ce6c92144594e3bdb4c52d49d6478147aa19d1f184690817972084154","functionArguments":""},
+    {"name":"immutable","type":58,"table":"allocations","schema":"cp6_quote_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"71d53f56851e365588e0a9ab85703f72733c3335f6923aea057b11ee606c4db6","functionArguments":""},
+    {"name":"immutable","type":58,"table":"order_intent_revisions","schema":"cp6_quote_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"fdaf116407070f035dc3287a30ff39bbab3cb2b52d15bc52a4e41a44f494747a","functionArguments":""},
+    {"name":"immutable","type":58,"table":"order_intents","schema":"cp6_quote_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"6534fb2259df717a58c550957c582d187510d88e6a758d79b56cb488c6030ca2","functionArguments":""},
+    {"name":"immutable","type":58,"table":"order_previews","schema":"cp6_quote_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"60bb8576a178f90b2d08a31ab75e994a0703b55966c4bf68d126f366df950085","functionArguments":""},
     {"name":"immutable","type":58,"table":"batches","schema":"cp6_replenish_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_rma_formal_v1","definitionSha256":"38e9da1cbd599c13bd331a782f643e17c7ce3fe311044fed95fd076359e0053b","functionArguments":""},
     {"name":"immutable","type":58,"table":"commands","schema":"cp6_replenish_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_rma_formal_v1","definitionSha256":"5fd05ae874175453e67015064522dad9f8a5c008e1820d6c09abab1a35ee306f","functionArguments":""},
     {"name":"immutable","type":58,"table":"documents","schema":"cp6_replenish_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_rma_formal_v1","definitionSha256":"f74590a6b1d5576682b424b1f386fd26b79b9fd7e1fb44a328c1f298f46c43ce","functionArguments":""},
@@ -3823,6 +3830,7 @@
     "20270108100000_QuoteAcceptanceCorrectionV1",
     "20270110100000_GoodsReceiptResumeIndexV1",
     "20270112100000_PurchaseRequestRevisionsV1",
-    "20270115100000_PurchaseRequestDecisionsV1"
+    "20270115100000_PurchaseRequestDecisionsV1",
+    "20270117100000_QuoteAllocationLedgerV1"
   ]
 }
