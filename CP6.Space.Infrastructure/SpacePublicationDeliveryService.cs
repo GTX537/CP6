@@ -22,6 +22,18 @@ public sealed partial class SpacePublicationFreezeService
     private static SpaceProblemException DeliveryProblem(OrderPriceCorrectionException error) => error.Status switch
     {
         403 or 404 => Hidden(),
+        409 when error.Message == "SOURCE_DELIVERY_AUTHORIZATION_INVALID" => new(error.Message, 409,
+            "交付授权已失效，请重新授权后再办理。", recoveryAction: "reauthorize"),
+        412 when error.Message == "SOURCE_DELIVERY_REVISION_STALE" => new(error.Message, 412,
+            "正式版本或封存绑定已变更，请重新核对原封存件。", recoveryAction: "lookup-original"),
+        412 when error.Message == "SOURCE_DELIVERY_PREDECESSOR_STALE" => new(error.Message, 412,
+            "源前驱、目标或前检已变更，请重新核对整份交付。", recoveryAction: "lookup-original"),
+        409 when error.Message == "SOURCE_DELIVERY_LEGACY_BUSY" => new(error.Message, 409,
+            "旧发布仍占用该站点，请先查回并处理原发布。", recoveryAction: "lookup-original"),
+        409 when error.Message == "SOURCE_DELIVERY_WRITER_BUSY" => new(error.Message, 409,
+            "仓库存在重叠写入或保护代次不符，请先核对原写入。", recoveryAction: "lookup-original"),
+        409 when error.Message == "SOURCE_DELIVERY_WAREHOUSE_BLOCKED" => new(error.Message, 409,
+            "仓库控制暂不允许交付，请核对控制状态并保留原编号。", recoveryAction: "lookup-original"),
         412 => new(error.Message, 412, "发布摘要不符，请核对原封存件。", recoveryAction: "lookup-original"),
         409 when error.Message == "SOURCE_DELIVERY_PENDING" => new(error.Message, 409,
             "同一整份交付已排队，请查回原交付进度。", recoveryAction: "lookup-original"),

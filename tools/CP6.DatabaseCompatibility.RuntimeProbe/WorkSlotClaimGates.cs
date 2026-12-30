@@ -28,7 +28,7 @@ internal static class WorkSlotClaimGates
                     ? "20261002161945_PostgreSqlSpaceBaselineV1"
                     : "20260726064940_SpaceE01S01ModelVersionBaseline")
                 && available[^1] == (fixture.IsPostgreSql
-                    ? "20270113100000_SpacePublicationActivationV1"
+                    ? "20270114100000_SpacePublicationTransportV1"
                     : "20260827053057_SpaceV1UnifiedDraftCreation"),
             "Only the known production Space migration chain may be installed for work-slot gates.");
         var before = (await space.Database.GetAppliedMigrationsAsync()).ToArray();

@@ -108,13 +108,20 @@ public sealed partial class SpacePublicationParticipant
                     AND j.audit_json->>'TransportState'=coalesce(a.observation,a.transport_state)
                     AND ((a.observation IS NULL AND a.authorization_sha IS NULL)
                       OR (a.observation='QUEUED' AND a.authorization_sha=encode(sha256(a.authorization_bytes),'hex')
-                        AND j.audit_json->>'AuthorizationSha'=a.authorization_sha
-                        AND a.attempt_revision=(SELECT max(t.attempt_revision) FROM attempts t
-                            WHERE t.recorded_xact IS DISTINCT FROM pg_current_xact_id_if_assigned())))) AS "Value"
+                        AND j.audit_json->>'AuthorizationSha'=a.authorization_sha))) AS "Value"
             FROM history j FULL JOIN attempts a ON a.attempt_id=j.operation_id
             WHERE a.attempt_id IS NULL OR a.recorded_xact IS DISTINCT FROM pg_current_xact_id_if_assigned()
             """).SingleAsync(ct);
         if (!complete) throw Unavailable();
+        // 后继不得遮住旧的认领或归档缺口。只在有后继的激活上回放，旧 HOLD 和首次登记不需要事件读权。
+        var history = Attempts().Where(a => a.Publication == publication && a.Target == target && a.Committed);
+        var earlier = await history.Where(a => a.State == "QUEUED" && history.Any(b => b.Revision > a.Revision))
+            .OrderBy(a => a.Revision).ToArrayAsync(ct);
+        foreach (var prior in earlier)
+        {
+            var queued = await RecoverDeliveryAsync(site, model, version, prior, ct);
+            if ((await ProgressAsync(queued, ct)).Current.TransportState != "STOPPED") throw Unavailable();
+        }
     }
 
     // 日志保留固定结果和原件定位。原字节只从交付槽读取，任何摘要或长度不符都不回退到日志重建。
@@ -139,7 +146,8 @@ public sealed partial class SpacePublicationParticipant
             throw Unavailable();
         return new(slot.Publication, slot.Target, slot.Delivery, attempt.Attempt, attempt.Revision, attempt.Key,
             attempt.Digest, slot.Intent, new(slot.Warehouse, slot.ConsumerOperation, slot.Precheck, slot.Alias),
-            slot.Locator, slot.Raw, slot.Sha, slot.Length, slot.Content, slot.Semantic, attempt.State);
+            slot.Locator, slot.Raw, slot.Sha, slot.Length, slot.Content, slot.Semantic, attempt.State)
+            { RequesterId = attempt.Actor };
     }
 
     private async Task<PublicationDeliveryResult> VerifyAttemptAsync(Guid site, Guid model, Guid version,
@@ -188,7 +196,7 @@ public sealed partial class SpacePublicationParticipant
             throw Hidden();
         }
         if (attempt.Publication != address.Publication || attempt.Target != address.Target) throw Unavailable();
-        return await RecoverDeliveryAsync(site, model, version, attempt, ct);
+        return await CurrentTransportAsync(await RecoverDeliveryAsync(site, model, version, attempt, ct), ct);
     }
 
     private async Task<PublicationDeliveryResult> RecoverDeliveryAsync(Guid site, Guid model, Guid version,
