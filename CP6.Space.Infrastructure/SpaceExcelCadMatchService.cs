@@ -67,7 +67,11 @@ public sealed class SpaceExcelCadMatchService(
             }
             var payload = new SpaceExcelCadMatchJobPayload(SpaceExcelCadMatchArtifactVersions.SchemaVersion,
                 versionId, request.ExcelSourceId, request.PreflightJobId, request.CadSourceId, request.CadParseJobId,
-                request.FloorLogicalId, request.ExpectedContentRevision) { Input = input, Review = review };
+                request.FloorLogicalId, request.ExpectedContentRevision)
+            {
+                Input = input, Review = review,
+                ReviewTemplate = await SpaceExcelCadApplyEvidence.ReviewTemplateAsync(context, review, cancellationToken)
+            };
             var payloadJson = JsonSerializer.Serialize(payload, JsonOptions);
             var enqueue = new SpaceJobEnqueueRequest(SpaceJobType.ExcelCadMatch, SpaceJobSubjectType.ModelSource,
                 request.ExcelSourceId, Hash(payloadJson), SpaceExcelCadMatchJobProcessor.Version,
@@ -278,6 +282,11 @@ public sealed class SpaceExcelCadMatchService(
                     proof.OriginalProjectionSha256, proof.Members.Count, proof.Findings.Count, current,
                     successor?.Id, proof.Reviews);
             }
+            var eligible = current && approved && successor == null &&
+                (artifact.Import is { Reviews.Count: > 0 }
+                    ? await SpaceExcelCadApplyEvidence.CanConfirmReviewedAsync(context, services, artifact,
+                        scope.Payload, cancellationToken)
+                    : artifact.Preview.CanConfirm);
             return new SpaceExcelCadMatchDto(
                 scope.Job.Id,
                 versionId,
@@ -292,7 +301,7 @@ public sealed class SpaceExcelCadMatchService(
                 persisted.Artifact.Id,
                 artifact.ArtifactPayloadSha256,
                 persisted.File.Sha256,
-                artifact.Preview.CanConfirm && current && approved && successor == null,
+                eligible,
                 artifact.Preview.Summary,
                 page.TotalCount,
                 page.Items.Count,

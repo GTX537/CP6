@@ -139,10 +139,12 @@ public sealed partial class SpaceExcelCadApplyService
             await ValidateOriginalAsync(owner, scope.Source, owner == scope.Job ? payload : ReadOriginalPayload(owner), batch, result, ct);
             if (owner != scope.Job) result = null;
         }
+        if (result == null && payload.Pinned?.Reviews != null)
+            await ValidateOriginalArtifactAsync(payload, null, ct);
 
         return new SpaceExcelCadApplyDto(matchJobId, applyJobId, payload.CommandBatchId, scope.Job.Status.ToString(),
             payload.ExpectedContentRevision, result, IdempotentReplay: scope.Job.AttemptCount > 1,
-            scope.Job.LastErrorCode, scope.Job.LastErrorSummary);
+            scope.Job.LastErrorCode, scope.Job.LastErrorSummary) { Reviews = payload.Pinned?.Reviews };
     }
 
     internal static SpaceExcelCadApplyJobPayload ReadOriginalPayload(SpaceJob job)
@@ -218,7 +220,7 @@ public sealed partial class SpaceExcelCadApplyService
         });
     }
 
-    private async Task ValidateOriginalArtifactAsync(SpaceExcelCadApplyJobPayload payload, SpaceExcelCadApplyResultV1 result,
+    private async Task ValidateOriginalArtifactAsync(SpaceExcelCadApplyJobPayload payload, SpaceExcelCadApplyResultV1? result,
         CancellationToken ct)
     {
         var match = await context.Jobs.AsNoTracking().SingleOrDefaultAsync(item => item.Id == payload.MatchJobId, ct);
@@ -247,15 +249,15 @@ public sealed partial class SpaceExcelCadApplyService
             // 底层错误可能带有存储路径，对外只说明原件不可用。
             throw ArtifactInvalid("原匹配制品缺失或已损坏。");
         }
-        var rows = original.Preview.Rows.ToLookup(row => row.Disposition);
+        var rows = SpaceImportSelection.From(original).Racks.ToLookup(row => row.Disposition);
         if (original.TenantId != execution.TenantId || original.MatchJobId != payload.MatchJobId ||
             (payload.Pinned is { } pins && !SpaceExcelCadApplyEvidence.MatchesOriginal(pins, original, stored, match.InputHash)) ||
             original.ModelVersionId != payload.ModelVersionId || original.ExcelSourceId != payload.ExcelSourceId ||
             original.FloorLogicalId != payload.FloorLogicalId || original.ExpectedContentRevision != payload.ExpectedContentRevision ||
             original.ArtifactPayloadSha256 != payload.ArtifactPayloadSha256 ||
-            result.CreatedRackCount != rows[SpaceExcelCadMatchDisposition.New].Count() ||
-            result.UpdatedRackCount != rows[SpaceExcelCadMatchDisposition.Update].Count() ||
-            result.UnchangedRackCount != rows[SpaceExcelCadMatchDisposition.Unchanged].Count())
+            result != null && (result.CreatedRackCount != rows[SpaceExcelCadMatchDisposition.New].Count() ||
+                result.UpdatedRackCount != rows[SpaceExcelCadMatchDisposition.Update].Count() ||
+                result.UnchangedRackCount != rows[SpaceExcelCadMatchDisposition.Unchanged].Count()))
             throw ArtifactInvalid("原应用结果与匹配制品不一致。");
     }
 

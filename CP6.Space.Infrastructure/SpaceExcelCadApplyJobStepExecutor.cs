@@ -101,6 +101,13 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
         }
         var profile = await LoadMappingAsync(input, cancellationToken);
         var projection = SpaceExcelCadMatching.ProjectWorkbook(profile, workbook);
+        if (pins?.Reviews is { } reviews)
+        {
+            if (projection.WorkbookProjectionSha256 != input.Artifact.Import!.OriginalProjectionSha256)
+                throw Invalid("审核前的工作簿投影已变化，请重新匹配并审核。");
+            var corrected = SpaceImportProof.Correct(workbook, projection, input.Artifact.Preview, reviews);
+            projection = SpaceExcelCadMatching.ProjectWorkbook(profile, corrected);
+        }
         if (!projection.WorkbookProjectionSha256.Equals(
                 input.Artifact.Preview.WorkbookProjectionSha256,
                 StringComparison.Ordinal) ||
@@ -137,6 +144,8 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
             return previous != null ? Output(previous) : throw Invalid(SpaceExcelCadApplyEvidence.Rematch);
         }
         var planSha256 = SpaceExcelCadApplyEvidence.PlanHash(input.Job.InputHash);
+        var selection = SpaceImportSelection.From(input.Artifact);
+        if (pins.Reviews != null) projection = selection.Filter(projection);
 
         try
         {
@@ -170,7 +179,7 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
                 pins,
                 cancellationToken);
             ValidateEditorSnapshot(input, state);
-            var applyRows = BuildApplyRows(input, state);
+            var applyRows = BuildApplyRows(input, state, selection.Racks);
             ValidateFinalRackKeys(state.Racks, applyRows);
             var hierarchy = BuildHierarchyRows(
                 input,
@@ -517,6 +526,11 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
 
     private static void ValidateConfirmable(ImmutableInput input)
     {
+        if (input.Payload.Pinned?.Reviews != null)
+        {
+            SpaceImportSelection.From(input.Artifact).Validate(input.Artifact);
+            return;
+        }
         var preview = input.Artifact.Preview;
         if (!preview.CanConfirm || preview.Rows.Count == 0 ||
             preview.ExcelBlockingFindingCount != 0 ||
@@ -596,7 +610,7 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
             throw Failure(
                 SpaceJobFailureKind.Input,
                 SpaceErrorCodes.ConcurrencyConflict,
-                "The Draft, floor, or Excel source changed before Apply executed.");
+                "草稿、楼层或 Excel 来源已变化，请刷新设计并重新匹配。");
         }
         var zones = await context.ZoneRevisions
             .Where(item =>
@@ -629,13 +643,14 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
         SpaceExcelCadApplyEvidence.BindingEvidence evidence;
         try
         {
-            var matchHash = await SpaceExcelCadApplyEvidence.VerifySourcesAsync(context, services, mappings,
+            var (matchHash, matchInput) = await SpaceExcelCadApplyEvidence.VerifySourcesAsync(context, services, mappings,
                 version, input.Artifact, cancellationToken);
             if (matchHash != pins.MatchInputSha256)
                 throw Invalid("原匹配输入已变化，请重新匹配。");
+            if (pins.Reviews != null)
+                await SpaceReviewedImport.VerifyAsync(context, services, input.Artifact, matchInput, pins.Templates, cancellationToken);
             await SpaceExcelCadApplyEvidence.VerifyTemplatesAsync(context, pins.Templates, cancellationToken);
-            var original = input.Artifact.Import!;
-            var current = await SpaceExcelCadApplyEvidence.BindingAuthorityAsync(services, original, cancellationToken);
+            var current = await SpaceExcelCadApplyEvidence.BindingAuthorityAsync(services, input.Artifact, cancellationToken);
             if (current != pins.BindingAuthority)
                 throw Invalid("站点、仓库或受保护绑定已变化，请重新匹配。");
             evidence = await SpaceExcelCadApplyEvidence.BindingsAsync(context, version.Id, input.Artifact, locations,
@@ -708,7 +723,8 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
 
     private static IReadOnlyList<ApplyRow> BuildApplyRows(
         ImmutableInput input,
-        WritableState state)
+        WritableState state,
+        IReadOnlyList<SpaceExcelCadRackMatchV1> selected)
     {
         var zonesByCode = state.Zones
             .GroupBy(item => item.ZoneCode, StringComparer.OrdinalIgnoreCase)
@@ -716,8 +732,8 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
                 item => item.Key,
                 item => item.ToArray(),
                 StringComparer.OrdinalIgnoreCase);
-        var rows = new List<ApplyRow>(input.Artifact.Preview.Rows.Count);
-        foreach (var row in input.Artifact.Preview.Rows)
+        var rows = new List<ApplyRow>(selected.Count);
+        foreach (var row in selected)
         {
             var values = row.Values;
             if (string.IsNullOrWhiteSpace(values.FloorCode) ||

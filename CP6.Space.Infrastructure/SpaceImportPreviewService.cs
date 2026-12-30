@@ -23,12 +23,15 @@ internal static class SpaceImportPreviewService
     internal static string ReviewKey(Guid parent) => Convert.ToHexString(
         SHA256.HashData(Encoding.UTF8.GetBytes($"space-import-review-v1/{parent:D}"))).ToLowerInvariant();
 
-    internal static Task<SpaceJob?> SuccessorAsync(SpaceContext db, Guid parent, CancellationToken ct)
+    internal static Task<SpaceJob?> SuccessorAsync(SpaceContext db, Guid parent, CancellationToken ct) =>
+        Successors(db, parent).SingleOrDefaultAsync(ct);
+
+    internal static IQueryable<SpaceJob> Successors(SpaceContext db, Guid parent)
     {
         var key = ReviewKey(parent);
-        return db.Jobs.AsNoTracking().SingleOrDefaultAsync(x => x.JobType == SpaceJobType.ExcelCadMatch &&
+        return db.Jobs.AsNoTracking().Where(x => x.JobType == SpaceJobType.ExcelCadMatch &&
             x.BusinessKey == key && (x.Status == SpaceJobStatus.Queued || x.Status == SpaceJobStatus.Running ||
-                                     x.Status == SpaceJobStatus.Succeeded), ct);
+                                     x.Status == SpaceJobStatus.Succeeded));
     }
 
     internal static async Task<bool> CurrentAsync(SpaceContext db, SpaceModelVersion version,
