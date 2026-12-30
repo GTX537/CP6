@@ -87,7 +87,7 @@
 | 入口 | 依赖与权限 |
 | --- | --- |
 | 宿主 | 没有新增或修改请求入口。恢复准入中间件及恢复标记、登录和会话、Space 强制审计、只读 GET 清单均不涉及本段。没有授予恢复权限。 |
-| 共同读路径 | 外层先取适用 IAM、命令和来源门。复用 `FormalQuoteStoreV1.Hold("root")` 和 `OwnerAdmissionLocksV1` 的事务登记，再核已提交切点、封版、控制、接受、Fact、意图及分配。保存点回滚撤销其后取得的锁和登记。需要 pg_catalog 内置咨询锁、会话本地设置、快照、当前事务标识、JSON 函数及 pg_locks、pg_stat_xact_all_tables 等目录读权。没有额外表锁或行锁。 |
+| 共同读路径 | 外层先取适用 IAM、命令和来源门。复用 `FormalQuoteStoreV1.Hold("root")` 和 `OwnerAdmissionLocksV1` 的事务登记，再核已提交切点、封版、控制、接受、Fact、意图及分配。保存点回滚撤销其后取得的锁和登记。需要 pg_catalog 内置咨询锁、会话本地设置、快照、当前事务标识、JSON 函数及 pg_locks、pg_stat_xact_all_tables 等目录读权。已提交切点核查要解析 `cp6_platform_admin_guard_v1.root` 的关系名，所以每次读账（包括只为判断无账）都需要该模式的 USAGE，只读角色也须单独授予。PUBLIC 的模式权限已撤销。读账不需要 root 的 SELECT、UPDATE，也不需要该模式函数的 EXECUTE，这些只在下面写入触发时需要。没有额外表锁或行锁。只读角色实际执行读账尚未单独实测。 |
 | 原件直接授权 | 逐表取 cp6_quote_v1 与 cp6_main_owner_v1 的模式 USAGE 和 operations、seals、controls、acceptance_plans、customer_decisions、acceptance_facts、active_acceptances 七张原件表直接 SELECT 的交集。写入再核七表直接 INSERT。清 PUBLIC 和默认溢授权，没有成员直授和列授权。只读角色没有写权。 |
 | Prepare | 共同读路径，INSERT operations、order_intents、order_intent_revisions，首次再 INSERT allocation_sets。 |
 | SavePreview | 共同读路径，INSERT operations、order_previews。准备和预览都不占量。 |
@@ -110,7 +110,7 @@
 
 | 编号 | 隔离 PostgreSQL 实测和结果 | 用例及证据 |
 | --- | --- | --- |
-| A1 | 迁移红转绿。逐份比较 15 张表各 3 条历史记录，七表不回填，直接权限、默认溢授清除、列权限、撤组和跨租户外键通过。 | WP0412B1_Migration_preserves_originals_and_intersects_direct_grants，group-a/results/p001.trx |
+| A1 | 迁移红转绿。迁移前后比较 15 张表的全部历史记录，每表至少 3 条，其中控制历史 9 条（三份报价各有草稿、已签发、已接受），七表不回填，直接权限、默认溢授清除、列权限、撤组和跨租户外键通过。 | WP0412B1_Migration_preserves_originals_and_intersects_direct_grants，group-a/results/p001.trx |
 | A2 | 普通成员取锁前切换，准备、保存预览、登记分配、提交读回和撤组失权通过。 | WP0412B1_Ordinary_member_writes_under_root_then_loses_access，group-a/results/p002.trx |
 | A3 | 装完迁移的旧入口实写，通过并发接受只生成一份事实。 | WP0411A2_Concurrent_acceptance_returns_one_fact，同上 |
 | B1 | 两种次序同根只锁一次，回滚到保存点重新取锁。保存点释放前后拒认自写，第二连接不可见，外层回滚后无孤儿。 | WP0412B1_Root_is_shared_and_savepoints_never_publish_staged_rows，group-b/results/p001.trx |
