@@ -34,6 +34,7 @@ export type Missing = { commandId:string; outcome:'NOT_OBSERVED'; replayed:false
 export type Checked = { commandId:string; prId:string; outcome:'NOT_OBSERVED'; request:Body; eligibility:'UNDETERMINED'; provesNoEffect:false }
 
 export const reviewReasons: Record<string,string> = {
+  SNAPSHOT_SCHEMA_INVALID:'整版申请超过审批快照上限，请拆分后重新校验。',
   NOT_AUTHORIZED:'当前权限不足，请核对申请范围和操作授权。',
   APPROVAL_AUTHORITY_EXPIRED:'审批资格已过期，请重新核实。',
   INDEPENDENT_APPROVER_REQUIRED:'请选择未参与建单、申请、修订或提交的独立审批人。',

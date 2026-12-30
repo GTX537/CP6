@@ -202,7 +202,7 @@ public partial class PurchaseRequestService : IPurchaseRequestService
     /// <inheritdoc />
     public async Task ApproveFromApprovalAsync(string prNo, Guid instanceId, string decidedBy)
     {
-        var pr = await LoadCallbackTargetAsync(prNo);
+        var pr = await LoadCallbackTargetAsync(prNo, instanceId);
         AssertCallbackCorrelation(pr, instanceId);
         if (pr.Status == PrStatus.Approved) return;
         if (pr.Status != PrStatus.Submitted) throw new InvalidOperationException("E-PUR-061");
@@ -215,7 +215,7 @@ public partial class PurchaseRequestService : IPurchaseRequestService
     /// <inheritdoc />
     public async Task RejectFromApprovalAsync(string prNo, Guid instanceId, string reason)
     {
-        var pr = await LoadCallbackTargetAsync(prNo);
+        var pr = await LoadCallbackTargetAsync(prNo, instanceId);
         AssertCallbackCorrelation(pr, instanceId);
         if (pr.Status == PrStatus.Draft) return;
         if (pr.Status != PrStatus.Submitted) throw new InvalidOperationException("E-PUR-061");
@@ -226,15 +226,22 @@ public partial class PurchaseRequestService : IPurchaseRequestService
 
     private static Guid LegacySubject(string value) => Guid.TryParse(value,out var id) ? id : Guid.Empty;
 
-    private async Task<PurchaseRequest> LoadCallbackTargetAsync(string prNo)
+    private async Task<PurchaseRequest> LoadCallbackTargetAsync(string prNo, Guid instanceId)
     {
         // 来源申请没有旧流程的版本绑定，不能由单号回调推定已批准。
         if (_db.Database.IsNpgsql() && (prNo.StartsWith("PR3-",StringComparison.Ordinal) || Guid.TryParse(prNo,out _))
-            && await _db.Database.SqlQuery<bool>($"""
-                SELECT EXISTS(SELECT FROM cp6_main_owner_v1.pr_heads
-                  WHERE tenant_id={_db.CurrentTenantId} AND (pr_no={prNo} OR pr_id={LegacySubject(prNo)})) AS "Value"
-                """).SingleAsync())
+            && await _db.Database.SqlQuery<Guid?>($"""
+                SELECT pr_id AS "Value" FROM cp6_main_owner_v1.pr_heads
+                WHERE tenant_id={_db.CurrentTenantId} AND (pr_no={prNo} OR pr_id={LegacySubject(prNo)})
+                """).SingleOrDefaultAsync() is { } registered)
+        {
+            await _db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO cp6_main_owner_v1.pr_approval_quarantine(tenant_id,pr_id,event_id,reason,original)
+                VALUES({_db.CurrentTenantId},{registered},{instanceId},'UNVERIFIED_LEGACY',
+                    {PrIntakeWire.Raw(PrIntakeWire.Element(new { prNo,instanceId }))}) ON CONFLICT DO NOTHING
+                """);
             throw new InvalidOperationException("UNVERIFIED_LEGACY");
+        }
         var tracked = _db.ChangeTracker.Entries<PurchaseRequest>()
             .FirstOrDefault(x => x.Entity.PrNo == prNo && !x.Entity.IsDeleted);
         if (tracked != null && tracked.State != EntityState.Unchanged) return tracked.Entity;

@@ -1,0 +1,81 @@
+{
+  "ctx": {
+    "prId": "a4572152-f2ff-4577-8235-3f79a74541d3",
+    "businessRevision": "1",
+    "rowVersion": "Ptnn/yRRopQ=",
+    "contentDigest": {
+      "algorithm": "sha256",
+      "canonicalizationVersion": "PUR-PR-JCS-1",
+      "value": "bf291adde5c79d4a9a38216da00a7d7d3039edcf83253978102198a2e16f72e3"
+    },
+    "policyLocator": "789299e5-0ac6-42de-bae9-2c58276e7c42",
+    "policyRef": {
+      "owner": "Main Procurement Policy",
+      "id": "789299e5-0ac6-42de-bae9-2c58276e7c42",
+      "version": "rev-1"
+    },
+    "policyDigest": {
+      "algorithm": "sha256",
+      "canonicalizationVersion": "PUR-PR-JCS-1",
+      "value": "e6559074cbb0cdbe53fe46822d042e1521d76d4a5eeeb5d19c578118b7700dd0"
+    },
+    "round": "1",
+    "oaSubjectQuery": {
+      "businessOwner": "MainProcurement",
+      "bizType": "PUR_PR",
+      "subjectKind": "PURCHASE_REQUEST_APPROVAL",
+      "subjectId": "a4572152-f2ff-4577-8235-3f79a74541d3"
+    },
+    "actions": [],
+    "asOf": "2026-12-30T08:32:56.401Z"
+  },
+  "view": {
+    "prId": "a4572152-f2ff-4577-8235-3f79a74541d3",
+    "businessRevision": "1",
+    "contentDigest": {
+      "algorithm": "sha256",
+      "canonicalizationVersion": "PUR-PR-JCS-1",
+      "value": "bf291adde5c79d4a9a38216da00a7d7d3039edcf83253978102198a2e16f72e3"
+    },
+    "rowVersion": "Ptnn/yRRopQ=",
+    "submissionId": "512a92d1-bfe9-493a-bdd0-08989521f2ee",
+    "round": "1",
+    "instanceId": "aa96a837-ae51-4570-ab3f-a24957b8260c",
+    "decision": "PENDING",
+    "decisionRef": null,
+    "received": false,
+    "application": "SUBMITTED",
+    "applicationReceiptRef": null,
+    "outcomeCode": null,
+    "withdrawing": false,
+    "actions": [
+      "WITHDRAW"
+    ],
+    "asOf": "2026-12-30T08:32:56.413Z"
+  },
+  "result": {
+    "commandId": "91facc23-be5a-4709-818a-83778926e808",
+    "prId": "a4572152-f2ff-4577-8235-3f79a74541d3",
+    "outcome": "PENDING",
+    "replayed": true,
+    "effect": "PR_WITHDRAW_REQUESTED",
+    "submissionId": "512a92d1-bfe9-493a-bdd0-08989521f2ee",
+    "instanceId": "aa96a837-ae51-4570-ab3f-a24957b8260c",
+    "round": "1",
+    "outboxId": "d7a7dca2-1957-44c3-8203-4c25cf87dd7f",
+    "ifMatch": "\"Ptnn/yRRopQ=\"",
+    "resource": {
+      "kind": "REQUEST",
+      "id": "a4572152-f2ff-4577-8235-3f79a74541d3",
+      "businessRevision": "1",
+      "rowVersion": "Qfn+eEbjIhE="
+    },
+    "request": {
+      "commandId": "91facc23-be5a-4709-818a-83778926e808",
+      "reason": "重新核对"
+    },
+    "errorCode": null,
+    "recordedAt": "2026-12-30T08:32:56.424Z",
+    "queryRef": "/api/pur/pr/v1/commands/91facc23-be5a-4709-818a-83778926e808?prId=a4572152-f2ff-4577-8235-3f79a74541d3"
+  }
+}
