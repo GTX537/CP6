@@ -27,7 +27,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         return next;
     }
 
-    private static async Task ResubmitAfterReturn(DecisionCase x,JsonElement? estimate=null)
+    private static async Task<ApprovalSubmitCommandV2> ResubmitAfterReturn(DecisionCase x,JsonElement? estimate=null)
     {
         var draft=RevisionValue(await x.Api.Revision(x.Pr,"1",default));
         object[] changes=estimate is { } current
@@ -44,6 +44,128 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(x.Sent.SubmissionId,sent.ReplacesSubmissionId);
         Assert.NotEqual(x.Sent.SubmissionId,sent.SubmissionId);
         Assert.Equal(ApprovalCanonicalV2.Bytes(x.Sent),await x.Owner.Submission(x.Pr,x.Sent.SubmissionId,default));
+        return sent;
+    }
+
+    private static Task<int> RegisterV2Option(DecisionCase x,string unit) =>
+        x.Data.H.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_main_owner_v1.pr_manual_options
+            SELECT tenant_id,policy_id,'v2',{Guid.NewGuid()},item,{unit},purpose,technical,estimate,supplier,finance_context
+            FROM cp6_main_owner_v1.pr_manual_options
+            WHERE tenant_id={x.Data.H.Tenant} AND policy_id={x.Data.Policy} AND policy_revision='v1'
+            """);
+
+    [CurrentPermissionPostgresFact]
+    public Task WP07_02x_unit_change_blocks_approval_until_void_and_resubmission() => UpgradeDuringApproval("BOX");
+    [CurrentPermissionPostgresFact]
+    public Task WP07_02x_version_only_change_also_requires_new_round() => UpgradeDuringApproval("EA");
+
+    private async Task UpgradeDuringApproval(string unit)
+    {
+        await using var h=await Seed();
+        var x=await PrepareDecision(h);
+        var raw=x.Issue();
+        RevisionValue(await x.Receive(raw));
+        var applier=await OtherBuyer(h,x,false);
+        var eventId=ApprovalDecisionWireV2.Parse(raw).Value.EventId;
+        Assert.Equal(1,await RegisterV2Option(x,unit));
+        Assert.Equal(1,await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_main_owner_v1.pr_access SET revision='v2'
+            WHERE tenant_id={h.Tenant} AND subject={x.Sent.StarterId} AND policy_id={x.Data.Policy}
+            """));
+        var blocked=await applier.ApplyDecision(eventId,default);
+        Assert.Equal("BLOCKED",blocked.GetProperty("application").GetString());
+        Assert.Equal("POLICY_CHANGED",blocked.GetProperty("outcomeCode").GetString());
+        Assert.True(JsonElement.DeepEquals(blocked,await applier.ApplyDecision(eventId,default)));
+        Assert.Equal(1,await PrCount(h,"application_receipts"));
+        var current=RevisionValue(await x.Api.Validation(x.Pr,default));
+        Assert.Equal("SUBMITTED",current.GetProperty("documentState").GetString());
+        Assert.Equal(x.Sent.BusinessSubmittedRowVersion,current.GetProperty("rowVersion").GetString());
+        Assert.Equal(x.Sent.Subject.BusinessRevision,current.GetProperty("businessRevision").GetString());
+        Assert.Equal(0,await PrCount(h,"claims"));
+        var result=RevisionValue(await VoidRound(x.Api,x.Pr,VoidBody(Guid.NewGuid(),blocked),x.Tag),201);
+        Assert.Equal("PR_ROUND_VOIDED",result.GetProperty("effect").GetString());
+        if (unit=="BOX")
+        {
+            // 原单位不符合新版。作废不会豁免修订校验，补登记可用单位后才能再送。
+            Assert.Contains("SOURCE_POLICY_MISMATCH",RevisionValue(await x.Api.Validation(x.Pr,default)).GetRawText());
+            Assert.Equal(1,await RegisterV2Option(x,"EA"));
+        }
+        var next=await ResubmitAfterReturn(x);
+        Assert.Contains(new ApprovalRefV2("Main Procurement Policy",x.Data.Policy.ToString("D"),"v2"),next.Snapshot.ImmutableEvidenceRefs);
+        Assert.Equal("ROUND_VOIDED",(await applier.ApplyDecision(eventId,default)).GetProperty("outcomeCode").GetString());
+        Assert.Equal("SUBMITTED",(await x.View()).GetProperty("application").GetString());
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP07_02x_missing_policy_cannot_fall_back_to_another_site_or_applier()
+    {
+        await using var h=await Seed();
+        var x=await PrepareDecision(h);
+        var raw=x.Issue();
+        RevisionValue(await x.Receive(raw));
+        var applier=await OtherBuyer(h,x,false);
+        // 送审人在另一基地、应用人在本基地仍有原政策，均不能证明本轮的现行版本。
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_main_owner_v1.pr_access
+            SELECT tenant_id,subject,legal,'OTHER',policy_id,revision,requester,department,business_date,valid_until,can_read,can_draft,can_claim
+            FROM cp6_main_owner_v1.pr_access WHERE tenant_id={h.Tenant} AND subject={h.User};
+            UPDATE cp6_main_owner_v1.pr_access SET policy_id={Guid.NewGuid()}
+            WHERE tenant_id={h.Tenant} AND subject={h.User} AND site='BPA';
+            UPDATE cp6_main_owner_v1.pr_access SET policy_id={x.Data.Policy},revision='v1'
+            WHERE tenant_id={h.Tenant} AND subject={x.Registry.ApplicationUser}
+            """);
+        var blocked=await applier.ApplyDecision(ApprovalDecisionWireV2.Parse(raw).Value.EventId,default);
+        Assert.Equal("BLOCKED",blocked.GetProperty("application").GetString());
+        Assert.Equal("SOURCE_VERIFICATION_RESTRICTED",blocked.GetProperty("outcomeCode").GetString());
+        Assert.Equal("VOID_ROUND",Assert.Single((await x.View()).GetProperty("actions").EnumerateArray()).GetString());
+        RevisionValue(await VoidRound(x.Api,x.Pr,VoidBody(Guid.NewGuid(),blocked),x.Tag),201);
+        Assert.Equal("DRAFT",RevisionValue(await x.Api.Validation(x.Pr,default)).GetProperty("documentState").GetString());
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP07_02x_empty_current_version_blocks_approval()
+    {
+        await using var h=await Seed();
+        var x=await PrepareDecision(h);
+        var raw=x.Issue();
+        RevisionValue(await x.Receive(raw));
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_main_owner_v1.pr_access SET revision=' ' WHERE tenant_id={h.Tenant} AND subject={h.User}
+            """);
+        var blocked=await x.Apply(raw);
+        Assert.Equal("BLOCKED",blocked.GetProperty("application").GetString());
+        Assert.Equal("SOURCE_VERIFICATION_RESTRICTED",blocked.GetProperty("outcomeCode").GetString());
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP07_02x_unselected_new_options_do_not_change_current_policy()
+    {
+        await using var h=await Seed();
+        var x=await PrepareDecision(h);
+        var raw=x.Issue();
+        RevisionValue(await x.Receive(raw));
+        Assert.Equal(1,await RegisterV2Option(x,"BOX"));
+        var applier=await OtherBuyer(h,x,false);
+        var receipt=await applier.ApplyDecision(ApprovalDecisionWireV2.Parse(raw).Value.EventId,default);
+        Assert.Equal("APPLIED",receipt.GetProperty("application").GetString());
+        Assert.Equal("APPROVED",receipt.GetProperty("outcomeCode").GetString());
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP07_02x_rejection_still_returns_after_procurement_policy_upgrade()
+    {
+        await using var h=await Seed();
+        var x=await PrepareDecision(h);
+        var raw=x.Issue("REJECTED");
+        RevisionValue(await x.Receive(raw));
+        Assert.Equal(1,await RegisterV2Option(x,"BOX"));
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_main_owner_v1.pr_access SET revision='v2' WHERE tenant_id={h.Tenant} AND subject={h.User}
+            """);
+        var receipt=await x.Apply(raw);
+        Assert.Equal("APPLIED",receipt.GetProperty("application").GetString());
+        Assert.Equal("REJECTED",RevisionValue(await x.Api.Validation(x.Pr,default)).GetProperty("documentState").GetString());
     }
 
     [CurrentPermissionPostgresFact]

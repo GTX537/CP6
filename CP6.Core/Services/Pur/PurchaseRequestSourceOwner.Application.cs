@@ -71,15 +71,21 @@ public sealed partial class PurchaseRequestSourceOwner
         Need(changed==1,"VERSION_CHANGED",412);
     }
 
-    // 只替换来源复核所用的政策，不借用送审人的身份、范围、读写权或授权期限。
-    private static Frame SubmittedPolicy(Frame f,byte[] eligibility)
+    private async Task<(Frame Frame,string? Issue)> SubmittedPolicy(Frame f,Guid starter,byte[] eligibility,CancellationToken ct)
     {
         using var document=JsonDocument.Parse(eligibility);
         var reviewed=document.RootElement.GetProperty("request").GetProperty("reviewedPolicy");
         var policy=Parse<PrNativeRef>(reviewed);
         if (policy.Owner!="Main Procurement Policy" || string.IsNullOrWhiteSpace(policy.Version)
             || !Guid.TryParseExact(policy.Id,"D",out var id) || id==Guid.Empty) throw Error("ORIGINAL_UNAVAILABLE",503);
-        return f with { Grant=f.Grant with { Policy=id,Revision=policy.Version } };
+        // 送审原件确定政策编号。按原送审人和申请范围锁定现行版本，不借用送审人的操作权限。
+        var revision=await db.Database.SqlQuery<string>($"""
+            SELECT revision AS "Value" FROM cp6_main_owner_v1.pr_access_for({Tenant},{starter})
+            WHERE legal={f.Head.Legal} AND site={f.Head.Site} AND policy_id={id} AND valid_until>clock_timestamp()
+            """).SingleOrDefaultAsync(ct);
+        if (string.IsNullOrWhiteSpace(revision)) return (f,"SOURCE_VERIFICATION_RESTRICTED");
+        if (revision!=policy.Version) return (f,"POLICY_CHANGED");
+        return (f with { Grant=f.Grant with { Policy=id,Revision=revision } },null);
     }
 
     internal Task<JsonElement> ApplyDecision(Guid eventId,CancellationToken ct) => Run(null,true,async (a,t)=>
@@ -96,11 +102,15 @@ public sealed partial class PurchaseRequestSourceOwner
         var submitted=current && f.Head.Approval=="SUBMITTED" && RowVersion(f.Pr,f.Control.Version)==sent.BusinessSubmittedRowVersion;
         Option[] options=[];
         PlanReview? plan=null;
+        string? policyIssue=null;
         if (submitted && permitted && incoming.Decision=="APPROVED")
         {
-            f=SubmittedPolicy(f,eligibility);
-            options=await Options(f.Grant,t);
-            if (f.Head.Kind=="PLAN") plan=await CheckPlanRegistry(a,f.Grant,f.Pr,t);
+            (f,policyIssue)=await SubmittedPolicy(f,sent.StarterId,eligibility,t);
+            if (policyIssue==null)
+            {
+                options=await Options(f.Grant,t);
+                if (f.Head.Kind=="PLAN") plan=await CheckPlanRegistry(a,f.Grant,f.Pr,t);
+            }
         }
         await LockApplication(row.Stream,t);
         await LockRevision(f,t);
@@ -155,6 +165,7 @@ public sealed partial class PurchaseRequestSourceOwner
                 && !sent.SeparationSubjectIds.Contains(actor.GetProperty("decisionPrincipalId").GetGuid());
             if (!independent) appliedCode="REJECTED_NOT_INDEPENDENT";
         }
+        else if (policyIssue!=null) reason=policyIssue;
         else
         {
             var check=await Assess(a,f,options,plan,t,starter:sent.StarterId);
