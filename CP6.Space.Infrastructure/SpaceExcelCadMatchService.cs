@@ -447,6 +447,14 @@ public sealed class SpaceExcelCadMatchService(
             throw Invalid(
                 "The selected Jobs do not match the frozen Excel/CAD source chain.");
         }
+        try
+        {
+            SpaceImportPreviewService.MatchCoordinates(cad, cadPayload);
+        }
+        catch (InvalidDataException error)
+        {
+            throw Invalid(error.Message);
+        }
         var blocking = await context.Issues.AsNoTracking().AnyAsync(
             item =>
                 item.JobId == preflight.Id &&

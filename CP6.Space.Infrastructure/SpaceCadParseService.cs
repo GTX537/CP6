@@ -1974,25 +1974,25 @@ public sealed class SpaceCadParseService(
                                request.CoordinateMetadataJson,
                                JsonOptions) ?? throw new JsonException();
             if (metadata.SchemaVersion != SpaceCadCoordinateVersions.SchemaVersion ||
-                !metadata.SourceSha256.Equals(sourceSha256, StringComparison.Ordinal) ||
-                !metadata.UnitConfirmed ||
+                metadata.SourceSha256 != sourceSha256 ||
+                !SpaceCadCoordinatePreparation.HasValidUnits(metadata) ||
                 metadata.ConfirmedUnit != request.ConfirmedUnit ||
                 metadata.ConfirmedScaleToMillimeters !=
                     request.ConfirmedScaleToMillimeters ||
-                metadata.TargetFloor.FloorLogicalId != request.FloorLogicalId ||
+                metadata.TargetFloor?.FloorLogicalId != request.FloorLogicalId ||
+                metadata.TargetFloor.BoundaryBounds == null ||
+                metadata.SourceOriginInSourceUnits == null || metadata.FloorOriginMillimeters == null ||
+                metadata.SourceToFloorTransform == null ||
                 metadata.TargetFloor.CoordinateSystem !=
                     SpaceCadCoordinateVersions.TargetCoordinateSystem ||
-                !metadata.TransformSha256.Equals(
-                    request.CoordinateTransformSha256,
-                    StringComparison.Ordinal))
+                metadata.TransformSha256 != request.CoordinateTransformSha256)
             {
                 throw new JsonException();
             }
         }
         catch (JsonException)
         {
-            throw Invalid(
-                "CAD coordinate metadata does not match the source and confirmation.");
+            throw Invalid("CAD 坐标元数据不完整，或与原图和已确认的单位、比例不一致。");
         }
     }
 

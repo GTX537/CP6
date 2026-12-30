@@ -206,10 +206,16 @@ async function download(file: string, name: string) {
       <p>映射 {{ source.mappingProfileId }} · {{ source.mappingDefinitionSha256 }}</p>
       <el-button @click="download(source.fileId, source.originalName)">下载原文件</el-button>
     </details>
-    <div>原图单位 {{ units[coordinates.confirmedUnit] || '未知' }} · 每单位 {{ coordinates.confirmedScaleToMillimeters ?? '未知' }} 毫米
+    <div>
+      <span v-if="coordinates.detectedUnit === 'Unknown'">原图未声明单位 · </span>
+      <span v-else>原图单位 {{ units[coordinates.detectedUnit] || '未知' }} · </span>
+      人工确认单位 {{ units[coordinates.confirmedUnit] || '未知' }} · 每单位 {{ coordinates.confirmedScaleToMillimeters ?? '未知' }} 毫米
       · 轴向 {{ coordinates.targetFloor?.coordinateSystem || '未知' }} · 旋转 {{ coordinates.rotationZDegrees ?? '未知' }}°</div>
     <details>
       <summary>查看坐标变换及完整制品</summary>
+      <p v-if="coordinates.sourceBounds">原图边界（原始坐标）
+        ({{ coordinates.sourceBounds.minX }}, {{ coordinates.sourceBounds.minY }}) 至
+        ({{ coordinates.sourceBounds.maxX }}, {{ coordinates.sourceBounds.maxY }})</p>
       <p>原图原点 {{ coordinates.sourceOriginInSourceUnits }} · 楼层原点（毫米） {{ coordinates.floorOriginMillimeters }}</p>
       <p>变换矩阵 {{ coordinates.sourceToFloorTransform }} · {{ coordinates.transformSha256 }}</p>
       <el-button @click="download(proof.cadArtifactFileId, 'cad-preview.json')">下载原图候选</el-button>

@@ -1,4 +1,3 @@
-using System.Globalization;
 using CP6.Space.Contracts;
 
 namespace CP6.Space.Application;
@@ -64,46 +63,32 @@ public static class SpaceImportProof
             throw new InvalidDataException("审核结果与重新匹配后的坐标不一致。");
     }
 
-    // 只改映射指向的原单元格副本，之后重新走同一套规范化、字段校验及全量冲突算法。
+    // 以原表和行号定位，最后一次校正覆盖同一行的前次校正。投影和全量冲突检查仍走原流程。
     public static SpaceExcelWorkbookData Correct(SpaceExcelWorkbookData workbook,
         SpaceExcelWorkbookProjectionV1 original, SpaceExcelCadMatchPreviewV1 parent,
         IReadOnlyList<SpaceImportReviewV1> reviews)
     {
         var rows = parent.Rows.ToDictionary(r => r.ExcelRowId, StringComparer.Ordinal);
         var members = original.CanonicalRows.Where(r => r.TargetSheet == "Racks")
-            .ToDictionary(r => (r.SourceSheet, r.RowNumber));
-        var changes = new Dictionary<(string Sheet, int Row, string Column), string>();
+            .Select(r => (r.SourceSheet, r.RowNumber)).ToHashSet();
+        var changes = new Dictionary<(string Sheet, int Row), (decimal X, decimal Y)>();
         foreach (var review in reviews.Where(r => r.Decision == "Correct"))
         {
             if (!rows.TryGetValue(review.ExcelRowId, out var row) ||
-                !members.TryGetValue((row.SourceSheet, row.RowNumber), out var member))
+                !members.Contains((row.SourceSheet, row.RowNumber)))
                 throw new InvalidDataException("校正行已不属于原始工作簿。");
-            Replace("XMm", review.After.XMillimeters);
-            Replace("YMm", review.After.YMillimeters);
-
-            void Replace(string field, decimal? value)
-            {
-                if (!member.Columns.TryGetValue(field, out var column) || string.IsNullOrEmpty(column) || value == null)
-                    throw new InvalidDataException("校正行缺少原始坐标列。");
-                changes[(row.SourceSheet, row.RowNumber, column)] = value.Value.ToString(CultureInfo.InvariantCulture);
-            }
+            if (review.After.XMillimeters is not decimal x || review.After.YMillimeters is not decimal y)
+                throw new InvalidDataException("校正记录缺少毫米坐标。");
+            changes[(row.SourceSheet, row.RowNumber)] = (x, y);
         }
         if (changes.Count == 0) return workbook;
         var sheets = workbook.Sheets.Select(sheet => sheet with
         {
-            Rows = sheet.Rows.Select(row =>
-            {
-                Dictionary<int, SpaceExcelWorkbookCell>? cells = null;
-                foreach (var (index, cell) in row.Cells)
-                {
-                    if (!changes.Remove((sheet.Name, row.RowNumber, cell.ColumnName), out var value)) continue;
-                    cells ??= new(row.Cells);
-                    cells[index] = cell with { Value = value };
-                }
-                return cells == null ? row : row with { Cells = cells };
-            }).ToArray()
+            Rows = sheet.Rows.Select(row => changes.Remove((sheet.Name, row.RowNumber), out var point)
+                ? row with { ReviewedRackMillimeters = point }
+                : row).ToArray()
         }).ToArray();
-        if (changes.Count != 0) throw new InvalidDataException("无法定位原始坐标单元格。");
+        if (changes.Count != 0) throw new InvalidDataException("无法定位原始工作簿中的货架行。");
         return new(sheets);
     }
 

@@ -134,6 +134,45 @@ describe('DesignExcelCadMatchPanel', () => {
     wrapper.unmount()
   })
 
+  it('后继作业失败时展示具体原因，返回旧预览后只提示重新匹配', async () => {
+    const page = fullPage()
+    page.importPreview!.successorJobId = 'job-2'
+    vi.mocked(designExcelCadMatchApi.get)
+      .mockResolvedValueOnce(page)
+      .mockResolvedValueOnce({ ...response, jobId: 'job-2', jobStatus: 'Failed', canConfirm: false,
+        lastErrorCode: 'SOURCE_VERSION_FROZEN', lastErrorSummary: '当前设计版本已冻结', rows: [] } as never)
+      .mockResolvedValueOnce({ ...response, canConfirm: false } as never)
+    const wrapper = mount(DesignExcelCadMatchPanel, { props: editableProps, global: { plugins: [ElementPlus] } })
+    await flushPromises()
+    await wrapper.get('[data-test="open-successor"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('当前设计版本已冻结')
+    expect(wrapper.text()).toContain('SOURCE_VERSION_FROZEN')
+    expect(wrapper.text()).not.toContain('缺少版本化来源')
+    await wrapper.findAll('button').find(button => button.text().includes('返回原预览'))!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('缺少版本化来源')
+    expect(wrapper.text()).toContain('重新匹配')
+    expect(wrapper.text()).not.toContain('当前设计版本已冻结')
+    wrapper.unmount()
+  })
+
+  it('人工确认单位与原图检测结果分开显示，原始边界不标为毫米', async () => {
+    const page = fullPage()
+    Object.assign(page.importPreview!.coordinates, {
+      detectedUnit: 'Unknown', detectedScaleToMillimeters: null, confirmedUnit: 'Meter',
+      confirmedScaleToMillimeters: 1000, sourceBounds: { minX: 0, minY: 0, maxX: 1, maxY: 1.2 },
+    })
+    vi.mocked(designExcelCadMatchApi.get).mockResolvedValueOnce(page)
+    const wrapper = mount(DesignExcelCadMatchPanel, { props: editableProps, global: { plugins: [ElementPlus] } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('原图未声明单位')
+    expect(wrapper.text()).toContain('人工确认单位 米')
+    expect(wrapper.text()).toContain('原图边界（原始坐标）')
+    expect(wrapper.text()).toContain('1.2')
+    wrapper.unmount()
+  })
+
   it('只读显示固定来源和坐标，未知许可不能确认', async () => {
     vi.mocked(designExcelCadMatchApi.get).mockResolvedValueOnce({
       ...response, canConfirm: false,

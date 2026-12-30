@@ -51,6 +51,25 @@ public sealed class SpaceExcelCadMatchServiceTests
     }
 
     [Fact]
+    public async Task Import_metadata_damage_blocks_new_match_and_keeps_old_preview_readable()
+    {
+        await using var fixture = await CreateFixtureAsync();
+        var old = await ProduceSucceededMatchAsync(fixture, "previous");
+        var source = await fixture.Context.Sources.SingleAsync(s => s.Id == fixture.Request.CadSourceId);
+        fixture.Context.Entry(source).Property(s => s.TransformJson).CurrentValue = "{}";
+        await fixture.Context.SaveChangesAsync();
+        var rejected = await Assert.ThrowsAsync<SpaceProblemException>(() =>
+            fixture.Service.StartAsync(fixture.Version.Id, fixture.Request, "bad-coordinates"));
+        Assert.Equal(422, rejected.StatusCode);
+        Assert.Contains("坐标", rejected.Detail);
+        Assert.Single(await fixture.Context.Jobs.Where(j => j.JobType == SpaceJobType.ExcelCadMatch).ToListAsync());
+        var preview = await fixture.Service.GetAsync(fixture.Version.Id, old.JobId, null, null, null, false, 5, null);
+        Assert.False(preview.ImportPreview!.IsCurrent);
+        Assert.False(preview.CanConfirm);
+        Assert.Equal(old.Artifact.ArtifactPayloadSha256, preview.ArtifactPayloadSha256);
+    }
+
+    [Fact]
     public async Task Start_rejects_content_revision_drift_before_queueing()
     {
         await using var fixture = await CreateFixtureAsync();

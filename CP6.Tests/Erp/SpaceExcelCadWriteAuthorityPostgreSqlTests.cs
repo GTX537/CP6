@@ -207,7 +207,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
     private static async Task<StartSpaceExcelCadMatchRequest> SeedExcelCadPreviewReady(SpaceContext space, SpaceDesignExecution execution,
         SpaceModelVersion version, SpaceFloorRevision floor, FileSystemSpaceFileStore store, SpaceExcelMappingProfileDto excelProfile,
-        byte[]? workbook = null, Guid? uploadedExcel = null, Guid? uploadedCad = null)
+        byte[]? workbook = null, Guid? uploadedExcel = null, Guid? uploadedCad = null,
+        SpaceCadUnit? manualUnit = null)
     {
         var tenant = execution.TenantId;
         const string workbookMediaType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -246,35 +247,52 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
         var cadSample = SourceUploadSample.For("cad", version.Id);
         var (cad, cadSource) = await Scanned(uploadedCad, cadSample.Name, cadSample.ContentType, SpaceSourceType.Dxf, cadSample.Bytes);
-        var conversion = new SpaceCadConversionRequest(tenant, Guid.NewGuid(), cadSource.Id, cad.Sha256!, SpaceCadSourceFormat.Dxf, "fixture", "1.0");
-        var bounds = new SpaceCadBoundsV1(0, 0, 1000, 1200);
+        var conversion = new SpaceCadConversionRequest(tenant, cad.Id, cadSource.Id, cad.Sha256!, SpaceCadSourceFormat.Dxf, "fixture", "1.0");
+        var unit = manualUnit ?? SpaceCadUnit.Millimeter;
+        var scale = unit == SpaceCadUnit.Meter ? 1000m : 1m;
+        var bounds = new SpaceCadBoundsV1(0, 0, 1000 / scale, 1200 / scale);
         var entity = new SpaceCadIrEntityV1("H:160", SpaceCadIrEntityType.ClosedPolyline, "LWPOLYLINE", "RACK", null,
-            [new(0, 0), new(1000, 0), new(1000, 1200), new(0, 1200), new(0, 0)], null, null, null,
+            [new(0, 0), new(bounds.MaxX, 0), new(bounds.MaxX, bounds.MaxY), new(0, bounds.MaxY), new(0, 0)], null, null, null,
             SpaceCadAffineTransformV1.Identity, bounds, true, true, new Dictionary<string, string> { ["CODE"] = "R-001" });
         var package = new SpaceCadIrPackageV1(new SpaceCadIrDocumentV1(SpaceCadIrVersions.SchemaVersion, cad.Sha256!,
-            SpaceCadSourceFormat.Dxf, "AC1032", SpaceCadUnit.Millimeter, 1, SpaceCadIrVersions.CoordinateSystem,
+            SpaceCadSourceFormat.Dxf, "AC1032", manualUnit.HasValue ? SpaceCadUnit.Unknown : unit,
+            manualUnit.HasValue ? null : scale, SpaceCadIrVersions.CoordinateSystem,
             bounds, conversion.ConverterId, conversion.ConverterVersion), [new("RACK", "RACK", 1)], [], [entity], [],
             new SpaceCadIrSummaryV1(1, 0, 1, 1, 0, 0, bounds));
-        var preparation = SpaceCadCoordinatePreparation.Prepare(conversion, package, new SpaceCadCoordinateConfirmationV1(
-            cad.Sha256!, true, SpaceCadUnit.Millimeter, new(0, 0), new(0, 0), 0,
-            new SpaceCadFloorAssignmentV1(floor.LogicalId, floor.FloorCode, 1, 0, SpaceCadCoordinateVersions.TargetCoordinateSystem,
-                new(-10000, -10000, 20000, 20000))));
-        var inventory = SpaceCadInventory.Build(conversion, preparation);
         var profile = SpaceCadMapping.Seal(new SpaceCadMappingProfileDraftV1(SpaceCadMappingVersions.SchemaVersion, Guid.NewGuid(),
             1, "Simulated rack mapping", SpaceCadMappingScope.System, null, true, null, null,
             [new SpaceCadMappingRuleV1("L-RACK", 100, SpaceCadMappingSourceKind.Layer, SpaceCadMappingMatchKind.Exact, "RACK",
                 null, null, null, SpaceCadSemanticTarget.Rack, null, SpaceCadGeometryRule.ClosedBoundary, 5000, null, 0.95m, true)]));
+        var target = new SpaceCadFloorAssignmentV1(floor.LogicalId, floor.FloorCode, 1, 0,
+            SpaceCadCoordinateVersions.TargetCoordinateSystem, new(-10000, -10000, 20000, 20000));
+        PreviewSpaceCadPreparationResponse? confirmed = null;
+        if (manualUnit.HasValue)
+        {
+            var activeFloor = await space.FloorRevisions.SingleAsync(f => f.Id == floor.Id);
+            activeFloor.ConfigureBoundary("[[0,0],[20000,0],[20000,20000],[0,20000]]", target.CoordinateSystem);
+            await space.SaveChangesAsync();
+            confirmed = await PrepareUnitlessDrawing(space, execution, store, cadSource, package, profile, floor, unit);
+            target = confirmed.CoordinateMetadata.TargetFloor;
+        }
+        var preparation = SpaceCadCoordinatePreparation.Prepare(conversion, package, new SpaceCadCoordinateConfirmationV1(
+            cad.Sha256!, true, unit, new(0, 0), new(0, 0), 0, target));
+        var inventory = SpaceCadInventory.Build(conversion, preparation);
         var mapped = SpaceCadMapping.Preview(tenant, inventory, profile);
         var semantic = SpaceCadSemanticParser.Parse(conversion, preparation, inventory, profile, mapped);
         var diagnostics = SpaceCadSemanticDiagnostics.Build(conversion, preparation, inventory, profile, mapped, semantic);
-        var coordinates = JsonSerializer.Serialize(preparation.Metadata, ExcelCadJson);
+        if (confirmed != null)
+        {
+            Assert.Equal(confirmed.CoordinateMetadata, preparation.Metadata);
+            Assert.Equal(confirmed.SemanticPreview!.SemanticPreviewSha256, semantic.SemanticPreviewSha256);
+        }
+        var coordinates = confirmed?.StartRequest!.CoordinateMetadataJson ?? JsonSerializer.Serialize(preparation.Metadata, ExcelCadJson);
         cadSource.ConfigureImport(SpaceCadParseJobProcessor.Version, profile.ProfileId, profile.Version,
-            SpaceCadUnit.Millimeter.ToString(), 1, coordinates);
+            unit.ToString(), scale, coordinates);
         cadSource.BeginParsing();
         cadSource.MarkPreviewReady();
         var cadParse = SeedExcelCadSucceededJob(space, execution, SpaceJobType.CadParse, SpaceCadParseJobProcessor.Version, cadSource.Id,
             new SpaceCadParseJobPayload(SpaceCadParsePayloadVersions.Current, version.Id, cadSource.Id, cad.Id, cad.Sha256!,
-                SpaceCadSourceFormat.Dxf, floor.LogicalId, SpaceCadUnit.Millimeter, 1, coordinates, semantic.CoordinateTransformSha256,
+                SpaceCadSourceFormat.Dxf, floor.LogicalId, unit, scale, coordinates, semantic.CoordinateTransformSha256,
                 profile.ProfileId, profile.Version, profile.DefinitionSha256, semantic.MappingPreviewSha256,
                 version.ContentRevision, version.ContentHash, conversion.ConverterId, semantic.SemanticPreviewSha256,
                 PreferredProviderVersion: conversion.ConverterVersion));

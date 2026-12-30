@@ -313,6 +313,21 @@ function delay(milliseconds: number): Promise<void> {
       :closable="false"
       title="服务端正在生成权威匹配产物，工作台会自动刷新进度。"
     />
+    <el-alert
+      v-if="result && ['Failed', 'DeadLetter', 'Cancelled'].includes(result.jobStatus ?? '')"
+      data-test="match-failure"
+      type="error"
+      :closable="false"
+      :title="result.lastErrorSummary?.trim() || '匹配作业未完成，请核对来源后重新匹配。'"
+      :description="result.lastErrorCode"
+    />
+    <el-alert
+      v-else-if="result?.jobStatus === 'Succeeded' && !result.importPreview && !result.canConfirm"
+      data-test="match-legacy"
+      type="warning"
+      :closable="false"
+      title="旧预览缺少版本化来源。请重新匹配后再审核。"
+    />
 
     <div class="summary-grid" data-test="match-summary">
       <span>总行数 <strong>{{ summary?.excelRackRowCount ?? 0 }}</strong></span>

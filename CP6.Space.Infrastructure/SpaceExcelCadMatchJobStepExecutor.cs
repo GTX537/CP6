@@ -151,15 +151,9 @@ public sealed class SpaceExcelCadMatchJobStepExecutor(
         var cad = await SpaceImportPreviewService.SourceAsync(context, input.CadSource, input.CadFile,
             input.CadParseJob, input.CadParsePayload.MappingDefinitionSha256, cancellationToken);
         var parsed = input.CadParsePayload;
-        var coordinates = SpaceImportPreviewService.Coordinates(parsed.CoordinateMetadataJson);
+        var coordinates = SpaceImportPreviewService.MatchCoordinates(input.CadSource, parsed);
         var semantic = previewSet.Value.SemanticPreview;
-        if (coordinates.SourceSha256 != cad.Sha256 || coordinates.ConfirmedUnit != parsed.ConfirmedUnit ||
-            coordinates.ConfirmedScaleToMillimeters != parsed.ConfirmedScaleToMillimeters ||
-            coordinates.TransformSha256 != parsed.CoordinateTransformSha256 ||
-            coordinates != SpaceImportPreviewService.Coordinates(input.CadSource.TransformJson) ||
-            coordinates.ConfirmedUnit.ToString() != input.CadSource.Unit ||
-            coordinates.ConfirmedScaleToMillimeters != input.CadSource.ScaleToMillimeters ||
-            cad.MappingProfileId != parsed.MappingProfileId || cad.MappingProfileVersion != parsed.MappingProfileVersion ||
+        if (cad.MappingProfileId != parsed.MappingProfileId || cad.MappingProfileVersion != parsed.MappingProfileVersion ||
             semantic.ProfileVersion != cad.MappingProfileVersion || semantic.ProfileId != cad.MappingProfileId ||
             semantic.ProfileDefinitionSha256 != cad.MappingDefinitionSha256 ||
             parsed.ExpectedSemanticPreviewSha256 != null && parsed.ExpectedSemanticPreviewSha256 != semantic.SemanticPreviewSha256 ||

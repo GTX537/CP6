@@ -52,9 +52,18 @@ internal static class SpaceImportPreviewService
                 s.MappingProfileId != expected.MappingProfileId || s.MappingProfileVersion != expected.MappingProfileVersion ||
                 pair.File.State != SpaceFileState.Clean || pair.File.Sha256 != expected.Sha256 ||
                 pair.File.SizeBytes != expected.SizeBytes) return false;
-            if (s.Id == proof.Cad.SourceId && (s.Unit != proof.Coordinates.ConfirmedUnit.ToString() ||
-                s.ScaleToMillimeters != proof.Coordinates.ConfirmedScaleToMillimeters ||
-                Coordinates(s.TransformJson) != proof.Coordinates)) return false;
+            if (s.Id == proof.Cad.SourceId)
+            {
+                try
+                {
+                    if (SourceCoordinates(s) != proof.Coordinates) return false;
+                }
+                catch (InvalidDataException)
+                {
+                    // 当前来源损坏不影响已封存的旧预览，但它不再具有写入资格。
+                    return false;
+                }
+            }
         }
         if (db.Database.IsNpgsql() && !await db.Database.SqlQuery<bool>($"""
                 SELECT EXISTS (SELECT FROM cp6_space_gate_v1.job_inputs i
@@ -70,15 +79,33 @@ internal static class SpaceImportPreviewService
                 f.Sha256 == proof.CadArtifactFileSha256 && f.State == SpaceFileState.Clean select f.Id).AnyAsync(ct);
     }
 
-    internal static SpaceCadCoordinateMetadataV1 Coordinates(string? json)
+    internal static SpaceCadCoordinateMetadataV1 MatchCoordinates(SpaceModelSource source, SpaceCadParseJobPayload parsed)
+    {
+        var coordinates = SourceCoordinates(source);
+        if (coordinates != Coordinates(parsed.CoordinateMetadataJson) ||
+            coordinates.TargetFloor.FloorLogicalId != parsed.FloorLogicalId ||
+            coordinates.ConfirmedUnit != parsed.ConfirmedUnit ||
+            coordinates.ConfirmedScaleToMillimeters != parsed.ConfirmedScaleToMillimeters ||
+            coordinates.TransformSha256 != parsed.CoordinateTransformSha256)
+            throw new InvalidDataException("图纸坐标与已确认的解析作业不一致，请重新核对图纸。");
+        return coordinates;
+    }
+
+    private static SpaceCadCoordinateMetadataV1 SourceCoordinates(SpaceModelSource source)
+    {
+        var coordinates = Coordinates(source.TransformJson);
+        if (coordinates.SourceSha256 != source.Sha256 || coordinates.ConfirmedUnit.ToString() != source.Unit ||
+            coordinates.ConfirmedScaleToMillimeters != source.ScaleToMillimeters)
+            throw new InvalidDataException("图纸坐标与原文件、单位或比例不一致，请重新核对图纸。");
+        return coordinates;
+    }
+
+    private static SpaceCadCoordinateMetadataV1 Coordinates(string? json)
     {
         try
         {
             var metadata = JsonSerializer.Deserialize<SpaceCadCoordinateMetadataV1>(json ?? "", Json);
-            if (metadata is not { SourceToFloorTransform: not null, SourceOriginInSourceUnits: not null,
-                    FloorOriginMillimeters: not null, TargetFloor.BoundaryBounds: not null } ||
-                metadata.TargetFloor.CoordinateSystem != SpaceCadCoordinateVersions.TargetCoordinateSystem)
-                throw new InvalidDataException("坐标缺少原点、轴向或楼层边界。");
+            if (metadata == null) throw new InvalidDataException("缺少图纸坐标元数据。");
             SpaceCadCoordinatePreparation.SerializeMetadata(metadata);
             return metadata;
         }
@@ -147,8 +174,10 @@ internal static class SpaceImportPreviewService
         if (input.Decision == "Correct")
         {
             var bounds = parent.Import.Coordinates.TargetFloor.BoundaryBounds;
+            if (row.Values.XMillimeters == null || row.Values.YMillimeters == null)
+                throw new SpaceProblemException(SpaceErrorCodes.ExcelCadMatchInvalid, 422,
+                    "无法确认校正前的坐标。", "请补齐工作簿中的坐标或映射默认值，再重新匹配。", "correct-match-inputs");
             if (input.XMillimeters is not int x || input.YMillimeters is not int y ||
-                row.Values.XMillimeters == null || row.Values.YMillimeters == null ||
                 x < bounds.MinX || x > bounds.MaxX || y < bounds.MinY || y > bounds.MaxY ||
                 x is < -1000000000 or > 1000000000 || y is < -1000000000 or > 1000000000)
                 throw Invalid();
