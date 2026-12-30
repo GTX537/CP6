@@ -18,46 +18,19 @@ public sealed partial class PurchaseRequestSourceOwner
     internal Task<JsonElement> ReadReadiness(Guid pr, string expectedRevision, CancellationToken ct) =>
         Run(null, false, async (access, t) =>
         {
-            Fields(access, false, "Request", "Source", "Result");
-            Need(access.Grants.Length != 0, "NOT_FOUND", 404);
-            var head = await ReadHead(pr, t);
-            var grant = await Scope(access, head.Legal, head.Site, head.Creator, false, t, true, head.Department);
-            var revision = head.Revision.ToString(CultureInfo.InvariantCulture);
-            using var doc = JsonDocument.Parse(head.Body);
-            var content = doc.RootElement;
-            var scope = content.GetProperty("scope");
-            Need(scope.GetProperty("tenantId").GetGuid() == Tenant && scope.GetProperty("environmentId").GetString() == access.Environment
-                && content.GetProperty("prId").GetGuid() == pr && content.GetProperty("legalEntityKey").GetString() == head.Legal
-                && content.GetProperty("siteKey").GetString() == head.Site, "NOT_FOUND", 404);
-            Need(content.GetProperty("businessRevision").GetString() == revision && await db.Database.SqlQuery<bool>($"""
-                SELECT digest=CAST({Text(Digest(head.Body))} AS jsonb) AS "Value"
-                FROM cp6_main_owner_v1.pr_revisions WHERE tenant_id={Tenant} AND pr_id={pr} AND revision={head.Revision}
-                """).SingleAsync(t), "REVISION_UNAVAILABLE", 503);
-
-            var lines = await db.Database.SqlQuery<CurrentLine>($"""
-                SELECT line_id AS "Id",line_no AS "Number",item AS "Item",quantity AS "Quantity",uom AS "Uom",body::text AS "Body"
-                FROM cp6_main_owner_v1.pr_lines WHERE tenant_id={Tenant} AND pr_id={pr} AND revision={head.Revision} ORDER BY line_no
-                """).ToArrayAsync(t);
-            var frozen = content.GetProperty("lines").EnumerateArray().ToArray();
-            Need(lines.Length > 0 && lines.Length == frozen.Length, "REVISION_UNAVAILABLE", 503);
-            var leaves = (await CurrentLeaves(pr, head.Revision, t)).ToLookup(x => x.Line);
-            var executions = await ReadExecutions(pr, t);
-            var options = head.Kind == "MANUAL" ? await Options(grant, t) : [];
-            var planIssue = head.Kind == "PLAN" ? await CheckPlanRegistry(access, grant, pr, t) : null;
-            var blockers = new List<string> { "APPROVAL_SOURCE_MISSING" };
+            var f = await FrameFor(access,pr,t);
+            var head = f.Head;
+            var revision = Sequence(head.Revision);
+            var check = await Review(access,f,t);
+            var blockers = check.Blockers.ToList();
             if (head.Approval == "STALE" || expectedRevision.Length != 0 && expectedRevision != revision)
                 blockers.Add("REVISION_CHANGED");
-            if (head.State is not ("DRAFT" or "REJECTED")) blockers.Add("DOCUMENT_NOT_DRAFT");
-            if (head.Approval is not ("NOT_SUBMITTED" or "REJECTED" or "WITHDRAWN" or "STALE"))
-                blockers.Add("APPROVAL_NOT_READY");
-
             return Element(new
             {
                 prId = pr, prNo = head.Number, businessRevision = revision, documentState = head.State, approval = head.Approval,
-                sourceKind = head.Kind, legalEntityKey = head.Legal, siteKey = head.Site, requestDate = content.GetProperty("requestDate"),
-                canSubmit = false, blockers, asOf = Now(clock.GetUtcNow()),
-                lines = lines.Select((line, i) => ReadinessLine(line, frozen[i], leaves[line.Id].ToArray(),
-                    executions, grant, options, head.Kind, planIssue, revision))
+                sourceKind = head.Kind, legalEntityKey = head.Legal, siteKey = head.Site, requestDate = f.Content.GetProperty("requestDate"),
+                rowVersion = RowVersion(f.Pr,f.Control.Version), canSubmit = blockers.Count == 0, blockers, check.Warnings,
+                asOf = Now(clock.GetUtcNow()), check.Lines
             });
         }, ct);
 
@@ -141,7 +114,7 @@ public sealed partial class PurchaseRequestSourceOwner
         if (line.RequiredDateConstraint == "UNKNOWN") blockers.Add("DATE_UNKNOWN");
         // 建议供应商不能证明供应资格。甲段没有商业或审批执行权威。
         blockers.Add(line.SuggestedSupplierRef == null ? "SUPPLY_BASIS_MISSING" : "SUPPLY_BASIS_UNVERIFIED");
-        if (planIssue != null) blockers.Add(planIssue);
+        if (planIssue != null && leaves.Any(l => l.RootOwner != Owner)) blockers.Add(planIssue);
         var shares = frozen.TryGetProperty("sourceShares", out var snapshot) && snapshot.ValueKind == JsonValueKind.Array
             ? snapshot.EnumerateArray().ToArray() : [];
         var byGrant = leaves.ToDictionary(l => l.Grant);
@@ -150,7 +123,7 @@ public sealed partial class PurchaseRequestSourceOwner
             && shares.All(s => s.TryGetProperty("grantRef", out var r) && r.TryGetProperty("id", out var key)
                 && Guid.TryParse(key.GetString(), out var id) && seen.Add(id) && byGrant.TryGetValue(id, out var leaf)
                 && MatchesLeaf(leaf, s, row, executions[id].ToArray(), revision));
-        if (kind == "MANUAL" && consistent && CheckManualSource(grant, line, leaves, shares, options) is { } manualIssue)
+        if (leaves.All(l => l.RootOwner == Owner) && consistent && CheckManualSource(grant, line, leaves, shares, options) is { } manualIssue)
             blockers.Add(manualIssue);
         if (!consistent) blockers.Add("SHARE_INCONSISTENT");
         else
@@ -196,8 +169,11 @@ public sealed partial class PurchaseRequestSourceOwner
             if (option is { Disclosed: false }) return restricted;
             if (option == null || option.Availability != "AVAILABLE" || option.Item != line.ItemKey
                 || option.Uom != line.UomCode || option.Purpose != line.Purpose
-                || !Equal(option.Technical, line.TechnicalBasis) || !Equal(option.Estimate, line.Estimate)
-                || !Equal(option.Supplier, line.SuggestedSupplierRef)) return "SOURCE_UNREGISTERED";
+                || !Equal(option.Technical, line.TechnicalBasis)) return "SOURCE_UNREGISTERED";
+            // 保留原换算证据。修订后的估价、建议另按本版授权选项整体核对。
+            if (!options.Any(o => o.Disclosed && o.Availability=="AVAILABLE" && o.Item==line.ItemKey
+                && o.Uom==line.UomCode && o.Purpose==line.Purpose && Equal(o.Technical,line.TechnicalBasis)
+                && Equal(o.Estimate,line.Estimate) && Equal(o.Supplier,line.SuggestedSupplierRef))) return "SOURCE_UNREGISTERED";
         }
         return null;
     }

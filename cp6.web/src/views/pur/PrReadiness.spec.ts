@@ -176,3 +176,10 @@ describe('登记采购申请只读核对', () => {
     expect(page.text()).not.toContain('轴承')
   })
 })
+it('乙一按申请入口提供只读送审校验，不走旧审批', async () => {
+  const { page } = open()
+  await flushPromises()
+  const panel = page.get('[aria-label="申请修订与份额"]')
+  expect(panel.text()).toContain('校验送审条件')
+  expect(api.oldDetail).not.toHaveBeenCalled()
+})

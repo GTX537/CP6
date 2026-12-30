@@ -959,6 +959,7 @@
     {"name":"location_rule_withdrawal_command_complete","type":5,"table":"operations","schema":"cp6_main_owner_v1","enabled":"O","argumentsHex":"","functionName":"command_complete","argumentCount":0,"functionSchema":"cp6_location_rule_review_control_v1","definitionSha256":"871dc879ecb6f38a3c761f3b64c06993bc77aef253a1b46ae0091626fa5f47e0","functionArguments":""},
     {"name":"requirement_impact_effect_complete","type":5,"table":"operations","schema":"cp6_main_owner_v1","enabled":"O","argumentsHex":"","functionName":"complete","argumentCount":0,"functionSchema":"cp6_requirement_impact_v1","definitionSha256":"e6d34ef6b853b889fce8b2203808eac133bb7486f0b5baec7526e3c484073a17","functionArguments":""},
     {"name":"immutable","type":58,"table":"pr_assignments","schema":"cp6_main_owner_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"657d23874720ed6b5ebba522354ffbe8db90e09f109914e5b9332d6069c6efa4","functionArguments":""},
+    {"name":"immutable","type":58,"table":"pr_changes","schema":"cp6_main_owner_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"f9c020854d59455f114dcd675f935b61a495b9fb55bb5af9516ea61971396e15","functionArguments":""},
     {"name":"immutable","type":58,"table":"pr_claims","schema":"cp6_main_owner_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"e37c65aafd5705c07f40367218853a91a3325dabc2a3bce051fbe3e5e9287d76","functionArguments":""},
     {"name":"pr_claim_deadline","type":5,"table":"pr_claims","schema":"cp6_main_owner_v1","enabled":"O","argumentsHex":"","functionName":"pr_claim_deadline","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"83ddddb54d37b9e64a68201463080dcaaa216372f6be7548be5031bd9d763828","functionArguments":""},
     {"name":"immutable","type":58,"table":"pr_installations","schema":"cp6_main_owner_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"d20921fa9addb55b6e8b9c264436e81d436aeb584af1e2d2042c0db7d1adc608","functionArguments":""},
@@ -968,6 +969,7 @@
     {"name":"immutable","type":58,"table":"pr_revisions","schema":"cp6_main_owner_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"e18d454c097934a453e653f37fe92dc3b304261bf1a2a2bd85f35352e75f417e","functionArguments":""},
     {"name":"immutable","type":58,"table":"pr_roots","schema":"cp6_main_owner_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"01cb8e81364ad8e0a940a641d851d35f33ca56b38d3bd96664cd8a59a9301e84","functionArguments":""},
     {"name":"immutable","type":58,"table":"pr_slots","schema":"cp6_main_owner_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"9d2784f49d6034d834e5625636e709ecac0168e09bdf3ebf0a2161a96edcf50b","functionArguments":""},
+    {"name":"immutable","type":58,"table":"pr_submissions","schema":"cp6_main_owner_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"7986155635c928bd441be67e9be059dfbf16e4fe576d883e3759b41bdb48a517","functionArguments":""},
     {"name":"release_reservation_immutable","type":58,"table":"release_reservation_shares","schema":"cp6_main_owner_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"ce7d043f011bfdc9835dd70678796fb9de58bb64ce46c68ea143c842b22c96bf","functionArguments":""},
     {"name":"release_use_immutable","type":58,"table":"release_use_versions","schema":"cp6_main_owner_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"f34e662916b6b2eae09f70bd7f797cb030dc554757916ed32de2b80904bcd04b","functionArguments":""},
     {"name":"release_use_original","type":7,"table":"release_use_versions","schema":"cp6_main_owner_v1","enabled":"O","argumentsHex":"","functionName":"release_use_original","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"3527f9918b10f7faeda77a7447bc0653f8e5ab5db3f221ecf39ed263a12f5271","functionArguments":""},
@@ -3813,6 +3815,7 @@
     "20270106100000_TransferManagedMoveV1",
     "20270106110000_QuoteAcceptanceFactV1",
     "20270107100000_QuoteDecisionStopV1",
-    "20270108100000_QuoteAcceptanceCorrectionV1"
+    "20270108100000_QuoteAcceptanceCorrectionV1",
+    "20270112100000_PurchaseRequestRevisionsV1"
   ]
 }

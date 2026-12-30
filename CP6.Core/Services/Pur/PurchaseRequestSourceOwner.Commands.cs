@@ -27,20 +27,26 @@ public sealed partial class PurchaseRequestSourceOwner
             var lines = new List<SourceLine>();
             foreach (var line in c.Lines)
             {
-                var matches = options.Where(o => o.Disclosed && o.Availability == "AVAILABLE" && o.Item == line.ItemKey && o.Uom == line.UomCode && o.Purpose == line.Purpose
-                    && Equal(o.Technical, line.TechnicalBasis) && Equal(o.Estimate, line.Estimate) && Equal(o.Supplier, line.SuggestedSupplierRef)).ToArray();
-                Need(matches.Length == 1, "MANUAL_SOURCE_AUTHORITY_UNRESOLVED");
-                var root = Guid.NewGuid();
-                var auth = PolicyRef(scope);
-                var portion = Canonical(Element(new { actor, c.ManualSubmissionKey, line, authorizationRef = auth,
-                    optionRef = OptionRef(matches[0], scope), c.LegalEntityKey, c.SiteKey, c.RequestDate }));
-                if (line.SuggestedSupplierRef is { } supplier) await Supplier(scope, supplier, actor, root, portion, matches[0].FinanceContext, t);
-                lines.Add(new(line, Guid.NewGuid(), root, Owner, root.ToString("D"), "1", Local(root), portion, Element(Digest(portion)), auth,
-                    [new(Guid.NewGuid(), Quantity(line.Quantity), line.Quantity, line.UomCode, Local(root), line.ClientLineKey, auth, 1, 1, OptionRef(matches[0], scope))]));
+                lines.Add(await NewSource(line,options,scope,actor,c.ManualSubmissionKey,c.RequestDate,t));
             }
             return await Store(a, scope, "MANUAL", key, natural, Raw(raw), canonical, lines, c.RequestDate, c.RequesterRef,
                 c.DepartmentRef, c.Remarks, null, t);
         }, ct));
+    }
+
+    private async Task<SourceLine> NewSource(PrDraftLine line,Option[] options,Grant scope,Guid actor,
+        string manualSubmissionKey,string requestDate,CancellationToken t)
+    {
+        var matches = options.Where(o => o.Disclosed && o.Availability == "AVAILABLE" && o.Item == line.ItemKey && o.Uom == line.UomCode && o.Purpose == line.Purpose
+            && Equal(o.Technical, line.TechnicalBasis) && Equal(o.Estimate, line.Estimate) && Equal(o.Supplier, line.SuggestedSupplierRef)).ToArray();
+        Need(matches.Length == 1, "MANUAL_SOURCE_AUTHORITY_UNRESOLVED");
+        var root = Guid.NewGuid();
+        var auth = PolicyRef(scope);
+        var portion = Canonical(Element(new { actor, manualSubmissionKey, line, authorizationRef = auth,
+            optionRef = OptionRef(matches[0], scope), legalEntityKey = scope.Legal, siteKey = scope.Site, requestDate }));
+        if (line.SuggestedSupplierRef is { } supplier) await Supplier(scope, supplier, actor, root, portion, matches[0].FinanceContext, t);
+        return new(line, Guid.NewGuid(), root, Owner, root.ToString("D"), "1", Local(root), portion, Element(Digest(portion)), auth,
+            [new(Guid.NewGuid(), Quantity(line.Quantity), line.Quantity, line.UomCode, Local(root), line.ClientLineKey, auth, 1, 1, OptionRef(matches[0], scope))]);
     }
 
     private static PrNativeRef PolicyRef(Grant g) => new("Main Procurement Policy", g.Policy.ToString("D"), g.Revision);
@@ -116,7 +122,7 @@ public sealed partial class PurchaseRequestSourceOwner
         }, ct));
     }
 
-    private async Task<JsonElement> ObserveCommit(Guid key, PrPlanIntakeCommand? plan, byte[] wire, Func<Task<JsonElement>> work)
+    private async Task<JsonElement> ObserveCommit(Guid key, PrPlanIntakeCommand? plan, byte[] wire, Func<Task<JsonElement>> work, Guid? target = null)
     {
         try { return await work(); }
         catch (OrderPriceCorrectionException e) when (e.Message == "OPERATIONS_OUTCOME_UNKNOWN")
@@ -124,7 +130,7 @@ public sealed partial class PurchaseRequestSourceOwner
             var recordedAt = Now(clock.GetUtcNow());
             return plan == null
                 ? Element(new { commandId = key, outcome = "UNKNOWN", replayed = false, effect = "UNCONFIRMED", resource = (object?)null,
-                    errorCode = e.Message, queryRef = Query(key,false), recordedAt })
+                    errorCode = e.Message, queryRef = ChangeQuery(key,target), recordedAt })
                 : Element(new { convertRequestId = key, outcome = "UNKNOWN", replayed = false, plan.SourceAllocationRef, requestDigest = Digest(wire),
                     resultRef = Local(key), prId = (Guid?)null, prNo = (string?)null, lineMappings = (object?)null, errorCode = e.Message,
                     queryRef = Query(key,true), recordedAt, provesNoEffect = false });
@@ -168,6 +174,39 @@ public sealed partial class PurchaseRequestSourceOwner
         return null;
     }
 
+    private static object FrozenLine(SourceLine l,int number,PrPlanIntakeCommand? plan) =>
+        new { prLineId = l.Id, lineNo = number, l.Line.ItemKey,
+                l.Line.Quantity, l.Line.UomCode, l.Line.RequiredDate, l.Line.RequiredDateConstraint, l.Line.Purpose, l.Line.TechnicalBasis,
+                l.Line.Estimate, l.Line.SuggestedSupplierRef, lineState = "ACTIVE", lineageRefs = Array.Empty<PrNativeRef>(),
+                sourceShares = l.Leaves.OrderBy(v => v.Id.ToString("D"),StringComparer.Ordinal).Select(v => new { grantRef = Local(v.Id),
+                    l.RootOwner, l.RootKey, generation = l.Generation, sourceBusinessVersion = plan?.PlannedOrderBusinessVersion ?? "1",
+                    quantity = v.OriginalQuantity, sourceUom = v.OriginalUom, canonicalQuantity = v.CanonicalQuantity.ToString("F8",CultureInfo.InvariantCulture),
+                    canonicalUom = l.Line.UomCode, conversionEvidenceRef = v.ConversionEvidence, conversionNumerator = v.Numerator.ToString(CultureInfo.InvariantCulture),
+                    conversionDenominator = v.Denominator.ToString(CultureInfo.InvariantCulture), conversionAlgorithm = "EXACT_RATIONAL_V1",
+                    l.Line.TechnicalBasis, provenance = new { owner = l.RootOwner, sourceKind = plan == null ? "MANUAL" : "PLAN_ALLOCATION",
+                        sourceId = l.Source.Id, sourceLineId = v.SourceLine, authorizationScopeId = l.Authorization.Id } }) };
+
+    private async Task InsertSource(Guid pr,long revision,int number,SourceLine line,CancellationToken ct)
+    {
+        var input = line.Line;
+        var qty = Quantity(input.Quantity);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_main_owner_v1.pr_lines VALUES({Tenant},{pr},{revision},{line.Id},{number},{input.ItemKey},{input.UomCode},{qty},CAST({Text(input)} AS jsonb));
+            INSERT INTO cp6_main_owner_v1.pr_roots VALUES({Tenant},{line.Root},{line.RootOwner},{line.RootKey},{line.Generation},
+                CAST({Text(line.Source)} AS jsonb),{qty},{input.UomCode},{line.Portion},{Raw(line.OriginalDigest)});
+            """, ct);
+        foreach (var leaf in line.Leaves)
+        {
+            var provenance = Text(new { sourceDemandRef = leaf.Demand, sourceLineKey = leaf.SourceLine,
+                quantity = leaf.OriginalQuantity, uomCode = leaf.OriginalUom, mappingEvidenceRef = leaf.Mapping, authorizationRef = line.Authorization });
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO cp6_main_owner_v1.pr_shares(tenant_id,grant_id,root_id,quantity,uom,provenance)
+                    VALUES({Tenant},{leaf.Id},{line.Root},{leaf.CanonicalQuantity},{input.UomCode},CAST({provenance} AS jsonb));
+                INSERT INTO cp6_main_owner_v1.pr_assignments VALUES({Tenant},{pr},{revision},{line.Id},{leaf.Id});
+                """, ct);
+        }
+    }
+
     private async Task<JsonElement> Store(Access a, Grant scope, string kind, Guid command, string natural,
         byte[] raw, byte[] canonical, IReadOnlyList<SourceLine> lines, string date, PrNativeRef? requester, PrNativeRef? department,
         string? remarks, PrPlanIntakeCommand? plan, CancellationToken ct)
@@ -182,16 +221,7 @@ public sealed partial class PurchaseRequestSourceOwner
         Need(number.Length <= 20, "NUMBER_RANGE_EXHAUSTED", 503);
         var revision = Canonical(Element(new { scope = new { environmentId = a.Environment, tenantId = Tenant }, prId = pr,
             businessRevision = "1", legalEntityKey = scope.Legal, siteKey = scope.Site, requesterRef = requester, departmentRef = department,
-            requestDate = date, remarks, lines = lines.Select((l, i) => new { prLineId = l.Id, lineNo = i + 1, l.Line.ItemKey,
-                l.Line.Quantity, l.Line.UomCode, l.Line.RequiredDate, l.Line.RequiredDateConstraint, l.Line.Purpose, l.Line.TechnicalBasis,
-                l.Line.Estimate, l.Line.SuggestedSupplierRef, lineState = "ACTIVE", lineageRefs = Array.Empty<PrNativeRef>(),
-                sourceShares = l.Leaves.OrderBy(v => v.Id.ToString("D"),StringComparer.Ordinal).Select(v => new { grantRef = Local(v.Id),
-                    l.RootOwner, l.RootKey, generation = l.Generation, sourceBusinessVersion = plan?.PlannedOrderBusinessVersion ?? "1",
-                    quantity = v.OriginalQuantity, sourceUom = v.OriginalUom, canonicalQuantity = v.CanonicalQuantity.ToString("F8",CultureInfo.InvariantCulture),
-                    canonicalUom = l.Line.UomCode, conversionEvidenceRef = v.ConversionEvidence, conversionNumerator = v.Numerator.ToString(CultureInfo.InvariantCulture),
-                    conversionDenominator = v.Denominator.ToString(CultureInfo.InvariantCulture), conversionAlgorithm = "EXACT_RATIONAL_V1",
-                    l.Line.TechnicalBasis, provenance = new { owner = l.RootOwner, sourceKind = plan == null ? "MANUAL" : "PLAN_ALLOCATION",
-                        sourceId = l.Source.Id, sourceLineId = v.SourceLine, authorizationScopeId = l.Authorization.Id } }) }) }));
+            requestDate = date, remarks, lines = lines.Select((l, i) => FrozenLine(l,i+1,plan)) }));
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_main_owner_v1.pr_heads(tenant_id,pr_id,pr_no,creator,legal,site,department,business_revision)
               VALUES({Tenant},{pr},{number},{a.Actor.UserId},{scope.Legal},{scope.Site},CAST({(department == null ? null : Text(department))} AS jsonb),1);
@@ -202,22 +232,9 @@ public sealed partial class PurchaseRequestSourceOwner
         var n = 0;
         foreach (var line in lines)
         {
-            var input = line.Line;
-            var qty = Quantity(input.Quantity);
-            await db.Database.ExecuteSqlInterpolatedAsync($"""
-                INSERT INTO cp6_main_owner_v1.pr_lines VALUES({Tenant},{pr},1,{line.Id},{++n},{input.ItemKey},{input.UomCode},{qty},CAST({Text(input)} AS jsonb));
-                INSERT INTO cp6_main_owner_v1.pr_roots VALUES({Tenant},{line.Root},{line.RootOwner},{line.RootKey},{line.Generation},
-                    CAST({Text(line.Source)} AS jsonb),{qty},{input.UomCode},{line.Portion},{Raw(line.OriginalDigest)});
-                """, ct);
+            await InsertSource(pr,1,++n,line,ct);
             foreach (var leaf in line.Leaves)
             {
-                var provenance = Text(new { sourceDemandRef = leaf.Demand, sourceLineKey = leaf.SourceLine,
-                    quantity = leaf.OriginalQuantity, uomCode = leaf.OriginalUom, mappingEvidenceRef = leaf.Mapping, authorizationRef = line.Authorization });
-                await db.Database.ExecuteSqlInterpolatedAsync($"""
-                    INSERT INTO cp6_main_owner_v1.pr_shares(tenant_id,grant_id,root_id,quantity,uom,provenance)
-                        VALUES({Tenant},{leaf.Id},{line.Root},{leaf.CanonicalQuantity},{input.UomCode},CAST({provenance} AS jsonb));
-                    INSERT INTO cp6_main_owner_v1.pr_assignments VALUES({Tenant},{pr},1,{line.Id},{leaf.Id});
-                    """, ct);
                 mappings.Add(new { sourceLineKey = leaf.SourceLine, sourceDemandRef = leaf.Demand, prLineId = line.Id,
                     grantRef = Local(leaf.Id), quantity = leaf.OriginalQuantity, uomCode = leaf.OriginalUom });
             }

@@ -62,3 +62,54 @@ DEV-3 从 Main 的 `5c729c7c27e6765192e182dfa037e923113e1171` 开始。范围按
 **失败与修正记录。** `build-red.log` 的空 JSON 花括号误作插值，改为参数化后 `build-red2.log` 通过。新用例三次夹具修正依次为补齐 NativeGrant 和 PrRevision、撤组后改按目录 OID 探测权限、模拟另一头用未被历史占用的修订 3。原失败分别见 `green/results/p002.trx`、`fixture/results/p001.trx`、`acl/results/p001.trx`。最终保留数据库约束，不改 PO 参加者。页面初验两条因显示字面量占位符失败，改为直接绑定版本和数量后通过。
 
 **模拟与未测。** 使用 WP07-01 的固定主体和模拟计划参与者，批准头、后继修订、迟滞分配、跨租户样本、登记失效及订单标识均为隔离库造样。使用 PR 参加者写执行绑定，未创建真实 PO。未经过生产认证中间件、真实 OA、供应商或 PLM。未实测宿主 HTTP 缓存头、全量、实际部署或真实迁移。未推送、未操作 PR 或台账。本地候选仍待独立复核和远端采用。
+
+## 乙一段 · 修订、送审资格和提交原件
+
+基线 `eb9925ad349d4b6cf3c9f2290c48f1b014f65ba1` 已含甲段 #1589 和 7aac165a8 的修订。只服务有来源登记的申请。生产宿主未登记采购 OA 资格、决定、撤回或发送方。校验明确返回 `APPROVAL_SOURCE_MISSING`，有动作权但缺登记时新送审返回 503 `NOT_CONFIGURED`，不写提交、发件或批准。未登记动作按当前权限拒绝。隔离测试的审批人、期限、路由、技术现行性、来源现行性、采购政策及供应证明均为模拟。计划接入沿用隔离计划参加者。真实控制器、当前权限、PostgreSQL、OA 原文解析器、提交与发件原件走产品路径。未向 OA 投递，未注册全域业务类型，未生成采购订单。
+
+### 入口权限与锁
+
+以下每条人工路径从宿主开始。所有列出的模式均要求 USAGE，读表需 SELECT，调用函数需 EXECUTE。未授予业务角色恢复管理权限。旧机间来源、人工建单及普通读取继续使用甲段和 WP07-01 的权限清单。
+
+| 路径 | 必经顺序、角色与内层依赖 |
+| --- | --- |
+| 所有 Web 请求进入宿主 | Program.cs:3910–3911,3945，先由 PrivacyRestoreAdmissionMiddlewareV1 检查恢复标记。普通目标连接需 pg_catalog.pg_database、current_database()、shobj_description(oid,text)。有标记时另需 cp6_privacy_disposition_v1.restore_admission、inet_server_addr()、inet_server_port()，独立控制源另取 cp6_authentication_v1.acquire() → cp6_platform_admin_guard_v1.acquire() → root 行锁及 UPDATE(revision)，再读 cp6_scope_authorization_v1.environment、cp6_privacy_disposition_v1.restore_epoch、restore_outcomes。权限不足或不匹配时在控制器前 503、no-store。各连接条件和持锁期见甲段表 15–17 行。 |
+| 身份和当前权限 | Program.cs:1830,1244。当前 Web 单一主体、有效租户、登录会话及代理原人依甲段表 18–21 行。public.Sys_Users、Sys_Tenants、Sys_TenantSsoConfigs、Sys_RefreshTokens、Sys_BrowserSessions，cp6_authentication_v1.access_sessions、session_evidence、interactions、identity_admission_revisions。进入 Owner 后读 public.Sys_Roles、Sys_UserRole、Sys_Dept、Sys_Menus、Sys_MenuAction、Sys_RoleMenus、Sys_RoleAction、Sys_RoleDataScope、Sys_RoleFieldPerm。启用菜单、动作交集、本人或部门范围、法人和基地、Request/Source/Result 披露权同时生效。结束前再核当前主体、有效期。非 Space 控制器，不写 Space_AuditEvent，不经过 cp6_space_gate_v1.job_inputs。 |
+| 公共对象读门 | 以下业务表均在 cp6_main_owner_v1。Run 以 Serializable 开始。读取用 cp6_platform_admin_guard_v1.root FOR SHARE，需 UPDATE(revision)。写入改走认证 acquire 及内层平台门。读 pr_installations、调用 pr_access_for 对 pr_access 按法人和基地 FOR SHARE。先有 query 和可读范围，再由 pr_heads、pr_slots、pr_revisions 定位对象并校验范围和摘要。无权和缺对象同体 404。完整历史版在对象可读但缺字段时整体 403。写入额外核 can_draft 和 Request/Source 写权。 |
+| GET requests/{prId}/revisions/{revision} | 公共门加 history.read，精确读 pr_revisions、pr_changes，核租户、环境、申请、修订号和摘要。返回原规范字节、前版、作者、当前控制版本及相对当前版的差异字段。 |
+| GET requests/{prId}?view=readiness、validation、approval-context | 公共门。上下文另需 approval.read。读 pr_lines、pr_assignments、pr_shares、pr_roots、pr_claims、pr_outbox。pr_options_for 在 pr_manual_options 上按选项顺序 FOR SHARE，计划另由 pr_registry_for 对 pr_source_registry FOR SHARE。定义者函数不授调用者授权源写权。校验无写、无许可，供应证明缺失只在政策明确允许且没有建议供应商时改提示待寻源。 |
+| GET commands/{commandId}?prId=…、POST requests/{prId}/commands/{commandId}/check | 公共门、当前本人及目标、pr_changes、operations 原文原结果。只读核对不取业务写锁，不发供应使用回执。未登记且当前可确定的阻断返回业务原因，无法完整预判写入时返回 UNDETERMINED。NOT_OBSERVED 不证明没有效果。旧 GET 不带 prId 仍走原创建查询。 |
+| POST requests/{prId}/revisions | 写门、公共门、命令事务咨询锁、pr_changes / operations 查重、revise、选项和计划登记、按根 FOR UPDATE、按份额 FOR UPDATE、申请头 FOR UPDATE，随后整版、叶、控制、原件复查。需 UPDATE(root_id)、UPDATE(version)、头的业务版、控制版、状态、审批轮和指针列权限。新增 pr_revisions、pr_lines、pr_assignments，人工加行还写 pr_roots、pr_shares。pr_changes 记录原请求，头 CAS、operations 原结果和审计随外层提交。 |
+| 人工新增或更新建议供应商 | 沿用 WP07-01 的 Supplier 和 BpUseParticipant.EnlistAsync。public.T_WebBusinessPartner 取 ROW SHARE，main_bp.scopes、use_writer_scopes 取 FOR SHARE，读取 use_receipts、heads、bases、当前映射和伙伴证据，插入 use_receipts。存在财务上下文时另核伙伴 query、当前财务引用及最终权限。此条件路径沿用原参加者，本段普通组样本无供应商。 |
+| POST requests/{prId}/submit | 写门和对象读门、命令锁与查重、approval.read 和独立的 approval.submit、登记、排序根、份额、头、整版、当前资格。写 pr_changes、pr_outbox、pr_submissions 和头 CAS，写 operations 的结果和审计，最后一次等待后以数据库统一时点再核期限和资格。无网络。原提交查询 Submission 经公共门和 approval.read 读 pr_submissions、pr_outbox、pr_revisions 并用 OA 解析器核对。 |
+| 旧回调 | PurchaseRequestService.LoadCallbackTargetAsync 在 PostgreSQL 对来源号或申请标识读 pr_heads。命中登记申请时拒绝缺版旧决定 UNVERIFIED_LEGACY，不改状态。未命中沿用旧流程、旧表锁和实例关联。 |
+
+前滚 20270112100000 只从 pr_slots、operations、pr_heads、pr_revisions 的直接授权交集授予变更原件权限，提交还需 pr_outbox 对应授权。无 PUBLIC 或成员展开授权。pr_changes 和 pr_submissions 的 UPDATE、DELETE、TRUNCATE 使用原 cp6_main_owner_v1.immutable() 语句级触发器，身份目录按对象登记。没有放宽未知对象检查。单一活动轮由每张申请唯一头上的状态和 last_submission 指向。原件按申请、轮次、命令和发件号防重，下一轮保留 replaces。乙二须共用控制版本和绑定入口，审批收件或状态文本不能代替生效事实。
+
+### 页面和查回
+
+| 比对项 | 处理 | 缺字段处理 |
+| --- | --- | --- |
+| 查看与编辑 | 当前身份、代次、申请、版号、当前控制版本。历史版按完整规范原文与 SHA-256 校对后才进入编辑区。 | 缺必需字段、无效引用、错主体不采用。 |
+| 提交前 | 取浏览器锁，重读该身份和申请存档，修订重读全版，送审重读校验与上下文。校验 checkedAt、上下文 asOf 是观察时刻，重取时允许变化。 | 存储、锁、查询各自提示。未通过不发命令。 |
+| 首答与查回 | 同一个 matchesResult 校对原命令全文、目标、原号、效果、版号、轮次、结果种类和查询地址。换申请、权限、身份或卸载作废旧请求，按身份和申请保留未决。 | 对必填两侧执行自有字段、非空、格式检查。显式可空字段依合同处理。错轮、原文异体、返回未知都保留原号。 |
+
+修订入口包括备注、日期及约束、授权估价及建议、人工新增。取消编辑、查看其他版、切换单据、权限变化和重新校验统一撤下旧编辑内容。发送前才生成新编号，先同步持久化，再 POST。未决不自动重发。查回无需页面锁，清除和重试需要锁。收到明确回滚可同键同体重试。暂时失败和未知继续查回，版本已前进且反复核实原号未登记后允许本人结束。
+
+### 余项与后继
+
+本段覆盖 AC006–011、013、040、052–054 的修订与提交分支。既有估价分币种、计价单位展示，不作为成交价。AC054 的真实拆分新版交丙联验。乙二负责 AC014–018、036、039、042、047 的决定、撤回、恢复和真实登记，丙、丁、R1 及其余原 AC 仍逐行按甲段出口表 37–41 行，真实 PO 缺参加者分支由丁承担。直接下游 WP14-04 接来料链，WP14-06 接财务处置，WP14-08 接撤权与未明恢复，WP14-09 接前滚存量与旧写者切换。不关闭整卡。
+
+### 乙一验证与限制
+
+证据根为 `D:/CP6-test-artifacts/WP07-02/b1-20261230T034000Z/`。十项目清单 release.slnx，步骤与精确参数见 step.ps1、各组 partitions.json 和 results。使用本机 PostgreSQL 18 隔离库，端口范围 55952–55999。每个重步骤独立经过 heavy-guard，后端单作业、Release、无构建、900 秒上限。按最后影响范围保留证据，不累加重复执行的用例。
+
+| 证据 | 观察 |
+| --- | --- |
+| pg-red、ui-red | 原创建拒绝附加 policyLocator 后，新增检查分别失败于 Validation 未实现和详情缺校验按钮。 |
+| pg-green/p001、pg-fk/p001 | 权限反射与旧审批 P0 共 16 项通过。第一次迁移暴露四列外键引用两列主键的 42830 错误。显式指定四列后身份目录 5 项通过，含未知对象拒绝。前两组的权限模板和目录输入在后续未变。 |
+| pg-fk/p002、pg-link-red、pg-link/p001 | 初验 10 项通过。增补丢答探针复现 queryRef 缺少 prId，统一 ChangeQuery 后最终 14 项通过，未跳过。覆盖甲段 2 项、旧来源 4 项和乙一 8 项。包括两个不同主体争同一版本、错目标、非法用途、保护叶、授权人工加行、整笔重试、回包丢失、撤组、最终资格撤销回滚、暂存不可见和两轮字节绑定。 |
+| ui-green、ui-replay | 四个组件文件 40 项通过。新增两项回放单独通过，仅选这两项，未把其余 20 个过滤项算作新通过。PrRevision.fixture.json 来自 pg-link-red 隔离建样的控制器序列化输出，字段改动逐项验证。未使用真实业务样本。 |
+| pg-dispatch/p001 | 追加的隔离收件端用例通过。PrRevisionPostgreSqlTests.cs:491–末尾从 OA 收件控制器核对固定 POST 路由，第二条数据库连接只取已提交的发件原文，模拟两次投递中断，原键仍查回同一轮，提交和发件各一份。模拟处理器没有外部网络传输。 |
+| build-dispatch、types-replay | 十项目 Release /m:2 最终编译通过，239 个警告、0 错误。新增样本及两个页面和测试的定向 vue-tsc --noEmit 退出 0。未运行整库类型检查。 |
+| 未覆盖 | 无真实登录、实际 OA 登记和网络联验。普通角色从控制器前切换，认证中间件依代码核查。无生产发送任务、决定收件、撤回、真实拆合、商业资格或 PO 联验。没有执行真实库迁移、全量回归或浏览器端到端。 |

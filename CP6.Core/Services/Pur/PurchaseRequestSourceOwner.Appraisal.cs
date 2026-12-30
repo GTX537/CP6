@@ -1,0 +1,200 @@
+using System.Buffers.Binary;
+using System.Globalization;
+using System.Text.Json;
+using CP6.Core.Services.Erp;
+using CP6.Core.Services.Oa;
+using Microsoft.EntityFrameworkCore;
+using static CP6.Core.Services.Pur.PrIntakeWire;
+
+namespace CP6.Core.Services.Pur;
+
+// 仅接收同事务内可复核的权威观察。生产没有 PR 业务登记时不注册实现。
+internal interface IPrApprovalSource
+{
+    PrApprovalProof? Resolve(PrApprovalRequest request);
+}
+internal sealed record PrApprovalLine(Guid Id, PrDraftLine Line);
+internal sealed record PrApprovalRequest(Guid Tenant, string Environment, Guid Pr, Guid Actor, Guid Creator,
+    ApprovalSubjectV2 Subject, PrApprovalLine[] Lines, PrNativeRef? Requester, PrNativeRef? Department, string Legal, string Site);
+internal sealed record PrApprovalLineProof(Guid Id, PrTechnicalBasis? CurrentBasis, bool SourceCurrent, bool SupplyProven);
+internal sealed record PrApprovalProof(PrApprovalRequest Request, Guid Reviewer, Guid Policy, string Version,
+    DateTimeOffset Until, bool? AllowSourcing, PrApprovalLineProof[] Lines, string Route);
+
+public sealed partial class PurchaseRequestSourceOwner
+{
+    internal IPrApprovalSource? ApprovalSource { get; init; }
+    private sealed record PrControl(long Version, long Round, Guid? Last);
+    private sealed record RevisionData(byte[] Body, string Digest, Guid Creator, DateTimeOffset Created);
+    private sealed record Frame(Guid Pr, Head Head, Grant Grant, PrControl Control, JsonElement Content);
+    private sealed record Appraisal(PrApprovalRequest Request, PrApprovalProof? Proof, ApprovalPolicyV2? Policy,
+        string[] Blockers, string[] Warnings, JsonElement[] Lines, PrNativeDigest Ledger);
+    private static string Sequence(long value) => value.ToString(CultureInfo.InvariantCulture);
+    private string RowVersion(Guid pr,long value)
+    {
+        // RV 保持八字节，作用域含租户和申请，同版本的另一张申请不能借用。
+        Span<byte> input = stackalloc byte[40];
+        Tenant.TryWriteBytes(input);
+        pr.TryWriteBytes(input[16..]);
+        BinaryPrimitives.WriteInt64BigEndian(input[32..],value);
+        return Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(input),0,8);
+    }
+    private Task<PrControl> Control(Guid pr,CancellationToken ct) => db.Database.SqlQuery<PrControl>($"""
+        SELECT control_version AS "Version",approval_round AS "Round",last_submission AS "Last"
+        FROM cp6_main_owner_v1.pr_heads WHERE tenant_id={Tenant} AND pr_id={pr}
+        """).SingleAsync(ct);
+
+    private static bool Can(Access a,string action) => a.Actor.ActionKeys.Contains("pur-pr:" + action);
+    private async Task<Frame> FrameFor(Access a,Guid pr,CancellationToken ct,string? action=null)
+    {
+        Need(a.Grants.Length > 0 && (action == null || Can(a,action)), "NOT_FOUND",404);
+        var h = await ReadHead(pr,ct);
+        var g = await Scope(a,h.Legal,h.Site,h.Creator,false,ct,true,h.Department);
+        var content = JsonSerializer.Deserialize<JsonElement>(h.Body);
+        var scope = content.GetProperty("scope");
+        Need(scope.GetProperty("tenantId").GetGuid()==Tenant && scope.GetProperty("environmentId").GetString()==a.Environment
+            && content.GetProperty("prId").GetGuid()==pr && content.GetProperty("legalEntityKey").GetString()==h.Legal
+            && content.GetProperty("siteKey").GetString()==h.Site,"NOT_FOUND",404);
+        Need(content.GetProperty("businessRevision").GetString()==Sequence(h.Revision) && await db.Database.SqlQuery<bool>($"""
+            SELECT digest=CAST({Text(Digest(h.Body))} AS jsonb) AS "Value" FROM cp6_main_owner_v1.pr_revisions
+            WHERE tenant_id={Tenant} AND pr_id={pr} AND revision={h.Revision}
+            """).SingleAsync(ct),"REVISION_UNAVAILABLE",503);
+        return new(pr,h,g,await Control(pr,ct),content);
+    }
+
+    internal Task<JsonElement> Revision(Guid pr,string revision,CancellationToken ct) => Run(null,false,async (a,t) =>
+    {
+        var f = await FrameFor(a,pr,t,"history.read");
+        Need(long.TryParse(revision,NumberStyles.None,CultureInfo.InvariantCulture,out var n) && n>0 && Sequence(n)==revision
+            && n<=f.Head.Revision,"NOT_FOUND",404);
+        var row = await db.Database.SqlQuery<RevisionData>($"""
+            SELECT r.body AS "Body",r.digest::text AS "Digest",
+              coalesce(c.subject,h.creator) AS "Creator",coalesce(c.recorded_at,h.created_at) AS "Created"
+            FROM cp6_main_owner_v1.pr_revisions r JOIN cp6_main_owner_v1.pr_heads h USING(tenant_id,pr_id)
+            LEFT JOIN cp6_main_owner_v1.pr_changes c ON c.tenant_id=r.tenant_id AND c.pr_id=r.pr_id AND c.revision=r.revision AND c.kind='REVISE'
+            WHERE r.tenant_id={Tenant} AND r.pr_id={pr} AND r.revision={n}
+            """).SingleOrDefaultAsync(t) ?? throw Error("NOT_FOUND",404);
+        var data = JsonSerializer.Deserialize<Dictionary<string,JsonElement>>(row.Body)!;
+        Need(Equal(row.Digest,Digest(row.Body)) && data["prId"].GetGuid()==pr && data["businessRevision"].GetString()==revision
+            && JsonElement.DeepEquals(data["scope"],f.Content.GetProperty("scope")), "REVISION_UNAVAILABLE",503);
+        data["prNo"]=Element(f.Head.Number);
+        data["sourceKind"]=Element(f.Head.Kind);
+        data["contentDigest"]=Element(Digest(row.Body));
+        data["predecessorRevision"]=Element(n==1 ? null : Sequence(n-1));
+        data["createdAt"]=Element(Now(row.Created));
+        data["createdBy"]=Element(row.Creator);
+        data["canonicalBytesBase64"]=Element(Convert.ToBase64String(row.Body));
+        data["rowVersion"]=Element(RowVersion(f.Pr,f.Control.Version));
+        data["currentRevision"]=Element(Sequence(f.Head.Revision));
+        data["differences"]=Element(Differences(JsonSerializer.Deserialize<JsonElement>(row.Body),f.Content));
+        return Element(data);
+    },ct);
+
+    private static string[] Differences(JsonElement before,JsonElement after) => before.EnumerateObject()
+        .Where(p=>p.Name!="businessRevision" && (!after.TryGetProperty(p.Name,out var now) || !JsonElement.DeepEquals(p.Value,now)))
+        .Select(p=>p.Name).ToArray();
+
+    private static ApprovalDigestV2 ApprovalDigest(byte[] bytes) => new("sha256",Jcs,Digest(bytes).Value);
+    private static (ApprovalSubjectV2 Subject,string Unit,string Action) Binding(Guid pr,long revision,byte[] body)
+    {
+        var id=pr.ToString("D");
+        var seq=Sequence(revision);
+        return (new("MainProcurement","PUR_PR","PURCHASE_REQUEST_APPROVAL",id,seq,ApprovalDigest(body)),
+            $"pr-approval:{id}:{seq}","AUTHORIZE_PR_REVISION");
+    }
+    private static ApprovalPolicyV2 PolicyFor(PrApprovalProof proof)
+    {
+        var reference = new ApprovalRefV2("Main Procurement Policy",proof.Policy.ToString("D"),proof.Version);
+        return new(reference,proof.Version,ApprovalDigest(Canonical(Element(new { reference, proof.AllowSourcing, proof.Route }))));
+    }
+
+    private async Task<Appraisal> Assess(Access a,Frame f,Option[] options,string? planIssue,CancellationToken ct)
+    {
+        var h=f.Head;
+        var rows=await db.Database.SqlQuery<CurrentLine>($"""
+            SELECT line_id AS "Id",line_no AS "Number",item AS "Item",quantity AS "Quantity",uom AS "Uom",body::text AS "Body"
+            FROM cp6_main_owner_v1.pr_lines WHERE tenant_id={Tenant} AND pr_id={f.Pr} AND revision={h.Revision} ORDER BY line_no
+            """).ToArrayAsync(ct);
+        var frozen=f.Content.GetProperty("lines").EnumerateArray().ToArray();
+        Need(rows.Length>0 && rows.Length==frozen.Length,"REVISION_UNAVAILABLE",503);
+        var all=await CurrentLeaves(f.Pr,h.Revision,ct);
+        var leaves=all.ToLookup(x=>x.Line);
+        var executions=await ReadExecutions(f.Pr,ct);
+        var lines=rows.Select(row=>new PrApprovalLine(row.Id,Parse<PrDraftLine>(JsonSerializer.Deserialize<JsonElement>(row.Body)))).ToArray();
+        var request=new PrApprovalRequest(Tenant,a.Environment,f.Pr,a.Actor.UserId,h.Creator,Binding(f.Pr,h.Revision,h.Body).Subject,lines,
+            f.Content.GetProperty("requesterRef").Deserialize<PrNativeRef>(WireJson),
+            f.Content.GetProperty("departmentRef").Deserialize<PrNativeRef>(WireJson),h.Legal,h.Site);
+        var proof=ApprovalSource?.Resolve(request);
+        var blockers=new List<string>();
+        var warnings=new List<string>();
+        if (h.State is not ("DRAFT" or "REJECTED")) blockers.Add("DOCUMENT_NOT_DRAFT");
+        if (h.Approval is not ("NOT_SUBMITTED" or "REJECTED" or "WITHDRAWN" or "STALE")) blockers.Add("APPROVAL_NOT_READY");
+        if (proof==null || proof.Request!=request || proof.Route!=request.Subject.SubjectKind || proof.Policy==Guid.Empty
+            || string.IsNullOrWhiteSpace(proof.Version) || proof.Lines.Length!=lines.Length)
+        {
+            proof=null;
+            blockers.Add("APPROVAL_SOURCE_MISSING");
+        }
+        else
+        {
+            if (proof.Until<=clock.GetUtcNow()) blockers.Add("APPROVAL_AUTHORITY_EXPIRED");
+            if (proof.Reviewer==Guid.Empty || proof.Reviewer==h.Creator || proof.Reviewer==a.Actor.UserId
+                || request.Requester is { } r && (!Guid.TryParse(r.Id,out var requester) || requester==proof.Reviewer))
+                blockers.Add("INDEPENDENT_APPROVER_REQUIRED");
+            if (proof.AllowSourcing==null) blockers.Add("SUPPLY_POLICY_UNKNOWN");
+        }
+        if (!a.FieldDecision.Fields["Request"].CanWrite || !a.FieldDecision.Fields["Source"].CanWrite || !Can(a,"approval.submit") || !Can(a,"approval.read") || !f.Grant.Draft) blockers.Add("NOT_AUTHORIZED");
+        var projected=new List<JsonElement>();
+        for (var i=0;i<rows.Length;i++)
+        {
+            var row=rows[i];
+            var line=lines[i].Line;
+            var parts=leaves[row.Id].ToArray();
+            var report=Element(ReadinessLine(row,frozen[i],parts,executions,f.Grant,options,h.Kind,planIssue,Sequence(h.Revision)));
+            var issues=report.GetProperty("blockers").EnumerateArray().Select(x=>x.GetString()!).ToList();
+            var evidence=proof?.Lines[i];
+            if (evidence!=null && (evidence.Id!=row.Id || !evidence.SourceCurrent)) issues.Add("SOURCE_VERSION_CHANGED");
+            if (evidence?.CurrentBasis!=line.TechnicalBasis || line.TechnicalBasis.Result is not ("APPLICABLE" or "NOT_APPLICABLE_WITH_BASIS")
+                || issues.Any(x=>x.StartsWith("TECHNICAL_",StringComparison.Ordinal))) issues.Add("TECHNICAL_BASIS_UNRESOLVED");
+            if (proof!=null)
+            {
+                issues.RemoveAll(x=>x is "SUPPLY_BASIS_MISSING" or "SUPPLY_BASIS_UNVERIFIED");
+                if (evidence!.SupplyProven==false)
+                {
+                    if (proof.AllowSourcing==true && line.SuggestedSupplierRef==null) warnings.Add("SOURCING_REQUIRED");
+                    else issues.Add("SUPPLY_BASIS_REQUIRED");
+                }
+            }
+            if (parts.Length==0 || parts.Any(x=>x.State!="FREE")) issues.Add("SHARE_NOT_MOVABLE");
+            blockers.AddRange(issues);
+            var values=report.Deserialize<Dictionary<string,JsonElement>>()!;
+            values["blockers"]=Element(issues.Distinct());
+            projected.Add(Element(values));
+        }
+        return new(request,proof,proof==null ? null : PolicyFor(proof),blockers.Distinct().ToArray(),
+            warnings.Distinct().ToArray(),projected.ToArray(),Digest(Canonical(Element(all))));
+    }
+
+    private async Task<Appraisal> Review(Access a,Frame f,CancellationToken ct) =>
+        await Assess(a,f,await Options(f.Grant,ct),f.Head.Kind=="PLAN" ? await CheckPlanRegistry(a,f.Grant,f.Pr,ct) : null,ct);
+
+    internal Task<JsonElement> Validation(Guid pr,bool context,CancellationToken ct) => Run(null,false,async (a,t) =>
+    {
+        var f=await FrameFor(a,pr,t,context ? "approval.read" : null);
+        var check=await Review(a,f,t);
+        var rowVersion=RowVersion(f.Pr,f.Control.Version);
+        var subject=check.Request.Subject;
+        var canSubmit=check.Blockers.Length==0;
+        if (context)
+        {
+            var policy=check.Policy ?? throw Error("NOT_CONFIGURED",503);
+            return Element(new { prId=pr,subject.BusinessRevision,rowVersion,subject.ContentDigest,policyLocator=policy.Ref.Id,
+                policyRef=policy.Ref,policyDigest=policy.Digest,round=Sequence(f.Control.Round+1),
+                oaSubjectQuery=new { subject.BusinessOwner,subject.BizType,subject.SubjectKind,subject.SubjectId },
+                actions=canSubmit ? new[]{"SUBMIT"} : [],asOf=Now(clock.GetUtcNow()) });
+        }
+        return Element(new { prId=pr,subject.BusinessRevision,rowVersion,subject.ContentDigest,documentState=f.Head.State,
+            canSubmit, validForSubmit=canSubmit, validForRestructure=false,validForConversion=false,check.Blockers,check.Warnings,
+            issues=check.Lines.SelectMany(l=>l.GetProperty("blockers").EnumerateArray().Select(code=>new { prLineId=l.GetProperty("prLineId"),code })),
+            sourceLedgerDigest=check.Ledger,checkedAt=Now(clock.GetUtcNow()),isExecutionPermit=false });
+    },ct);
+}
