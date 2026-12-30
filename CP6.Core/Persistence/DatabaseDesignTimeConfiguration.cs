@@ -38,9 +38,7 @@ public sealed class DatabaseDesignTimeConfiguration
         var database = DatabaseOptions.FromConfiguration(configuration);
         var connection = configuration.GetConnectionString("DefaultConnection")
             ?? explicitConnectionString
-            ?? (database.Provider == DatabaseProvider.PostgreSql
-                ? "Host=localhost;Database=CP6_Design;Username=cp6_design"
-                : "Server=localhost;Database=CP6_Design;Integrated Security=true;TrustServerCertificate=true");
+            ?? "Host=localhost;Database=CP6_Design;Username=cp6_design";
         return new(database, connection);
     }
 }

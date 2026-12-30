@@ -356,7 +356,7 @@ jobs:
           $initZip = Join-Path $env:RUNNER_TEMP "cp6-db-init.zip"
           Compress-Archive -Path (Join-Path $initDir "*") -DestinationPath $initZip
           $images = Get-Content evidence/images/image-metadata.json | ConvertFrom-Json
-          $latestMigration = Get-ChildItem CP6.Core/Migrations -File -Filter "*.cs" |
+          $latestMigration = Get-ChildItem CP6.Persistence.PostgreSql/Migrations/Core -File -Filter "*.cs" |
             Where-Object { $_.Name -match '^\d{14}_.+\.cs$' -and $_.Name -notmatch '\.Designer\.cs$' } |
             Sort-Object Name | Select-Object -Last 1 -ExpandProperty BaseName
           $evidenceRoot = "s3://${{ vars.R2_EVIDENCE_BUCKET }}/${{ vars.R2_EVIDENCE_PREFIX }}/v$env:VERSION"

@@ -5,10 +5,18 @@ namespace CP6.Tests.Persistence;
 public sealed class DatabaseMigrationOwnershipTests
 {
     [Theory]
-    [InlineData(DatabaseProvider.SqlServer, DatabaseContextKind.Core, DatabaseContextKind.Core)]
-    [InlineData(DatabaseProvider.SqlServer, DatabaseContextKind.Space, DatabaseContextKind.Space)]
-    [InlineData(DatabaseProvider.SqlServer, DatabaseContextKind.IdentityPriority, DatabaseContextKind.Core)]
-    [InlineData(DatabaseProvider.SqlServer, DatabaseContextKind.ErpIntegration, DatabaseContextKind.Core)]
+    [InlineData(DatabaseContextKind.Core)]
+    [InlineData(DatabaseContextKind.Space)]
+    [InlineData(DatabaseContextKind.IdentityPriority)]
+    [InlineData(DatabaseContextKind.ErpIntegration)]
+    public void Retired_provider_has_no_migration_owner(DatabaseContextKind context)
+    {
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            DatabaseMigrationProfile.For(new(DatabaseProvider.SqlServer), context));
+        Assert.Contains("SqlServer 已停用", error.Message);
+    }
+
+    [Theory]
     [InlineData(DatabaseProvider.PostgreSql, DatabaseContextKind.Core, DatabaseContextKind.Core)]
     [InlineData(DatabaseProvider.PostgreSql, DatabaseContextKind.Space, DatabaseContextKind.Space)]
     [InlineData(DatabaseProvider.PostgreSql, DatabaseContextKind.IdentityPriority, DatabaseContextKind.IdentityPriority)]
@@ -18,6 +26,7 @@ public sealed class DatabaseMigrationOwnershipTests
     {
         var profile = DatabaseMigrationProfile.For(new DatabaseOptions(provider), context);
         Assert.Equal(expectedOwner, profile.MigrationOwner);
-        Assert.Equal(provider == DatabaseProvider.PostgreSql ? "public" : null, profile.HistorySchema);
+        Assert.Equal("CP6.Persistence.PostgreSql", profile.MigrationsAssembly);
+        Assert.Equal("public", profile.HistorySchema);
     }
 }

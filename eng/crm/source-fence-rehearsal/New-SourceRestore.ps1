@@ -12,6 +12,9 @@ $utf8 = [Text.UTF8Encoding]::new($false)
 . (Join-Path $PSScriptRoot 'LocalStorage.ps1')
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 $foundationPath = Join-Path $root 'CP6.Core/Migrations/20260811030108_CrmFoundation.cs'
+if (-not (Test-Path -LiteralPath $foundationPath -PathType Leaf)) {
+    throw '当前版本已停用 SQL Server 历史迁移，不能执行旧 CRM 源库恢复演练。'
+}
 $foundation = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($foundationPath)).Replace("`r`n", "`n")
 $foundationHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($utf8.GetBytes($foundation))).ToLowerInvariant()
 if ($foundationHash -ne '76de7efa9baac910813ce1594157a74a635a4fb1c27c5ced11e2301d16259771') {

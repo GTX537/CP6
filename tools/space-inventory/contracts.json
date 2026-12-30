@@ -81,7 +81,7 @@
         {
           "id": "model-migration",
           "source": "candidate",
-          "glob": "CP6.Space.Infrastructure/Migrations/*.cs",
+          "glob": "CP6.Persistence.PostgreSql/Migrations/Space/*.cs",
           "regex": "Space_Model|SpaceModel",
           "description": "Model/version migration"
         }

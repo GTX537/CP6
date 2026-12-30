@@ -2,14 +2,12 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using CP6.Core.EFDbContext;
-using CP6.Core.Migrations;
 using CP6.Core.Services.Common;
 using CP6.Entity.DomainModels.Erp;
 using CP6.Entity.DomainModels.Sys;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Storage;
 
 namespace CP6.Crm.LegacyExit.Tests;
@@ -17,27 +15,13 @@ namespace CP6.Crm.LegacyExit.Tests;
 public class LegacyExitSqlTests
 {
     [Fact]
-    public async Task SimulatedUpgradeRetainsTwentyPopulatedTablesAndCurrentIdentityErpIsolation()
+    public async Task LegacyTablesRemainUnchangedDuringIdentityAndErpWrites()
     {
         await using var fixture = await LegacyExitSqlFixture.CreateAsync();
         await fixture.SeedAllLegacyTablesAsync();
         var before = await fixture.ReadLegacyEvidenceAsync();
         Assert.Equal(20, before.Count);
         Assert.All(before, row => Assert.Equal(1L, row.Rows));
-
-        // The isolated database contains the current model plus the historical
-        // foundation tables. Its synthetic history positions EF immediately
-        // before the new, data-preserving model retirement migration.
-        await using (var db = fixture.Context(Guid.NewGuid()))
-        {
-            var history = db.GetService<IHistoryRepository>();
-            await db.Database.ExecuteSqlRawAsync(history.GetCreateIfNotExistsScript());
-            foreach (var id in db.GetService<IMigrationsAssembly>().Migrations.Keys.Where(x => x != LegacyExitModelTests.ExitMigration))
-                await db.Database.ExecuteSqlRawAsync(history.GetInsertScript(new HistoryRow(id, "8.0.30")));
-            await db.Database.MigrateAsync();
-            Assert.Contains(LegacyExitModelTests.ExitMigration, await db.Database.GetAppliedMigrationsAsync());
-            Assert.Empty(await db.Database.GetPendingMigrationsAsync());
-        }
 
         var tenantA = Guid.NewGuid();
         var tenantB = Guid.NewGuid();
@@ -110,10 +94,10 @@ internal sealed class LegacyExitSqlFixture : IAsyncDisposable
         try
         {
             fixture.databaseGuid = await fixture.ScalarAsync<Guid>("SELECT database_guid FROM sys.database_recovery_status WHERE database_id=DB_ID();");
-            await using var db = fixture.Context(Guid.NewGuid());
+            await using var db = new CP6.Tests.Crm.LegacyCrmFixtureContext(new DbContextOptionsBuilder<CP6Context>()
+                .UseSqlServer(fixture.ConnectionString, options => options.CommandTimeout(120)).Options,
+                new TenantContext { CurrentTenantId = Guid.NewGuid() });
             await db.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
-            foreach (var command in db.GetService<IMigrationsSqlGenerator>().Generate(new CrmFoundation().UpOperations))
-                await fixture.ExecuteAsync(command.CommandText);
             return fixture;
         }
         catch { await fixture.DisposeAsync(); throw; }
@@ -207,9 +191,9 @@ internal sealed class LegacyExitSqlFixture : IAsyncDisposable
     {
         var path = Environment.GetEnvironmentVariable("C04B_SQL_EVIDENCE_PATH");
         if (string.IsNullOrWhiteSpace(path)) throw new InvalidOperationException("C04B_SQL_EVIDENCE_PATH must bind a new evidence file.");
-        var report = new { format="CP6.C04B.SimulatedSqlAcceptance.v1", observedAtUtc=DateTimeOffset.UtcNow,
+        var report = new { format="CP6.C04B.LegacyModelIsolation.v1", observedAtUtc=DateTimeOffset.UtcNow,
             dataOrigin="synthetic", environment="local-sql-server", database=Name, databaseGuid,
-            migration=LegacyExitModelTests.ExitMigration, legacyTables=tables, legacySchemaAndRowsUnchanged=true,
+            legacyTables=tables, legacySchemaAndRowsUnchanged=true,
             identityTokenRoundtrip=true, twoTenantProjectionRoundtrip=true, erpExternalAccountAssociationRoundtrip=true,
             erpOtherTenantInvisible=true, productionAcceptance=false, originalDatabasesModified=false };
         await using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);

@@ -1,15 +1,9 @@
-using System.Reflection;
-using System.Text.RegularExpressions;
 using CP6.Core.Persistence;
 using CP6.Space.Application;
 using CP6.Space.Domain;
 using CP6.Space.Infrastructure;
-using CP6.Space.Infrastructure.Migrations;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Migrations;
-using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using Microsoft.EntityFrameworkCore.Storage;
 using Xunit.Abstractions;
 
@@ -138,24 +132,6 @@ public sealed class SpaceAiRetentionTests(SpaceRelationalFixture fixture, ITestO
         }
     }
 
-    [Fact]
-    public void Migration_down_is_fail_closed_and_never_drops_audit_schema()
-    {
-        var migration = new SpaceE13S17AiRetention();
-        var builder = new MigrationBuilder("Microsoft.EntityFrameworkCore.SqlServer");
-        typeof(SpaceE13S17AiRetention)
-            .GetMethod("Down", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(migration, [builder]);
-
-        var operation = Assert.Single(builder.Operations);
-        var sql = Assert.IsType<SqlOperation>(operation).Sql;
-        Assert.Contains("THROW 51017", sql, StringComparison.Ordinal);
-        Assert.Contains("forward-fix", sql, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain(
-            builder.Operations,
-            candidate => candidate is DropColumnOperation or DropTableOperation);
-    }
-
     [SqlServerFact]
     public async Task SqlServer_migration_and_cleanup_are_retry_safe()
     {
@@ -232,57 +208,6 @@ public sealed class SpaceAiRetentionTests(SpaceRelationalFixture fixture, ITestO
         finally
         {
             if (!SpaceRelationalFixture.IsSelected) await owner.Database.EnsureDeletedAsync();
-        }
-    }
-
-    [SpaceMigrationFact]
-    public async Task SqlServer_idempotent_deployment_script_runs_twice()
-    {
-        if (SpaceRelationalFixture.IsSelected)
-            throw new InvalidOperationException("This SQL Server historical script test requires the separate legacy database lane.");
-        var selected = await SpaceMigrationTestDatabase.OpenIfSelectedAsync(output);
-        var tenantId = Guid.NewGuid();
-        var connectionString = selected?.ConnectionString ?? NewSqlServerDatabase();
-        var clock = new MutableClock(Now);
-        await using var context = selected is null
-            ? CreateSqlContext(connectionString, tenantId, clock)
-            : selected.CreateContext(new TestExecutionContext(tenantId, Guid.NewGuid()), clock);
-        try
-        {
-            const string historicalStart = "20260806110504_SpaceE13S10AtomicApply";
-            if (selected is null)
-                await context.Database.GetService<IMigrator>().MigrateAsync(historicalStart);
-            else
-                await selected.MigrateAsync(context, historicalStart);
-            var script = await SpaceMigrationTestDatabase.ReadScriptAsync(
-                "CP6.Space.Infrastructure/Migrations/Scripts/20260806160931_SpaceE13S17AiRetention.sql", output);
-
-            await context.Database.OpenConnectionAsync();
-            await ExecuteSqlBatchesAsync(context, script);
-            await ExecuteSqlBatchesAsync(context, script);
-            output.WriteLine("AiRetentionScriptExecutions=2.");
-
-            var historyCount = await ExecuteScalarAsync(
-                context,
-                "SELECT COUNT(*) FROM [__EFMigrationsHistory_Space] " +
-                "WHERE [MigrationId] = N'20260806160931_SpaceE13S17AiRetention';");
-            var retentionColumnCount = await ExecuteScalarAsync(
-                context,
-                "SELECT COUNT(*) FROM sys.columns WHERE [name] IN " +
-                "(N'PayloadPurgedAtUtc', N'RetentionHoldUntilUtc', N'ArchivedAtUtc') " +
-                "AND [object_id] IN " +
-                "(OBJECT_ID(N'Space_ModelIssue'), OBJECT_ID(N'Space_GenerationRun'), " +
-                "OBJECT_ID(N'Space_GenerationProposal'), OBJECT_ID(N'Space_AiUsageRecord')); ");
-            Assert.Equal(1, historyCount);
-            Assert.Equal(5, retentionColumnCount);
-        }
-        finally
-        {
-            await context.Database.CloseConnectionAsync();
-            if (selected is null)
-                await context.Database.EnsureDeletedAsync();
-            else
-                await selected.RecordStateAsync(context, "ai-retention-script-final");
         }
     }
 
@@ -476,32 +401,6 @@ public sealed class SpaceAiRetentionTests(SpaceRelationalFixture fixture, ITestO
             InitialCatalog = $"CP6SpaceE13S17_{Guid.NewGuid():N}",
             TrustServerCertificate = true,
         }.ConnectionString;
-    }
-
-    private static async Task ExecuteSqlBatchesAsync(
-        SpaceContext context,
-        string script)
-    {
-        foreach (var batch in Regex.Split(
-                     script,
-                     @"^\s*GO\s*$",
-                     RegexOptions.Multiline | RegexOptions.IgnoreCase))
-        {
-            if (string.IsNullOrWhiteSpace(batch))
-                continue;
-            await using var command = context.Database.GetDbConnection().CreateCommand();
-            command.CommandText = batch;
-            await command.ExecuteNonQueryAsync();
-        }
-    }
-
-    private static async Task<int> ExecuteScalarAsync(
-        SpaceContext context,
-        string sql)
-    {
-        await using var command = context.Database.GetDbConnection().CreateCommand();
-        command.CommandText = sql;
-        return Convert.ToInt32(await command.ExecuteScalarAsync());
     }
 
     private sealed record RetentionGraph(
