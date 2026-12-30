@@ -24,6 +24,28 @@ public sealed partial class GoodsReceiptProviderV1
             p.Grant.Permit == inbound.RequestKey && p.Grant.StockPlan == inbound.StockPlanRef &&
             RmaFormalStoreV1.Digest(p.Stock) == RmaFormalStoreV1.Digest(inbound.StockResult)) ?? throw Hidden();
         var leaf = await ReadPostedLeafForAdmissionAsync(held, reader, part, ct);
+        return await ResolveInventoryLine(posted, leaf, ct);
+    }
+
+    // 调用方已在同一读快照披露整单和原采购订单。许可与换算始终取首次实收，当前切片另按更正范围给出。
+    internal async Task<InventoryReceiptLineV1> HandoffLine(OperationsAccessV1 reader, GoodsReceiptViewV1 view,
+        Guid part, string cut, CancellationToken ct)
+    {
+        if (!reader.OwnsContext(db)) throw Hidden();
+        var receipt = await ReceiptForRead(view.Id, reader.ActorId, cut, ct);
+        var facts = await store.Facts(view.Id, cut, ct);
+        if (View(receipt, facts).ScopeTag != view.ScopeTag) throw Hidden();
+        var original = facts.Where(f => f.Kind != "VOID").ToArray();
+        var grant = GoodsReceiptStoreV1.Read<StoredGrant>((original.SingleOrDefault(f => f.Kind == "GRANT") ?? throw Hidden()).Body);
+        var posted = ValidatePostedGrant(receipt, grant, original);
+        var leaf = PostedLeaves(posted, view).SingleOrDefault(l => l.Part.Id == part) ?? throw Hidden();
+        return await ResolveInventoryLine(posted, leaf, ct);
+    }
+
+    private async Task<InventoryReceiptLineV1> ResolveInventoryLine(PostedGrant posted, GoodsReceiptDiscoveryLeafV1 leaf,
+        CancellationToken ct)
+    {
+        var part = leaf.Part.Id;
         var commercial = await po.InventoryLine(posted.Receipt, leaf.Part, posted.Grant.PoRelease, ct);
         var manifest = posted.Grant.Manifest.Parts.SingleOrDefault(p => Guid.TryParse(p.ClientLineKey, out var id) && id == part)
             ?? throw Hidden();

@@ -33,8 +33,7 @@ internal interface IPublicationDeliveryOwner
 {
     Guid SenderId { get; }
     Guid? SandboxId { get; }
-    Task<DeliveryAuthorization?> HoldAsync(DbTransaction transaction, Guid tenant, string contextRef,
-        string adapterRef, CancellationToken ct);
+    Task HoldAsync(DeliveryAuthorizationReader reader, CancellationToken ct);
     Task<DeliveryGuard?> HoldOutcomeAsync(DbTransaction transaction, Guid tenant, Guid executionId,
         Guid? actionId, CancellationToken ct);
     Task<SpaceGuardResponseV1?> DispatchAsync(SpaceGuardRequestV1 request, CancellationToken ct);
@@ -77,9 +76,15 @@ public sealed partial class SpacePublicationParticipant
     }
 
     private async Task<DeliveryAuthorization> RequireDeliveryApprovalAsync(DeliveryApprovalBinding expected,
+        IPublicationDeliveryOwner provider, Guid? receiver, CancellationToken ct) =>
+        await ReadDeliveryApprovalAsync(expected, provider, receiver, ct) ?? throw Unproven();
+
+    private async Task<DeliveryAuthorization?> ReadDeliveryApprovalAsync(DeliveryApprovalBinding expected,
         IPublicationDeliveryOwner provider, Guid? receiver, CancellationToken ct)
     {
-        var grant = await provider.HoldAsync(DeliveryTransaction, Tenant, expected.ContextRef, expected.AdapterRef, ct);
+        var reader = new DeliveryAuthorizationReader(DeliveryTransaction, Tenant, expected.ContextRef, expected.AdapterRef);
+        await provider.HoldAsync(reader, ct);
+        var grant = reader.Original;
         if (grant?.Approval is not { Body: { } body, Decision: { } decision } ||
             grant.Fence is not { Revoked: false, ProtectionAvailable: true } fence ||
             body.Issuer != SourceOwner || body.Audience != "SOURCE_DELIVER" || body.Binding != expected ||
@@ -90,11 +95,11 @@ public sealed partial class SpacePublicationParticipant
             fence.ReceiverId == Guid.Empty || receiver != null && fence.ReceiverId != receiver ||
             fence.Capability != SpaceBinAdoptionParticipantV1.Capability ||
             !await CommittedAsync(grant.IssuedXact, ct) || !await CommittedAsync(grant.FenceXact, ct))
-            throw Unproven();
+            return null;
         // 所有可能等待的锁之后，对两份有效窗取同一个数据库时点。
         var now = await DeliveryClockAsync(ct);
         if (body.ValidFrom == default || body.ValidFrom > now || body.ExpiresAt <= now || fence.ExpiresAt <= now)
-            throw Unproven();
+            return null;
         return grant;
     }
 

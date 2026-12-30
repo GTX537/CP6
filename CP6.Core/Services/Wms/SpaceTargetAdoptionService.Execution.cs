@@ -16,9 +16,12 @@ public sealed partial class SpaceTargetAdoptionService
 {
     private sealed record Dispatch(SpaceGuardRequestV1? Request, bool Apply = false);
     private static EngineeringSourceRefV1 Binding(SpaceAdoptionOriginalV1 item) =>
-        new(Owner, item.Space.EnvironmentId, "1", Digest(Encode(new
+        WriterBinding(item.Space, item.Envelope.Publication.TenantId, item.Plan.WarehouseId, item.WarehouseCode);
+
+    internal static EngineeringSourceRefV1 WriterBinding(EI.Space space, Guid tenant, Guid warehouse, string code) =>
+        new(Owner, space.EnvironmentId, "1", Digest(Encode(new
         {
-            item.Space, item.Envelope.Publication.TenantId, item.Plan.WarehouseId, item.WarehouseCode,
+            Space = space, TenantId = tenant, WarehouseId = warehouse, WarehouseCode = code,
             capability = SpaceBinAdoptionParticipantV1.Capability, epoch = "1"
         })));
 

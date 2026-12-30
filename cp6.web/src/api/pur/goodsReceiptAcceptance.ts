@@ -4,6 +4,7 @@ import { canonicalGrId, type GrProviderView } from './goodsReceiptProvider'
 export interface AcceptanceLine {
   partId: string; effective: string; unit: string; taskId: string | null; decisionId: string | null
   professional: string; stock: string; accepted: string | null; rejected: string | null; hold: string | null; pending: string | null
+  conversionError?: 'UNIT_NOT_EXACT' | null
 }
 export interface AcceptanceView {
   receiptId: string; requiredScope: string; projectedScope: string | null; scopeTag: string; tag: string; heads: string
@@ -61,8 +62,9 @@ export function rejectedBeforeWrite(status: number | undefined, body: unknown) {
   return status === 503 && text(body, 'registration') === 'REJECTED_BEFORE_REGISTRATION'
 }
 const professional = ['PENDING', 'DECIDED', 'WITHDRAWN', 'REASSESS', 'EMPTY_SCOPE']
-const stock = ['PENDING', 'APPLIED', 'APPLIED_WITH_NONCURRENT_SUBJECTS', 'SUPERSEDED']
-const commercial = ['PENDING', 'GAP', 'REASSESS', 'CONFLICT', 'READY', 'EMPTY_SCOPE', 'APPLIED']
+// 库存状态由库存端独立演进。未知代码只允许显示，不能据此确认有可用数量。
+const stockCode = /^[A-Z][A-Z0-9_]{0,63}$/
+const commercial = ['PENDING', 'GAP', 'REASSESS', 'CONFLICT', 'READY', 'EMPTY_SCOPE', 'APPLIED', 'UNIT_NOT_EXACT']
 export function validView(value: unknown, original: GrProviderView): value is AcceptanceView {
   const id = uuid(original, 'id'), scope = text(original, 'scopeVersion')
   const state = text(value, 'commercial'), applied = state === 'APPLIED'
@@ -85,7 +87,10 @@ export function validView(value: unknown, original: GrProviderView): value is Ac
     const part = uuid(line, 'partId'), amount = amounts.get(part)
     if (!object(line) || !part || !amount || !eight.test(text(line, 'effective')) ||
       line.effective !== amount.effectiveQuantity || !text(line, 'unit') || line.unit !== amount.coordinateUnit?.id ||
-      !professional.includes(text(line, 'professional')) || !stock.includes(text(line, 'stock')) ||
+      !professional.includes(text(line, 'professional')) || !stockCode.test(text(line, 'stock')) || line.stock === 'MIXED' ||
+      (line.conversionError != null && (state !== 'UNIT_NOT_EXACT' || line.professional !== 'DECIDED' ||
+        text(line, 'conversionError') !== 'UNIT_NOT_EXACT')) ||
+      (value.available != null && !['APPLIED', 'APPLIED_WITH_NONCURRENT_SUBJECTS'].includes(text(line, 'stock'))) ||
       (line.taskId != null && !uuid(line, 'taskId')) || (line.decisionId != null && !uuid(line, 'decisionId')) ||
       (!!line.taskId !== !!line.decisionId) || (line.professional === 'DECIDED' && !line.decisionId) ||
       ((applied || canApply) && !['DECIDED', 'EMPTY_SCOPE'].includes(text(line, 'professional'))) ||

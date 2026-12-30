@@ -23,6 +23,8 @@ public sealed partial class SpacePublicationFreezeService
     {
         403 or 404 => Hidden(),
         412 => new(error.Message, 412, "发布摘要不符，请核对原封存件。", recoveryAction: "lookup-original"),
+        409 when error.Message == "SOURCE_DELIVERY_PENDING" => new(error.Message, 409,
+            "同一整份交付已排队，请查回原交付进度。", recoveryAction: "lookup-original"),
         409 => new(error.Message, 409, error.Message == "REQUEST_CONTENT_CONFLICT"
             ? "此编号已绑定其他请求，请按原编号查回。" : "该目标已按另一交付意图登记，请核对原件。",
             recoveryAction: "lookup-original"),

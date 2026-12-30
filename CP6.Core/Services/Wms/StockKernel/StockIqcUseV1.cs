@@ -97,8 +97,9 @@ internal sealed class StockIqcUseV1(CP6Context db, ScopeAuthorizationFenceV1 sco
             await store.Result(notice, before, ct) is not { Receipt.State: "APPLIED" or "APPLIED_WITH_NONCURRENT_SUBJECTS" })
             throw Blocked();
         var effect = Ordinary(notice.Task, decision, command, use.Action);
-        var local = Local(spans);
-        var guard = await iqc.FinalCurrentGuardAsync(db, reader, lease, task, effect, local, address.BusinessDigest, ct, address);
+        var physical = Local(spans);
+        var guard = await iqc.FinalCurrentGuardAsync(db, reader, lease, task, effect,
+            notice.Scale.InspectionForUse(notice.Task, physical), address.BusinessDigest, ct, address);
         if (guard.Decision != decision.Reference) throw Blocked();
         var cut = await StockCommittedCutV1.Capture(db, ct);
         var pools = await store.Pools(root, cut, ct);
@@ -106,11 +107,11 @@ internal sealed class StockIqcUseV1(CP6Context db, ScopeAuthorizationFenceV1 sco
         var positions = await StockAvailabilityProjectionV1.Physical(db, pools[0], cut, ct);
         var held = positions.Where(position => position.Root == root).ToArray();
         var ranges = StockIqcStoreV1.Split(notice, held);
-        var selected = ranges.Where(slice => slice.PoolId != null && local.Any(segment =>
+        var selected = ranges.Where(slice => slice.PoolId != null && physical.Any(segment =>
             StockRmaPostingV1.Number(segment.From) < StockRmaPostingV1.Number(slice.To) &&
             StockRmaPostingV1.Number(segment.To) > StockRmaPostingV1.Number(slice.From))).ToArray();
         if (selected.Length == 0 || selected.Any(slice => slice.Quality != "ACCEPTED") ||
-            !Covers(Local(selected.Select(slice => new ReturnStockSpanV1(root, slice.From, slice.To))), local)) throw Blocked();
+            !Covers(Local(selected.Select(slice => new ReturnStockSpanV1(root, slice.From, slice.To))), physical)) throw Blocked();
         var targets = selected.Select(slice => slice.PoolId!.Value).Distinct().Order().ToArray();
         await StockQuantityControlV1.RequireReadablePools(reader, targets, ct);
         var requested = new StockRequestedUseV1(use.Action, use.PurposeRef, use.DemandRef, use.TechnicalRequirementRef);
@@ -127,7 +128,7 @@ internal sealed class StockIqcUseV1(CP6Context db, ScopeAuthorizationFenceV1 sco
                 {
                     var head = fact.NativeHead!;
                     if (!await restrictions.CanDiscloseAsync(db, reader, head, token) ||
-                        fact.Blocked.Any(span => span.RootId == root && Intersects(local, Local([span])))) throw Blocked();
+                        fact.Blocked.Any(span => span.RootId == root && Intersects(physical, Local([span])))) throw Blocked();
                     proofs.Add(new { pool, kind = fact.Kind.ToString(), head, fact.Blocked });
                 }
             }

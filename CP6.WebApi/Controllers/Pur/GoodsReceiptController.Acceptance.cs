@@ -28,6 +28,11 @@ public partial class GoodsReceiptController
     public Task<IActionResult> InspectionSources(Guid id, [FromServices] GoodsReceiptAcceptanceV1 owner, CancellationToken ct) =>
         Provider(async () => Ok(await owner.SourcesAsync(id, ct)));
 
+    [HttpGet("/api/pur/gr/v1/receipts/{id:guid}/lines/{lineId:guid}/handoff-basis"), AcceptanceNoStore]
+    public Task<IActionResult> HandoffBasis(Guid id, Guid lineId, [FromServices] GoodsReceiptAcceptanceV1 owner,
+        CancellationToken ct) => Provider(async () => Ok(await owner.HandoffAsync(id, lineId,
+            Request.Query["scopeVersion"], Request.Query["basisRevision"], ct)));
+
     [HttpGet("/api/pur/gr/v1/receipts/{id:guid}/scope-sets/{version:long}")]
     public Task<IActionResult> AcceptanceScope(Guid id, long version, [FromServices] GoodsReceiptAcceptanceV1 owner,
         CancellationToken ct) => Provider(async () => Ok(await owner.ScopeAsync(id, version, ct)));

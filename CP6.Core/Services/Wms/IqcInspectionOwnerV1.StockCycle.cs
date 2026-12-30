@@ -32,6 +32,7 @@ public sealed partial class IqcInspectionOwnerV1
             ORDER BY t.cycle,d.revision
             """).ToArrayAsync(ct);
         var tasks = new List<IqcFrozenTaskV1>();
+        var scale = await GoodsReceiptProviderV1.StockScale(db, anchor, snapshot, ct);
         var issued = new List<StockIqcNoticeV1>();
         var seen = new HashSet<Guid>();
         IqcDispositionHistoryV1? history = null;
@@ -71,7 +72,7 @@ public sealed partial class IqcInspectionOwnerV1
                 var stock = await Dispositions.Delivery(task.Id, decision.StockKey, ct) ?? throw StockIqcChainV1.Conflict();
                 _ = CommercialOriginal(task, history, entry, gr);
                 IqcQualityNoticeV1.RequireStockOriginal(db.CurrentTenantId, task, entry, stock);
-                var notice = new StockIqcNoticeV1(task, decision, stock);
+                var notice = new StockIqcNoticeV1(task, decision, stock, scale);
                 StockIqcChainV1.RequireLink(issued.LastOrDefault(), notice);
                 issued.Add(notice);
             }

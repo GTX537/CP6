@@ -257,7 +257,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             {
                 var local = h with { Db = sp.GetRequiredService<CP6Context>() };
                 return new SpacePublicationParticipant(local.Db, LocationDraftAuthority(local), SpaceTargets(local),
-                    ScopeFence(local), sp.GetRequiredService<IPublicationApprovalSource>());
+                    ScopeFence(local), sp.GetRequiredService<IPublicationApprovalSource>()) { DeliveryProvider = source.Delivery };
             })
             .AddSingleton<IPublicationApprovalSource>(source)
             .AddScoped<ISpaceWarehouseResolver, Cp6SpaceWarehouseResolver>()
@@ -346,6 +346,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
 internal sealed class TestSealApprovals : IPublicationApprovalSource, IPublicationSandbox
 {
+    internal IPublicationDeliveryOwner? Delivery { get; set; }
     public Guid? SandboxId { get; init; }
     internal Func<NpgsqlTransaction, Task>? Before;
     internal int Reads;

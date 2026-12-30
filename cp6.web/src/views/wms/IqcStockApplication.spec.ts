@@ -24,6 +24,76 @@ const received = { ...applied, state: 'RECEIVED', currentQuantity: null, noncurr
 describe('采购质量库存应用', () => {
   beforeEach(() => { sessionStorage.clear(); vi.resetAllMocks(); identity.stamp = 'first' })
 
+  it('零头回执可直接接收和按原号查回，逐项显示不能换算成整箱', async () => {
+    const partial = { ...applied, state: 'APPLIED_WITH_NONCURRENT_SUBJECTS',
+      currentQuantity: null, noncurrentQuantity: null, currentHold: '0.00000000' }
+    api.stockCommand.mockResolvedValueOnce(received).mockResolvedValueOnce(partial)
+    const view = mount(Panel, { props })
+    for (const step of ['ingest', 'resume']) {
+      await view.get('[data-command]').trigger('click')
+      await flushPromises()
+      expect(api.stockCommand).toHaveBeenLastCalledWith(task.id, decision.stockKey, step, '{}')
+    }
+    expect(view.get('[role=status]').text()).toContain('库存已应用')
+    expect(view.text()).toContain('应用时在库量 不能换算成整箱')
+    expect(view.text()).toContain('非当前量 不能换算成整箱')
+    expect(view.text()).toContain('在库保留量 0.00000000')
+    expect(sessionStorage.length).toBe(0)
+    expect(view.find('[data-command]').exists()).toBe(false)
+    api.stockResult.mockResolvedValueOnce(partial)
+    await view.get('[data-read]').trigger('click')
+    await flushPromises()
+    expect(view.text().match(/不能换算成整箱/g)).toHaveLength(2)
+    expect(view.text()).toContain(decision.stockKey)
+    view.unmount()
+  })
+
+  it('零头回执分别核对保留量和总量，缺字段、伪空值和矛盾数量仍拒绝', async () => {
+    const partial = { ...applied, state: 'APPLIED_WITH_NONCURRENT_SUBJECTS',
+      currentQuantity: '99.00000000', noncurrentQuantity: '1.00000000', currentHold: null, noncurrentHold: null }
+    const allNull = { ...partial, currentQuantity: null, noncurrentQuantity: null }
+    expect(matchesStockReceipt(task, decision, partial)).toBe(true)
+    expect(matchesStockReceipt(task, decision, allNull)).toBe(true)
+    for (const name of ['currentQuantity', 'noncurrentQuantity', 'currentHold', 'noncurrentHold']) {
+      const missing = { ...allNull }
+      Reflect.deleteProperty(missing, name)
+      expect(matchesStockReceipt(task, decision, missing)).toBe(false)
+      for (const value of ['', undefined, '0', '-1', 'NaN', '0.333333333', 0])
+        expect(matchesStockReceipt(task, decision, { ...allNull, [name]: value })).toBe(false)
+    }
+    for (const change of [{ state: 'APPLIED' }, { state: 'GAP' }, { applicationId: null },
+      { currentQuantity: '98' }, { currentQuantity: '100', noncurrentQuantity: '0' },
+      { currentHold: '99', noncurrentHold: '2' }, { physicalDelta: '1.00000000' }])
+      expect(matchesStockReceipt(task, decision, { ...partial, ...change })).toBe(false)
+    expect(matchesStockReceipt(task, decision, { ...allNull, currentHold: '99', noncurrentHold: '2' })).toBe(false)
+    for (const name of ['owner', 'id', 'version', 'digest']) {
+      const reference = { ...decision.reference }
+      Reflect.deleteProperty(reference, name)
+      expect(matchesStockReceipt(task, decision, { ...allNull, decisionRef: reference })).toBe(false)
+      expect(matchesStockReceipt(task, { ...decision, reference }, { ...allNull, decisionRef: reference })).toBe(false)
+      for (const value of [null, '', 'PUR_GR'])
+        expect(matchesStockReceipt(task, decision, { ...allNull, decisionRef: { ...decision.reference, [name]: value } })).toBe(false)
+    }
+    api.stockCommand.mockReturnValueOnce(new Promise(() => {}))
+    const first = mount(Panel, { props })
+    await first.get('[data-command]').trigger('click')
+    first.unmount()
+    const view = mount(Panel, { props })
+    api.stockResult.mockResolvedValueOnce({ ...partial, currentHold: undefined }).mockResolvedValueOnce(partial)
+    await view.get('[data-read]').trigger('click')
+    await flushPromises()
+    expect(view.text()).toContain('回执不完整')
+    expect(sessionStorage.length).toBe(1)
+    expect(view.find('[data-command]').exists()).toBe(false)
+    await view.get('[data-read]').trigger('click')
+    await flushPromises()
+    expect(view.text()).toContain('在库保留量 不能换算成整箱')
+    expect(view.text()).toContain('非当前保留量 不能换算成整箱')
+    expect(api.stockCommand).toHaveBeenCalledTimes(1)
+    expect(sessionStorage.length).toBe(0)
+    view.unmount()
+  })
+
   it('缺证、错 Owner、错域、双方同缺与不守恒均不能显示成功', () => {
     expect(matchesStockReceipt(task, decision, applied)).toBe(true)
     for (const property of Object.keys(applied)) {

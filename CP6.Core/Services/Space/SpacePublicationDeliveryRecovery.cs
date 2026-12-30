@@ -52,11 +52,15 @@ public sealed partial class SpacePublicationParticipant
             """).SingleOrDefaultAsync(ct);
 
     private IQueryable<AttemptRow> Attempts() => db.Database.SqlQuery<AttemptRow>($"""
-        SELECT publication_id AS "Publication",target_id AS "Target",delivery_id AS "Delivery",
-            attempt_id AS "Attempt",attempt_revision AS "Revision",operation_key AS "Key",actor_id AS "Actor",
-            request AS "Request",request_digest AS "Digest",canonicalization_version AS "Canonicalization",
-            transport_state AS "State",recorded_xact IS DISTINCT FROM pg_current_xact_id_if_assigned() AS "Committed"
-        FROM cp6_space_publication_v1.delivery_attempts WHERE tenant_id={Tenant} AND operation_kind='SOURCE_DELIVER'
+        SELECT a.publication_id AS "Publication",a.target_id AS "Target",a.delivery_id AS "Delivery",
+            a.attempt_id AS "Attempt",a.attempt_revision AS "Revision",a.operation_key AS "Key",a.actor_id AS "Actor",
+            a.request AS "Request",a.request_digest AS "Digest",a.canonicalization_version AS "Canonicalization",
+            coalesce(q.transport_state,a.transport_state) AS "State",
+            a.recorded_xact IS DISTINCT FROM pg_current_xact_id_if_assigned() AS "Committed"
+        FROM cp6_space_publication_v1.delivery_attempts a
+        LEFT JOIN cp6_space_publication_v1.delivery_observations q
+            USING(tenant_id,delivery_id,attempt_id,attempt_revision,recorded_xact)
+        WHERE a.tenant_id={Tenant} AND a.operation_kind='SOURCE_DELIVER'
         """);
 
     private static Guid[] Objects(Guid site, Guid model, Guid version, AttemptRow attempt) =>
@@ -74,12 +78,24 @@ public sealed partial class SpacePublicationParticipant
                     AND object_ids[4]={publication} AND object_ids[5]={target}
                     AND xmin IS DISTINCT FROM pg_current_xact_id_if_assigned()::xid
             ), attempts AS (
-                SELECT attempt_id,attempt_revision,operation_key,delivery_id,recorded_xact
-                FROM cp6_space_publication_v1.delivery_attempts
+                SELECT a.attempt_id,a.attempt_revision,a.operation_key,a.delivery_id,a.recorded_xact,
+                    a.transport_state,x.authorization_sha,x.authorization_bytes,q.transport_state AS observation
+                FROM cp6_space_publication_v1.delivery_attempts a
+                LEFT JOIN cp6_space_publication_v1.delivery_activations x
+                    USING(tenant_id,delivery_id,attempt_id,attempt_revision,recorded_xact)
+                LEFT JOIN cp6_space_publication_v1.delivery_observations q
+                    USING(tenant_id,delivery_id,attempt_id,attempt_revision,recorded_xact)
                 WHERE tenant_id={Tenant} AND operation_kind='SOURCE_DELIVER'
                     AND target_key={DeliveryKey(publication, target)}
             )
             SELECT count(*)=coalesce(max(a.attempt_revision),0) AND count(DISTINCT a.delivery_id)<=1
+                AND NOT EXISTS(
+                    SELECT FROM cp6_space_publication_v1.outbox o
+                    JOIN cp6_space_publication_v1.delivery_activations x USING(tenant_id,delivery_id)
+                    WHERE o.tenant_id={Tenant} AND o.publication_id={publication} AND o.target_id={target}
+                      AND x.recorded_xact IS DISTINCT FROM pg_current_xact_id_if_assigned()
+                      AND NOT EXISTS(SELECT FROM attempts t WHERE t.attempt_id=x.attempt_id
+                          AND t.delivery_id=x.delivery_id AND t.recorded_xact=x.recorded_xact AND t.observation='QUEUED'))
                 AND (count(*)>0 OR NOT EXISTS (
                     SELECT FROM cp6_space_publication_v1.deliveries
                     WHERE tenant_id={Tenant} AND publication_id={publication} AND target_id={target}
@@ -88,7 +104,13 @@ public sealed partial class SpacePublicationParticipant
                     j.object_ids=ARRAY[{site},{model},{version},{publication},{target},a.delivery_id,a.attempt_id]
                     AND j.audit_json->>'AttemptRevision'=a.attempt_revision::text
                     AND j.audit_json->>'AttemptId'=a.attempt_id::text
-                    AND j.audit_json->>'OperationKey'=a.operation_key) AS "Value"
+                    AND j.audit_json->>'OperationKey'=a.operation_key
+                    AND j.audit_json->>'TransportState'=coalesce(a.observation,a.transport_state)
+                    AND ((a.observation IS NULL AND a.authorization_sha IS NULL)
+                      OR (a.observation='QUEUED' AND a.authorization_sha=encode(sha256(a.authorization_bytes),'hex')
+                        AND j.audit_json->>'AuthorizationSha'=a.authorization_sha
+                        AND a.attempt_revision=(SELECT max(t.attempt_revision) FROM attempts t
+                            WHERE t.recorded_xact IS DISTINCT FROM pg_current_xact_id_if_assigned())))) AS "Value"
             FROM history j FULL JOIN attempts a ON a.attempt_id=j.operation_id
             WHERE a.attempt_id IS NULL OR a.recorded_xact IS DISTINCT FROM pg_current_xact_id_if_assigned()
             """).SingleAsync(ct);
@@ -113,7 +135,7 @@ public sealed partial class SpacePublicationParticipant
             slot.Length != source.Raw.Length || slot.Sha != source.RawSha || !slot.Raw.AsSpan().SequenceEqual(source.Raw) ||
             slot.Content != source.ContentDigest || slot.Semantic != source.SemanticDigest ||
             slot.SemanticVersion != "wms-intent-v1" || attempt.Canonicalization != DeliveryCanonical ||
-            attempt.State != "HOLD_OWNER_GATE" || attempt.Attempt == Guid.Empty || attempt.Revision < 1)
+            attempt.State is not ("HOLD_OWNER_GATE" or "QUEUED") || attempt.Attempt == Guid.Empty || attempt.Revision < 1)
             throw Unavailable();
         return new(slot.Publication, slot.Target, slot.Delivery, attempt.Attempt, attempt.Revision, attempt.Key,
             attempt.Digest, slot.Intent, new(slot.Warehouse, slot.ConsumerOperation, slot.Precheck, slot.Alias),
