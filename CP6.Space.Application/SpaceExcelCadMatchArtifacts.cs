@@ -15,7 +15,25 @@ public sealed record SpaceExcelCadMatchJobPayload(
     Guid CadSourceId,
     Guid CadParseJobId,
     Guid FloorLogicalId,
-    long ExpectedContentRevision);
+    long ExpectedContentRevision)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SpaceImportReviewV1? Review { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SpaceImportInputV1? Input { get; init; }
+}
+
+public sealed record SpaceImportInputV1(Guid ExcelFileId, string ExcelSha256, Guid CadFileId, string CadSha256,
+    string ExcelInputHash, string CadInputHash, Guid CadArtifactId, string CadArtifactSha256);
+
+public sealed record SpaceImportDownload(Stream Content, string FileName);
+
+public interface ISpaceImportQualification
+{
+    bool IsApproved(Guid tenantId, Guid siteId, string provider, string version, Guid mappingId,
+        int mappingVersion, string definitionSha256);
+}
 
 public interface ISpaceExcelCadMatchJobStepExecutor
 {
@@ -26,6 +44,11 @@ public interface ISpaceExcelCadMatchJobStepExecutor
 
 public interface ISpaceExcelCadMatchService
 {
+    Task<SpaceImportReviewLookup> LookupReviewAsync(Guid versionId, Guid jobId, Guid operationId, CancellationToken ct);
+
+    Task<SpaceImportDownload> DownloadAsync(Guid versionId, Guid jobId, Guid fileId,
+        CancellationToken cancellationToken = default);
+
     Task<StartSpaceExcelCadMatchResponse> StartAsync(
         Guid versionId,
         StartSpaceExcelCadMatchRequest request,
@@ -88,7 +111,8 @@ public static class SpaceExcelCadMatchArtifact
         Guid cadPreviewSetArtifactId,
         Guid requestedBy,
         DateTime requestedAtUtc,
-        SpaceExcelCadMatchPreviewV1 preview)
+        SpaceExcelCadMatchPreviewV1 preview,
+        SpaceImportManifestV1? import = null)
     {
         ArgumentNullException.ThrowIfNull(payload);
         ArgumentNullException.ThrowIfNull(preview);
@@ -108,7 +132,7 @@ public static class SpaceExcelCadMatchArtifact
             requestedBy,
             requestedAtUtc,
             preview,
-            ArtifactPayloadSha256: string.Empty);
+            ArtifactPayloadSha256: string.Empty) { Import = import };
         var result = withoutHash with
         {
             ArtifactPayloadSha256 = Hash(SerializeUnchecked(withoutHash)),
@@ -172,6 +196,9 @@ public static class SpaceExcelCadMatchArtifact
             throw new InvalidDataException(
                 "The Excel/CAD Match Artifact identity is invalid.");
         }
+
+        if (artifact.Import is { } import)
+            SpaceImportProof.Validate(artifact, import);
 
         var expected = Hash(SerializeUnchecked(
             artifact with { ArtifactPayloadSha256 = string.Empty }));

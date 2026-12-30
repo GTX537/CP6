@@ -71,8 +71,12 @@ public static class SpaceCadCoordinatePreparation
         ValidateConfirmation(package.Document, confirmation);
 
         var confirmedScale = ScaleToMillimeters(confirmation.ConfirmedUnit);
-        var detectedScale = package.Document.ScaleToMillimeters ?? 1m;
-        var scaleCorrection = confirmedScale / detectedScale;
+        if (!ValidDetection(package.Document.Unit, package.Document.ScaleToMillimeters))
+            throw new InvalidDataException("原图单位与检测比例不一致。");
+        // 已知单位的坐标已由转换器归一化。未声明单位时坐标仍是原始数值，只应用人工确认的比例。
+        var scaleCorrection = package.Document.ScaleToMillimeters is decimal detectedScale
+            ? confirmedScale / detectedScale
+            : confirmedScale;
         var rotation = NormalizeDegrees(confirmation.RotationZDegrees);
         var radians = decimal.ToDouble(rotation) * Math.PI / 180d;
         var cosine = RoundMatrix((decimal)Math.Cos(radians));
@@ -157,19 +161,27 @@ public static class SpaceCadCoordinatePreparation
             ready);
     }
 
+    public static bool HasValidUnits(SpaceCadCoordinateMetadataV1 metadata) =>
+        metadata.UnitConfirmed && metadata.ConfirmedUnit != SpaceCadUnit.Unknown &&
+        Enum.IsDefined(metadata.ConfirmedUnit) && Enum.IsDefined(metadata.DetectedUnit) &&
+        ValidDetection(metadata.DetectedUnit, metadata.DetectedScaleToMillimeters) &&
+        metadata.ConfirmedScaleToMillimeters == ScaleToMillimeters(metadata.ConfirmedUnit);
+
     public static string SerializeMetadata(SpaceCadCoordinateMetadataV1 metadata)
     {
         ArgumentNullException.ThrowIfNull(metadata);
         if (metadata.SchemaVersion != SpaceCadCoordinateVersions.SchemaVersion
-            || !metadata.UnitConfirmed
-            || metadata.ConfirmedUnit == SpaceCadUnit.Unknown
-            || metadata.ConfirmedScaleToMillimeters <= 0
+            || !HasValidUnits(metadata)
+            || metadata.TargetFloor?.CoordinateSystem != SpaceCadCoordinateVersions.TargetCoordinateSystem
+            || metadata.TargetFloor.BoundaryBounds == null
+            || metadata.SourceOriginInSourceUnits == null || metadata.FloorOriginMillimeters == null
+            || metadata.SourceToFloorTransform == null
             || string.IsNullOrWhiteSpace(metadata.TransformSha256)
             || !metadata.TransformSha256.Equals(
                 ComputeSha256(CanonicalMetadata(metadata with { TransformSha256 = string.Empty })),
                 StringComparison.Ordinal))
         {
-            throw new InvalidDataException("CAD coordinate metadata is incomplete.");
+            throw new InvalidDataException("CAD 坐标元数据不完整，或单位、比例与变换摘要不一致。");
         }
         return JsonSerializer.Serialize(metadata, MetadataJsonOptions);
     }
@@ -293,9 +305,9 @@ public static class SpaceCadCoordinatePreparation
         SpaceCadBoundsV1? normalizedBounds,
         decimal? detectedScale)
     {
-        if (normalizedBounds is null)
-            return null;
-        var scale = detectedScale ?? 1m;
+        if (normalizedBounds is null || detectedScale is null)
+            return normalizedBounds;
+        var scale = detectedScale.Value;
         return new SpaceCadBoundsV1(
             normalizedBounds.MinX / scale,
             normalizedBounds.MinY / scale,
@@ -446,6 +458,9 @@ public static class SpaceCadCoordinatePreparation
             throw new InvalidDataException("Target floor boundary bounds are inverted.");
         }
     }
+
+    private static bool ValidDetection(SpaceCadUnit unit, decimal? scale) =>
+        unit == SpaceCadUnit.Unknown ? scale is null : scale == ScaleToMillimeters(unit);
 
     private static decimal ScaleToMillimeters(SpaceCadUnit unit) => unit switch
     {

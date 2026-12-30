@@ -68,7 +68,9 @@ public static class SpaceExcelCadMatching
         SpaceExcelWorkbookData workbook,
         SpaceCadSemanticPreviewV1 semanticPreview,
         SpaceCadSemanticDiagnosticIndexV1 diagnosticIndex,
-        SpaceExcelEditorSnapshotV1 editorSnapshot)
+        SpaceExcelEditorSnapshotV1 editorSnapshot,
+        SpaceExcelWorkbookProjectionV1? projected = null,
+        bool providerApproved = true)
     {
         ArgumentNullException.ThrowIfNull(mappingProfile);
         ArgumentNullException.ThrowIfNull(workbook);
@@ -106,7 +108,7 @@ public static class SpaceExcelCadMatching
                 "Excel/CAD matching inputs do not belong to one tenant, model and floor chain.");
         }
 
-        var projection = ProjectWorkbook(mappingProfile, workbook);
+        var projection = projected ?? ProjectWorkbook(mappingProfile, workbook);
         var inspection = projection.Inspection;
         var canonicalRows = projection.CanonicalRows;
         var workbookProjectionSha256 = projection.WorkbookProjectionSha256;
@@ -164,7 +166,7 @@ public static class SpaceExcelCadMatching
             .ThenBy(item => item.ExcelRowId, StringComparer.Ordinal)
             .ToArray();
         var summary = Summary(rows);
-        var canConfirm = rows.Length > 0
+        var canConfirm = providerApproved && rows.Length > 0
                          && summary.UnmatchedCount == 0
                          && summary.ConflictCount == 0
                          && summary.ErrorCount == 0
@@ -189,7 +191,7 @@ public static class SpaceExcelCadMatching
             semanticPreview.FloorCode,
             semanticPreview.SemanticPreviewSha256,
             diagnosticIndex.DiagnosticIndexSha256,
-            semanticPreview.ReadyForConfirmation,
+            providerApproved && semanticPreview.ReadyForConfirmation,
             diagnosticIndex.Summary.BlockingCount,
             excelBlockingCount,
             editorSnapshot.ContentRevision,

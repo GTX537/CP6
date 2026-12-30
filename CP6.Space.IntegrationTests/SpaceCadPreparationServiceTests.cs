@@ -149,6 +149,21 @@ public sealed class SpaceCadPreparationServiceTests
     }
 
     [Fact]
+    public async Task Import_metadata_missing_fields_block_parse_before_enqueue()
+    {
+        await using var fixture = await CreateFixtureAsync();
+        var profile = Assert.Single(await fixture.Service.ListProfilesAsync(fixture.Version.Id));
+        var preview = await fixture.Service.PreviewAsync(fixture.Version.Id, fixture.Source.Id,
+            Request(fixture.Floor.LogicalId, profile));
+        var incomplete = preview.StartRequest! with { CoordinateMetadataJson = """{"schemaVersion":1}""" };
+        var problem = await Assert.ThrowsAsync<SpaceProblemException>(() =>
+            fixture.Parse.StartAsync(fixture.Version.Id, fixture.Source.Id, incomplete, "missing-coordinates"));
+        Assert.Equal(422, problem.StatusCode);
+        Assert.False(string.IsNullOrWhiteSpace(problem.Detail));
+        Assert.Empty(await fixture.Context.Jobs.ToListAsync());
+    }
+
+    [Fact]
     public async Task Start_rejects_a_tampered_request_without_creating_a_job()
     {
         await using var fixture = await CreateFixtureAsync();

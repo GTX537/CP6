@@ -7213,7 +7213,9 @@ public sealed partial class SpaceDesignV1Service :
         Add(
             SpaceSourceRemovalReferenceCodes.JobAudit,
             allJobs - activeJobs,
-            blocksRemoval: false);
+            // 匹配原件引用两份原文件，CAD 文件不能只靠 Excel 一侧的制品外键保留。
+            blocksRemoval: await jobs.AnyAsync(job => job.JobType == SpaceJobType.ExcelCadMatch &&
+                job.Status == SpaceJobStatus.Succeeded, cancellationToken));
 
         Add(
             SpaceSourceRemovalReferenceCodes.Artifacts,

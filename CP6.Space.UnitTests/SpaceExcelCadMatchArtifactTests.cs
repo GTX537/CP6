@@ -83,6 +83,22 @@ public sealed class SpaceExcelCadMatchArtifactTests
             preview);
         var json = SpaceExcelCadMatchArtifact.Serialize(first);
 
+        // 按旧封套的字段和顺序独立重算，避免只比较同一版序列化器的两次输出。
+        var legacy = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            first.SchemaVersion, first.IsAuthoritativeArtifact, first.TenantId, first.MatchJobId,
+            first.ModelVersionId, first.ExcelSourceId, first.PreflightJobId, first.CadSourceId,
+            first.CadParseJobId, first.CadPreviewSetArtifactId, first.FloorLogicalId,
+            first.ExpectedContentRevision, first.RequestedBy, first.RequestedAtUtc, first.Preview,
+            ArtifactPayloadSha256 = string.Empty
+        }, new System.Text.Json.JsonSerializerOptions
+        {
+            PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase,
+            DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+        });
+        Assert.Equal(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(legacy)),
+            first.ArtifactPayloadSha256);
+        Assert.DoesNotContain("\"import\":", json);
         Assert.True(first.IsAuthoritativeArtifact);
         Assert.Equal(first.ArtifactPayloadSha256, second.ArtifactPayloadSha256);
         Assert.Equal(
