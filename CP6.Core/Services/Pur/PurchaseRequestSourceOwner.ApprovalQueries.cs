@@ -24,7 +24,7 @@ public sealed partial class PurchaseRequestSourceOwner
         var context=sent==null ? null : (ApprovalSource as IPrWorkflowSource)?.Context(sent.SubmissionId,a.Actor.UserId);
         if (context!=null && (context.SubmissionId!=sent!.SubmissionId || context.Subject!=sent.Subject
             || context.PolicyRef!=sent.Policy.Ref)) context=null;
-        var legacy=await db.Database.SqlQuery<bool>($"""
+        var legacy=sent==null && await db.Database.SqlQuery<bool>($"""
             SELECT EXISTS(SELECT FROM cp6_main_owner_v1.pr_approval_quarantine
               WHERE tenant_id={Tenant} AND pr_id={pr} AND reason='UNVERIFIED_LEGACY') AS "Value"
             """).SingleAsync(t);
@@ -34,15 +34,16 @@ public sealed partial class PurchaseRequestSourceOwner
         var axis=history?.Gap==true ? "GAP" : latest?.Application ??
             (decision=="APPROVED" ? "APPROVED_NOT_APPLIED" : sent==null ? "NOT_SUBMITTED" : "SUBMITTED");
         if (axis=="APPLIED" && decision is "WITHDRAWN" or "REJECTED") axis=decision;
+        if (axis=="STALE" && f.Head.Approval=="WITHDRAWN" && latest?.OutcomeCode=="WITHDRAWAL_WON") axis="WITHDRAWN";
         var canWithdraw=sent!=null && history==null && !pending && sent.StarterId==a.Actor.UserId && f.Head.State=="SUBMITTED"
-            && Can(a,"withdraw") && f.Grant.Draft && a.FieldDecision.Fields["Request"].CanWrite
-            && a.FieldDecision.Fields["Source"].CanWrite && MatchesContext(context,sent);
+            && CanReturn(a,f) && MatchesContext(context,sent);
+        var canVoid=sent!=null && history!=null && axis=="BLOCKED" && CanReturn(a,f) && BlockedApproval(f,sent,history,latest);
         var reference=latest==null ? null : new ApprovalRefV2(binding.Subject.BusinessOwner,latest.ReceiptId.ToString("D"),latest.ReceiptRevision);
         return Element(new { prId=pr,binding.Subject.BusinessRevision,binding.Subject.ContentDigest,rowVersion=RowVersion(pr,f.Control.Version),
             submissionId=sent?.SubmissionId,round=sent?.RoundId,instanceId=history?.Stream.Instance??context?.InstanceId,
             decision,decisionRef=history is { Continuous:>0 } ? history.First.ResultRef : null,received=history!=null,
             application=axis,applicationReceiptRef=reference,outcomeCode=latest?.OutcomeCode,withdrawing=pending,
-            actions=canWithdraw ? new[]{"WITHDRAW"} : [],asOf=Now(clock.GetUtcNow()) });
+            actions=canWithdraw ? new[]{"WITHDRAW"} : canVoid ? ["VOID_ROUND"] : [],asOf=Now(clock.GetUtcNow()) });
     },ct);
 
     private sealed record ReceiptSnapshot(ApprovalScopeV2 Scope,Guid Principal,Guid Stream,long After,long High,DateTimeOffset Until);

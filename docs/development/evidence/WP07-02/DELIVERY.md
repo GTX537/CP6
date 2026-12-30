@@ -71,7 +71,7 @@ DEV-3 从 Main 的 `5c729c7c27e6765192e182dfa037e923113e1171` 开始。范围按
 
 以下每条人工路径从宿主开始。所有列出的模式均要求 USAGE，读表需 SELECT，调用函数需 EXECUTE。未授予业务角色恢复管理权限。旧机间来源和人工建单继续使用甲段和 WP07-01 的权限清单。普通读取 `GET requests/{prId}`（不带 view）在此之外，业务版本大于 1 时还要 cp6_main_owner_v1.pr_changes 的 SELECT，用来取本版修订人和时间（PurchaseRequestSourceOwner.Queries.cs:230–233）。没有 operations 直接授权的只读组不会从 20270112100000 得到这项权限，须另行授予。未接审批来源时 `view=readiness` 不读该表，接入后也需要。
 
-管理员须在启用的 `pur-pr` 菜单下逐项登记 `revise`、`history.read`、`approval.read`、`approval.submit`，再按职责分别授权。四项均不由种子默认授予角色。页面修订需要读历史版和修订权，读取人工授权选项还要 `pur-pr:add`，送审需要同时具备审批读取和提交权。所有操作都保留 `pur-pr:query` 和对象范围门。
+管理员须在启用的 `pur-pr` 菜单下逐项登记 `revise`、`history.read`、`approval.read`、`approval.submit`、`withdraw`、`approval.apply`，再按职责分别授权。六项均不由种子默认授予角色。页面修订需要读历史版和修订权，读取人工授权选项还要 `pur-pr:add`，送审需要同时具备审批读取和提交权。人工撤回和作废阻断轮共用 `withdraw`。人工读写与内部应用均保留 `pur-pr:query` 和对象范围门。
 
 | 路径 | 必经顺序、角色与内层依赖 |
 | --- | --- |
@@ -164,17 +164,20 @@ DEV-3 在 `codex/wp07-02y` 从候选 `77b6cd54cfb7781f2a466daaa3eadf39079504b5` 
 
 DEV-2 从 Main `0aae39ed90aa7d93b3d362037b9eddb1e9a97b42` 接续。甲 #1589、乙一 #1594 已采用。本段只处理已登记来源的申请。OA 审批与采购应用分别展示，批准只授权一个申请版本。不会创建 PO、改变来源数量或占用份额。没有为生产登记 PR 审批来源、业务路由、任务、发送进程或放行角色。生产缺来源时校验拒绝送审，机间请求拒绝受理。历史、审批读视图和命令原件仍按当前披露权开放。
 
+宿主目前没有提供 OA 的 `subject-view` 和 `my-task` 接口。接入真实来源时，决定收件、原事件查询、回执链查询和应用结果查询四条机间入口须一起确定机间身份、租户上下文及授权边界。Program.cs:3910–3914、3942–3946 依次执行恢复准入、认证、租户中间件、CSRF 等检查和授权。隐藏路由的 AllowAnonymous 不会自动建立可信租户，也不跳过 CSRF。未满足宿主要求的 POST 可先收到 403。下表中缺登记的 503 仅指已到达采购域的请求。
+
 ### 原件及事务顺序
 
-1. 乙一的 Binding 生成 MainProcurement / PUR_PR / PURCHASE_REQUEST_APPROVAL、pr-approval:{PR}:{revision} 和 AUTHORIZE_PR_REVISION。对照原修订字节、摘要、提交、上一轮、轮次、发件号和政策。校验提前报告 262144 字节限制。建单回复改用绑定租户、申请与控制版本的八字节值。送审和应用均排除建单人、提交人、申请人及上次批准应用后的历次修订人。无法确认实际办理人的决定保留阻断原因。
+1. 乙一的 Binding 生成 MainProcurement / PUR_PR / PURCHASE_REQUEST_APPROVAL、pr-approval:{PR}:{revision} 和 AUTHORIZE_PR_REVISION。对照原修订字节、摘要、提交、上一轮、轮次、发件号和政策。校验提前报告 262144 字节限制。建单回复改用绑定租户、申请与控制版本的八字节值。送审和批准应用均排除建单人、提交人、申请人及上次批准应用后的历次修订人。无法确认实际办理人的批准保留阻断原因。
 2. 收件事务 I 独立于应用。先验证机器登记、原 OA 事件、准确提交，再按事件及提交轮次串行。Inbox 保存规范字节，事件同文查回，异文、换决定或换实例隔离。流以租户、实例、主体版和应用单元唯一，事件按序号、收件时点和编号排序，只有从 1 起的连续段可用。收件时点只用于同序号排序。RecoverPredecessor 只取第一个缺失的准确前驱，经独立事务重新收件。读回后重新计算连续位置。
-3. 应用事务 A 拒绝外层事务和未提交输入。再次读取当前资格、技术依据、来源量、版本、申请和轮次。控制行 CAS、原结果和审计、原始回执、发件同笔。回执只追加，外键绑定前一编号、版本、原文摘要及 BLOCKED 状态。最高连续原件就是链的最后一项，取链时逐项对照 Outbox 与 operations。相同阻断不重复写，阻断变化或恢复才追加。错轮、错版或已撤回的迟到批准留 STALE。批准有按申请和修订过滤的唯一约束。
-4. 撤回输入只有 commandId、reason，另核同名幂等头和单一强 If-Match。先读原提交与当前 OA 撤回上下文，再与应用竞争同一头。已收到决定或已应用答 409。写入本域撤回意图、前后版本、OA 原版本、完整撤回事实和命令、Outbox、审计及原结果。撤回中禁止新轮。只有原 OA 撤回事实吻合才进入 WITHDRAWN。重投按原发件路径、正文和版本，运输响应不改业务状态。
-5. 原有 P0 未登记目标仍走原判断。来源单号或按值相等的申请标识命中时，旧回调记录 UNVERIFIED_LEGACY 并拒绝关联，不能授予审批权。隔离记录随调用方事务，外层回滚时不会自行提交。
+3. 应用事务 A 拒绝外层事务和未提交输入。核可信收件、申请、提交、轮次、版本与应用授权。只有批准复核当前资格、政策、技术、估价和来源量。复核用原送审人及原件 eligibility.request.reviewedPolicy 指定的政策查询，应用人的范围和有效期单独核验。驳回直接进入 REJECTED，回执记录实际办理人或系统执行引用。命中送审隔离名单或无独立人工办理人时标记 REJECTED_NOT_INDEPENDENT，审计保留完整办理事实、应用主体和 nonIndependent。控制行 CAS、原结果和审计、回执、发件同笔。链按前一编号、版本、摘要及 BLOCKED 状态绑定，逐项对照 Outbox 与 operations。相同阻断不重复写。错轮错版留 STALE，不改当前头。批准有按申请和修订过滤的唯一约束。
+4. 原送审人以 commandId、reason、同名幂等头和单一强 If-Match 撤回。核原提交与当前 OA 上下文，已收到决定或已应用答 409。本地先提交时记录撤回意图、前后版本、OA 版本、原撤回事实及命令、Outbox、审计和原结果。撤回中禁止新轮。OA 已终结时即使回送答 409，也等待原链决定，不靠运输状态改业务头。应用同轮批准或驳回时确认本地撤回原件和前后版本，记 STALE / WITHDRAWAL_WON，同笔进入 DRAFT / WITHDRAWN。OA 撤回终态仍逐项核对理由和撤回人后生效。收件与应用各自提交，收口不要求采购员另办一次操作。
+5. 已收到本轮批准且末项为 BLOCKED 时，有权的采购员可 POST void-round。请求含 commandId、reason 和 blockedReceiptId，同时核幂等头与强 If-Match。作废与恢复应用争用同一流锁和控制版本。作废胜出时保留决定和原 BLOCKED 回执，追加 STALE / ROUND_VOIDED，申请转 DRAFT / STALE。重放只取终态，新轮以 replacesSubmissionId 指向原轮。即使申请版本未变，阻断回执换号也要重新确认。
+6. 原有 P0 未登记目标仍走原判断。来源单号或按值相等的申请标识命中时，旧回调记录 UNVERIFIED_LEGACY 并拒绝关联，不能授予审批权。隔离记录随调用方事务，外层回滚时不会自行提交。当前送审轮等待决定时优先显示 PENDING。
 
 ### 逐入口权限、锁和依赖
 
-所有列出的模式需 USAGE，表默认 SELECT，额外写权与 EXECUTE 单列。甲段和乙一的恢复、登录、数据范围及建议供应商明细表仍适用。各事务在 PostgreSQL Serializable 中执行，禁止锁内联网。
+所有列出的模式需 USAGE，含 pg_catalog。表默认 SELECT，额外写权与 EXECUTE 单列。甲段和乙一的恢复、登录、数据范围及建议供应商明细表仍适用。各事务在 PostgreSQL Serializable 中执行，禁止锁内联网。
 
 | 入口和角色 | 按实际调用顺序需要的权限 |
 | --- | --- |
@@ -182,10 +185,11 @@ DEV-2 从 Main `0aae39ed90aa7d93b3d362037b9eddb1e9a97b42` 接续。甲 #1589、�
 | 人工请求、应用执行主体 | 登录和有效会话按甲段表。public.Sys_Users、Sys_Tenants、Sys_TenantSsoConfigs、Sys_RefreshTokens、Sys_BrowserSessions，cp6_authentication_v1.access_sessions、session_evidence、interactions。当前权限使用 identity_admission_revisions 及 public.Sys_Roles、Sys_UserRole、Sys_Dept、Sys_Menus、Sys_MenuAction、Sys_RoleMenus、Sys_RoleAction、Sys_RoleDataScope、Sys_RoleFieldPerm，代理另验原人。非 Space，无 Space_AuditEvent、cp6_cp936_length_v1 或 job_inputs。Program.cs:38–47 的 OperLogFilter 对 POST 尝试 INSERT public."Sys_OperLogs"，不能替代 operations 同事务审计。 |
 | 人工共用门 | 读入口对 cp6_platform_admin_guard_v1.root FOR SHARE，需 UPDATE(revision)。写入口 EXECUTE 两层 acquire。随后读 cp6_main_owner_v1.pr_installations、当前角色菜单动作和字段，EXECUTE pr_access_for(uuid,uuid) 由定义者对 pr_access 排序 FOR SHARE。query、启用范围、Request/Source/Result 读权齐备才可读。读 pr_heads、pr_slots、pr_revisions、控制版本并校验环境、租户、法人、基地和部门。写另核动作和字段。结束复核当前人及最早有效期。下列 pr_ 表、operations 和 immutable() 均在 cp6_main_owner_v1。 |
 | 建单、修订、校验与送审 | 沿用乙一逐入口表。校验与送审在有审批来源且版本高于 1 时读 pr_changes 与 pr_application_receipts 确定应排除的修订人。建单版本计算不额外取锁。上下文需 approval.read，活动轮读 pr_submissions、pr_revisions、pr_outbox 核验原提交。修订和提交的无读权 POST 均按对象不存在同体隐藏。完整版本的字段例外仍为 403。 |
-| GET approval-view、原命令 GET 和 POST check | 人工读门。视图另需 approval.read，读 pr_submissions、pr_outbox、pr_approval_quarantine、pr_decision_streams、pr_decision_inbox、pr_application_receipts、operations。按原号只读 pr_changes 和 operations，核本人和目标。撤回 check 还查当前读权、withdraw、原提交、控制状态、OA 观察和决定流，不取写锁。不能证明迟到命令无效时只答 NOT_OBSERVED / UNDETERMINED。 |
+| GET approval-view、原命令 GET 和 POST check | 人工读门。视图另需 approval.read，读 pr_submissions、pr_outbox、pr_approval_quarantine、pr_decision_streams、pr_decision_inbox、pr_application_receipts、operations。按原号只读 pr_changes 和 operations，核本人和目标。撤回 check 还查当前读权、withdraw、原提交、控制状态、OA 观察和决定流。作废 check 以 blockedReceiptId 区分，复用作废的授权、原件、版本和回执判断。两者均不取写锁，不能证明迟到命令无效时只答 NOT_OBSERVED / UNDETERMINED。 |
 | POST withdraw | 人工写门、对象和 approval.read、命令咨询锁、pr_changes 和 operations 防重、withdraw、can_draft、Request/Source 写权。核 pr_submissions、pr_outbox、pr_revisions 及发起人和 OA 版本。按 pr_assignments 对应的根、份额、头排序 FOR UPDATE，分别需 pr_roots.UPDATE(root_id)、pr_shares.UPDATE(version) 和 pr_heads.UPDATE(control_version,approval)。核决定流，CAS 后 INSERT pr_changes、pr_outbox、pr_withdrawals、operations。最后一批复核 OA 上下文和期限。 |
 | 机间 POST approval-results/v2 与按事件 GET | 认证前共用门之后仅信 IPrWorkflowSource 对当前调用、操作、租户、环境、主体及受众的登记，不按浏览器会话、请求声明或旧回调赋权。未注册答 503，登记不匹配答 403。写先取两层 acquire，读用平台 root FOR SHARE。再读 pr_installations，I 读原提交及发件、修订，调用 OA 原解析器核生产者原字节。pg_advisory_xact_lock、hashtextextended 按事件和轮次取锁，读流及 Inbox，INSERT pr_decision_streams、pr_decision_inbox 或 pr_approval_quarantine。事件查询只按登记申请查 Inbox、流及已提交回执。结束重核登记和数据库时间。 |
-| 内部 ApplyDecision | 无面向用户的决定 POST。写门、登记的 APPLY 主体、人工共用门及 approval.read。读事件，EXECUTE pr_options_for(uuid,uuid,text) → pr_manual_options FOR SHARE，计划另 EXECUTE pr_registry_for(uuid,jsonb) → pr_source_registry FOR SHARE。按流取事务咨询锁，按撤回同序取根、份额和头，另需头 UPDATE(document_state)。读当前修订、行、分配、根、份额、pr_claims、pr_outbox、pr_changes、pr_submissions、流、Inbox、pr_withdrawals、回执和原结果。核 approval.apply、权限、适用的审批政策、实际审批人和过期时点。INSERT operations、pr_outbox、pr_application_receipts，触发器及内置函数见下。 |
+| 内部 ApplyDecision | 无面向用户的决定 POST。写门、登记的 APPLY 主体及 CanApply、query、对象范围和 Request/Source/Result 读权、approval.apply、Request/Source 写权。无需 approval.read、approval.submit、can_draft 或与送审人相同的政策。读 Inbox、pr_submissions、pr_outbox、pr_revisions。本轮批准另 EXECUTE pr_options_for(uuid,uuid,text) → pr_manual_options FOR SHARE，计划另 EXECUTE pr_registry_for(uuid,jsonb) → pr_source_registry FOR SHARE。按流取咨询锁，按撤回同序取根、份额和头，另需头 UPDATE(document_state)。核流、Inbox、回执、原结果。撤回读 pr_withdrawals，批准复核另读行、分配、根、份额、pr_claims、pr_changes。INSERT operations、pr_outbox、pr_application_receipts。最后以数据库同一时点核当前主体、期限和适用的审批资格。 |
+| POST void-round | 人工写门、当前对象读权、withdraw、can_draft、Request/Source 写权，不限原送审人。命令咨询锁后查 pr_changes 和 operations。核 pr_submissions、pr_outbox、pr_revisions、pr_decision_streams、pr_decision_inbox。按应用同序取流咨询锁及根、份额、头行锁，列权限同撤回并需头 UPDATE(document_state)。核 pr_application_receipts 和原结果，CAS 后 INSERT operations、pr_outbox、pr_application_receipts、pr_changes。同一事务复核当前主体和授权期限。无需向 OA 发新决定。 |
 | 机间 GET receipts / result、回送 | 机间读门、流和 Inbox、pr_application_receipts、pr_outbox、operations。页游标绑定主体、范围、流、起点、快照上限和时限。RELAY 另读 pr_withdrawals。读取完成后按固定 /internal/oa/app/v2/application-receipts 或 /internal/oa/app/v2/submissions/{id}/withdraw 回送。无用户指定地址。接收端 OA 自有权限不授给采购角色。 |
 | 旧回调、迁移和内部函数 | 旧入口只在来源候选上查 pr_heads，登记命中才 INSERT pr_approval_quarantine。前滚 20270115100000 按 pg_class.relacl、aclexplode 和 pg_roles 取 pr_submissions、pr_changes、operations、pr_outbox 的相同直接授权交集。五张新表从 PUBLIC 收回，语句级不可变触发器执行已有 immutable()，无内层业务表读取。内置 sha256、convert_from、decode、JSON 提取、聚合、clock_timestamp、pg_current_xact_id_if_assigned、咨询锁及类型转换用 pg_catalog 默认权限。新增登记未放宽未知触发器拒绝。 |
 
@@ -195,7 +199,7 @@ DEV-2 从 Main `0aae39ed90aa7d93b3d362037b9eddb1e9a97b42` 接续。甲 #1589、�
 | --- | --- | --- |
 | 申请上下文、审批视图 | 当前身份、申请、版本、控制值、完整摘要、政策 owner/id/version/digest、轮次、引用和状态组合。取页面锁后再读，只有观察时刻 asOf 可变化。 | 标识按值比较，必需项须为自有字段且格式有效。缺失不启用操作，不将未知当作未提交。 |
 | OA SubjectView 与 my-task | 固定主体、整份政策、实例和提交轮，当前任务全文、任务和实例双版本。决定只发 OA 原任务入口。 | 未提供本人任务、错版本、任一读取失败均不显示决定按钮。未配置的生产路由不能由测试样本补足。 |
-| 撤回首答与查回 | 原键、整份输入、原强标签、申请、轮次、实例、结果、资源、查回地址和时间。OA 投票原结果按原命令、任务和实例核对。 | 两边同缺或单边缺都拒绝。合法可空字段依合同。正文或 no-store 不符保留原编号。 |
+| 撤回、作废首答与查回 | 原键、整份输入、原强标签、申请、轮次、实例、结果、资源、查回地址和时间。作废还核当前阻断回执和专属结果 PR_ROUND_VOIDED。OA 投票原结果按原命令、任务和实例核对。 | 两边同缺或单边缺都拒绝。合法可空字段依合同。正文或 no-store 不符保留原编号。 |
 | 退出、换身份、换单、版本变更、撤权、卸载、存档同步 | 作废旧请求，撤下旧内容。审批未决按身份和申请隔离。编辑理由只在发送时生成编号，存档后才 POST。只读查回无需锁，清除和重试需要锁。 | 存储不可用、无页面锁、查询失败分别提示。撤回原件缺失需继续核对，404 不证明未登记。 |
 
 ### 原验收出口
@@ -219,3 +223,16 @@ DEV-2 从 Main `0aae39ed90aa7d93b3d362037b9eddb1e9a97b42` 接续。甲 #1589、�
 定向 vue-tsc --noEmit 在 types-final、types-vote-green 均退出 0。追加的 ui-vote-red 只选三项，结束前迟到登记和正确任务状态通过。模拟 OA 将同意请求回成驳回状态时，初验错误显示已登记。依 WfStatus.cs:16–23 核对任务状态，ui-vote-green 仅选受影响的两条均通过。组件合计去重 85 项，过滤项不计通过。OA 原生决定入口见 TaskDecisionController.cs:36–58、125–135、174–181，实际生产没有可供采购使用的 SubjectView、my-task 登记，本轮只模拟对应响应，缺供给时不显示可操作任务。
 
 传输前驱补充说明：撤回首次使用固化的 OA 提交版本。若 OA 回 412，RelayApproval 在事务外只读原提交的 withdraw-context，再用本地登记、原实例、原操作、原政策、控制值逐一核实。仅匹配且有新版本时以原正文再送一次，仍有疑问保留发件。该分支增加对 pr_heads、pr_submissions、pr_revisions、pr_outbox 和 operations 的只读访问，不改撤回原文。PLM 变更通知存在时，只有准确同版通知和可核实的 PLM 实施回执才解除阻断。
+
+### 乙二返工 R1 验证与复用
+
+DEV-3 的 WP07-02w 从候选 `bdc4fdd51075a9cc10a9c5987de2f68fc3083185` 接续。证据根为 `D:/CP6-test-artifacts/WP07-02/w-20261230T103823Z/`。作废与撤回使用不同的命令原件和审计，因此仅在尚未合入的 20270115100000 的 pr_changes_kind_check 增加 VOID_ROUND。没有新增表、触发器、函数、授权或迁移。两项目录验证确认现有迁移及对象登记与新装库一致，目录文件无须改动。
+
+| 证据 | 实测 |
+| --- | --- |
+| build-red、pg-red、ui-red | 14 个新增后端用例和 22 个新增组件用例先失败。组件过滤掉的 32 项不计。 |
+| build-green、pg-green | 十项目 Release /m:2 构建成功。权限反射 6 项、身份目录 2 项、WP07_02b2_ 19 项及 WP07_02w_ 14 项通过。扩展的普通组前滚用例在第二轮收件时复用了第一轮模拟 OA 实例，按合同收到 409。 |
+| build-forward、pg-forward | 只修正前滚用例的第二轮模拟实例号。十项目增量构建 239 个警告、0 错误，变更文件没有警告。单独复验该用例通过。前滚前后旧原件摘要一致，普通组从修订、送审、收件、阻断、作废走到再修订、再送及批准，撤组后失权。复用输入未变的前组 41 项，后端去重共 42 项通过，无跳过。 |
+| ui-green、types-green | PrDecision、PrReadiness、PrRevision 三文件共 102 项通过，定向 vue-tsc --noEmit 退出 0。PrVoidRound.fixture.json 由隔离库控制器实测返回提取。核对在途重挂、原号重试、失效再查、锁内重读、换身份、退出清理、回执引用和字段缺失。 |
+
+各步分别经 heavy-guard。PostgreSQL 18 使用 DEV-3 端口 55850–55899，--no-build、--jobs 1，单组限 900 秒。双连接验证作废和恢复批准仅一方生效，注入 40001 与提交后断线核原号恢复。三类驳回、四类阻断作废和两种撤回竞争均验至修订再送及原决定重放。仅有 query、approval.apply 和必要对象、字段权限的另一主体能应用批准和驳回。人员、政策、技术通知、OA 及回送端、浏览器 API 为隔离模拟，未联验真实登录、生产网络、实际业务来源或宿主机间授权，未运行全量回归或真实库迁移。

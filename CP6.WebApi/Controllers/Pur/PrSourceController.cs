@@ -63,6 +63,10 @@ public sealed class PrSourceController : ControllerBase
     public Task<IActionResult> Withdraw(Guid prId,[FromBody] JsonElement body,CancellationToken ct) =>
         Reply(()=>Owner.Withdraw(prId,Request.Headers["Idempotency-Key"].ToString(),Request.Headers.IfMatch.ToString(),body,ct),true,true);
 
+    [HttpPost("/api/pur/pr/v1/requests/{prId:guid}/void-round")]
+    public Task<IActionResult> VoidRound(Guid prId,[FromBody] JsonElement body,CancellationToken ct) =>
+        Reply(()=>Owner.VoidRound(prId,Request.Headers["Idempotency-Key"].ToString(),Request.Headers.IfMatch.ToString(),body,ct),true,true);
+
     [HttpPost("/api/pur/pr/v1/requests/{prId:guid}/revisions")]
     public Task<IActionResult> Revise(Guid prId,[FromBody] JsonElement body,CancellationToken ct) =>
         Reply(()=>Owner.Change(prId,Request.Headers["Idempotency-Key"].ToString(),body,false,ct),true,true);
@@ -73,7 +77,9 @@ public sealed class PrSourceController : ControllerBase
 
     [HttpPost("/api/pur/pr/v1/requests/{prId:guid}/commands/{commandId:guid}/check")]
     public Task<IActionResult> Check(Guid prId,Guid commandId,[FromBody] JsonElement body,CancellationToken ct) =>
-        Reply(()=>Request.Headers.ContainsKey("If-Match")
+        Reply(()=>body.ValueKind==JsonValueKind.Object && body.TryGetProperty("blockedReceiptId",out _)
+            ? Owner.VoidRound(prId,commandId.ToString("D"),Request.Headers.IfMatch.ToString(),body,ct,true)
+            : Request.Headers.ContainsKey("If-Match")
             ? Owner.Withdraw(prId,commandId.ToString("D"),Request.Headers.IfMatch.ToString(),body,ct,true)
             : Owner.Change(prId,commandId.ToString("D"),body,body.ValueKind==JsonValueKind.Object && body.TryGetProperty("policyLocator",out _),ct,true),hideUnreadable:true);
 

@@ -14,11 +14,13 @@ type Subject = {
 }
 export type Snapshot = { view:ApprovalView; context?:Context; subject?:Subject; task?:Task }
 type WithdrawBody = { commandId:string; reason:string }
+type VoidBody = WithdrawBody & { blockedReceiptId:string }
 type VoteBody = { commandId:string; decision:'approve'|'reject'; comment:string; taskRowVersion:string; instanceRowVersion:string }
 export type Intent = { stamp:string; prId:string; revision:string; round:string; submissionId:string; instanceId:string
-  tag:string; sent:true; retry?:boolean } & ({ kind:'withdraw'; body:WithdrawBody } | { kind:'vote'; taskId:string; body:VoteBody })
+  tag:string; sent:true; retry?:boolean } & ({ kind:'withdraw'; body:WithdrawBody } | { kind:'void-round'; body:VoidBody }
+    | { kind:'vote'; taskId:string; body:VoteBody })
 type Withdrawal = { commandId:string; prId:string; outcome:string; replayed:boolean; effect:string; submissionId:string
-  instanceId:string; round:string; outboxId:string; ifMatch:string; request:WithdrawBody; errorCode:null; recordedAt:string
+  instanceId:string; round:string; outboxId:string; ifMatch:string; request:WithdrawBody|VoidBody; errorCode:null; recordedAt:string
   queryRef:string; resource:{ kind:string; id:string; businessRevision:string; rowVersion:string } }
 type Decision = { commandId:string; state:string; result:{ voteId:string; decisionId:string|null; task:Task }; queryRef:string }
 
@@ -51,7 +53,8 @@ export function validView(v:ApprovalView,pr:string,revision:string,version?:stri
     || uuid(v.prId)!==uuid(pr) || !seq(revision) || v.businessRevision!==revision || !rv(v.rowVersion)
     || (version && v.rowVersion!==version) || !digest(v.contentDigest) || !instant(v.asOf)
     || typeof v.received!=='boolean' || typeof v.withdrawing!=='boolean' || !Array.isArray(v.actions)
-    || !v.actions.every(x=>x==='WITHDRAW') || (v.outcomeCode!==null && !text(v.outcomeCode))) return false
+    || v.actions.length>1 || !v.actions.every(x=>x==='WITHDRAW' || x==='VOID_ROUND')
+    || (v.outcomeCode!==null && !text(v.outcomeCode))) return false
   if(!['NONE','PENDING','APPROVED','REJECTED','WITHDRAWN','GAP','CONFLICT','UNVERIFIED_LEGACY','UNKNOWN'].includes(v.decision)
     || !['NOT_SUBMITTED','SUBMITTED','APPROVED_NOT_APPLIED','APPLIED','REJECTED','WITHDRAWN','STALE','BLOCKED','GAP','CONFLICT','UNKNOWN'].includes(v.application)) return false
   if(v.submissionId===null) return v.round===null && v.instanceId===null && !v.received && !v.withdrawing &&
@@ -63,6 +66,7 @@ export function validView(v:ApprovalView,pr:string,revision:string,version?:stri
   if(['APPLIED','WITHDRAWN','REJECTED','STALE','BLOCKED','CONFLICT'].includes(v.application)
     && (!v.received || !v.applicationReceiptRef || !v.outcomeCode)) return false
   if(v.application==='APPLIED' && v.decision!=='APPROVED') return false
+  if(v.actions.includes('VOID_ROUND')) return !v.withdrawing && v.decision==='APPROVED' && v.application==='BLOCKED'
   return !v.actions.length || (!!uuid(v.instanceId) && !v.withdrawing && !v.received && v.application==='SUBMITTED')
 }
 export async function readSubject(c:Context,view?:ApprovalView) {
@@ -91,17 +95,22 @@ export function validIntent(p:Intent) {
     || !text(p.stamp) || !uuid(p.prId) || !seq(p.revision) || !seq(p.round) || !uuid(p.submissionId) || !uuid(p.instanceId)
     || !text(p.tag) || !p.tag.startsWith('"') || !p.tag.endsWith('"') || !rv(p.tag.slice(1,-1)) || p.sent!==true
     || !own(p.body,['commandId']) || !uuid(p.body.commandId)) return false
-  if(p.kind==='withdraw') return own(p.body,['reason']) && text(p.body.reason) && p.body.reason.length<=500
+  if(p.kind==='withdraw' || p.kind==='void-round') return own(p.body,['reason']) && text(p.body.reason) && p.body.reason.length<=500
+    && (p.kind==='withdraw' ? !Object.hasOwn(p.body,'blockedReceiptId') :
+      own(p.body,['blockedReceiptId']) && !!uuid(p.body.blockedReceiptId))
   return p.kind==='vote' && own(p,['taskId']) && !!uuid(p.taskId)
     && own(p.body,['decision','comment','taskRowVersion','instanceRowVersion']) && ['approve','reject'].includes(p.body.decision)
     && text(p.body.comment) && rv(p.body.taskRowVersion) && rv(p.body.instanceRowVersion) && p.tag==='"'+p.body.taskRowVersion+'"'
 }
 export function matchWithdrawal(p:Intent,value:unknown) {
   const r=value as Withdrawal
-  return validIntent(p) && p.kind==='withdraw' && own(r,['commandId','prId','outcome','replayed','effect','submissionId',
+  if(!validIntent(p) || p.kind==='vote') return false
+  const voiding=p.kind==='void-round'
+  return own(r,['commandId','prId','outcome','replayed','effect','submissionId',
     'instanceId','round','outboxId','ifMatch','request','errorCode','recordedAt','queryRef','resource']) &&
-    uuid(r.commandId)===uuid(p.body.commandId) && uuid(r.prId)===uuid(p.prId) && r.outcome==='PENDING' &&
-    typeof r.replayed==='boolean' && r.effect==='PR_WITHDRAW_REQUESTED' && uuid(r.submissionId)===uuid(p.submissionId) &&
+    uuid(r.commandId)===uuid(p.body.commandId) && uuid(r.prId)===uuid(p.prId) && r.outcome===(voiding?'SUCCEEDED':'PENDING') &&
+    typeof r.replayed==='boolean' && r.effect===(voiding?'PR_ROUND_VOIDED':'PR_WITHDRAW_REQUESTED') &&
+    uuid(r.submissionId)===uuid(p.submissionId) &&
     uuid(r.instanceId)===uuid(p.instanceId) && r.round===p.round && !!uuid(r.outboxId) && r.ifMatch===p.tag &&
     same(r.request,p.body) && r.errorCode===null && instant(r.recordedAt) && r.queryRef==='/api'+query(p) &&
     own(r.resource,['kind','id','businessRevision','rowVersion']) && r.resource.kind==='REQUEST' && uuid(r.resource.id)===uuid(p.prId)

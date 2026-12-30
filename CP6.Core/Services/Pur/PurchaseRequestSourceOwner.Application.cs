@@ -47,17 +47,62 @@ public sealed partial class PurchaseRequestSourceOwner
         return items.ToArray();
     }
 
+    private Task LockApplication(Guid stream,CancellationToken ct) =>
+        db.Database.ExecuteSqlInterpolatedAsync($"""
+            SELECT pg_advisory_xact_lock(hashtextextended({Tenant+"/pr/apply/"+stream},0))
+            """,ct);
+
+    private bool CurrentRound(Frame f,ApprovalSubmitCommandV2 sent)
+    {
+        var current=Binding(f.Pr,f.Head.Revision,f.Head.Body);
+        return f.Control.Last==sent.SubmissionId && Sequence(f.Control.Round)==sent.RoundId
+            && current.Subject==sent.Subject && f.Head.State=="SUBMITTED";
+    }
+
+    private async Task AdvanceRound(Frame f,Guid submission,string state,string approval,CancellationToken ct)
+    {
+        var changed=await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_main_owner_v1.pr_heads SET control_version=control_version+1,
+                document_state={state},approval={approval}
+            WHERE tenant_id={Tenant} AND pr_id={f.Pr} AND business_revision={f.Head.Revision}
+                AND control_version={f.Control.Version} AND last_submission={submission}
+                AND approval_round={f.Control.Round} AND document_state='SUBMITTED' AND approval={f.Head.Approval}
+            """,ct);
+        Need(changed==1,"VERSION_CHANGED",412);
+    }
+
+    // 只替换来源复核所用的政策，不借用送审人的身份、范围、读写权或授权期限。
+    private static Frame SubmittedPolicy(Frame f,byte[] eligibility)
+    {
+        using var document=JsonDocument.Parse(eligibility);
+        var reviewed=document.RootElement.GetProperty("request").GetProperty("reviewedPolicy");
+        var policy=Parse<PrNativeRef>(reviewed);
+        if (policy.Owner!="Main Procurement Policy" || string.IsNullOrWhiteSpace(policy.Version)
+            || !Guid.TryParseExact(policy.Id,"D",out var id) || id==Guid.Empty) throw Error("ORIGINAL_UNAVAILABLE",503);
+        return f with { Grant=f.Grant with { Policy=id,Revision=policy.Version } };
+    }
+
     internal Task<JsonElement> ApplyDecision(Guid eventId,CancellationToken ct) => Run(null,true,async (a,t)=>
     {
         var grant=MachineGrant(null,"APPLY",clock.GetUtcNow());
         Need(grant.Principal==a.Actor.UserId && grant.Scope.EnvironmentId==a.Environment,"NOT_AUTHORIZED",403);
-        var f=await FrameFor(a,grant.Pr,t,"approval.read");
+        var f=await FrameFor(a,grant.Pr,t);
         var row=await EventRow(f.Pr,eventId,t) ?? throw Error("NOT_FOUND",404);
-        var options=await Options(f.Grant,t);
-        var plan=f.Head.Kind=="PLAN" ? await CheckPlanRegistry(a,f.Grant,f.Pr,t) : null;
-        await db.Database.ExecuteSqlInterpolatedAsync($"""
-            SELECT pg_advisory_xact_lock(hashtextextended({Tenant+"/pr/apply/"+row.Stream},0))
-            """,t);
+        var incoming=ApprovalDecisionWireV2.Parse(row.Body).Value;
+        var (sent,eligibility)=await FrozenRound(a.Environment,f.Pr,incoming.SubmissionId,t);
+        var permitted=grant.CanApply && Can(a,"approval.apply") && a.FieldDecision.Fields["Request"].CanWrite
+            && a.FieldDecision.Fields["Source"].CanWrite;
+        var current=CurrentRound(f,sent);
+        var submitted=current && f.Head.Approval=="SUBMITTED" && RowVersion(f.Pr,f.Control.Version)==sent.BusinessSubmittedRowVersion;
+        Option[] options=[];
+        PlanReview? plan=null;
+        if (submitted && permitted && incoming.Decision=="APPROVED")
+        {
+            f=SubmittedPolicy(f,eligibility);
+            options=await Options(f.Grant,t);
+            if (f.Head.Kind=="PLAN") plan=await CheckPlanRegistry(a,f.Grant,f.Pr,t);
+        }
+        await LockApplication(row.Stream,t);
         await LockRevision(f,t);
         var history=await History(f.Pr,null,row.Stream,t) ?? throw Error("ORIGINAL_UNAVAILABLE",503);
         a.RequireUntil(grant.Until);
@@ -65,43 +110,54 @@ public sealed partial class PurchaseRequestSourceOwner
         if (row.Seq>history.Continuous)
             return Element(new { application="GAP",expectedNextSequence=Sequence(history.Continuous+1) });
         var e=history.First;
-        var sent=await FrozenSubmission(a.Environment,f.Pr,e.SubmissionId,t);
         var previous=(await Chain(history,t)).LastOrDefault();
         if (previous!=null && previous.Application!="BLOCKED") return Wire(previous);
-        Need(e.Subject==sent.Subject && e.Scope==sent.Scope && e.RoundId==sent.RoundId && e.Policy==sent.Policy
+        Need(SameDecision(e,incoming) && e.SubmissionId==sent.SubmissionId && e.Subject==sent.Subject
+            && e.Scope==sent.Scope && e.RoundId==sent.RoundId && e.Policy==sent.Policy
             && history.Stream.Instance==e.InstanceId && history.Stream.Decision==e.DecisionId,"ORIGINAL_UNAVAILABLE",503);
         var outcome="APPLIED";
         string? reason=null;
+        var appliedCode=e.Decision;
         var withdrawing=e.Decision=="WITHDRAWN";
-        var current=Binding(f.Pr,f.Head.Revision,f.Head.Body);
-        if (f.Control.Last!=e.SubmissionId || Sequence(f.Control.Round)!=e.RoundId || current.Subject!=e.Subject
-            || current.Unit!=history.Stream.Unit || f.Head.State!="SUBMITTED"
-            || (!withdrawing && (f.Head.Approval!="SUBMITTED" || RowVersion(f.Pr,f.Control.Version)!=sent.BusinessSubmittedRowVersion)))
+        var pending=f.Head.Approval=="WITHDRAW_PENDING";
+        if (!current || Binding(f.Pr,f.Head.Revision,f.Head.Body).Unit!=history.Stream.Unit
+            || (!withdrawing && !pending && !submitted))
         {
             outcome="STALE";
             reason="SUBMISSION_SUPERSEDED";
         }
-        else if (!grant.CanApply || !Can(a,"approval.apply") || !a.FieldDecision.Fields["Request"].CanWrite
-            || !a.FieldDecision.Fields["Source"].CanWrite) reason="NOT_AUTHORIZED";
-        else if (withdrawing)
+        else if (!permitted) reason="NOT_AUTHORIZED";
+        else if (withdrawing || pending)
         {
             var stored=await Withdrawal(e.SubmissionId,t);
-            if (f.Head.Approval!="WITHDRAW_PENDING" || stored==null || stored.Fact.Reason!=e.Reason
+            if (!pending || stored==null || stored.SubmissionId!=sent.SubmissionId || stored.Scope!=sent.Scope
                 || stored.Fact.Subject!=e.Subject || stored.Fact.PolicyRef!=e.Policy.Ref
+                || stored.Fact.BusinessBeforeRowVersion!=sent.BusinessSubmittedRowVersion
                 || stored.Fact.BusinessAfterRowVersion!=RowVersion(f.Pr,f.Control.Version)
-                || !JsonElement.DeepEquals(Wire(stored.Fact.Actor),e.TerminalActor))
+                || withdrawing && (stored.Fact.Reason!=e.Reason || !JsonElement.DeepEquals(Wire(stored.Fact.Actor),e.TerminalActor)))
             {
                 outcome="CONFLICT";
                 reason="WITHDRAW_FACT_MISMATCH";
             }
+            else if (!withdrawing)
+            {
+                // 本地撤回已先提交。OA 的另一种终态只结束等待，不能覆盖本地选择。
+                outcome="STALE";
+                reason="WITHDRAWAL_WON";
+            }
+        }
+        else if (e.Decision=="REJECTED")
+        {
+            // 驳回不授予业务权利，仅按原轮的隔离名单记录办理事实。
+            var actor=e.TerminalActor;
+            var independent=actor.GetProperty("kind").GetString()=="HUMAN_TASK"
+                && !sent.SeparationSubjectIds.Contains(actor.GetProperty("actualHandlerId").GetGuid())
+                && !sent.SeparationSubjectIds.Contains(actor.GetProperty("decisionPrincipalId").GetGuid());
+            if (!independent) appliedCode="REJECTED_NOT_INDEPENDENT";
         }
         else
         {
             var check=await Assess(a,f,options,plan,t,starter:sent.StarterId);
-            var reviewed=await db.Database.SqlQuery<string>($"""
-                SELECT (convert_from(eligibility,'UTF8')::jsonb->'request'->'reviewedPolicy')::text AS "Value"
-                FROM cp6_main_owner_v1.pr_submissions WHERE tenant_id={Tenant} AND submission_id={sent.SubmissionId}
-                """).SingleAsync(t);
             var actor=e.TerminalActor;
             if (actor.GetProperty("kind").GetString()!="HUMAN_TASK") reason="INDEPENDENT_APPROVER_REQUIRED";
             else
@@ -112,7 +168,7 @@ public sealed partial class PurchaseRequestSourceOwner
                     sent.SeparationSubjectIds.Contains(user))) reason="INDEPENDENT_APPROVER_REQUIRED";
                 else if (check.Proof==null) reason="APPROVAL_SOURCE_MISSING";
                 else if (actual!=check.Proof.Reviewer || principal!=actual) reason="APPROVER_AUTHORITY_CHANGED";
-                else if (check.Policy!=sent.Policy || !Equal(reviewed,check.Request.ReviewedPolicy)
+                else if (check.Policy!=sent.Policy
                     || !check.Request.SeparationSubjects.SequenceEqual(sent.SeparationSubjectIds))
                     reason="POLICY_CHANGED";
                 else reason=check.Blockers.FirstOrDefault(x=>x is not ("DOCUMENT_NOT_DRAFT" or "APPROVAL_NOT_READY"));
@@ -132,24 +188,18 @@ public sealed partial class PurchaseRequestSourceOwner
         }
         if (outcome=="APPLIED" && reason!=null) outcome="BLOCKED";
         if (previous!=null && outcome=="BLOCKED" && previous.OutcomeCode==reason) return Wire(previous);
-        if (outcome=="APPLIED")
+        var closeWithdrawal=reason=="WITHDRAWAL_WON";
+        if (outcome=="APPLIED" || closeWithdrawal)
         {
-            var state=withdrawing ? "DRAFT" : e.Decision;
-            var approval=e.Decision=="APPROVED" ? "APPLIED" : e.Decision;
-            var changed=await db.Database.ExecuteSqlInterpolatedAsync($"""
-                UPDATE cp6_main_owner_v1.pr_heads SET control_version=control_version+1,
-                    document_state={state},approval={approval}
-                WHERE tenant_id={Tenant} AND pr_id={f.Pr} AND business_revision={f.Head.Revision}
-                    AND control_version={f.Control.Version} AND last_submission={e.SubmissionId}
-                    AND approval_round={f.Control.Round} AND document_state='SUBMITTED' AND approval={f.Head.Approval}
-                """,t);
-            Need(changed==1,"VERSION_CHANGED",412);
+            var state=withdrawing || closeWithdrawal ? "DRAFT" : e.Decision;
+            var approval=closeWithdrawal ? "WITHDRAWN" : e.Decision=="APPROVED" ? "APPLIED" : e.Decision;
+            await AdvanceRound(f,e.SubmissionId,state,approval,t);
         }
-        return await RecordApplication(a,f,history,previous,outcome,reason??e.Decision,t);
+        return await RecordApplication(a,f,history,previous,outcome,reason??appliedCode,outcome=="APPLIED" || closeWithdrawal,t);
     },ct);
 
     private async Task<JsonElement> RecordApplication(Access a,Frame f,DecisionHistory history,
-        ApprovalApplicationReceiptV2? previous,string outcome,string reason,CancellationToken ct)
+        ApprovalApplicationReceiptV2? previous,string outcome,string reason,bool advanced,CancellationToken ct)
     {
         var e=history.First;
         var id=Guid.NewGuid();
@@ -157,10 +207,17 @@ public sealed partial class PurchaseRequestSourceOwner
         var version=Sequence(number);
         var now=clock.GetUtcNow();
         var applied=outcome=="APPLIED";
+        Guid? handler=a.Actor.UserId;
+        ApprovalRefV2? execution=null;
+        if (applied && e.Decision=="REJECTED")
+        {
+            handler=e.TerminalActor.TryGetProperty("actualHandlerId",out var actual) ? actual.GetGuid() : null;
+            if (handler==null) execution=Parse<ApprovalRefV2>(e.TerminalActor.GetProperty("executionAuthorizationRef"));
+        }
         var reference=new ApprovalRefV2(e.ConsumerOwner,id.ToString("D"),version);
         var receipt=ApprovalApplicationReceiptWireV2.Seal(new("oa.app/2.0",e.Scope,id,history.Stream.Id,version,
             Guid.NewGuid(),e.ConsumerOwner,e.SubmissionId,e.InstanceId,e.DecisionId,e.PayloadDigest,e.Subject,
-            "AUTHORIZE_PR_REVISION",outcome,reason,applied ? now : null,a.Actor.UserId,null,applied ? reference : null,
+            "AUTHORIZE_PR_REVISION",outcome,reason,applied ? now : null,handler,execution,applied ? reference : null,
             applied ? version : null,Sequence(f.Head.Revision),reference,previous?.ReceiptId,now,ApprovalCanonicalV2.Digest([])));
         var bytes=ApprovalCanonicalV2.Bytes(receipt);
         var result=Wire(ApprovalApplicationReceiptWireV2.Parse(bytes));
@@ -168,7 +225,8 @@ public sealed partial class PurchaseRequestSourceOwner
         await new MainOwnerOperationJournalV1(db).Store("MainProcurement/PR/APPLY","oa.app/2.0",id,a.Actor.UserId,
             history.Rows[0].Body,result,[f.Pr],new { action=receipt.Action,actor=a.Actor.UserId,tenant=Tenant,pr=f.Pr,
                 e.EventId,e.DecisionId,e.TerminalActor,e.SubmissionId,e.Decision,outcome,reason,receipt.PayloadDigest,
-                before=RowVersion(f.Pr,f.Control.Version),after=RowVersion(f.Pr,f.Control.Version+(applied ? 1 : 0)) },ct);
+                nonIndependent=reason=="REJECTED_NOT_INDEPENDENT",
+                before=RowVersion(f.Pr,f.Control.Version),after=RowVersion(f.Pr,f.Control.Version+(advanced ? 1 : 0)) },ct);
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_main_owner_v1.pr_outbox VALUES({Tenant},{receipt.ReceiptEventId},{f.Pr},{bytes});
             INSERT INTO cp6_main_owner_v1.pr_application_receipts

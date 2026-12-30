@@ -25,6 +25,11 @@ public sealed partial class PurchaseRequestSourceOwner
         (target is { } pr ? "?prId=" + pr.ToString("D") : "");
 
     private sealed record ChangeRow(Guid Actor,Guid Pr,string Kind,byte[] Body);
+    private Task LockChange(Guid command,CancellationToken ct) =>
+        db.Database.ExecuteSqlInterpolatedAsync($"""
+            SELECT pg_advisory_xact_lock(hashtextextended({Tenant.ToString("D")+"/pur.pr/change/"+command.ToString("D")},0))
+            """,ct);
+
     private Task<ChangeRow?> FindChange(Guid command,CancellationToken ct) => db.Database.SqlQuery<ChangeRow>($"""
         SELECT subject AS "Actor",pr_id AS "Pr",kind AS "Kind",request_bytes AS "Body"
         FROM cp6_main_owner_v1.pr_changes WHERE tenant_id={Tenant} AND command_id={command}
@@ -74,10 +79,7 @@ public sealed partial class PurchaseRequestSourceOwner
         {
             var f=await FrameFor(a,pr,t);
             var h=f.Head;
-            if (!inspect)
-                await db.Database.ExecuteSqlInterpolatedAsync($"""
-                    SELECT pg_advisory_xact_lock(hashtextextended({Tenant.ToString("D")+"/pur.pr/change/"+command.ToString("D")},0))
-                    """,t);
+            if (!inspect) await LockChange(command,t);
             if (await FindChange(command,t) is { } prior)
             {
                 var original=await ChangeResult(a,f,command,prior,t);
@@ -195,7 +197,11 @@ public sealed partial class PurchaseRequestSourceOwner
         return ApprovalCanonicalV2.Bytes(await FrozenSubmission(a.Environment,pr,submission,t));
     },ct);
 
-    private async Task<ApprovalSubmitCommandV2> FrozenSubmission(string environment,Guid pr,Guid submission,CancellationToken t)
+    private async Task<ApprovalSubmitCommandV2> FrozenSubmission(string environment,Guid pr,Guid submission,CancellationToken t) =>
+        (await FrozenRound(environment,pr,submission,t)).Command;
+
+    private async Task<(ApprovalSubmitCommandV2 Command,byte[] Eligibility)> FrozenRound(
+        string environment,Guid pr,Guid submission,CancellationToken t)
     {
         var stored=await db.Database.SqlQuery<SubmissionRow>($"""
             SELECT s.original AS "Original",s.eligibility AS "Eligibility" FROM cp6_main_owner_v1.pr_submissions s JOIN cp6_main_owner_v1.pr_outbox o
@@ -223,6 +229,6 @@ public sealed partial class PurchaseRequestSourceOwner
                 && policy!=Guid.Empty && eligibility.RootElement.GetProperty("request").TryGetProperty("reviewedPolicy",out var reviewed)
                 && JsonElement.DeepEquals(reviewed,Element(references[1])),"ORIGINAL_UNAVAILABLE",503);
         }
-        return original;
+        return (original,stored.Eligibility);
     }
 }

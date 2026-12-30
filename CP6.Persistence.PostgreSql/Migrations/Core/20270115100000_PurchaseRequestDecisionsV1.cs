@@ -9,7 +9,7 @@ public sealed class PurchaseRequestDecisionsV1 : Migration
 {
     protected override void Up(MigrationBuilder migration) => migration.Sql("""
         ALTER TABLE cp6_main_owner_v1.pr_changes DROP CONSTRAINT pr_changes_kind_check,
-          ADD CONSTRAINT pr_changes_kind_check CHECK(kind IN ('REVISE','SUBMIT','WITHDRAW'));
+          ADD CONSTRAINT pr_changes_kind_check CHECK(kind IN ('REVISE','SUBMIT','WITHDRAW','VOID_ROUND'));
 
         -- 一轮只承认一个实例和决定。事件重发可以换事件号，不能更换已绑定的决定。
         CREATE TABLE cp6_main_owner_v1.pr_decision_streams (

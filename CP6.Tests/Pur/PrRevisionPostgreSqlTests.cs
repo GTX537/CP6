@@ -384,6 +384,28 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var example=new DecisionCase(f,pr,owner,source,workflow,sent,api);
             var raw=example.Issue();
             RevisionValue(await example.Receive(raw));
+            source.Technical=false;
+            var blocked=await example.Apply(raw);
+            Assert.Equal("BLOCKED",blocked.GetProperty("application").GetString());
+            var voidId=Guid.NewGuid();
+            RevisionValue(await VoidRound(api,pr,VoidBody(voidId,blocked),example.Tag),201);
+            RevisionValue(await api.Original(voidId,default,pr));
+            Assert.Equal("STALE",(await example.Apply(raw)).GetProperty("application").GetString());
+            source.Technical=true;
+            var second=RevisionValue(await api.Revision(pr,"2",default));
+            await ReviseFrom(owner,pr,second,"重新核对技术依据");
+            var again=Guid.NewGuid();
+            api.Request.Headers["Idempotency-Key"]=again.ToString("D");
+            var resubmitted=RevisionValue(await api.Submit(pr,SubmitBody(again,RevisionValue(
+                await api.ApprovalContext(pr,default))),default),202);
+            var replacement=CP6.Core.Services.Oa.ApprovalSubmissionWireV2.Parse(await owner.Submission(pr,
+                resubmitted.GetProperty("submissionId").GetGuid(),default)).Value;
+            Assert.Equal(sent.SubmissionId,replacement.ReplacesSubmissionId);
+            example=example with { Sent=replacement };
+            // 模拟来源默认固定实例。下一轮须由新的 OA 实例签发，不能复用已作废轮的实例。
+            var issued=CP6.Core.Services.Oa.ApprovalDecisionWireV2.Parse(example.Issue()).Value;
+            raw=workflow.Sign(issued with { InstanceId=Guid.NewGuid() });
+            RevisionValue(await example.Receive(raw));
             Assert.Equal("APPLIED",(await example.Apply(raw)).GetProperty("application").GetString());
             Assert.Equal("APPLIED",(await example.View()).GetProperty("application").GetString());
             roles.CommandText = $"RESET ROLE; REVOKE {group} FROM {member}; SET ROLE {member}";

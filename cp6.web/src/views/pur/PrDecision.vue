@@ -9,17 +9,19 @@
         <div><dt>{{ t('采购收件') }}</dt><dd>{{ t(snapshot.view.received?'已收件':'未收件') }}</dd></div>
         <div><dt>{{ t('采购应用') }}</dt><dd>{{ label(snapshot.view.application) }}</dd></div>
       </dl>
-      <p v-if="snapshot.view.withdrawing">{{ t('撤回中，等待 OA 终态。') }}</p>
-      <p v-if="snapshot.view.application==='BLOCKED'">{{ t(cause(snapshot.view.outcomeCode)) }}</p>
+      <p v-if="snapshot.view.withdrawing && !snapshot.view.received">{{ t('撤回已登记，等待 OA 送回决定。') }}</p>
+      <p v-if="['BLOCKED','STALE','CONFLICT','WITHDRAWN','REJECTED'].includes(snapshot.view.application)">{{ t(cause(snapshot.view.outcomeCode)) }}</p>
       <p v-if="snapshot.view.decision==='GAP'">{{ t('缺少前序决定，等待按原链补齐。') }}</p>
       <p v-if="snapshot.view.application==='APPLIED'">{{ t('本版审批已生效，尚未据此创建订单。') }}</p>
-      <div v-if="!pending && (snapshot.task || mayWithdraw)" class="buttons">
+      <p v-if="mayVoid">{{ t('作废后，本轮批准将永久失效。保留原决定和阻断回执，申请退回草稿，修订后须重新送审。') }}</p>
+      <div v-if="!pending && (snapshot.task || mayWithdraw || mayVoid)" class="buttons">
         <label>{{ t('操作理由') }} <input v-model="reason" maxlength="500" :disabled="busy" data-test="approval-reason" /></label>
         <template v-if="snapshot.task">
           <button type="button" data-test="approve" :disabled="busy || !reason.trim()" @click="send('approve')">{{ t('批准') }}</button>
           <button type="button" data-test="reject" :disabled="busy || !reason.trim()" @click="send('reject')">{{ t('驳回') }}</button>
         </template>
         <button v-if="mayWithdraw" type="button" data-test="withdraw" :disabled="busy || !reason.trim()" @click="send('withdraw')">{{ t('撤回送审') }}</button>
+        <button v-if="mayVoid" type="button" data-test="void-round" :disabled="busy || !reason.trim()" @click="send('void-round')">{{ t('作废本轮，退回修订') }}</button>
       </div>
     </template>
     <div v-if="pending" class="buttons">
@@ -35,7 +37,7 @@
 import { computed, onBeforeUnmount, onDeactivated, onActivated, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { usePermissionStore } from '@/stores/permission'
-import { AUTH_EVENT, identityStamp } from '@/auth/identity'
+import { AUTH_EVENT, identityStamp, PR_APPROVAL_RECOVERY_PREFIX } from '@/auth/identity'
 import http from '@/api/http'
 import { same, uuid, reviewReasons, type Context } from './prRevision'
 import { cache, root, validApprovalContext, validView, readSubject, readTask, validIntent, matchWithdrawal,
@@ -56,6 +58,7 @@ const lockedOut='另一窗口正在办理。可以查回原结果，稍后再清
 const unavailable='浏览器存储不可用，请启用本地存储后重试。'
 const mayWithdraw=computed(()=>withdrawRight.value && snapshot.value?.view.actions.includes('WITHDRAW') &&
   ['RUNNING','SUSPENDED','RETURNED'].includes(snapshot.value?.subject?.workflowState??''))
+const mayVoid=computed(()=>withdrawRight.value && snapshot.value?.view.actions.includes('VOID_ROUND'))
 const labels:Record<string,string>={NONE:'无决定',PENDING:'等待决定',NOT_SUBMITTED:'尚未送审',SUBMITTED:'已送审',
   APPROVED_NOT_APPLIED:'已批准，等待应用',APPROVED:'已批准',APPLIED:'已应用',REJECTED:'已驳回',WITHDRAWN:'已撤回',
   GAP:'缺少前序',BLOCKED:'已阻断',CONFLICT:'原件冲突',STALE:'旧版失效',RUNNING:'审批中',SUSPENDED:'已暂停',
@@ -65,9 +68,16 @@ const cause=(s:string|null)=>reviewReasons[s??'']??({
   POLICY_CHANGED:'审批政策已变更，请核实原政策和当前授权。',APPROVER_AUTHORITY_CHANGED:'实际审批人资格已变更，请联系审批负责人。',
   APPROVAL_SOURCE_MISSING:'审批来源未接入，请联系审批负责人。', ALREADY_DECIDED:'本轮已有决定，请刷新审批进度。',
   INTENT_PAYLOAD_CONFLICT:'原编号已有不同内容，请查回原结果。',WITHDRAW_CONTEXT_UNAVAILABLE:'当前无法撤回，请核实 OA 状态。',
+  SUBMISSION_SUPERSEDED:'本轮已被替代或版本已变更，原决定未生效。请刷新申请查看当前轮次。',
+  WITHDRAW_FACT_MISMATCH:'撤回原件不一致，未更改申请。请联系审批负责人核对原轮次和撤回记录。',
+  WITHDRAWAL_WON:'本地撤回在先，OA 决定未生效。申请已撤回，可修订后重新送审。',
+  WITHDRAWN:'申请已撤回，可修订后重新送审。',REJECTED:'申请已驳回，可修订后重新送审。',
+  REJECTED_NOT_INDEPENDENT:'办理人不独立，已记录该事实。申请已驳回，可修订后重新送审。',
+  ROUND_VOIDED:'本轮已作废，原批准不会生效。请修订后重新送审。',
+  BLOCKED_RECEIPT_CHANGED:'阻断原因已变化，请刷新审批进度并重新核对。',NOT_BLOCKED:'当前没有可作废的阻断批准，请刷新审批进度。',
   NOT_FOUND:'当前范围内未找到申请，请核对权限。', TECHNICAL_RETRY:'本次已回滚，可以按原编号重试。'
 } as Record<string,string>)[s??'']??'当前无法办理，请核实权限、来源和原审批记录。'
-const key=(stamp:string)=>'cp6.pr.approval.v1/'+stamp+'/'+uuid(props.prId)
+const key=(stamp:string)=>PR_APPROVAL_RECOVERY_PREFIX+stamp+'/'+uuid(props.prId)
 let generation=0
 type Live=()=>boolean
 function saved(stamp:string) {
@@ -96,7 +106,7 @@ function reset() {
   try { pending.value=saved(identityStamp()); if(pending.value) notice.value=uncertain }
   catch { notice.value=unavailable }
 }
-function changed(e:StorageEvent) { if(!e.key || e.key.startsWith('cp6.pr.approval.v1/')) reset() }
+function changed(e:StorageEvent) { if(!e.key || e.key.startsWith(PR_APPROVAL_RECOVERY_PREFIX)) reset() }
 watch([()=>props.prId,()=>props.revision,()=>props.rowVersion,allowed,withdrawRight],reset,{immediate:true,flush:'sync'})
 onMounted(()=>{window.addEventListener(AUTH_EVENT,reset);window.addEventListener('storage',changed)})
 onBeforeUnmount(()=>{generation++;window.removeEventListener(AUTH_EVENT,reset);window.removeEventListener('storage',changed)})
@@ -157,7 +167,8 @@ function stable(s:Snapshot) {
   return { ...s,context:s.context?{...s.context,asOf:null}:null,view:{...s.view,asOf:null},task:s.task??null }
 }
 function success(p:Intent) {
-  notice.value=p.kind==='withdraw'?'已登记撤回，等待 OA 终态。':'OA 已登记意见，请刷新核对采购端应用结果。'
+  notice.value=p.kind==='void-round'?'本轮已作废，请刷新申请后修订并重新送审。':
+    p.kind==='withdraw'?'已登记撤回，等待 OA 送回决定。':'OA 已登记意见，请刷新核对采购端应用结果。'
   snapshot.value=undefined
   reason.value=''
 }
@@ -171,8 +182,8 @@ async function transmit(p:Intent,live:Live,retrying=false) {
   delete intent.retry
   store(intent,p.stamp)
   if(!same(saved(p.stamp),intent)) throw Error('STORAGE')
-  const headers=p.kind==='withdraw'?{'If-Match':p.tag,'Idempotency-Key':p.body.commandId}:{'If-Match':p.tag}
-  const url=p.kind==='withdraw'?root(p.prId)+'/withdraw':'/oa/tasks/'+uuid(p.taskId)+'/decision'
+  const headers=p.kind==='vote'?{'If-Match':p.tag}:{'If-Match':p.tag,'Idempotency-Key':p.body.commandId}
+  const url=p.kind==='vote'?'/oa/tasks/'+uuid(p.taskId)+'/decision':root(p.prId)+'/'+p.kind
   let response:unknown
   try { response=await http.post(url,p.body,{...cache,headers}) }
   catch(e){
@@ -191,16 +202,16 @@ async function transmit(p:Intent,live:Live,retrying=false) {
         const updated=await read(live,true).catch(()=>undefined)
         if(live()){snapshot.value=updated;notice.value='版本已变更，请重新核对申请与 OA 任务。'}
       }
-      if(r.status===403 || r.status===404) snapshot.value=undefined
+      if(r.status===403 || r.status===404 || r.code==='BLOCKED_RECEIPT_CHANGED' || r.code==='NOT_BLOCKED') snapshot.value=undefined
     }
     return
   }
   if(!live() || !same(saved(p.stamp),intent)) return
-  if(!(p.kind==='withdraw'?matchWithdrawal(p,response):matchVote(p,response))){notice.value=uncertain;return}
+  if(!(p.kind==='vote'?matchVote(p,response):matchWithdrawal(p,response))){notice.value=uncertain;return}
   store(undefined,p.stamp)
   success(p)
 }
-function send(action:'withdraw'|'approve'|'reject') {
+function send(action:'withdraw'|'void-round'|'approve'|'reject') {
   const original=snapshot.value
   const comment=reason.value
   if(!original || pending.value || !comment.trim()) return
@@ -217,7 +228,9 @@ function send(action:'withdraw'|'approve'|'reject') {
     const commandId=crypto.randomUUID()
     if(action==='withdraw' && mayWithdraw.value) await transmit({...common,kind:'withdraw',body:{commandId,reason:comment},
       tag:'"'+view.rowVersion+'"'},live)
-    else if(action!=='withdraw' && task) await transmit({...common,kind:'vote',taskId:task.taskId,tag:'"'+task.taskRowVersion+'"',
+    else if(action==='void-round' && mayVoid.value && view.applicationReceiptRef) await transmit({...common,kind:action,
+      body:{commandId,reason:comment,blockedReceiptId:uuid(view.applicationReceiptRef.id)},tag:'"'+view.rowVersion+'"'},live)
+    else if((action==='approve' || action==='reject') && task) await transmit({...common,kind:'vote',taskId:task.taskId,tag:'"'+task.taskRowVersion+'"',
       body:{commandId,decision:action,comment,taskRowVersion:task.taskRowVersion,instanceRowVersion:task.instanceRowVersion}},live)
   }))
 }
@@ -232,7 +245,7 @@ function retry(){
 async function lookup(p:Intent){
   const value=await http.get<unknown,{kind:string;result:unknown}>(query(p),cache)
   if(p.kind==='vote' && matchVote(p,value)) return true
-  if(p.kind==='withdraw' && value?.kind==='COMMAND') {
+  if(p.kind!=='vote' && value?.kind==='COMMAND') {
     if(matchWithdrawal(p,value.result)) return true
     if(missing(p,value.result)) return false
   }
@@ -247,7 +260,9 @@ async function inspect(p:Intent){
       eligibility:'UNDETERMINED',request:p.body,ifMatch:p.tag})) return 'retry'
   } catch(e) {
     const r=status(e)
-    if((r.status===412 && r.code==='VERSION_CHANGED') || (r.status===409 && r.code==='ALREADY_DECIDED')) return 'end'
+    if((r.status===412 && r.code==='VERSION_CHANGED') ||
+      (r.status===409 && (p.kind==='withdraw' && r.code==='ALREADY_DECIDED' ||
+        p.kind==='void-round' && r.code==='BLOCKED_RECEIPT_CHANGED'))) return 'end'
     throw e
   }
   throw Error('MISMATCH')

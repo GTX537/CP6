@@ -77,6 +77,7 @@ public class PurPermissionAttributeTests
         ("GET", "/api/pur/pr/v1/requests/{prId:guid}/approval-context"),
         ("GET", "/api/pur/pr/v1/requests/{prId:guid}/approval-view"),
         ("POST", "/api/pur/pr/v1/requests/{prId:guid}/withdraw"),
+        ("POST", "/api/pur/pr/v1/requests/{prId:guid}/void-round"),
         ("POST", "/api/pur/pr/v1/requests/{prId:guid}/revisions"),
         ("POST", "/api/pur/pr/v1/requests/{prId:guid}/submit"),
         ("POST", "/api/pur/pr/v1/requests/{prId:guid}/commands/{commandId:guid}/check"),

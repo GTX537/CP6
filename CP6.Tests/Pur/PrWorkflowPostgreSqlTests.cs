@@ -23,17 +23,22 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         internal HttpContext? Trusted;
         internal bool Enabled = true;
         internal bool Apply = true;
+        internal string PolicyVersion = "rev-1";
+        internal int Assessments;
+        internal Guid? ApplicationUser;
         internal DateTimeOffset Expires = DateTimeOffset.UtcNow.AddHours(1);
         internal PrChangeImpact? Impact;
         public PrApprovalProof? Resolve(PrApprovalRequest input)
         {
+            Assessments++;
             var proof=eligibility.Resolve(input);
+            if (proof!=null) proof=proof with { Version=PolicyVersion };
             return proof==null || Impact==null ? proof : proof with
             { Lines=proof.Lines.Select(x=>x with { Impact=Impact }).ToArray() };
         }
         public PrWorkflowGrant? Authorize(HttpContext? request,string action) =>
             Enabled && (request == null ? action is "APPLY" or "RELAY" : request == Trusted)
-            ? new(new("SIMULATED",tenant),pr,actor,"Main Workflow","MainProcurement",Expires,Apply) : null;
+            ? new(new("SIMULATED",tenant),pr,action=="APPLY" ? ApplicationUser??actor : actor,"Main Workflow","MainProcurement",Expires,Apply) : null;
         public byte[]? Decision(Guid eventId) => Originals.GetValueOrDefault(eventId);
         public byte[]? Predecessor(Guid submission,string sequence) => Originals.Values.SingleOrDefault(bytes=>
         {
@@ -397,7 +402,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         RevisionValue(await x.Withdraw(Guid.NewGuid(),x.Tag),202);
         RevisionValue(await x.Receive(raw));
         Assert.Equal("STALE",(await x.Apply(raw)).GetProperty("application").GetString());
-        Assert.True((await x.View()).GetProperty("withdrawing").GetBoolean());
+        Assert.False((await x.View()).GetProperty("withdrawing").GetBoolean());
+        Assert.Equal("WITHDRAWN",(await x.View()).GetProperty("application").GetString());
         Assert.DoesNotContain("APPROVED",RevisionValue(await x.Api.Validation(x.Pr,default)).GetRawText());
     }
 
@@ -523,7 +529,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal("UNVERIFIED_LEGACY",(await Assert.ThrowsAsync<InvalidOperationException>(
             ()=>legacy.ApproveFromApprovalAsync(x.Pr.ToString("D").ToUpperInvariant(),Guid.NewGuid(),"历史审批"))).Message);
         Assert.Equal(1,await PrCount(h,"approval_quarantine"));
-        Assert.Equal("UNVERIFIED_LEGACY",(await x.View()).GetProperty("decision").GetString());
+        Assert.Equal("PENDING",(await x.View()).GetProperty("decision").GetString());
         RevisionFailure(await x.Receive(x.Registry.Sign(e with { RoundId="99" })),409,"SUBMISSION_MISMATCH");
         foreach(var wrong in new[]{e.DecisionEvidenceSetRef! with { Owner="MainProcurement" },
             e.DecisionEvidenceSetRef! with { Id=Guid.NewGuid().ToString("D") },e.DecisionEvidenceSetRef! with { Version="evidence/2" }})

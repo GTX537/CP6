@@ -35,10 +35,7 @@ public sealed partial class PurchaseRequestSourceOwner
         return ObserveCommit(id,null,canonical,()=>Run(null,!inspect,async (a,t)=>
         {
             var f=await FrameFor(a,pr,t,"approval.read");
-            if (!inspect)
-                await db.Database.ExecuteSqlInterpolatedAsync($"""
-                    SELECT pg_advisory_xact_lock(hashtextextended({Tenant.ToString("D")+"/pur.pr/change/"+id.ToString("D")},0))
-                    """,t);
+            if (!inspect) await LockChange(id,t);
             if (await FindChange(id,t) is { } prior)
             {
                 var saved=await ChangeResult(a,f,id,prior,t);

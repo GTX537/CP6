@@ -166,7 +166,9 @@ public sealed partial class PurchaseRequestSourceOwner
                 blockers.Add("INDEPENDENT_APPROVER_REQUIRED");
             if (proof.AllowSourcing==null) blockers.Add("SUPPLY_POLICY_UNKNOWN");
         }
-        if (!a.FieldDecision.Fields["Request"].CanWrite || !a.FieldDecision.Fields["Source"].CanWrite || !Can(a,"approval.submit") || !Can(a,"approval.read") || !f.Grant.Draft) blockers.Add("NOT_AUTHORIZED");
+        // 内部应用已单独核对执行主体，送审权只约束人工发起的评估。
+        if (starter==null && (!a.FieldDecision.Fields["Request"].CanWrite || !a.FieldDecision.Fields["Source"].CanWrite
+            || !Can(a,"approval.submit") || !Can(a,"approval.read") || !f.Grant.Draft)) blockers.Add("NOT_AUTHORIZED");
         var projected=new List<JsonElement>();
         for (var i=0;i<rows.Length;i++)
         {
