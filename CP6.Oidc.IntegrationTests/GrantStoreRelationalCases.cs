@@ -9,6 +9,14 @@ namespace CP6.Oidc.IntegrationTests;
 
 public sealed partial class GrantStoreRelationalTests
 {
+    [Fact]
+    public void Grant_store_rejects_retired_provider_before_opening_a_connection()
+    {
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            new SqlCrmOidcGrantStore(new DatabaseOptions(DatabaseProvider.SqlServer), string.Empty));
+        Assert.Contains("PostgreSQL", error.Message);
+    }
+
     [Theory]
     [InlineData("client")]
     [InlineData("redirect")]
@@ -61,9 +69,8 @@ public sealed partial class GrantStoreRelationalTests
         await fixture.CreateStore().RevokeAsync(grant.Id);
         Assert.Null(await fixture.CreateStore().FindSessionAsync(grant.Id));
         await using var db = fixture.CreateConnection();
-        var columns = (await db.QueryAsync<string>(fixture.IsPostgreSql
-            ? "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='CrmOidcGrant'"
-            : "SELECT name FROM sys.columns WHERE object_id=OBJECT_ID('dbo.CrmOidcGrant')")).ToArray();
+        var columns = (await db.QueryAsync<string>(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='CrmOidcGrant'")).ToArray();
         Assert.NotEmpty(columns);
         Assert.DoesNotContain("Code", columns);
         Assert.DoesNotContain("RawCode", columns);

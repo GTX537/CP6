@@ -4,7 +4,8 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
+using System.Data.Common;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Common;
 using CP6.Core.Services.Sys;
@@ -18,7 +19,7 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Mvc.Controllers;
-using Microsoft.Data.SqlClient;
+using Npgsql;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -26,14 +27,14 @@ using Microsoft.IdentityModel.Tokens;
 
 namespace CP6.Oidc.IntegrationTests;
 
-/// <summary>Real MVC/Kestrel and SQL issuer boundary. This is not a Platform/CRM consumer acceptance test.</summary>
-public sealed class ServiceTokenHttpSqlTests : IAsyncLifetime
+/// <summary>通过真实 MVC、Kestrel 和隔离 PostgreSQL 验证服务令牌签发边界。</summary>
+[Collection(OidcRelationalCollection.Name)]
+public sealed class ServiceTokenHttpSqlTests(OidcRelationalFixture fixture) : IAsyncLifetime
 {
-    private readonly string _database = "CP6OidcServiceTest_" + Guid.NewGuid().ToString("N");
+    private readonly MissingTenantTable _failure = new();
     private readonly Guid _tenant = Guid.NewGuid();
     private readonly Guid _otherTenant = Guid.NewGuid();
     private readonly string _secret = CrmOidcCrypto.RandomToken();
-    private string _master = "";
     private string _connection = "";
     private WebApplication? _app;
     private HttpClient _client = null!;
@@ -41,23 +42,11 @@ public sealed class ServiceTokenHttpSqlTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        var input = Environment.GetEnvironmentVariable("CP6_OIDC_TEST_SQL");
-        if (string.IsNullOrWhiteSpace(input)) throw new InvalidOperationException("CP6_OIDC_TEST_SQL is required; HTTP/SQL tests never skip.");
-        var connection = new SqlConnectionStringBuilder(input) { InitialCatalog = "master" };
-        _master = connection.ConnectionString;
-        await using var master = new SqlConnection(_master);
-        await master.ExecuteAsync($"CREATE DATABASE [{_database}]");
-        connection.InitialCatalog = _database;
-        _connection = connection.ConnectionString;
-        await using var model = new CP6Context(new DbContextOptionsBuilder<CP6Context>().UseSqlServer(_connection).Options);
-        await using var db = new SqlConnection(_connection);
-        foreach (var batch in Regex.Split(model.Database.GenerateCreateScript(), @"^GO\s*$", RegexOptions.Multiline))
-            if (batch.Contains("CREATE TABLE [Sys_Tenants]", StringComparison.Ordinal)) await db.ExecuteAsync(batch);
-        await db.ExecuteAsync("""
-            INSERT dbo.Sys_Tenants(Id,TenantCode,TenantName,Enable,TwoFactorMode,CreateDate)
-            VALUES(@tenant,N'service-bound',N'Service test',1,0,GETDATE()),
-                  (@other,N'other-tenant',N'Other tenant',1,0,GETDATE());
-            """, new { tenant = _tenant, other = _otherTenant });
+        _connection = fixture.ConnectionString;
+        await using var db = fixture.CreateContext(new TenantContext());
+        db.Sys_Tenants.Add(new() { Id = _tenant, TenantCode = "svc-" + _tenant.ToString("N"), TenantName = "服务租户", Enable = true });
+        db.Sys_Tenants.Add(new() { Id = _otherTenant, TenantCode = "svc-" + _otherTenant.ToString("N"), TenantName = "其他租户", Enable = true });
+        await db.SaveChangesAsync();
 
         using var key = RSA.Create(2048);
         _options = new CrmOidcOptions
@@ -84,8 +73,8 @@ public sealed class ServiceTokenHttpSqlTests : IAsyncLifetime
         builder.Services.AddScoped<ICrmOidcServiceDirectory>(services => services.GetRequiredService<CrmOidcDirectory>());
         builder.Services.AddScoped<CrmOidcServiceTokens>();
         builder.Services.AddScoped<ITenantContext, TenantContext>();
-        builder.Services.AddDbContext<CP6Context>(o => o.UseSqlServer(_connection));
-        builder.Services.AddScoped<ICrmOidcGrantStore>(_ => new SqlCrmOidcGrantStore(_connection));
+        builder.Services.AddDbContext<CP6Context>(o => o.UseNpgsql(_connection).AddInterceptors(_failure));
+        builder.Services.AddScoped<ICrmOidcGrantStore>(_ => new SqlCrmOidcGrantStore(fixture.Database, _connection));
         builder.Services.AddDistributedMemoryCache();
         builder.Services.AddSingleton<ITokenBlacklistService, CacheTokenBlacklistService>();
         builder.Services.Configure<SecurityOptions>(_ => { });
@@ -213,25 +202,29 @@ public sealed class ServiceTokenHttpSqlTests : IAsyncLifetime
     {
         using var before = await Token();
         Assert.Equal(HttpStatusCode.OK, before.StatusCode);
-        await using var db = new SqlConnection(_connection);
+        await using var db = fixture.CreateConnection();
         var sql = change switch
         {
-            "disabled" => "UPDATE dbo.Sys_Tenants SET Enable=0 WHERE Id=@id",
-            "expired" => "UPDATE dbo.Sys_Tenants SET ExpireDate=DATEADD(minute,-1,GETDATE()) WHERE Id=@id",
-            _ => "DELETE dbo.Sys_Tenants WHERE Id=@id"
+            "disabled" => """UPDATE public."Sys_Tenants" SET "Enable"=false WHERE "Id"=@id""",
+            "expired" => """UPDATE public."Sys_Tenants" SET "ExpireDate"=@expired WHERE "Id"=@id""",
+            _ => """DELETE FROM public."Sys_Tenants" WHERE "Id"=@id"""
         };
-        await db.ExecuteAsync(sql, new { id = _tenant });
+        var expired = DateTime.SpecifyKind(DateTime.Now.AddMinutes(-1), DateTimeKind.Unspecified);
+        await db.ExecuteAsync(sql, new { id = _tenant, expired });
         using var denied = await Token();
         Assert.Equal(HttpStatusCode.BadRequest, denied.StatusCode);
         Assert.Equal("unauthorized_client", await Error(denied));
-        Assert.Equal(1, await db.QuerySingleAsync<int>("SELECT COUNT(*) FROM dbo.Sys_Tenants WHERE Id=@id AND Enable=1", new { id = _otherTenant }));
+        Assert.Equal(1, await db.QuerySingleAsync<int>(
+            """SELECT COUNT(*) FROM public."Sys_Tenants" WHERE "Id"=@id AND "Enable" """, new { id = _otherTenant }));
     }
 
     [Fact]
     public async Task Unexpired_legacy_local_tenant_expiry_is_not_reinterpreted_as_UTC()
     {
-        await using var db = new SqlConnection(_connection);
-        await db.ExecuteAsync("UPDATE dbo.Sys_Tenants SET ExpireDate=DATEADD(minute,1,GETDATE()) WHERE Id=@id", new { id = _tenant });
+        await using var db = fixture.CreateConnection();
+        var expiry = DateTime.SpecifyKind(DateTime.Now.AddMinutes(1), DateTimeKind.Unspecified);
+        await db.ExecuteAsync("""UPDATE public."Sys_Tenants" SET "ExpireDate"=@expiry WHERE "Id"=@id""",
+            new { id = _tenant, expiry });
         using var response = await Token();
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
@@ -263,13 +256,14 @@ public sealed class ServiceTokenHttpSqlTests : IAsyncLifetime
     [Fact]
     public async Task SQL_failure_has_no_static_configuration_fallback_or_sensitive_error()
     {
-        await using var db = new SqlConnection(_connection);
-        await db.ExecuteAsync("DROP TABLE dbo.Sys_Tenants"); // Only this test's generated database.
+        _failure.Enabled = true;
         using var response = await Token();
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
         var body = await response.Content.ReadAsStringAsync();
-        Assert.DoesNotContain("access_token", body);
-        Assert.DoesNotContain(_database, body);
+        Assert.True(_failure.Triggered);
+        Assert.DoesNotContain("Npgsql", body);
+        Assert.DoesNotContain(new NpgsqlConnectionStringBuilder(_connection).Database!, body);
+        Assert.DoesNotContain("missing_service_tenants", body);
         Assert.DoesNotContain(_secret, body);
         Assert.DoesNotContain("Sys_Tenants", body);
         Assert.True(response.Headers.CacheControl?.NoStore);
@@ -280,7 +274,7 @@ public sealed class ServiceTokenHttpSqlTests : IAsyncLifetime
     {
         var original = _connection;
         var unavailableDatabase = "CP6OidcServiceTest_" + Guid.NewGuid().ToString("N");
-        var unavailable = new SqlConnectionStringBuilder(original) { InitialCatalog = unavailableDatabase };
+        var unavailable = new NpgsqlConnectionStringBuilder(original) { Database = unavailableDatabase };
         _connection = unavailable.ConnectionString;
         try
         {
@@ -361,17 +355,25 @@ public sealed class ServiceTokenHttpSqlTests : IAsyncLifetime
     {
         _client?.Dispose();
         if (_app != null) { await _app.StopAsync(); await _app.DisposeAsync(); }
-        if (_master.Length == 0) return;
-        await DropGeneratedDatabaseAsync(_database);
     }
 
-    private async Task DropGeneratedDatabaseAsync(string database)
+    // 只在当前测试的租户查询中指向不存在的关系，由 PostgreSQL 产生真实错误，不破坏共用表。
+    private sealed class MissingTenantTable : DbCommandInterceptor
     {
-        if (!Regex.IsMatch(database, "\\ACP6OidcServiceTest_[0-9a-f]{32}\\z"))
-            throw new InvalidOperationException("Unsafe test database cleanup target.");
-        SqlConnection.ClearAllPools();
-        await using var master = new SqlConnection(_master);
-        await master.ExecuteAsync($"IF DB_ID('{database}') IS NOT NULL BEGIN ALTER DATABASE [{database}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{database}]; END");
+        public bool Enabled { get; set; }
+        public bool Triggered { get; private set; }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (Enabled && command.CommandText.Contains("\"Sys_Tenants\"", StringComparison.Ordinal))
+            {
+                command.CommandText = "SELECT * FROM pg_temp.missing_service_tenants";
+                Triggered = true;
+            }
+            return ValueTask.FromResult(result);
+        }
     }
 
     private sealed class IssuerControllerOnly : IApplicationFeatureProvider<ControllerFeature>
