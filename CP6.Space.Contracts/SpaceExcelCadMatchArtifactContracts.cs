@@ -14,7 +14,11 @@ public sealed record StartSpaceExcelCadMatchRequest(
     Guid CadSourceId,
     Guid CadParseJobId,
     Guid FloorLogicalId,
-    long ExpectedContentRevision);
+    long ExpectedContentRevision)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public SpaceImportReviewRequest? Review { get; init; }
+}
 
 public sealed record StartSpaceExcelCadMatchResponse(
     Guid JobId,
@@ -38,7 +42,10 @@ public sealed record SpaceExcelCadMatchArtifactV1(
     Guid RequestedBy,
     DateTime RequestedAtUtc,
     SpaceExcelCadMatchPreviewV1 Preview,
-    string ArtifactPayloadSha256);
+    string ArtifactPayloadSha256)
+{
+    public SpaceImportManifestV1? Import { get; init; }
+}
 
 public sealed record SpaceExcelCadMatchDto(
     Guid JobId,
@@ -61,4 +68,7 @@ public sealed record SpaceExcelCadMatchDto(
     string? NextCursor,
     IReadOnlyList<SpaceExcelCadRackMatchV1> Rows,
     string? LastErrorCode,
-    string? LastErrorSummary);
+    string? LastErrorSummary)
+{
+    public SpaceImportPreviewDto? ImportPreview { get; init; }
+}

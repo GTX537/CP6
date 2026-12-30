@@ -84,15 +84,16 @@ public sealed class SpaceCadPreparationService(
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        ArgumentNullException.ThrowIfNull(request.SourceOriginInSourceUnits);
-        ArgumentNullException.ThrowIfNull(request.FloorOriginMillimeters);
-        ArgumentNullException.ThrowIfNull(request.LayerOverrides);
+        if (request.ConfirmedUnit == SpaceCadUnit.Unknown)
+            throw new SpaceProblemException("SPACE_CAD_UNIT_UNKNOWN", 422, "请确认图纸单位。",
+                "请按原图实际尺寸选择单位，系统不会自动推定换算比例。", "confirm-cad-unit");
         if (sourceId == Guid.Empty || request.FloorLogicalId == Guid.Empty ||
             request.MappingProfileId == Guid.Empty ||
             request.MappingProfileVersion <= 0 ||
-            request.ConfirmedUnit == SpaceCadUnit.Unknown)
+            !Enum.IsDefined(request.ConfirmedUnit) || request.SourceOriginInSourceUnits == null ||
+            request.FloorOriginMillimeters == null || request.LayerOverrides == null)
         {
-            throw Invalid("Floor, unit and mapping profile confirmation are required.");
+            throw Invalid("请核对楼层、坐标原点、单位和映射配置。");
         }
         if (request.LayerOverrides.Count > SpaceCadMappingVersions.MaximumOverrides)
             throw Invalid("CAD layer overrides exceed the supported limit.");
@@ -134,6 +135,8 @@ public sealed class SpaceCadPreparationService(
                 cancellationToken);
         }
 
+        if (package?.Document?.CoordinateSystem == null)
+            throw Invalid("图纸缺少坐标系信息，请核对原图和转换结果。");
         var conversion = new SpaceCadConversionRequest(
             execution.TenantId,
             scope.File.Id,
@@ -142,8 +145,6 @@ public sealed class SpaceCadPreparationService(
             scope.Format,
             package.Document.ConverterId,
             package.Document.ConverterVersion);
-        SpaceCadConversionContract.ValidatePackage(conversion, package);
-        var analysis = SpaceCadCoordinatePreparation.Analyze(conversion, package);
         var confirmation = new SpaceCadCoordinateConfirmationV1(
             scope.Source.Sha256,
             UnitConfirmed: true,
@@ -152,11 +153,19 @@ public sealed class SpaceCadPreparationService(
             request.FloorOriginMillimeters,
             request.RotationZDegrees,
             FloorAssignment(scope.Floor));
-        var prepared = SpaceCadCoordinatePreparation.Prepare(
-            conversion,
-            package,
-            confirmation);
-        var metadataJson = SpaceCadCoordinatePreparation.SerializeMetadata(prepared.Metadata);
+        SpaceCadCoordinateAnalysisV1 analysis;
+        SpaceCadCoordinatePreparationV1 prepared;
+        string metadataJson;
+        try
+        {
+            analysis = SpaceCadCoordinatePreparation.Analyze(conversion, package);
+            prepared = SpaceCadCoordinatePreparation.Prepare(conversion, package, confirmation);
+            metadataJson = SpaceCadCoordinatePreparation.SerializeMetadata(prepared.Metadata);
+        }
+        catch (Exception error) when (error is InvalidDataException or ArgumentException or OverflowException)
+        {
+            throw Invalid("图纸坐标信息无效，请核对原图单位、比例、坐标范围和旋转角度。");
+        }
         if (!prepared.ReadyForParsing)
         {
             return Incomplete(

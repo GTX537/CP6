@@ -115,12 +115,10 @@ public sealed class SpaceExcelCadMatchJobStepExecutor(
             input,
             files,
             cancellationToken);
+        // 先验两份原文件的实际字节，再交给工作簿读取器。
+        await using (await SpaceImportPreviewService.OpenVerifiedAsync(files, input.CadFile, cancellationToken)) { }
         SpaceExcelWorkbookData workbook;
-        await using (var content = await files.OpenQuarantinedReadAsync(
-                         input.ExcelFile.TenantId,
-                         input.ExcelFile.Id,
-                         input.ExcelFile.StorageKey,
-                         cancellationToken))
+        await using (var content = await SpaceImportPreviewService.OpenVerifiedAsync(files, input.ExcelFile, cancellationToken))
         {
             workbook = await workbookReader.ReadAsync(content, cancellationToken);
         }
@@ -146,25 +144,68 @@ public sealed class SpaceExcelCadMatchJobStepExecutor(
                 "The pinned Excel mapping definition hash changed.");
         }
 
+        var site = await context.Models.AsNoTracking().Where(m => m.Id == input.Version.ModelId)
+            .Select(m => m.SiteId).SingleAsync(cancellationToken);
+        var excel = await SpaceImportPreviewService.SourceAsync(context, input.ExcelSource, input.ExcelFile,
+            input.Preflight, profile.DefinitionHash, cancellationToken);
+        var cad = await SpaceImportPreviewService.SourceAsync(context, input.CadSource, input.CadFile,
+            input.CadParseJob, input.CadParsePayload.MappingDefinitionSha256, cancellationToken);
+        var parsed = input.CadParsePayload;
+        var coordinates = SpaceImportPreviewService.MatchCoordinates(input.CadSource, parsed);
+        var semantic = previewSet.Value.SemanticPreview;
+        if (cad.MappingProfileId != parsed.MappingProfileId || cad.MappingProfileVersion != parsed.MappingProfileVersion ||
+            semantic.ProfileVersion != cad.MappingProfileVersion || semantic.ProfileId != cad.MappingProfileId ||
+            semantic.ProfileDefinitionSha256 != cad.MappingDefinitionSha256 ||
+            parsed.ExpectedSemanticPreviewSha256 != null && parsed.ExpectedSemanticPreviewSha256 != semantic.SemanticPreviewSha256 ||
+            previewSet.Value.BaseContentRevision != parsed.BaseContentRevision ||
+            previewSet.Value.BaseContentHash != parsed.BaseContentHash)
+            throw InputInvalid("原图、坐标或 CAD 映射版本已变化。");
+
+        var pin = new SpaceImportInputV1(excel.FileId, excel.Sha256, cad.FileId, cad.Sha256,
+            input.Preflight.InputHash, input.CadParseJob.InputHash, previewSet.Artifact.Id, previewSet.File.Sha256!);
+        if (input.Payload.Input != null && input.Payload.Input != pin)
+            throw InputInvalid("文件或预检、解析制品与匹配作业受理时不一致。");
+        var original = SpaceExcelCadMatching.ProjectWorkbook(profile, workbook);
         var editor = await LoadEditorSnapshotAsync(input, cancellationToken);
-        var preview = SpaceExcelCadMatching.Build(
-            input.Job.TenantId,
-            input.Payload.ModelVersionId,
-            input.Payload.ExcelSourceId,
-            input.Payload.PreflightJobId,
-            profile,
-            workbook,
-            previewSet.Value.SemanticPreview,
-            previewSet.Value.DiagnosticIndex,
-            editor);
-        var value = SpaceExcelCadMatchArtifact.Create(
-            input.Job.TenantId,
-            input.Job.Id,
-            input.Payload,
-            previewSet.Artifact.Id,
-            input.Job.RequestedBy,
-            input.Job.RequestedAtUtc,
-            preview);
+        var projected = original;
+        IReadOnlyList<SpaceImportReviewV1> reviews = [];
+        if (input.Payload.Review is { } review)
+        {
+            var stored = await LoadExistingMatchArtifactAsync(review.ParentJobId, cancellationToken)
+                ?? throw InputMissing("缺少审核前的原制品。");
+            var parent = await ReadMatchArtifactAsync(stored.File, files, cancellationToken);
+            if (parent.Import is not { } prior || parent.TenantId != input.Job.TenantId ||
+                parent.MatchJobId != review.ParentJobId || review.ActorId != input.Job.RequestedBy ||
+                parent.ArtifactPayloadSha256 != review.ArtifactPayloadSha256 ||
+                parent.ModelVersionId != input.Version.Id || parent.CadPreviewSetArtifactId != previewSet.Artifact.Id ||
+                prior.Excel != excel || prior.Cad != cad || prior.SiteId != site ||
+                prior.OriginalProjectionSha256 != original.WorkbookProjectionSha256 ||
+                prior.Editor.SnapshotSha256 != editor.SnapshotSha256 ||
+                prior.PreviewSetSha256 != previewSet.Value.PreviewSetSha256 ||
+                parent.Preview.Rows.SingleOrDefault(r => r.ExcelRowId == review.ExcelRowId &&
+                    r.MatchEvidenceSha256 == review.MatchEvidenceSha256)?.Values != review.Before)
+                throw InputInvalid("审核对应的原行、原件或设计修订已变化。");
+            reviews = [..prior.Reviews, review];
+            workbook = SpaceImportProof.Correct(workbook, original, parent.Preview, reviews);
+            projected = SpaceExcelCadMatching.ProjectWorkbook(profile, workbook);
+        }
+
+        var approved = input.Payload.Input != null && SpaceImportPreviewService.Approved(services,
+            input.Job.TenantId, site, parsed.PreferredProviderKey, parsed.PreferredProviderVersion, cad);
+        var proof = new SpaceImportManifestV1(SpaceImportProof.Schema, site, excel, cad, previewSet.File.Id,
+            previewSet.File.Sha256!, previewSet.Value.CadParseJobId, previewSet.Value.PreviewSetSha256,
+            parsed.PreferredProviderKey, parsed.PreferredProviderVersion,
+            approved ? SpaceImportProof.Qualified : SpaceImportProof.Unknown,
+            coordinates, original.WorkbookProjectionSha256,
+            original.CanonicalRows.Select(r => new SpaceImportMemberV1(r.TargetSheet, r.SourceSheet,
+                r.RowNumber, r.Values, r.Columns, coordinates.TransformSha256)).ToArray(),
+            original.Inspection.Validation.Findings.Select(f => new SpaceImportFindingV1(f.Severity.ToString(),
+                f.Code, f.Sheet, f.Row, f.Column, f.TargetField, f.SuggestedActionCode)).ToArray(), editor, reviews);
+        var preview = SpaceExcelCadMatching.Build(input.Job.TenantId, input.Payload.ModelVersionId,
+            input.Payload.ExcelSourceId, input.Payload.PreflightJobId, profile, workbook, semantic,
+            previewSet.Value.DiagnosticIndex, editor, projected, approved && reviews.Count == 0);
+        var value = SpaceExcelCadMatchArtifact.Create(input.Job.TenantId, input.Job.Id, input.Payload,
+            previewSet.Artifact.Id, input.Job.RequestedBy, input.Job.RequestedAtUtc, preview, proof);
         var json = SpaceExcelCadMatchArtifact.Serialize(value);
         var bytes = Encoding.UTF8.GetBytes(json);
         if (bytes.LongLength is < 1 or > MaximumArtifactBytes)
@@ -342,7 +383,9 @@ public sealed class SpaceExcelCadMatchJobStepExecutor(
             excel,
             excelFile,
             preflightPayload,
+            preflight,
             cad,
+            cadFile,
             cadParse,
             cadPayload);
     }
@@ -403,7 +446,7 @@ public sealed class SpaceExcelCadMatchJobStepExecutor(
             throw new InvalidDataException(
                 "The CAD PreviewSet does not match its frozen parse Job.");
         }
-        return new PreviewSetInput(persisted.Artifact, value);
+        return new PreviewSetInput(persisted.Artifact, persisted.File, value);
     }
 
     private async Task<PersistedArtifact?> LoadExistingMatchArtifactAsync(
@@ -693,7 +736,9 @@ public sealed class SpaceExcelCadMatchJobStepExecutor(
         SpaceModelSource ExcelSource,
         SpaceFile ExcelFile,
         SpaceExcelPreflightJobPayload PreflightPayload,
+        SpaceJob Preflight,
         SpaceModelSource CadSource,
+        SpaceFile CadFile,
         SpaceJob CadParseJob,
         SpaceCadParseJobPayload CadParsePayload);
 
@@ -703,5 +748,6 @@ public sealed class SpaceExcelCadMatchJobStepExecutor(
 
     private sealed record PreviewSetInput(
         SpaceArtifact Artifact,
+        SpaceFile File,
         SpaceCadPreviewSetV2 Value);
 }
