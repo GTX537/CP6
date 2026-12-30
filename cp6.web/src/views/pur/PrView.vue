@@ -6,6 +6,10 @@
     </div>
 
     <PrSourceForm />
+    <PrReadiness
+      v-if="typeof route.query.sourcePrId === 'string' && route.query.sourcePrId && !route.query.prNo"
+      :pr-id="route.query.sourcePrId"
+    />
     <el-card shadow="never">
       <div class="table-toolbar">
         <el-select v-model="status" size="small" style="width: 130px" clearable :placeholder="t('全部状态')" @change="reload">
@@ -101,6 +105,7 @@ import {
 } from '@/types/pur/pur'
 import ApprovalPanel from '@/components/approval/ApprovalPanel.vue'
 import PrSourceForm from './PrSourceForm.vue'
+import PrReadiness from './PrReadiness.vue'
 
 const { t } = useI18n()
 const route = useRoute()
