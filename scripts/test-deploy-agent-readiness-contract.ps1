@@ -25,9 +25,11 @@ $requiredPatterns = [ordered]@{
     ".NET SDK 10 verification" = "dotnetVersion -notmatch '\^10\\\.'"
     "Node.js 22 verification" = "nodeVersion -notmatch '\^v22\\\.'"
     "npm execution verification" = 'npm\.cmd --version'
-    "SQL endpoint verification" = 'Test-NetConnection'
-    "sqlcmd standard path fallback" = 'Client SDK\\ODBC\\170\\Tools\\Binn\\SQLCMD\.EXE'
-    "sqlcmd execution and scoped exit-code verification" = '(?s)\$sqlcmdHelp\s*=\s*@\(&\s+\$sqlcmdPath\s+-\?.*?if\s*\(\$LASTEXITCODE\s+-ne\s+0\s+-or\s+\$sqlcmdHelp\.Count\s+-eq\s+0\)'
+    "PowerShell 7" = 'Get-Command pwsh.exe'
+    "PostgreSQL 18.7" = 'postgres:18\.7'
+    "固定镜像" = 'docker image inspect'
+    "容器内工具" = '(?s)psql.*pg_dump.*pg_restore'
+    "独立目录" = 'cp6-dev-pg'
 }
 
 foreach ($entry in $requiredPatterns.GetEnumerator()) {
@@ -37,6 +39,8 @@ foreach ($entry in $requiredPatterns.GetEnumerator()) {
 }
 
 $forbiddenPatterns = [ordered]@{
+    "旧数据库" = 'KOUSQLSERVER|sqlcmd|Test-NetConnection'
+    "启动或拉取" = 'docker\s+(run|pull|start)\b'
     "Azure variable group" = '(?m)^\s*-?\s*group:'
     "deployment environment" = '(?m)^\s*environment:'
     "Docker build" = 'docker\s+build'

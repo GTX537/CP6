@@ -66,7 +66,7 @@ try {
         "prod-lab" = @{ Project = "cp6-prod-lab"; Api = "39991"; Web = "38080"; Rabbit = "36072" }
     }
 
-    foreach ($name in @("dev", "uat", "prod-lab")) {
+    foreach ($name in @("uat", "prod-lab")) {
         $output = & (Join-Path $repoRoot "scripts\Invoke-Cp6LabEnvironment.ps1") `
             -Environment $name `
             -Action Config `
@@ -99,7 +99,6 @@ try {
         & (Join-Path $repoRoot "scripts\Invoke-Cp6LabEnvironment.ps1") `
             -Environment dev `
             -Action Config `
-            -SqlPort 1433 `
             -DbVaultPath (Join-Path $temporaryRoot "missing-db.clixml") `
             -LabVaultPath (Join-Path $temporaryRoot "missing-lab.clixml") 2>&1 |
             Out-Null
@@ -121,10 +120,21 @@ try {
             "Process")
     }
     $gitSha = (& git -C $repoRoot rev-parse HEAD).Trim()
+    # 仅在合成变量作用域内读取真实渲染结果，不把环境内容输出到日志。
+    $dockerClient = (Get-Command docker -CommandType Application | Select-Object -First 1).Source
+    $capture = @{}
+    function docker {
+        if ($args[0] -ne 'compose' -or $args[-2] -ne 'config' -or $args[-1] -ne '--quiet') {
+            throw '离线合同只允许渲染。'
+        }
+        $flags = $args[0..($args.Count - 3)]
+        $json = & $dockerClient @flags --profile migration config --format json
+        if ($LASTEXITCODE -ne 0) { throw 'DEV 编排渲染失败。' }
+        $capture.Config = $json | ConvertFrom-Json
+    }
     $pipelineOutput = & (Join-Path $repoRoot "scripts\Invoke-Cp6LabEnvironment.ps1") `
         -Environment dev `
         -Action Config `
-        -SqlPort 1433 `
         -DbVaultPath (Join-Path $temporaryRoot "missing-db.clixml") `
         -LabVaultPath (Join-Path $temporaryRoot "missing-lab.clixml") `
         -ReleaseVersion "0.0.0-dev.42" `
@@ -134,6 +144,36 @@ try {
     }
     if ($env:CP6_RABBITMQ_VOLUME_NAME -ne "cp6-dev_rabbitmq-data-azure") {
         throw "Pipeline Secret mode must use the isolated Azure RabbitMQ volume."
+    }
+    if ($env:CP6_API_PORT -ne '19991' -or $env:CP6_WEB_PORT -ne '18080' -or
+        $env:CP6_RABBITMQ_MANAGEMENT_PORT -ne '16072') { throw 'DEV 端口发生漂移。' }
+    $config = $capture.Config
+    $db = $config.services.postgres
+    if ($config.name -cne 'cp6-dev' -or $db.image -cne 'postgres:18.7' -or $db.ports -or
+        $db.volumes[0].target -cne '/var/lib/postgresql' -or
+        $config.volumes.'pg-data'.name -cne 'cp6-dev_pg-data' -or
+        $db.environment.POSTGRES_DB -cne 'cp6_dev_pg' -or
+        $db.environment.POSTGRES_HOST_AUTH_METHOD -cne 'scram-sha-256' -or !$db.healthcheck) {
+        throw 'DEV 数据库镜像、卷、网络或认证不符合合同。'
+    }
+    foreach ($service in 'db-init','api') {
+        $app = $config.services.$service
+        $account = if ($service -eq 'api') { 'cp6_dev_runtime' } else { 'cp6_dev_migrator' }
+        $connection = [Data.Common.DbConnectionStringBuilder]::new()
+        $connection.set_ConnectionString($app.environment.ConnectionStrings__DefaultConnection)
+        if ($connection['Host'] -cne 'postgres' -or $connection['Port'] -ne '5432' -or
+            $connection['Database'] -cne 'cp6_dev_pg' -or $connection['Username'] -cne $account -or
+            $connection['Password'] -notlike 'synthetic-*' -or $app.environment.PGPASSWORD) {
+            throw "DEV $service 的连接地址或登录身份不符。"
+        }
+        if ($app.environment.Database__Provider -cne 'PostgreSql' -or
+            $app.depends_on.postgres.condition -cne 'service_healthy' -or $app.extra_hosts) {
+            throw "DEV $service 未隔离宿主数据库。"
+        }
+    }
+    if ($config.services.'db-init'.environment.Startup__Mode -cne 'DatabaseInit' -or
+        $config.services.api.environment.Startup__SkipDatabaseInitialization -cne 'true') {
+        throw '迁移与运行职责未分离。'
     }
     if ($env:CP6_RELEASE_VERSION -ne "0.0.0-dev.42" -or $env:CP6_GIT_SHA -ne $gitSha) {
         throw "Pipeline release identity was not preserved."
@@ -145,7 +185,6 @@ try {
         & (Join-Path $repoRoot "scripts\Invoke-Cp6LabEnvironment.ps1") `
             -Environment dev `
             -Action Config `
-            -SqlPort 1433 `
             -DbVaultPath (Join-Path $temporaryRoot "missing-db.clixml") `
             -LabVaultPath (Join-Path $temporaryRoot "missing-lab.clixml") `
             -ReleaseVersion "0.0.0-dev.42" `

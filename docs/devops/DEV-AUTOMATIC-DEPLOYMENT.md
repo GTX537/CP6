@@ -1,20 +1,16 @@
-# DEV 双模式发布（本机白天测试环境）
+# DEV PostgreSQL 空库切换操作单
 
-`azure-pipelines-dev.yml` 把已成功的 `GTX537.CP6/main` CI Run 发布到本机 Docker Compose 项目 `cp6-dev`。同一条 Pipeline 同时支持自动与手动模式；三次手动验收完成后，自动开关已启用。
+本页只用于单独获准的切换。仓库脚本和本地演练不代表已经部署。目标是 Compose 项目 `cp6-dev` 内的 `postgres:18.7`、数据库 `cp6_dev_pg`、命名卷 `cp6-dev_pg-data`。只用空库和现有一次性种子，不搬旧数据。旧 `CP6_DEV`、旧备份目录、宿主 SQL Server、私人根项目、演示站和公网 Tunnel 均不在操作范围。禁止 `down -v`、清卷和覆盖恢复。
 
-这是一条本机学习/白天同事测试链，不是生产发布权威，不替代 GitHub R2/GHCR，也不能把本机重新构建的镜像推广到 UAT 或 PROD。
+## 切换当天按顺序执行
 
-## 两套本机环境的固定边界
+1. **用户本人确认窗口和权限。** 核对本次部署批准、Azure `cp6-dev` 的 Exclusive lock、专用非管理员代理、无旧任务排队和可用的同 SHA 成功 main 制品。核实 `cp6-dev-secrets` 中原迁移、运行、备份、RabbitMQ、JWT 五项锁定值可用。三个数据库值须不同，不要展开或抄到命令行。手动核准 Azure 流水线运行，自动开关和触发器保持原状。若存在未批准的排队任务，先不要启用代理。
+2. **用户本人启动 Docker Desktop 的 Linux 引擎。** 在 PowerShell 7.4 以上执行 `docker info --format '{{.OSType}}'`、`docker compose version`，确认 Linux 和支持 raw env、`!reset` 的 Compose。运行 `docker volume ls --filter name=cp6-dev_pg-data`，首次应无该卷。若已存在，先核归属，不得清理或当空库使用。运行 `docker image inspect postgres:18.7 --format '{{.Id}}'`，如尚未准备，获准后执行 `docker pull postgres:18.7` 并重核。
+3. **准备独立备份目录并启用代理。** 由管理员执行 `New-Item -ItemType Directory -Force C:\CP6Backups\cp6-dev-pg`，限制为部署身份和授权管理员可读写，用 `icacls C:\CP6Backups\cp6-dev-pg` 核对 ACL 和剩余空间。用户在 `services.msc` 启用并启动已登记的部署代理，在 Azure 确认其 Online。手动运行已获准的 Agent Readiness，确认专用身份、工具、镜像和目录。首次无数据库容器时，登录和恢复在下一步实测。
+4. **执行获准的 DEV CD。** 在 Azure 的 Run pipeline → Resources 选择含 PostgreSQL 迁移的成功 main 制品，核对提交 SHA。进入锁后应先见 PostgreSQL 健康和 3 次连续独立登录，再见 `backup-readiness.json`、`database-backup.json`。确认 `restoreVerified` 和 `temporaryDatabaseRemoved` 都为真。转储留在独立目录，按证据中的精确文件路径运行 `Get-FileHash -Algorithm SHA256 -LiteralPath <转储路径>`，应与旁文件和证据相同。没有有效制品时停止，不能用本机构建顶替。
+5. **验收。** 执行 `docker ps --filter label=com.docker.compose.project=cp6-dev --format '{{.Names}} {{.Status}}'`。分别执行 `Invoke-RestMethod http://127.0.0.1:19991/health/live`、`Invoke-RestMethod http://127.0.0.1:19991/health/ready`，两者应为 Healthy。核对 `/health/release` 与 `http://127.0.0.1:18080/release.json` 的版本和 SHA 与制品一致，并核对 `cp6-dev-evidence-attempt-<轮次>` 中两个镜像的构建 ID 和运行 ID。确认管理员可登录并按本机流程处理首次账户，保持公网验证关闭，除非另有切换授权。
 
-| 项目 | 私人本地开发 | Pipeline 管理的白天测试 |
-| --- | --- | --- |
-| Compose project | `cp6` | `cp6-dev` |
-| 数据库 | Docker 中的 `CP6DB` | 宿主机 SQL Server 的 `CP6_DEV` |
-| Web/API | `8080` / `9991` | `18080` / `19991` |
-| 公网 | 旧 `cp6-cloudflared`，仅在切换前保留 | `cp6-public-tunnel`，切换后服务 `cp6.uk` |
-| 数据用途 | 个人开发数据 | 可清理、可重建的同事测试数据 |
-
-任何 DEV CD、Tunnel 或快照工具都不得执行 `docker compose down -v`、`docker volume prune`，不得删除 `cp6_cp6-db-data`，不得自动把 `CP6_DEV` 覆盖或合并到 `CP6DB`。
+**失败处置。** 备份、校验、恢复或清理失败时尚未停旧应用，禁止继续迁移。保留证据和卷，核对空间、登录、权限和写入活动后再获准重试。迁移开始后保持维护窗口，禁止自动套回旧 API。身份不符或新应用部分启动时，经批准按项目及服务标签核实唯一容器，再用 `docker stop <已核实的 Web 容器 ID> <已核实的 API 容器 ID>` 停止对外服务。修复后前滚。临时库清理失败交管理员核查本轮实例，任何人工恢复、数据处置、重新部署都须另行授权。
 
 ## 自动和手动模式
 
@@ -38,99 +34,18 @@ Azure Pipeline 变量控制行为：
 
 GitHub `client-contract` 在 hosted Runner 完成 API/Web/客户端/Android/R2 source 门禁后生成与完整 Git SHA 绑定、含逐文件长度和 SHA-256 的 Runtime Artifact。Azure 基础流水线只接受同仓库、同 SHA、指定成功工作流的未过期产物，验证 GitHub 归档摘要和内部 manifest 后转存为 `cp6-dev-runtime` Pipeline Artifact。DEV Pipeline 只下载所选成功 `main` Azure Run 的这一份 Artifact，再次核对身份、完整文件集合和哈希，由两个仅含运行时的 Dockerfile 封装镜像，不重复运行 .NET/Node 编译。所选提交仍在隔离 Git worktree 中物化，流水线编排脚本始终来自当前 `main`。完整 SHA Tag 用于人类检索，封装任务同时通过 Docker `--iidfile` 捕获不可变 `sha256` image ID；部署和证据都使用这个 ID，避免另一条任务重写同名本机 Tag 后部署错镜像。当前阶段镜像只保存在这一台 Docker Desktop；跨机器或长期精确回退必须改为消费现有 GHCR 的不可变 digest，不能增加第二个 Registry 真相源。
 
-## 每次实际发布的顺序
+## 锁内门禁与证据
 
-```text
-成功 main CI Run
-  → 校验 Azure Run / 完整 SHA / 当前 main / 自动或手动策略
-  → 下载并逐文件验证所选 CI Run 的 cp6-dev-runtime Artifact
-  → 用 runtime-only Dockerfile 各封装一次 commit-addressed 镜像并捕获不可变 image ID
-  → 进入 Azure Environment cp6-dev 的 exclusive lock
-  → 锁内再次检查自动 Run 是否仍对应当前 main
-  → 等待宿主机至少 2048 MiB 可用内存，并取得 3 次连续独立 SQL 登录成功
-  → BACKUP CP6_DEV WITH COPY_ONLY, COMPRESSION, CHECKSUM
-  → RESTORE VERIFYONLY WITH CHECKSUM
-  → 启动并等待 Redis/RabbitMQ/Kafka
-  → 停止旧 Web/API（短维护窗口）
-  → 一次性 db-init 前向迁移
-  → 启动 API，校验运行容器 image ID 与 live/ready/release
-  → 启动 Web，校验运行容器 image ID 与 release.json
-  → 可选校验 cp6.uk/api.cp6.uk
-  → 发布 cp6-dev-evidence-attempt-<System.StageAttempt>
-```
+Azure `lockBehavior: sequential` 取得环境锁后再次检查 main。宿主互斥量覆盖数据库准备、就绪、转储、恢复、基础设施、停应用、迁移、运行授权和健康检查。就绪要求可用内存至少 2048 MiB，间隔 10 秒，最多 600 秒，连续 3 次新建 psql 连接。登录与查询各限 5 秒。失败或低内存重新计数。
 
-预计维护窗口为 1～3 分钟。迁移失败或新 API 无法就绪时失败关闭；脚本不会把旧 API 自动套回已经前移的 Schema。处理方式是保留备份证据、修复问题并前滚。若确需数据库恢复，必须另行人工授权和停机，不由 Pipeline 自动执行。
+容器内管理员使用 peer，首次只创建缺失的角色。以后不覆盖既有登录，异常权限或登录不符时停止，由授权管理员核查。独立集群内，只有专用备份登录拥有 `pg_read_all_data` 和 `BYPASSRLS`，保证含行级安全策略的表不漏行。不得将该身份用于 API。运行和迁移登录都没有这项豁免。
 
-## 宿主机运行前检查
+备份身份经 TCP 使用 `pg_dump --format=custom`。转储保留在独立目录，不上传 Azure，不自动清理。脚本只创建随机临时库，撤销公共访问，使用迁移身份执行 `pg_restore --exit-on-error --transaction-size=200`。分批避免耗尽共享锁，全部成功后才核对表数据、迁移历史与文件 SHA-256。无论成败，只删除本次创建的临时库。临时库不重新导入角色和 ACL。源库并发改变导致核对不符时按失败处理。没有成功证据的转储不得用于恢复。原 sqlcmd 查找和 .bak 导入已移除，旧导出脚本也不再适用。
 
-本机同时运行浏览器、IDE、Docker、轻量 Artifact 桥 Agent 和宿主 SQL Server，手动发布前应保留可用内存，确认
-部署 Agent Readiness 已验证 Docker/Compose 与 SQL 工具，并确认
-`KOUSQLSERVER` 能完成真实 SQL 查询；端口监听或 Windows Service 显示 `Running` 不能替代查询验证。
-若 Application 日志出现 MSSQL 701/17300，或登录前握手/简单元数据查询超时，先停止发布并恢复 SQL
-实例，禁止连续重试 db-init。2026-08-25 的首次失败正是服务进程仍在但已无法创建新系统任务。
+通过后启动 Redis、RabbitMQ、Kafka，停止 Web/API，使用同一固定 API 镜像运行 `db-init`。运行身份无建表权限。API 跳过初始化，健康和版本通过后再启动 Web。流水线保留逐次证据，公网入口由独立流程管理。DEV 只用于本机学习和测试，生产候选与部署仍按 GitHub R2/GHCR。
 
-2026-08-26 自动 Run #127 在候选封装期间收到主机内存已使用 `95.16%` 的 Agent 告警，随后首次
-`cp6_dev_backup` 登录在 SQL prelogin 阶段超时。它在备份前失败，没有新 `.bak`、迁移或容器替换，
-既有 #125 DEV 版本保持 Healthy；失败后的 8/8 独立 SQL 新连接均在 54～98 ms 内成功，排除了持久
-Secret、权限或数据库状态错误。流水线现于锁内、备份前最多等待 600 秒：只有可用内存不少于
-2048 MiB 且 3 次连续独立 SQL 登录成功才继续；否则失败关闭并发布 `backup-readiness.json`，不会
-通过重试有副作用的 BACKUP 来掩盖宿主机压力。
+## 历史记录（旧引擎，不能作为本次验收）
 
-CP6 当前不使用 PolyBase/Launchpad；故障恢复后这三个依赖服务保持停止以释放内存，但 StartMode 仍为
-Automatic。是否永久禁用属于独立的宿主机管理决定，不能由 Pipeline 或本仓库脚本静默修改。
-
-Docker Desktop 当前只有约 8 GiB WSL 内存。2026-08-25 Manual Run #98 的并行 Docker
-`dotnet publish` 触发 OOM；加入单 MSBuild 节点、关闭项目并行/共享编译服务器后，Manual Run #101
-仍在 Docker VM 使用率 95.83% 时必须取消。两次均发生在 Deploy 前，不计手动验收，但分别导致根
-`cp6-db`/`cp6-api` 自动重启，证明只调低 Docker 内的编译并发不足以隔离根环境。
-
-宿主机构建隔离合入后，CI #102、关闭状态的 completion DEV #104 和 Readiness #105 均成功。
-Manual #106 因错误把 Run ID 当成 pipeline resource 版本而在 YAML 解析前失败，没有 Job、备份或部署，
-不计验收。正确绑定 CI build number 的 Manual #107 在宿主 `dotnet publish` 工作集达到约 4.18 GiB、
-可用内存降至约 0.62 GiB 且 `CP6_DEV` 新连接超时后按门禁取消；Deploy Skipped、备份仍为两份、根
-`cp6-api`/`cp6-db` 基线不变，但旧 `cp6-dev-api` 因 SQL 超时重启至 RestartCount 17，因此也不计验收。
-
-候选阶段现进一步改为复用 CI Artifact，彻底删除 DEV 中的第二次 .NET/Node 编译。真实 145,966,387
-bytes API 与 7,473,275 bytes Web 产物本机验证为 587 个逐文件哈希，约 17 秒封装出两个不可变 image
-ID；过程中根 API/DB 和旧 DEV API 的 ID、StartedAt、RestartCount 均未变化，`CP6_DEV` 仍 ONLINE，
-最新迁移仍为 `20260811030108_CrmFoundation`。后续每次手动 Run 仍要记录根七容器三项元数据。#113/#115 进一步证明即使降低并发或拆项目，本机完整编译仍会压迫 SQL；因此编译已迁到 GitHub hosted Runner。Azure #116 在下载前安全失败，#117 已成功完成受认证下载、双层校验与 Artifact 发布，且 SQL/公网七容器基线不变。
-
-## Azure 一次性外部配置
-
-仓库合入 `main` 后：
-
-1. 从 `/azure-pipelines-dev.yml` 创建或更新 `CP6 DEV CD`。
-2. 只授权该 Pipeline 使用 `CP6-Deploy`、`cp6-dev-secrets` 和 Environment `cp6-dev`；不要打开全局 Open access。
-3. 在 Pipeline variables 新增两个非 Secret 变量并都设为 `false`：
-   - `CP6_DEV_AUTO_DEPLOY_ENABLED`
-   - `CP6_DEV_PUBLIC_VERIFICATION_ENABLED`
-4. 在 `cp6-dev-secrets` 新增锁定 Secret `CP6_DEV_DB_BACKUP_PASSWORD`；原四个 Secret 继续保留：migrator、runtime、RabbitMQ、JWT。
-5. 在 Environment `cp6-dev` 的 Approvals and checks 添加 **Exclusive lock**。YAML 的 `lockBehavior: sequential` 只定义排队行为，不能代替资源侧 Lock check；部署脚本的 Windows 全局互斥锁是防止本机旁路并发的第二道保护，也不能代替 Azure 资源锁。
-6. 确认项目 Build Service 可以只读查询 CI Build；分类任务使用 `System.AccessToken` 回读所选 Run，不把 Token 写入证据或日志。
-
-## `CP6_DEV` 备份账号与目录
-
-使用独立 SQL 登录 `cp6_dev_backup`，不要复用 runtime、migrator 或 `sa`。由管理员在 SSMS 中创建强随机密码，并完成：
-
-```sql
-USE [CP6_DEV];
-CREATE USER [cp6_dev_backup] FOR LOGIN [cp6_dev_backup];
-ALTER ROLE [db_backupoperator] ADD MEMBER [cp6_dev_backup];
-USE [master];
-GRANT CREATE ANY DATABASE TO [cp6_dev_backup];
-```
-
-`db_backupoperator` 允许备份 `CP6_DEV`；`RESTORE VERIFYONLY`/`FILELISTONLY` 在现代 SQL Server 需要 `CREATE DATABASE` 权限，因此该账号仍不是 runtime 身份，也不加入 `sysadmin`。参考 Microsoft 的 [BACKUP 权限](https://learn.microsoft.com/en-us/sql/t-sql/statements/backup-transact-sql) 与 [RESTORE VERIFYONLY 权限](https://learn.microsoft.com/en-us/sql/t-sql/statements/restore-statements-verifyonly-transact-sql)。
-
-SQL Server 服务账号还必须对 `C:\CP6Backups\CP6_DEV` 有读写权限；部署 Agent 必须能读取该目录并安装 `sqlcmd`。备份脚本先查 PATH，再查 Go sqlcmd、ODBC 18 与 ODBC 17 的标准安装目录，因此不依赖交互用户的用户级 PATH；DEV CD 在构建候选前运行 7 场景 resolver/失败恢复行为测试。Pipeline 不在命令行传密码，而是临时使用进程级 `SQLCMDPASSWORD`，结束后恢复原值。
-
-2026-08-25 宿主机已确认 ODBC 17 `sqlcmd`，并创建/收紧备份目录 ACL；最小权限
-`cp6_dev_backup`、锁定 Azure Secret 和服务身份 Readiness Run #89 均已验收。DEV CD Run #94/#95
-已实际生成 CHECKSUM 备份并通过 RESTORE VERIFYONLY。
-
-当前工具不会自动删除任何 `.bak`。在尚未建立并验收保留策略前，定期人工检查 `C:\CP6Backups\CP6_DEV` 的剩余空间；不得为了腾空间让 Pipeline 自动清空目录或删除唯一可用备份。
-
-## 三次手动验收后再开自动
 
 截至 2026-08-25 的外部运行记录：
 
@@ -161,59 +76,8 @@ SQL Server 服务账号还必须对 `C:\CP6Backups\CP6_DEV` 有读写权限；�
 Run #95 发布 `0.0.0-dev.92` / `47ca8441898af69d1e66bc1acb6c51129dbe9c18`；API/Web
 分别在 `127.0.0.1:19991` / `127.0.0.1:18080` Healthy。Run #101 恢复后的根基线为
 `cp6-db` RestartCount `2` / StartedAt `2026-08-25T15:06:55Z`、`cp6-api` RestartCount `3` /
-StartedAt `2026-08-25T15:07:03Z`；接下来的合格 Run 必须保持这组基线不变。
-当前 `CP6_DEV_AUTO_DEPLOY_ENABLED=true`、`CP6_DEV_PUBLIC_VERIFICATION_ENABLED=false`。#133 已完成 600 秒恢复窗口与 retry-safe Artifact 修复后的最终自动 DEV 发布验收；第 7 份备份 SHA-256 为 `af4f48fd19daeeb2461411a4210a1cb384c649a4fd01322b82b74555d804c9de`，DEV API/Web 为 `main@08813896...` 且 Healthy。
+StartedAt `2026-08-25T15:07:03Z`。这些是旧链当日证据。#95/#120/#121 及 #132→#133 不代表 PostgreSQL 已切换。历史 Tunnel 与快照操作已从现行步骤撤下，原始记录可查本页基线版本。
 
-每次手动发布都必须保存：
+## 每次发布的留存项
 
-- Azure Run ID 和 Environment deployment history；
-- `cp6-dev-evidence-attempt-<N>/backup-readiness.json`：每次内存、SQL 登录和连续成功计数，以及通过/失败原因；
-- `cp6-dev-evidence-attempt-<N>/database-backup.json`：文件长度、SHA-256、CHECKSUM 和 VERIFYONLY 结果；
-- `cp6-dev-evidence-attempt-<N>/deployment.json`：触发模式、CI/CD Run、镜像 ID、迁移和本机/公网验证；
-- `19991` live/ready/release 与 `18080/release.json` 的一致完整 SHA。
-
-`<N>` 是只读的 `System.StageAttempt`。正常首次执行发布 `attempt-1`；同一 Run 重试
-`DeployDev` 时递增为 `attempt-2`、`attempt-3`，保留每次失败/成功证据且不会覆盖或冲突。
-
-#95/#120/#121 已满足连续三次独立成功、exclusive lock、生效备份和根 `cp6` 零漂移门禁；#133 又以真实 Pipeline Completion 完成 600 秒 readiness、自动 Package/Deploy、完整身份与 `attempt-1` 证据发布。当前 `CP6_DEV_AUTO_DEPLOY_ENABLED=true`，自动 DEV 已验收。任何旧版本手动回退前先重新关闭自动。
-
-## 公网 Tunnel 的一次性切换
-
-DEV CD 不会自动切换 Cloudflare。切换前 `cp6.uk` 仍可能指向根 `cp6`，因此 `CP6_DEV_PUBLIC_VERIFICATION_ENABLED` 必须保持 `false`。
-
-```powershell
-# 1. 只读预检 cp6-dev、路由和凭据
-.\scripts\Invoke-Cp6PublicTunnel.ps1 -Action Validate
-
-# 2. 明确停止旧 connector；只停 Tunnel，不停根数据库或应用
-.\scripts\Invoke-Cp6DaytimeServer.ps1 -Action ClosePublic
-
-# 3. 启动独立 connector，并核对当前 DEV SHA
-.\scripts\Invoke-Cp6PublicTunnel.ps1 -Action Start -ExpectedGitSha <40-character-sha>
-```
-
-脚本发现 `cp6-cloudflared` 仍在运行时会拒绝 Start，避免同一 Tunnel 同时存在两个 connector 导致流量随机分配。新 connector 属 Compose project `cp6-public-tunnel`，只加入 `cp6-dev_default`；Stop 只执行 Compose `stop`，不删除网络、容器或卷。
-
-切换验收通过后，把 `CP6_DEV_PUBLIC_VERIFICATION_ENABLED=true`。若需回退 Tunnel，先 Stop 新 connector，再明确启动旧 connector；两者不得同时运行。
-
-## DEV 数据带回私人本地的唯一允许方式
-
-先手工导出经过 CHECKSUM/VERIFYONLY 的 `CP6_DEV` 快照：
-
-```powershell
-.\scripts\Export-Cp6DevSnapshot.ps1
-```
-
-再显式确认旁路恢复：
-
-```powershell
-.\scripts\Import-Cp6DevSnapshot.ps1 `
-  -SnapshotPath C:\CP6Backups\CP6_DEV\CP6_DEV_yyyyMMdd_HHmmss_fff_xxxxxxxx_UTC.bak `
-  -TargetDatabase CP6DEV_IMPORT_yyyyMMdd_HHmmss
-```
-
-导入只允许新建 `CP6DEV_IMPORT_yyyyMMdd_HHmmss`，会先 `RESTORE VERIFYONLY`，拒绝已存在目标，且没有 `WITH REPLACE`。之后是否挑选数据合并到个人开发库属于新的人工数据任务，当前工具不会自动执行。
-
-## 当前完成口径
-
-仓库能力、Azure 定向权限/Secret/Exclusive lock、三次手动 DEV 发布、低内存失败关闭、600 秒恢复窗口和 retry-safe 证据发布均已通过真实 Run；#132→#133 关闭本轮自动 DEV 稳定性缺口，可描述为“DEV 手动/自动双模式已验收”。独立 Tunnel 未切换且公网身份未验证，因此仍不得写成“cp6.uk 已切到 cp6-dev”。
+保存 Azure Run ID、Environment 部署历史和 `cp6-dev-evidence-attempt-<N>`。其中 `backup-readiness.json` 记录内存、登录和连续计数，`database-backup.json` 记录文件长度、SHA-256、真实恢复核对和临时库清理，`deployment.json` 记录触发模式、CI/CD Run、镜像 ID、迁移和健康身份。`<N>` 使用只读的 `System.StageAttempt`。重试保留上轮证据，不能复用上次备份放行。

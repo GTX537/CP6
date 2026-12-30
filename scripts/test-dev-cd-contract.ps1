@@ -31,7 +31,7 @@ $requiredPatterns = [ordered]@{
     'DEV deployment stage' = '(?m)^- stage:\s*DeployDev\s*$'
     'release policy resolver' = 'Resolve-Cp6DevReleasePlan\.ps1'
     'release behavior test' = 'test-cp6-dev-release-plan\.ps1'
-    'sqlcmd resolution behavior test' = 'test-cp6-sqlcmd-resolution\.ps1'
+    'DEV 数据库拒绝用例' = 'test-cp6-dev-postgres-contract\.ps1'
     'backup readiness behavior test' = 'test-cp6-dev-backup-readiness\.ps1'
     'automatic deployment switch' = 'CP6_DEV_AUTO_DEPLOY_ENABLED'
     'successful CI REST validation' = "selectedRun\.result\s*-ne\s*'succeeded'"
@@ -55,11 +55,10 @@ $requiredPatterns = [ordered]@{
     'database runtime secret mapping' = "CP6_DB_RUNTIME_PASSWORD:\s*'\$\(CP6_DEV_DB_RUNTIME_PASSWORD\)'"
     'RabbitMQ secret mapping' = "CP6_RABBITMQ_PASSWORD:\s*'\$\(CP6_DEV_RABBITMQ_PASSWORD\)'"
     'JWT secret mapping' = "CP6_JWT_SECRET:\s*'\$\(CP6_DEV_JWT_SECRET\)'"
-    'verified database backup' = 'Backup-Cp6DevDatabase\.ps1'
-    'post-package backup readiness gate' = 'Wait-Cp6DevBackupReadiness\.ps1'
-    'two GiB backup memory threshold' = '-MinimumFreeMemoryMiB 2048'
-    'three consecutive readiness successes' = '-RequiredConsecutiveSuccesses 3'
-    'bounded backup readiness wait' = '(?s)-MaxWaitSeconds 600.*?-PollIntervalSeconds 10'
+    '同一次部署写出备份证据' = '-EvidenceDirectory \$env:CP6_EVIDENCE_DIRECTORY'
+    '数据库类型' = '-DatabaseProvider PostgreSql'
+    '就绪证据' = 'backup-readiness\.json'
+    '恢复证据' = 'database-backup\.json'
     'in-lock freshness revalidation' = 'Revalidate automatic freshness inside DEV lock'
     'superseded automatic evidence' = 'deployment-skipped\.json'
     'conditional protected tasks' = "condition: and\(succeeded\(\), eq\(variables\['CP6_DEPLOY_ALLOWED'\], 'true'\)\)"
@@ -85,16 +84,19 @@ $planStageIndex = $pipeline.IndexOf('- stage: PlanRelease')
 $buildStageIndex = $pipeline.IndexOf('- stage: BuildCandidate')
 $deployStageIndex = $pipeline.IndexOf('- stage: DeployDev')
 $groupIndex = $pipeline.IndexOf('- group: cp6-dev-secrets')
-$readinessIndex = $pipeline.IndexOf('Wait-Cp6DevBackupReadiness.ps1')
-$backupIndex = $pipeline.IndexOf('Backup-Cp6DevDatabase.ps1')
+$lab = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Invoke-Cp6LabEnvironment.ps1'))
+$readinessIndex = $lab.IndexOf('Wait-Cp6DevBackupReadiness.ps1')
+$backupIndex = $lab.IndexOf('Backup-Cp6DevDatabase.ps1')
 $deployActionIndex = $pipeline.IndexOf('-Action Deploy')
 if ($planStageIndex -lt 0 -or
     $buildStageIndex -le $planStageIndex -or
     $deployStageIndex -le $buildStageIndex -or
     $groupIndex -le $deployStageIndex -or
-    $readinessIndex -le $groupIndex -or
+    $readinessIndex -lt 0 -or
     $backupIndex -le $readinessIndex -or
-    $deployActionIndex -le $backupIndex) {
+    $lab.IndexOf('"--rm", "db-init"') -le $backupIndex -or
+    $lab -notmatch '(?s)-MinimumFreeMemoryMiB 2048.*?-RequiredConsecutiveSuccesses 3.*?-MaxWaitSeconds 600.*?-PollIntervalSeconds 10' -or
+    $deployActionIndex -le $groupIndex) {
     throw 'DEV CD stage, secret, backup, and deployment order is unsafe.'
 }
 
