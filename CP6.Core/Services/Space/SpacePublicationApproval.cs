@@ -66,11 +66,17 @@ public sealed partial class SpacePublicationParticipant
         var receipt = manifest.Base?.Receipt;
         var predecessor = new PublicationPredecessor(definition.Id, definition.Version, definition.Digest,
             manifest.Cut.CutDigest!, manifest.Base?.Layout ?? "INITIAL", receipt?.Id, receipt?.Version, receipt?.Digest);
-        var intent = Digest(Encode(new { version = "space-source-approval-v1", identity, frontier, predecessor,
-            manifest.SnapshotDigest, manifest.ManifestDigest, manifest.MemberManifestDigest }));
+        var intent = ApprovalIntentDigest(identity, frontier, predecessor, manifest.SnapshotDigest,
+            manifest.ManifestDigest, manifest.MemberManifestDigest);
         return new(design.TenantId, design.SiteId, design.ModelId, identity, ContextRef(design.TenantId, identity, previewDigest),
             previewDigest, intent, frontier, [predecessor]);
     }
+
+    // 登记交付时用封存原件复核同一摘要，字段名和顺序须与签发时一致。
+    private static string ApprovalIntentDigest(PublicationReservation identity, PublicationFrontier frontier,
+        PublicationPredecessor predecessor, string snapshotDigest, string manifestDigest, string memberManifestDigest) =>
+        Digest(Encode(new { version = "space-source-approval-v1", identity, frontier, predecessor,
+            SnapshotDigest = snapshotDigest, ManifestDigest = manifestDigest, MemberManifestDigest = memberManifestDigest }));
 
     private async Task<PublicationApproval> RequireApprovalAsync(IPublicationApprovalSource source,
         PublicationDecisionRef decision, PublicationApprovalBinding expected, byte[]? previous, CancellationToken ct)
