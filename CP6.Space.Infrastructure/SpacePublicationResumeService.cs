@@ -56,7 +56,7 @@ public sealed partial class SpacePublicationFreezeService
                 access.EnsureSiteAccess(model.SiteId, write: true);
             }
             return prior;
-        }, ct);
+        }, ct, beforeDeliveryWrite: writing);
         var found = await Read(true);
         if (found != null) return found;
         try

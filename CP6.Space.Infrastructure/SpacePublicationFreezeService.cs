@@ -116,7 +116,7 @@ public sealed partial class SpacePublicationFreezeService(SpaceContext space, IS
 
     private async Task<T> RunAsync<T>(Guid id, bool write,
         Func<IServiceProvider, SpacePublicationParticipant, SpaceModel, SpaceModelVersion, Task<T>> body, CancellationToken ct,
-        bool publication = false, bool seal = false, bool delivery = false)
+        bool publication = false, bool seal = false, bool delivery = false, bool beforeDeliveryWrite = false)
     {
         if (execution.IsExternal || execution.ActorId == Guid.Empty || execution.TenantId == Guid.Empty ||
             execution.TenantId != space.CurrentTenantId) throw Hidden();
@@ -150,7 +150,11 @@ public sealed partial class SpacePublicationFreezeService(SpaceContext space, IS
             catch (Exception e) when (DatabaseFailureClassifier.Classify(e).SqlState is "40001" or "40P01")
             {
                 // 四个并发预留中，首笔回滚后还可能依次遇到其余三笔提交导致的快照冲突。
-                if (attempt >= (write ? 5 : 4)) throw seal ? SealUnknown() : Unknown();
+                if (attempt < (write ? 5 : 4)) continue;
+                // 只有登记、续办进入写事务之前的读门能确定本次未办理。提交失答后的查回仍按结果未明处理。
+                if (beforeDeliveryWrite) throw new SpaceProblemException("TECHNICAL_RETRY", 503,
+                    "读取交付时发生并发冲突，本次未办理。请按原编号和原内容重试。", recoveryAction: "retry-same-request", retryable: true);
+                throw seal ? SealUnknown() : Unknown();
             }
             catch (SpaceProblemException e) when (e.StatusCode is 403 or 404) { throw Hidden(); }
             catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404) { throw Hidden(); }

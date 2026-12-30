@@ -41,11 +41,16 @@ export function usePublicationDelivery(scope: DeliveryScope) {
   const restored = shallowRef<Basis>()
   const basis = computed(() => selected.value ?? restored.value ?? pending.value[0])
   const verified = ref(false)
+  // 查无仅对本轮原查后核实的进度有效，不能把它持久化为已回滚。
+  const missing = shallowRef<DeliveryRecord[]>([])
+  const forCurrent = (p: DeliveryRecord) => !!basis.value && sameBasis(p, basis.value)
+  const hasPending = computed(() => pending.value.some(forCurrent))
   const draft = reactive(defaults())
   const manual = reactive({ operationKey: '', resume: false })
   const warning = ref(''), storageError = ref(false), busy = ref(false), restricted = ref(false)
-  const ready = computed(() => write.value && !busy.value && !storageError.value && !restricted.value && !!selected.value &&
-    !pending.value.length && verified.value && !!progress.value)
+  const visible = computed(() => verified.value && !restricted.value)
+  const ready = computed(() => write.value && !busy.value && !storageError.value && visible.value && !!basis.value &&
+    !hasPending.value && !!progress.value)
   const canRegister = computed(() => ready.value && progress.value?.canRegister)
   const canResume = computed(() => ready.value && progress.value?.allowedSteps.includes('QUERY_ORIGINAL'))
   let seq = 0
@@ -56,6 +61,7 @@ export function usePublicationDelivery(scope: DeliveryScope) {
     progress.value = undefined
     restored.value = undefined
     verified.value = false
+    missing.value = []
     history.value = []
     pending.value = []
     warning.value = ''
@@ -71,11 +77,13 @@ export function usePublicationDelivery(scope: DeliveryScope) {
     invalidate()
     try { clearOtherDeliveryIdentities() } catch { storageError.value = true }
   }
-  function hide() {
+  function hide(status: number) {
+    verified.value = false
+    missing.value = []
     progress.value = undefined
     history.value = []
     restricted.value = true
-    warning.value = 'restricted'
+    warning.value = status === 401 ? 'signIn' : 'restricted'
   }
   function sameRecord(p: DeliveryRecord) {
     try {
@@ -129,12 +137,13 @@ export function usePublicationDelivery(scope: DeliveryScope) {
   }
   function failure(e: unknown, sending = false) {
     const response = (e as Failure)?.response
-    if (response && [401, 403, 404].includes(response.status)) { hide(); return }
+    if (response && [401, 403, 404].includes(response.status)) { hide(response.status); return }
     const code = response?.data?.code ?? response?.data?.message
     warning.value = code && Object.hasOwn(reasons, code) ? deliveryReason(code) : sending ? 'unknown' : 'verify'
   }
   async function refresh(b: Basis, n: number) {
     verified.value = false
+    missing.value = []
     try {
       const view = await api.progress(uuid(b.deliveryId))
       if (!live(n)) return false
@@ -156,16 +165,58 @@ export function usePublicationDelivery(scope: DeliveryScope) {
   function remember(reply: Reply) {
     history.value = [reply, ...history.value.filter(r => r.operationKind !== reply.operationKind)]
   }
-  async function lookup(p: DeliveryRecord, n: number) {
+  function allowed(p: DeliveryRecord) {
+    const head = current.value
+    return p.operationKind === 'SOURCE_DELIVER' ? progress.value?.canRegister :
+      progress.value?.allowedSteps.includes('QUERY_ORIGINAL') && head && uuid(head.attemptId) === uuid(p.body.attemptId) &&
+      head.attemptRevision === p.body.expectedAttemptRevision && head.intentDigest === p.intentDigest
+  }
+  async function lookup(p: DeliveryRecord, n: number, locked: boolean) {
     try {
       const result = await api.lookup(p)
       const match = await matchesOperation(p, result, scope.original)
       if (!live(n) || !sameRecord(p)) return
       if (!match) { warning.value = 'mismatch'; return }
       remember(result)
-      await exclusive(p, n, async () => { if (!clear(p)) storageError.value = true })
+      const finish = async () => { if (!clear(p)) storageError.value = true }
+      if (locked) await finish()
+      else await exclusive(p, n, finish)
     } catch (e) {
-      if (live(n) && sameRecord(p)) failure(e, true)
+      if (!live(n) || !sameRecord(p)) return
+      const status = (e as Failure)?.response?.status
+      if (status === 404) return 'absent'
+      failure(e, true)
+      if (status === 401 || status === 403) return 'denied'
+    }
+  }
+  async function recover(b: Basis, n: number, locked?: DeliveryRecord) {
+    verified.value = false
+    missing.value = []
+    const absent: DeliveryRecord[] = []
+    // 自动刷新可核对整个交付。锁内的失答、重试和结束只查被选中的这一笔。
+    const targets = pending.value.filter(v => sameBasis(v, b) && (!locked ||
+      v.operationKind === locked.operationKind && v.operationKey === locked.operationKey))
+    for (const p of targets) {
+      if (!live(n) || !sameRecord(p)) return
+      const result = await lookup(p, n, !!locked)
+      if (result === 'denied') return
+      if (result === 'absent') absent.push(p)
+    }
+    if (!live(n) || !await refresh(b, n) || !live(n)) return
+    // 原查失败或进度在途时存档也可能已被替换，不可用新进度展示旧编号。
+    if (pending.value.some(p => sameBasis(p, b) && !sameRecord(p))) {
+      verified.value = false
+      warning.value = 'verify'
+      return
+    }
+    for (const p of absent) {
+      // 进度头的编号属于登记，续办有独立的原号和所选修订，不能跨操作域比较。
+      if (p.operationKind === 'SOURCE_DELIVER' && current.value?.operationKey === p.operationKey) {
+        warning.value = 'appeared'
+      } else if (p.status === 'UNKNOWN') {
+        missing.value = [...missing.value, p]
+        if (!allowed(p)) warning.value = 'stale'
+      }
     }
   }
   async function reload(chosen?: DeliveryRecord) {
@@ -180,17 +231,17 @@ export function usePublicationDelivery(scope: DeliveryScope) {
       if (restored.value && !sameBasis(restored.value, b)) {
         progress.value = undefined
         history.value = []
+        Object.assign(draft, defaults())
+        manual.operationKey = ''
+        manual.resume = false
       }
-      restored.value = b
+      // 结束后只保留交付定位，新草稿不继承已清理的编号、正文或续办意图。
+      const { siteId, modelId, versionId, publicationId, targetId, deliveryId, publicationDigest, rawSha } = b
+      restored.value = { siteId, modelId, versionId, publicationId, targetId, deliveryId, publicationDigest, rawSha }
     }
     busy.value = true
-    try {
-      for (const p of pending.value.filter(v => sameBasis(v, b))) {
-        if (!live(n)) return
-        await lookup(p, n)
-      }
-      if (live(n)) await refresh(b, n)
-    } finally { if (live(n)) busy.value = false }
+    try { await recover(b, n) }
+    finally { if (live(n)) busy.value = false }
   }
 
   async function manualLookup() {
@@ -226,21 +277,24 @@ export function usePublicationDelivery(scope: DeliveryScope) {
       body: { attemptId: uuid(r.attemptId), expectedAttemptRevision: r.attemptRevision, step: 'QUERY_ORIGINAL', ...context } }
   }
   async function send(resume: boolean, retry?: DeliveryRecord) {
-    const b = retry ?? selected.value
-    if (!b || busy.value || !write.value || storageError.value || restricted.value) return
-    if (retry ? retry.status !== 'ROLLED_BACK' || !sameRecord(retry) : !(resume ? canResume.value : canRegister.value)) return
+    const b = retry ?? basis.value
+    if (!b || busy.value || !write.value || storageError.value || !visible.value) return
+    if (retry ? !forCurrent(retry) || !sameRecord(retry) || !allowed(retry) ||
+      retry.status === 'UNKNOWN' && !missing.value.includes(retry) : !(resume ? canResume.value : canRegister.value)) return
     const n = ++seq
     busy.value = true
     warning.value = ''
     const before = current.value
     await exclusive(b, n, async () => {
-      if (!await refresh(b, n) || !live(n) || !write.value) return
+      if (retry?.status === 'UNKNOWN') {
+        await recover(retry, n, retry)
+        if (!missing.value.includes(retry) || !sameRecord(retry)) return
+      } else if (!await refresh(b, n)) return
+      if (!live(n) || !write.value || !visible.value) return
       const head = current.value
-      const allowed = resume ? progress.value?.allowedSteps.includes('QUERY_ORIGINAL') : progress.value?.canRegister
-      if (!allowed || (before && (!head || uuid(head.attemptId) !== uuid(before.attemptId) ||
-        head.attemptRevision !== before.attemptRevision)) || !before && head ||
-        retry?.operationKind === 'SOURCE_DELIVERY_RESUME' && (!head || uuid(head.attemptId) !== uuid(retry.body.attemptId) ||
-          head.attemptRevision !== retry.body.expectedAttemptRevision)) { warning.value = 'stale'; return }
+      const permitted = retry ? allowed(retry) : resume ? progress.value?.allowedSteps.includes('QUERY_ORIGINAL') : progress.value?.canRegister
+      if (!permitted || (before && (!head || uuid(head.attemptId) !== uuid(before.attemptId) ||
+        head.attemptRevision !== before.attemptRevision)) || !before && head) { warning.value = 'stale'; return }
       const stored = records()
       if (storageError.value || stored.some(p => sameBasis(p, b) && (!retry || slot(p) !== slot(retry)))) {
         pending.value = stored
@@ -250,6 +304,7 @@ export function usePublicationDelivery(scope: DeliveryScope) {
       const p = retry ? { ...retry, status: 'UNKNOWN' as const } : prepare(b, resume)
       if (!p || !validRecord(p)) { warning.value = 'invalid'; return }
       if (!save(p, retry) || !sameRecord(p)) { storageError.value = true; return }
+      missing.value = []
       try {
         const reply = p.operationKind === 'SOURCE_DELIVER'
           ? await api.register(p.publicationId, p.body, p.operationKey) : await api.resume(p.deliveryId, p.body, p.operationKey)
@@ -264,26 +319,42 @@ export function usePublicationDelivery(scope: DeliveryScope) {
         failure(e, true)
         const response = (e as Failure)?.response
         const code = response?.data?.code ?? response?.data?.message
-        if (response?.status === 503 && (code === 'TECHNICAL_RETRY' || code === 'SPACE_AUDIT_UNAVAILABLE')) {
+        if (restricted.value || code === 'REQUEST_CONTENT_CONFLICT') return
+        // 一次重试被拒绝或回滚，无法证明此前失答的原请求也已回滚。
+        if (retry?.status !== 'UNKNOWN' && response?.status === 503 &&
+          (code === 'TECHNICAL_RETRY' || code === 'SPACE_AUDIT_UNAVAILABLE')) {
           if (!save({ ...p, status: 'ROLLED_BACK' }, p)) storageError.value = true
-        } else if (response && [400, 409, 412, 422].includes(response.status) && code && Object.hasOwn(reasons, code) &&
-          code !== 'REQUEST_CONTENT_CONFLICT') {
-          // 此处只可能是首次请求，或此前已确认回滚的同体重试。失答的请求永远不会自动重发。
+        } else if (retry?.status !== 'UNKNOWN' && response && [400, 409, 412, 422].includes(response.status) &&
+          code && Object.hasOwn(reasons, code)) {
           if (!clear(p)) storageError.value = true
           await refresh(b, n)
+        } else {
+          warning.value = ''
+          await recover(b, n, p)
         }
       }
     })
     if (live(n)) busy.value = false
   }
 
-  async function edit(p: DeliveryRecord) {
-    if (busy.value || p.status !== 'ROLLED_BACK' || !sameRecord(p)) return
+  async function end(p: DeliveryRecord, confirmEnd?: () => boolean) {
+    if (busy.value || !visible.value || storageError.value || !forCurrent(p) || !sameRecord(p)) return
+    if (p.status === 'UNKNOWN' && !missing.value.includes(p)) return
     const n = ++seq
     busy.value = true
+    warning.value = ''
     await exclusive(p, n, async () => {
+      if (p.status === 'UNKNOWN') {
+        await recover(p, n, p)
+        if (!live(n) || !visible.value || !missing.value.includes(p) || !sameRecord(p) || !confirmEnd?.()) return
+        if (!live(n) || !sameRecord(p)) return
+      }
       if (!clear(p)) { storageError.value = true; return }
-      Object.assign(draft, { reason: p.body.reason, contextRef: p.body.contextRef,
+      missing.value = missing.value.filter(v => v !== p)
+      if (p.status === 'UNKNOWN') {
+        Object.assign(draft, defaults())
+        warning.value = 'ended'
+      } else Object.assign(draft, { reason: p.body.reason, contextRef: p.body.contextRef,
         adapterRef: p.operationKind === 'SOURCE_DELIVER' ? p.body.adapterRef : 'wms-v1' })
     })
     if (live(n)) busy.value = false
@@ -313,5 +384,5 @@ export function usePublicationDelivery(scope: DeliveryScope) {
   onDeactivated(() => { active.value = false; invalidate() })
   onActivated(() => { if (stamp === identityStamp()) active.value = true })
   return { read, write, basis, progress, current, pending, history, busy, warning, storageError, restricted, draft, manual,
-    canRegister, canResume, reload, send, edit, manualLookup, registerOriginal }
+    visible, forCurrent, hasPending, missing, allowed, canRegister, canResume, reload, send, end, manualLookup, registerOriginal }
 }

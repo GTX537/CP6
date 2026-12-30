@@ -39,6 +39,99 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         return await response.Content.ReadAsByteArrayAsync();
     }
 
+    // 只在隔离库的串行化读门注入四次冲突。序列不随回滚撤销，随后可按同一原号重试。
+    private static Task ExhaustDeliveryRead(SealFixture f) => f.H.Db.Database.ExecuteSqlRawAsync("""
+        CREATE SEQUENCE public.delivery_read_count;
+        CREATE FUNCTION public.fail_delivery_read() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          IF current_setting('transaction_isolation') = 'serializable'
+            AND nextval('public.delivery_read_count') <= 4 THEN
+            RAISE EXCEPTION 'SIMULATED_READ_CONFLICT' USING ERRCODE='40001';
+          END IF;
+          RETURN NEW;
+        END $$;
+        CREATE TRIGGER fail_delivery_read BEFORE UPDATE ON cp6_platform_admin_guard_v1.root
+          FOR EACH ROW EXECUTE FUNCTION public.fail_delivery_read();
+        """);
+
+    private static async Task CheckDeliveryRetry(AuthenticationApiProcess host, Dictionary<string, string> actor,
+        string path, object body, string key, string lookup)
+    {
+        var failure = await ResumeCall(host, actor, path, HttpStatusCode.ServiceUnavailable, body, key);
+        Assert.Contains("TECHNICAL_RETRY", Encoding.UTF8.GetString(failure));
+        Assert.Contains("retry-same-request", Encoding.UTF8.GetString(failure));
+        await ResumeCall(host, actor, lookup, HttpStatusCode.NotFound);
+        var result = await ResumeCall(host, actor, path, body: body, key: key);
+        Assert.Equal(result, await ResumeCall(host, actor, path, body: body, key: key));
+        Assert.Equal(result, await ResumeCall(host, actor, lookup));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task SpaceDelivery_G_registration_read_conflict_rolls_back_and_same_key_registers_once()
+    {
+        await using var f = await PrepareSeal();
+        var seal = (await f.Submit()).Result;
+        var body = DeliveryBody(f, seal);
+        await using var host = await ResumeHost(f, TimeSpan.FromSeconds(60));
+        var actor = await Login(host, f.H);
+        await ExhaustDeliveryRead(f);
+        var target = SpacePublicationParticipant.DeliveryKey(seal.PublicationId, body.TargetId);
+        await CheckDeliveryRetry(host, actor, $"publications/{seal.PublicationId:D}/deliveries", body, "register-g",
+            $"operations/lookup?operationKind=SOURCE_DELIVER&targetKey={target}&operationKey=register-g");
+        Assert.Equal(1, await f.H.Db.Database.SqlQuery<int>($"""
+            SELECT count(*)::int AS "Value" FROM cp6_space_publication_v1.delivery_attempts WHERE publication_id={seal.PublicationId}
+            """).SingleAsync());
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task SpaceDelivery_G_resume_read_conflict_rolls_back_and_same_key_observes_once()
+    {
+        await using var f = await PrepareSeal(advanceLegacy: true);
+        var s = await TransportSample(f);
+        var r = await Send(s, await Activate(s));
+        await using var host = await ResumeHost(f, TimeSpan.FromSeconds(60));
+        var actor = await Login(host, f.H);
+        await ExhaustDeliveryRead(f);
+        await CheckDeliveryRetry(host, actor, $"deliveries/{r.DeliveryId:D}/resume", ResumeBody(r), "resume-g",
+            ResumeLookup(r.DeliveryId, "resume-g"));
+        // 同一读门用在已经提交的原查上，冲突耗尽绝不能把原操作说成未办理。
+        await f.H.Db.Database.ExecuteSqlRawAsync("ALTER SEQUENCE public.delivery_read_count RESTART WITH 1");
+        var unavailable = await ResumeCall(host, actor, ResumeLookup(r.DeliveryId, "resume-g"), HttpStatusCode.ServiceUnavailable);
+        Assert.Contains("SPACE_PUBLICATION_UNKNOWN", Encoding.UTF8.GetString(unavailable));
+        await ResumeCall(host, actor, ResumeLookup(r.DeliveryId, "resume-g"));
+        Assert.Equal(r.AttemptRevision + 1, (await f.Service.DeliveryAsync(r.DeliveryId, default)).AttemptRevision);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task SpaceDelivery_G_first_references_only_for_original_reader()
+    {
+        await using var f = await PrepareSeal(advanceLegacy: true);
+        var s = await TransportSample(f);
+        var peer = await DeliveryPeer(f.H);
+        await using var host = await ResumeHost(f, TimeSpan.FromSeconds(60));
+        var actor = await Login(host, f.H);
+        var other = await DocumentReviewerLogin(host, f.H, peer.User);
+        var path = $"deliveries/{s.Held.DeliveryId:D}?view=progress";
+        var mine = JsonSerializer.Deserialize<JsonElement>(await ResumeCall(host, actor, path));
+        var refs = mine.GetProperty("firstRegistration");
+        Assert.Equal("context-a", refs.GetProperty("contextRef").GetString());
+        Assert.Equal("wms-v1", refs.GetProperty("adapterRef").GetString());
+        Assert.Equal(2, refs.EnumerateObject().Count());
+        var theirs = JsonSerializer.Deserialize<JsonElement>(await ResumeCall(host, other, path));
+        Assert.False(theirs.TryGetProperty("firstRegistration", out _));
+        var queued = await Activate(s);
+        var active = JsonSerializer.Deserialize<JsonElement>(await ResumeCall(host, actor, path));
+        Assert.False(active.TryGetProperty("firstRegistration", out _));
+        await PeerTransport(s, peer).StopAsync(queued.AttemptId, queued.AttemptRevision);
+        var stopped = JsonSerializer.Deserialize<JsonElement>(await ResumeCall(host, actor, path));
+        Assert.True(JsonElement.DeepEquals(refs, stopped.GetProperty("firstRegistration")));
+        var handler = JsonSerializer.Deserialize<JsonElement>(await ResumeCall(host, other, path));
+        Assert.False(handler.TryGetProperty("firstRegistration", out _));
+        await RevokeTransferAction(f.H, "space", "model:read");
+        var hidden = await ResumeCall(host, actor, path, HttpStatusCode.NotFound);
+        Assert.Equal(hidden, await ResumeCall(host, actor, $"deliveries/{Guid.NewGuid():D}?view=progress", HttpStatusCode.NotFound));
+    }
+
     [CurrentPermissionPostgresFact]
     public async Task SpaceDelivery_F_A_two_keys_race_one_observation_and_restart_keeps_both_originals()
     {

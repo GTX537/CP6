@@ -134,6 +134,11 @@ export function validProgress(b: Basis, view: Progress, original?: Original) {
     !Object.hasOwn(view, 'current') || typeof view.canRegister !== 'boolean' || !Array.isArray(view.allowedSteps) ||
     !Number.isFinite(Date.parse(view.checkedAt))) return false
   const r = view.current
+  if (Object.hasOwn(view, 'firstRegistration')) {
+    const refs = view.firstRegistration
+    if (!r || !refs || !fields(refs, 'contextRef', 'adapterRef') || !text(refs.contextRef, 160) ||
+      !text(refs.adapterRef, 160) || !['HOLD_OWNER_GATE', 'STOPPED'].includes(r.transportState)) return false
+  }
   if (r === null) return !view.allowedSteps.length
   return validDelivery(b, r, original) && (!view.canRegister || ['HOLD_OWNER_GATE', 'STOPPED'].includes(r.transportState)) &&
     (!view.allowedSteps.length || same(view.allowedSteps, r.allowedSteps))

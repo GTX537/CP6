@@ -6,13 +6,15 @@ import { deliveryReason, usePublicationDelivery, type DeliveryScope } from './us
 import { messages } from './deliveryMessages'
 
 const props = defineProps<DeliveryScope>()
-const emit = defineEmits<{ restricted: [] }>()
+const emit = defineEmits<{ restricted: [message: 'signIn' | 'restricted'] }>()
 const { t, te } = useI18n({ useScope: 'local', messages, fallbackLocale: 'zh-CN' })
 const { read, write, basis, progress, current, pending, history, busy, warning, storageError, restricted,
-  draft, manual, canRegister, canResume, reload, send, edit, manualLookup, registerOriginal } = usePublicationDelivery(props)
+  visible, forCurrent, hasPending, missing, allowed, draft, manual, canRegister, canResume, reload, send, end,
+  manualLookup, registerOriginal } = usePublicationDelivery(props)
+const confirmEnd = () => window.confirm(t('endConfirm'))
 const wms = computed(() => current.value?.wmsResult)
 watch([busy, restricted], () => {
-  if (!busy.value && restricted.value && props.original) emit('restricted')
+  if (!busy.value && restricted.value && props.original) emit('restricted', warning.value === 'signIn' ? 'signIn' : 'restricted')
 })
 const label = (name?: string | null) => t(name && te(name, 'zh-CN') ? name : 'UNKNOWN')
 const advice = computed(() => {
@@ -38,15 +40,17 @@ const advice = computed(() => {
     </div>
     <div v-for="p in pending" :key="p.operationKind + p.operationKey" class="notice">
       <strong>{{ t(p.operationKind === 'SOURCE_DELIVER' ? 'registerKind' : 'resumeKind') }}</strong>
-      <code v-if="!restricted">{{ p.operationKey }}</code>
-      <p>{{ t(p.status === 'ROLLED_BACK' ? 'undo' : 'lookupOnly') }}</p>
+      <code v-if="visible && forCurrent(p)">{{ p.operationKey }}</code>
+      <p v-if="visible && forCurrent(p)">{{ t(missing.includes(p) ? 'notFound' : p.status === 'ROLLED_BACK' ? 'undo' : 'lookupOnly') }}</p>
       <button type="button" data-delivery-lookup :disabled="busy" @click="reload(p)">{{ t('lookup') }}</button>
-      <template v-if="p.status === 'ROLLED_BACK' && write && !restricted">
-        <button type="button" data-delivery-retry :disabled="busy || storageError" @click="send(p.operationKind === 'SOURCE_DELIVERY_RESUME', p)">{{ t('retry') }}</button>
-        <button type="button" data-delivery-edit :disabled="busy || storageError" @click="edit(p)">{{ t('edit') }}</button>
+      <template v-if="visible && forCurrent(p) && (p.status === 'ROLLED_BACK' || missing.includes(p))">
+        <button v-if="write && allowed(p)" type="button" data-delivery-retry :disabled="busy || storageError"
+          @click="send(p.operationKind === 'SOURCE_DELIVERY_RESUME', p)">{{ t('retry') }}</button>
+        <button v-if="p.status === 'ROLLED_BACK'" type="button" data-delivery-edit :disabled="busy || storageError" @click="end(p)">{{ t('edit') }}</button>
+        <button v-else type="button" data-delivery-end :disabled="busy || storageError" @click="end(p, confirmEnd)">{{ t('end') }}</button>
       </template>
     </div>
-    <template v-if="basis && !restricted">
+    <template v-if="basis && visible">
       <dl>
         <div><dt>{{ t('site') }}</dt><dd>{{ basis.siteId }}</dd></div>
         <div><dt>{{ t('model') }}</dt><dd>{{ basis.modelId }}</dd></div>
@@ -65,8 +69,8 @@ const advice = computed(() => {
       </div>
       <template v-if="progress">
         <header><strong>{{ t('current') }}</strong><small>{{ t('checked') }} · {{ new Date(progress.checkedAt).toLocaleString('zh-CN') }}</small></header>
-        <p v-if="!current">{{ t('empty') }}</p>
-        <template v-else>
+        <p v-if="!current && !hasPending">{{ t('empty') }}</p>
+        <template v-if="current">
           <p>{{ t('attempt') }} {{ current.attemptId }} · {{ t('revision') }} {{ current.attemptRevision }}</p>
           <p>{{ t('number') }} {{ current.operationKey }}
             <button type="button" :disabled="busy" data-delivery-decision @click="registerOriginal">{{ t('lookup') }}</button>
@@ -107,6 +111,13 @@ const advice = computed(() => {
         </template>
       </template>
       <p v-if="!write">{{ t('readOnly') }}</p>
+      <div v-if="canRegister && progress?.firstRegistration" class="notice">
+        <strong>{{ t('firstRegistration') }}</strong>
+        <dl>
+          <div><dt>{{ t('context') }}</dt><dd>{{ progress.firstRegistration.contextRef }}</dd></div>
+          <div><dt>{{ t('adapter') }}</dt><dd>{{ progress.firstRegistration.adapterRef }}</dd></div>
+        </dl>
+      </div>
       <form v-if="canRegister || canResume" @submit.prevent="send(!!canResume)">
         <label>{{ t('context') }}<input v-model="draft.contextRef" data-delivery-contextRef autocomplete="off" maxlength="160" required></label>
         <label v-if="canRegister">{{ t('adapter') }}<input v-model="draft.adapterRef" data-delivery-adapterRef autocomplete="off" maxlength="160" required></label>
@@ -115,7 +126,7 @@ const advice = computed(() => {
         <button v-if="canResume" type="submit" data-delivery-resume>{{ t('resume') }}</button>
       </form>
     </template>
-    <details v-if="basis">
+    <details v-if="basis && visible">
       <summary>{{ t('manual') }}</summary>
       <form @submit.prevent="manualLookup">
         <select v-model="manual.resume" :disabled="busy" :aria-label="t('manual')">

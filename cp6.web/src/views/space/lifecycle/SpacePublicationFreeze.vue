@@ -51,7 +51,7 @@ const globalIssues = computed(() => [...new Set(preview.value?.issues.map(i => i
       </template>
     </div>
     <SpacePublicationDelivery :site-id="siteId" :model-id="model?.id" :original="original"
-      @restricted="reset(); message = 'restricted'" />
+      @restricted="reset(); message = $event" />
     <p v-if="!siteId && !pending && !result">{{ t('site') }}</p>
     <details v-if="siteId">
       <summary>{{ t('preview') }}</summary>

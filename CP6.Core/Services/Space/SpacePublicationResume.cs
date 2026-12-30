@@ -34,8 +34,13 @@ public sealed record PublicationResumeResult(string OperationKind, string Target
     Guid AttemptId, string ExpectedAttemptRevision, string Step, string AttemptRevision, string TransportState,
     string WmsAdoption, bool OriginalResultAvailable, string? ErrorCode);
 
+public sealed record PublicationRegistrationReferences(string ContextRef, string AdapterRef);
 public sealed record PublicationDeliveryProgress(Guid PublicationId, Guid TargetId, Guid DeliveryId, string RawSha,
-    DateTimeOffset CheckedAt, PublicationDeliveryResult? Current, bool CanRegister, string[] AllowedSteps);
+    DateTimeOffset CheckedAt, PublicationDeliveryResult? Current, bool CanRegister, string[] AllowedSteps)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PublicationRegistrationReferences? FirstRegistration { get; init; }
+}
 
 public sealed partial class SpacePublicationParticipant
 {
@@ -79,8 +84,22 @@ public sealed partial class SpacePublicationParticipant
             catch (OrderPriceCorrectionException denied) when (denied.Status == 404) { writable = false; }
         }
         var register = current == null || DeliveryProvider != null && current.TransportState is "STOPPED" or "HOLD_OWNER_GATE";
+        PublicationRegistrationReferences? references = null;
+        if (current?.TransportState is "HOLD_OWNER_GATE" or "STOPPED")
+        {
+            // 接手人可能是最新一次的申请人。只按首次登记的提交人披露，且仍须通过上方的当前读门。
+            var first = await Attempts().SingleOrDefaultAsync(a => a.Delivery == delivery && a.Revision == 1 &&
+                a.Committed && a.Actor == actor, ct);
+            if (first != null)
+            {
+                if (first.Attempt != current.AttemptId)
+                    await VerifyAttemptAsync(site, model, version, source, await SlotAsync(delivery, ct) ?? throw Unavailable(), first, ct);
+                var request = Decode<DeliveryInput>(first.Request).Request;
+                references = new(request.ContextRef, request.AdapterRef);
+            }
+        }
         return new(address.Publication, address.Target, delivery, source.RawSha, await DeliveryClockAsync(ct),
-            current, writable && register, writable && current != null ? current.AllowedSteps : []);
+            current, writable && register, writable && current != null ? current.AllowedSteps : []) { FirstRegistration = references };
     }
 
     public async Task<PublicationResumeResult?> LookupResumeAsync(Guid site, Guid model, Guid version,

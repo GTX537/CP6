@@ -62,11 +62,14 @@ export interface Progress {
   rawSha: string
   checkedAt: string
   current: Delivery | null
+  firstRegistration?: Pick<RegisterRequest, 'contextRef' | 'adapterRef'>
   canRegister: boolean
   allowedSteps: string[]
 }
 
-export function deliveryResponse(raw: unknown, headers: Record<string, unknown>, _status?: number) {
+export function deliveryResponse(raw: unknown, headers: Record<string, unknown>, status?: number) {
+  // 认证中间件可在控制器设置 no-store 之前拒绝请求。丢弃正文，保留 401 给身份处理和页面提示。
+  if (status === 401) return undefined
   if (!/(^|,)\s*no-store\s*(,|$)/i.test(String(headers?.['cache-control']))) throw new Error('CACHE_POLICY_UNKNOWN')
   // 原交付合同用 JSON 整数。解析前转成原十进制文本，跳过完整字符串，避免改写说明中的同名片段。
   if (typeof raw !== 'string') throw new Error('DELIVERY_INVALID')

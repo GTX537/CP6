@@ -698,6 +698,17 @@ describe('封存回执与恢复', () => {
 })
 
 describe('固定交付接线', () => {
+  it('交付读取返回 401 时撤下原件，父页保留重新登录提示', async () => {
+    const w = render()
+    await fill(w)
+    get.mockResolvedValueOnce(identity).mockResolvedValueOnce(original).mockRejectedValueOnce(failure(401, 'REAUTH_REQUIRED'))
+    await click(w, 'reservation')
+    await click(w, 'original')
+    await vi.waitFor(() => expect(w.text()).toContain('重新登录'))
+    expect(w.find('a[download]').exists()).toBe(false)
+    expect(w.text()).not.toMatch(/与请求不符|访问受限或找不到记录/)
+  })
+
   it('从按版取回的封存原件进入交付，只读取该目标进度', async () => {
     const w = render()
     await fill(w)
