@@ -22,10 +22,11 @@ public sealed class SpaceMigrationSqlGenerationTests
     }
 
     [Fact]
-    public void SqlServer_keeps_its_native_migration_generator()
+    public void Retired_provider_cannot_select_a_migration_generator()
     {
-        using var context = Create(DatabaseProvider.SqlServer, DatabaseContextKind.Space);
-        Assert.Equal("SqlServerMigrationsSqlGenerator", context.GetService<IMigrationsSqlGenerator>().GetType().Name);
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            DatabaseMigrationProfile.For(new(DatabaseProvider.SqlServer), DatabaseContextKind.Space));
+        Assert.Contains("SqlServer 已停用", error.Message);
     }
 
     [Fact]

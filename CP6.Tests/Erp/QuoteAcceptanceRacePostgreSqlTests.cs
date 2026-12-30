@@ -403,7 +403,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     public async Task WP0411C2_Intake_publishes_only_actual_control_changes()
     {
         await using var h = await Seed();
-        await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal);
+        await using var bridge = await MappingOwnerFixture.Start(h.Tenant, DirectLegal, new Uri(OwnedHttpPort.Url()).Port);
         using var http = new HttpClient();
         var intake = new QuoteIntake(bridge, http);
         var f = await PublishOffer(h, await DirectSeal(h, intake: intake, saveOffer: SaveOffer, sealOffer: SealOffer), new());

@@ -576,11 +576,16 @@ describe('封存回执与恢复', () => {
     const auth = await vi.importActual<typeof import('@/auth/identity')>('@/auth/identity')
     const old = auth.identityStamp()
     sessionStorage.setItem(auth.SPACE_FREEZE_RECOVERY_KEY, JSON.stringify({ identityStamp: old }))
+    const delivery = auth.SPACE_DELIVERY_PREFIX + 'delivery:SOURCE_DELIVER'
+    const resume = auth.SPACE_DELIVERY_PREFIX + 'delivery:SOURCE_DELIVERY_RESUME'
+    for (const name of [delivery, resume]) sessionStorage.setItem(name, JSON.stringify({ identityStamp: old }))
     auth.clearTabIdentity()
     expect(saved()).toBeTruthy()
+    for (const name of [delivery, resume]) expect(sessionStorage.getItem(name)).toBeTruthy()
     localStorage.setItem(auth.AUTH_EPOCH, 'new-session')
     auth.clearTabIdentity()
     expect(saved()).toBeNull()
+    for (const name of [delivery, resume]) expect(sessionStorage.getItem(name)).toBeNull()
     localStorage.removeItem(auth.AUTH_EPOCH)
   })
   it('未决查回迟到时不覆盖新说明，主动查回也保留改稿', async () => {
@@ -689,5 +694,37 @@ describe('封存回执与恢复', () => {
     for (const change of [{ bindingId: null }, { versionId: id(25) }, { contentRevision: NaN }, { sourceRevision: Infinity },
       { transport: '' }, { previousCurrent: null }, { intentDigest: undefined }, { freezeRevision: 2 }, { wmsAdoption: 'APPLIED' }])
       expect(matchesResult(pending, { ...result, ...change })).toBe(false)
+  })
+})
+
+describe('固定交付接线', () => {
+  it('交付读取返回 401 时撤下原件，父页保留重新登录提示', async () => {
+    const w = render()
+    await fill(w)
+    get.mockResolvedValueOnce(identity).mockResolvedValueOnce(original).mockRejectedValueOnce(failure(401, 'REAUTH_REQUIRED'))
+    await click(w, 'reservation')
+    await click(w, 'original')
+    await vi.waitFor(() => expect(w.text()).toContain('重新登录'))
+    expect(w.find('a[download]').exists()).toBe(false)
+    expect(w.text()).not.toMatch(/与请求不符|访问受限或找不到记录/)
+  })
+
+  it('从按版取回的封存原件进入交付，只读取该目标进度', async () => {
+    const w = render()
+    await fill(w)
+    get.mockResolvedValueOnce(identity).mockResolvedValueOnce(original).mockResolvedValueOnce({
+      publicationId, targetId: target.targetId, deliveryId: id(14), current: null, canRegister: true,
+      checkedAt: '2026-12-30T14:50:00Z', allowedSteps: [], rawSha: sha(raw),
+    })
+    await click(w, 'reservation')
+    await click(w, 'original')
+    expect(w.get('[data-delivery]').text()).toContain(target.targetId)
+    expect(get).toHaveBeenLastCalledWith(root + 'deliveries/' + id(14),
+      expect.objectContaining({ params: { view: 'progress' }, transformResponse: expect.any(Array) }))
+    expect(post).not.toHaveBeenCalled()
+    get.mockRejectedValueOnce(failure(404, 'RESOURCE_NOT_FOUND'))
+    await click(w, 'delivery-refresh')
+    expect(w.find('a[download]').exists()).toBe(false)
+    expect(w.text()).not.toContain(sha(raw))
   })
 })

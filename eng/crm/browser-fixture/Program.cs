@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using CP6.Core.EFDbContext;
-using CP6.Core.Migrations;
+using CP6.Oidc.IntegrationTests;
 using CP6.Core.Services.Common;
 using CP6.Core.Services.Sys;
 using CP6.Entity.DomainModels.Sys;
@@ -56,7 +56,7 @@ await using var db = new CP6Context(new DbContextOptionsBuilder<CP6Context>()
 // Current complete EF schema supports real auth/menu/audit/SSO configuration reads.
 // Upgrade compatibility is tested separately; this is a new disposable database.
 await db.Database.EnsureCreatedAsync();
-await db.Database.ExecuteSqlRawAsync(CrmOidcGrantStore.CreateSql);
+await db.Database.ExecuteSqlRawAsync(LegacyOidcTestSchema.CreateGrantTables);
 db.Sys_Tenants.Add(new() { Id = input.OrganizationId, TenantCode = input.OrganizationSlug,
     TenantName = "CRM Browser Fixture", Enable = true, TwoFactorMode = 0, ExpireDate = DateTime.Now.AddDays(2) });
 var rootDept = Guid.NewGuid();

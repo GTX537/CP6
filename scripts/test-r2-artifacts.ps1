@@ -473,7 +473,7 @@ $sourceGateEvidence = Get-EvidenceFile `
     -Description "Source gate report"
 $sqlIntegrationEvidence = Get-EvidenceFile `
     -Path $SqlIntegrationReportPath `
-    -Description "SQL Server integration report"
+    -Description "PostgreSQL 集成报告"
 $executionSpecEvidence = Get-EvidenceFile `
     -Path $ExecutionSpecPath `
     -Description "R2 execution spec"

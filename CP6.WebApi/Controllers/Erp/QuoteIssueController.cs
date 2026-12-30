@@ -78,6 +78,7 @@ public sealed class QuoteIssueController(FormalQuoteOwnerV1 owner, IQuoteTemplat
     public Task<IActionResult> Seal(Guid id, [FromBody] QuoteOfferRequestV1 input, CancellationToken ct) =>
         Submit(input, "SEAL", id, ct);
 
+    [DocumentNoStore]
     [HttpGet("commands/{key:guid}")]
     public Task<IActionResult> Recover(Guid key, CancellationToken ct) => Reply(() => owner.RecoverCommand(key, ct));
 

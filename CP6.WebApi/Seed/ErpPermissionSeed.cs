@@ -73,6 +73,7 @@ public static class ErpPermissionSeed
     private static readonly (int MenuId, string Code, string Name)[] ReadActions = [
         (204, "create", "新建正式报价"), (204, "copy", "复制正式报价"), (204, "version.seal", "封存正式报价"),
         (204, "query", "查询报价"), (204, "customer.decide", "登记客户决定"), (204, "command.read", "查询报价操作"),
+        (204, "order-source.prepare", "准备或取消报价转单意图"), (204, "order-source.read", "查看报价转单意图"),
         (204, "price.read", "查看报价金额"), (204, "source.read", "查看报价来源"), (204, "costbasis.read", "查看估算依据"),
         (204, "document.read", "查看对客报价文件"),
         (204, "customer.evidence.read", "查阅客户报价答复证据"),

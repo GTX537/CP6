@@ -3,12 +3,14 @@ using CP6.Core.EFDbContext;
 using CP6.Core.Persistence;
 using CP6.DatabaseCompatibility.Testing;
 using CP6.Core.Services.Common;
+using CP6.Core.Services.Integration;
+using CP6.Core.Services.Sys;
 using CP6.Core.Services.Wf;
 using CP6.Core.Services.Wms;
 using CP6.Entity.DomainModels.Erp;
 using CP6.Entity.DomainModels.Wms;
 using CP6.Tests.Infra;
-using Microsoft.Data.SqlClient;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Moq;
@@ -21,159 +23,87 @@ namespace CP6.Tests;
 [CollectionDefinition(Name, DisableParallelization = true)]
 public sealed class WmsProductionSqlCollection : ICollectionFixture<WmsProductionSqlFixture>
 {
-    public const string Name = "WMS production SQL Server";
+    public const string Name = "WMS production PostgreSQL";
 }
 
 public sealed class WmsProductionSqlFixture : IAsyncLifetime
 {
     private const string TaskName = "DB-COMPAT-01-WP4";
-    private bool _ownsDatabase;
-    private bool _usesTaskOwnedDatabase;
-    private DatabaseOptions? _database;
-    private OwnedTestDatabase? ownedDatabase;
+    private readonly DatabaseOptions _database = new(DatabaseProvider.PostgreSql);
     public string ConnectionString { get; private set; } = string.Empty;
 
     public async Task InitializeAsync()
     {
-        if (WmsProductionFactAttribute.UsesTaskOwnedInputs)
+        if (!WmsProductionFactAttribute.UsesTaskOwnedInputs) return;
+        Require(Environment.GetEnvironmentVariable(WmsProductionFactAttribute.ProviderVariable) == "PostgreSql",
+            "WMS_REQUIRED_DATABASE_PROVIDER_INVALID");
+        var owner = Environment.GetEnvironmentVariable(WmsProductionFactAttribute.OwnerVariable) ?? "";
+        var supplied = Environment.GetEnvironmentVariable(WmsProductionFactAttribute.ConnectionVariable) ?? "";
+        Require(!string.IsNullOrWhiteSpace(supplied), "WMS_REQUIRED_DATABASE_CONNECTION_MISSING");
+        var owned = OwnedTestDatabase.FromEnvironment(_database, supplied,
+            [DatabaseFixtureRole.CoreWms], "CP6Compat.WP6.WmsTests");
+        if (owned is not null)
         {
-            _usesTaskOwnedDatabase = true;
-            _database = new DatabaseOptions(Environment.GetEnvironmentVariable(WmsProductionFactAttribute.ProviderVariable) switch
-            {
-                "SqlServer" => DatabaseProvider.SqlServer,
-                "PostgreSql" => DatabaseProvider.PostgreSql,
-                _ => throw new InvalidOperationException("WMS_REQUIRED_DATABASE_PROVIDER_INVALID")
-            });
-            var owner = Environment.GetEnvironmentVariable(WmsProductionFactAttribute.OwnerVariable) ?? "";
-            var supplied = Environment.GetEnvironmentVariable(WmsProductionFactAttribute.ConnectionVariable) ?? "";
-            ownedDatabase = OwnedTestDatabase.FromEnvironment(_database, supplied,
-                [DatabaseFixtureRole.CoreWms], "CP6Compat.WP6.WmsTests");
-            if (ownedDatabase is not null)
-                ConnectionString = ownedDatabase.ConnectionString;
-            else
-            {
-                Require(Regex.IsMatch(owner, "\\A[a-f0-9]{32}\\z"), "WMS_WP4_DATABASE_OWNER_REQUIRED");
-                Require(!string.IsNullOrWhiteSpace(supplied), "WMS_REQUIRED_DATABASE_CONNECTION_MISSING");
-                ConnectionString = ValidateTaskOwnedConnection(supplied, owner);
-            }
-            await VerifyTaskOwnerAsync(owner);
-            await using var required = Create(Guid.NewGuid());
-            required.Database.SetCommandTimeout(180);
-            var available = required.Database.GetMigrations().ToArray();
-            var before = (await required.Database.GetAppliedMigrationsAsync()).ToArray();
-            Require(available.Length > 0 && before.SequenceEqual(available.Take(before.Length)),
-                "WMS_REQUIRED_DATABASE_HISTORY_INVALID");
-            await required.Database.MigrateAsync();
-            Require(available.SequenceEqual(await required.Database.GetAppliedMigrationsAsync())
-                && !(await required.Database.GetPendingMigrationsAsync()).Any(), "WMS_REQUIRED_DATABASE_MIGRATIONS_INCOMPLETE");
-            return;
+            await owned.VerifyAsync();
+            ConnectionString = owned.ConnectionString;
+        }
+        else
+        {
+            Require(Regex.IsMatch(owner, "\\A[a-f0-9]{32}\\z"), "WMS_WP4_DATABASE_OWNER_REQUIRED");
+            ConnectionString = await VerifyWp4Async(supplied, owner);
         }
 
-        var configured = Environment.GetEnvironmentVariable(SqlServerFactAttribute.EnvVar);
-        if (string.IsNullOrWhiteSpace(configured)) return;
-        var builder = new SqlConnectionStringBuilder(configured)
-        {
-            TrustServerCertificate = true,
-            MultipleActiveResultSets = true,
-        };
-        if (string.IsNullOrWhiteSpace(builder.InitialCatalog)
-            || string.Equals(builder.InitialCatalog, "master", StringComparison.OrdinalIgnoreCase))
-        {
-            builder.InitialCatalog = $"CP6_R2_TEST_{Guid.NewGuid():N}";
-            _ownsDatabase = true;
-        }
-        ConnectionString = builder.ConnectionString;
         await using var db = Create(Guid.NewGuid());
+        db.Database.SetCommandTimeout(180);
+        var available = db.Database.GetMigrations().ToArray();
+        var before = (await db.Database.GetAppliedMigrationsAsync()).ToArray();
+        Require(available.Length > 0 && before.SequenceEqual(available.Take(before.Length)),
+            "WMS_REQUIRED_DATABASE_HISTORY_INVALID");
         await db.Database.MigrateAsync();
+        Require(available.SequenceEqual(await db.Database.GetAppliedMigrationsAsync())
+            && !(await db.Database.GetPendingMigrationsAsync()).Any(), "WMS_REQUIRED_DATABASE_MIGRATIONS_INCOMPLETE");
     }
 
     public CP6Context Create(Guid tenantId, params IInterceptor[] interceptors)
     {
-        if (string.IsNullOrWhiteSpace(ConnectionString))
-        {
-            if (_usesTaskOwnedDatabase)
-                throw new InvalidOperationException("WMS_REQUIRED_DATABASE_NOT_INITIALIZED");
-            throw SkipException.ForSkip("SQL Server integration connection is not configured.");
-        }
-        if (_usesTaskOwnedDatabase)
-        {
-            var profile = DatabaseMigrationProfile.For(_database!, DatabaseContextKind.Core);
-            var ownedOptions = DatabaseContextOptions.Configure(new DbContextOptionsBuilder<CP6Context>(), _database!,
-                ConnectionString, profile.MigrationsAssembly, profile.HistoryTable, profile.HistorySchema);
-            ownedOptions.AddInterceptors(interceptors);
-            var owned = new CP6Context(ownedOptions.Options, new TenantContext { CurrentTenantId = tenantId });
-            owned.Database.SetCommandTimeout(60);
-            return owned;
-        }
-        var options = new DbContextOptionsBuilder<CP6Context>()
-            .UseSqlServer(ConnectionString, sql => sql.CommandTimeout(60))
-            .AddInterceptors(interceptors)
-            .Options;
-        return new CP6Context(options, new TenantContext { CurrentTenantId = tenantId });
+        Require(!string.IsNullOrWhiteSpace(ConnectionString), "WMS_REQUIRED_DATABASE_NOT_INITIALIZED");
+        var profile = DatabaseMigrationProfile.For(_database, DatabaseContextKind.Core);
+        var options = DatabaseContextOptions.Configure(new DbContextOptionsBuilder<CP6Context>(), _database,
+            ConnectionString, profile.MigrationsAssembly, profile.HistoryTable, profile.HistorySchema);
+        options.AddInterceptors(interceptors);
+        var db = new CP6Context(options.Options, new TenantContext { CurrentTenantId = tenantId });
+        db.Database.SetCommandTimeout(60);
+        return db;
     }
 
-    public async Task DisposeAsync()
-    {
-        if (_usesTaskOwnedDatabase || !_ownsDatabase || string.IsNullOrWhiteSpace(ConnectionString)) return;
-        await using var db = Create(Guid.NewGuid());
-        await db.Database.EnsureDeletedAsync();
-    }
+    public Task DisposeAsync() => Task.CompletedTask;
 
-    private string ValidateTaskOwnedConnection(string supplied, string owner)
+    private static async Task<string> VerifyWp4Async(string supplied, string owner)
     {
-        const string namePattern = "\\ACP6Compat_WP4_[0-9]{8}_[a-f0-9]{8}\\z";
+        NpgsqlConnectionStringBuilder pg;
         try
         {
-            if (_database!.Provider == DatabaseProvider.PostgreSql)
-            {
-                var pg = new NpgsqlConnectionStringBuilder(supplied);
-                Require(pg.Host is "localhost" or "127.0.0.1" or "::1", "WMS_WP4_DATABASE_REQUIRES_LOOPBACK");
-                Require(Regex.IsMatch(pg.Database ?? "", namePattern)
-                    && pg.Database!.EndsWith("_" + owner[..8], StringComparison.Ordinal), "WMS_WP4_DATABASE_NAME_INVALID");
-                pg.IncludeErrorDetail = false;
-                pg.ApplicationName = "CP6Compat.WP4.WmsTests";
-                pg.Timeout = 15;
-                pg.CommandTimeout = 60;
-                return pg.ConnectionString;
-            }
-
-            var sql = new SqlConnectionStringBuilder(supplied);
-            var source = sql.DataSource.StartsWith("tcp:", StringComparison.OrdinalIgnoreCase) ? sql.DataSource[4..] : sql.DataSource;
-            var host = source.Split('\\', ',')[0];
-            Require(host is "localhost" or "127.0.0.1" or "::1" or "[::1]" or "." or "(local)",
-                "WMS_WP4_DATABASE_REQUIRES_LOOPBACK");
-            Require(Regex.IsMatch(sql.InitialCatalog, namePattern)
-                && sql.InitialCatalog.EndsWith("_" + owner[..8], StringComparison.Ordinal)
-                && string.IsNullOrEmpty(sql.AttachDBFilename), "WMS_WP4_DATABASE_NAME_INVALID");
-            Require(!sql.MultipleActiveResultSets, "WMS_WP4_DATABASE_REQUIRES_MARS_DISABLED");
-            sql.ApplicationName = "CP6Compat.WP4.WmsTests";
-            sql.ConnectTimeout = 15;
-            sql.CommandTimeout = 60;
-            return sql.ConnectionString;
+            pg = new NpgsqlConnectionStringBuilder(supplied);
         }
         catch (ArgumentException)
         {
             throw new InvalidOperationException("WMS_REQUIRED_DATABASE_CONNECTION_INVALID");
         }
-    }
-
-    private async Task VerifyTaskOwnerAsync(string owner)
-    {
-        if (ownedDatabase is not null)
-        {
-            await ownedDatabase.VerifyAsync();
-            return;
-        }
-        await using var connection = new DatabaseConnectionFactory(_database!).Create(ConnectionString);
+        Require(pg.Host is "localhost" or "127.0.0.1" or "::1", "WMS_WP4_DATABASE_REQUIRES_LOOPBACK");
+        Require(Regex.IsMatch(pg.Database ?? "", "\\ACP6Compat_WP4_[0-9]{8}_[a-f0-9]{8}\\z")
+            && pg.Database!.EndsWith("_" + owner[..8], StringComparison.Ordinal), "WMS_WP4_DATABASE_NAME_INVALID");
+        pg.IncludeErrorDetail = false;
+        pg.ApplicationName = "CP6Compat.WP4.WmsTests";
+        pg.Timeout = 15;
+        pg.CommandTimeout = 60;
+        await using var connection = new NpgsqlConnection(pg.ConnectionString);
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandTimeout = 30;
-        var isPostgreSql = _database!.Provider == DatabaseProvider.PostgreSql;
-        command.CommandText = isPostgreSql
-            ? "SELECT shobj_description(oid,'pg_database') FROM pg_database WHERE datname=current_database()"
-            : "SELECT CONVERT(nvarchar(200),value) FROM sys.extended_properties WHERE class=0 AND name=N'CP6CompatOwner' AND EXISTS(SELECT 1 FROM sys.extended_properties WHERE class=0 AND name=N'CP6CompatTask' AND CONVERT(nvarchar(200),value)=N'DB-COMPAT-01-WP4')";
+        command.CommandText = "SELECT shobj_description(oid,'pg_database') FROM pg_database WHERE datname=current_database()";
         var actual = await command.ExecuteScalarAsync() as string;
-        Require(actual == (isPostgreSql ? TaskName + ":" + owner : owner), "WMS_WP4_DATABASE_OWNER_MISMATCH");
+        Require(actual == TaskName + ":" + owner, "WMS_WP4_DATABASE_OWNER_MISMATCH");
+        return pg.ConnectionString;
     }
 
     private static void Require(bool condition, string code)
@@ -466,8 +396,7 @@ public sealed partial class WmsProductionSqlServerTests(WmsProductionSqlFixture 
             TrackingMode = ProductTrackingMode.Serial,
         });
         await db.SaveChangesAsync();
-        var stock = new StockMovementService(db, new WmsSequenceService(db));
-        var service = new SerialInventoryService(db, stock);
+        var (service, _) = await SerialServices(db, tenant);
         var receive = SerialLifecycle(
             "RECEIVE", "SER-100", ["S-001", "S-002"], to: "A-01");
 
@@ -478,7 +407,7 @@ public sealed partial class WmsProductionSqlServerTests(WmsProductionSqlFixture 
         Assert.Equal(2, replay.SerialCount);
         Assert.Equal(2, await db.StockSerials.CountAsync());
         Assert.Equal(2, await db.StockSerialTransactions.CountAsync());
-        Assert.Equal(2m, (await db.Stocks.SingleAsync(x => x.LocationCd == "A-01")).PhysicalQty);
+        Assert.Equal(2m, (await db.Stocks.AsNoTracking().SingleAsync(x => x.LocationCd == "A-01")).PhysicalQty);
         await Assert.ThrowsAsync<MobileTaskConflictException>(() =>
             service.PostAsync(SerialLifecycle(
                 "RECEIVE", "SER-100", ["S-001"], to: "A-01"), "operator"));
@@ -546,9 +475,7 @@ public sealed partial class WmsProductionSqlServerTests(WmsProductionSqlFixture 
             AvailableQty = 2,
         });
         await db.SaveChangesAsync();
-        var service = new SerialInventoryService(
-            db,
-            new StockMovementService(db, new WmsSequenceService(db)));
+        var (service, _) = await SerialServices(db, tenant);
         var exact = new EnableSerialTrackingRequest
         {
             OperationId = Guid.NewGuid(),
@@ -566,8 +493,10 @@ public sealed partial class WmsProductionSqlServerTests(WmsProductionSqlFixture 
         Assert.Equal("WM-R2B-DISABLED", disabled.Code);
         Assert.Empty(await db.StockSerials.ToListAsync());
 
+        db.Attach(feature);
         feature.SerialLpnEnabled = true;
         await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
         var mismatch = await Assert.ThrowsAsync<MobileTaskConflictException>(
             () => service.EnableTrackingAsync(new EnableSerialTrackingRequest
             {
@@ -732,9 +661,7 @@ public sealed partial class WmsProductionSqlServerTests(WmsProductionSqlFixture 
                 AvailableQty = 1,
             });
         await db.SaveChangesAsync();
-        var service = new SerialInventoryService(
-            db,
-            new StockMovementService(db, new WmsSequenceService(db)));
+        var (service, _) = await SerialServices(db, tenant);
         var request = new EnableSerialTrackingRequest
         {
             OperationId = Guid.NewGuid(),
@@ -773,6 +700,7 @@ public sealed partial class WmsProductionSqlServerTests(WmsProductionSqlFixture 
         await db.SaveChangesAsync();
 
         request.OperationId = Guid.NewGuid();
+        db.ChangeTracker.Clear();
         request.ExistingSerials =
         [
             ExistingSerial("SAFE-001"),
@@ -803,16 +731,12 @@ public sealed partial class WmsProductionSqlServerTests(WmsProductionSqlFixture 
                 TrackingMode = ProductTrackingMode.Serial,
             });
         await db.SaveChangesAsync();
-        var stock = new StockMovementService(db, new WmsSequenceService(db));
-        var serials = new SerialInventoryService(db, stock);
+        var (serials, service) = await SerialServices(db, tenant);
         await serials.PostAsync(SerialLifecycle(
             "RECEIVE", "SER-A", ["DUP-001"], to: "A-01"), "receiver");
         await serials.PostAsync(SerialLifecycle(
             "RECEIVE", "SER-B", ["DUP-001"], to: "A-01"), "receiver");
 
-        var service = new LpnService(
-            db,
-            stock);
         var root = await service.CreateAsync(Lpn("PALLET-1", "PALLET"), "supervisor");
         var child = await service.CreateAsync(Lpn("BOX-1", "BOX"), "supervisor");
         child = await service.PackAsync(child.LpnNo, new PackLpnRequest
@@ -897,6 +821,7 @@ public sealed partial class WmsProductionSqlServerTests(WmsProductionSqlFixture 
             x.TxnType == "LPN_MOVE" && x.ProductCd == "SER-A").ToListAsync());
         Assert.Empty(await db.StockSerialTransactions.Where(x =>
             x.TxnType == "LPN_MOVE" && x.ProductCd == "SER-B").ToListAsync());
+        db.ChangeTracker.Clear();
 
         child = await service.GetOneAsync(child.LpnNo)
                 ?? throw new XunitException("Child LPN disappeared after move.");
@@ -957,6 +882,59 @@ public sealed partial class WmsProductionSqlServerTests(WmsProductionSqlFixture 
             return (task, null);
         }
         catch (Exception ex) { return (null, ex); }
+    }
+
+    private static async Task<(SerialInventoryService Serials, LpnService Units)> SerialServices(CP6Context db, Guid tenant)
+    {
+        var actor = Guid.NewGuid();
+        await SeedAuthorityAsync(db, tenant, actor, labels: false);
+        var owner = WarehouseOwner(db, actor);
+        var stock = new StockMovementService(db, new WmsSequenceService(db), owner: owner);
+        return (new SerialInventoryService(db, stock, owner), new LpnService(db, stock, owner));
+    }
+
+    private static async Task SeedAuthorityAsync(CP6Context db, Guid tenant, Guid actor, bool labels)
+    {
+        // 使用服务层的实际授权目录、角色和仓库范围，写入口要求干净的工作单元。
+        db.ChangeTracker.Clear();
+        db.Sys_Tenants.Add(new() { Id = tenant, TenantCode = tenant.ToString("N"), TenantName = "WMS" });
+        db.Sys_Roles.Add(new() { RoleId = 72, RoleName = "WMS" });
+        db.Sys_Users.Add(new() { Id = actor, UserName = "operator", RoleId = 72, Enable = true });
+        db.WmsRoleScopes.Add(new() { RoleId = 72, WarehouseCd = "W01" });
+        (int Id, string Resource, string[] Actions)[] grants = labels
+            ? [(461, "wms-mobile", ["label-manage", "label-print"])]
+            : [(461, "wms-mobile", ["serial-manage", "lpn-manage"]), (403, "wms-stock", ["adjust", "move"])];
+        foreach (var (id, resource, actions) in grants)
+        {
+            var menu = await db.Sys_Menus.SingleOrDefaultAsync(x => x.MenuId == id);
+            if (menu == null) db.Sys_Menus.Add(new() { MenuId = id, MenuKey = resource, MenuName = resource });
+            else Assert.Equal(resource, menu.MenuKey);
+            foreach (var action in actions)
+            {
+                if (!await db.Sys_MenuActions.AnyAsync(a => a.MenuId == id && a.ActionCode == action))
+                    db.Sys_MenuActions.Add(new() { MenuId = id, ActionCode = action, ActionName = action });
+                db.Sys_RoleActions.Add(new() { RoleId = 72, MenuId = id, ActionCode = action });
+            }
+            db.Sys_RoleDataScopes.Add(new() { RoleId = 72, ResourceKey = resource, ScopeType = 5 });
+        }
+        if (!labels)
+            db.Sys_RoleFieldPerms.Add(new() { RoleId = 72, ResourceKey = "wms-stock", FieldName = "UnitPrice", Access = 1 });
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+    }
+
+    private static OperationsOwnerV1 WarehouseOwner(CP6Context db, Guid actor)
+    {
+        var catalog = new AuthorizationCatalogStoreV1();
+        foreach (var resource in new[] { "wms-mobile", "wms-stock" })
+            catalog.RegisterScope(resource, resource, [1, 2, 3, 4, 5], 1);
+        catalog.RegisterFields("wms-mobile", [new("AssignedTo", "执行人"), new("ExceptionDescription", "异常"),
+            new("Instruction", "指令"), new("Remarks", "备注")]);
+        catalog.RegisterFields("wms-stock", [new("UnitPrice", "单价")]);
+        catalog.Seal();
+        var http = new DefaultHttpContext { User = CurrentPermissionContextTests.Principal(actor, db.CurrentTenantId) };
+        return new OperationsOwnerV1(db, Mock.Of<IHttpContextAccessor>(x => x.HttpContext == http),
+            _ => Task.FromResult(actor), catalog.Capture);
     }
 
     private static MobileTaskV2Service MoveService(CP6Context db)

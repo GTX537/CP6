@@ -25,6 +25,7 @@ TEXT_EXTENSIONS = {
     ".vue",
 }
 BASELINE_SPACE_PREFIXES = (
+    "CP6.Persistence.PostgreSql/Migrations/Space/",
     "CP6.Core/Migrations/",
     "CP6.Core/Services/Integration/",
     "CP6.Core/Services/Space/",

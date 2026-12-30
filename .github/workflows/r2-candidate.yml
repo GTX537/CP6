@@ -154,20 +154,19 @@ jobs:
   sql-integration:
     runs-on: ubuntu-latest
     services:
-      sqlserver:
-        image: mcr.microsoft.com/mssql/server:2022-latest
+      postgres:
+        image: postgres:18.7
         env:
-          ACCEPT_EULA: Y
-          MSSQL_SA_PASSWORD: CP6_Test_Strong_Passw0rd!
+          # 仅在临时 runner 的环回端口提供测试服务。
+          POSTGRES_HOST_AUTH_METHOD: trust
         ports:
-          - 1433:1433
+          - "127.0.0.1:55952:5432"
         options: >-
-          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'CP6_Test_Strong_Passw0rd!' -C -Q 'SELECT 1' || exit 1"
+          --health-cmd "pg_isready -U postgres -d postgres"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 20
     env:
-      CP6_TEST_SQLSERVER: Server=localhost,1433;Database=master;User Id=sa;Password=CP6_Test_Strong_Passw0rd!;TrustServerCertificate=True
       NuGetPackageSourceCredentials_github: Username=${{ github.actor }};Password=${{ secrets.GITHUB_TOKEN }};ValidAuthenticationTypes=Basic
     steps:
       - uses: actions/checkout@v4
@@ -175,12 +174,10 @@ jobs:
         with:
           global-json-file: global.json
       - run: dotnet restore CP6.Tests/CP6.Tests.csproj --locked-mode
-      - name: Run SQL Server production integration tests
-        run: >-
-          dotnet test CP6.Tests/CP6.Tests.csproj -c Release --no-restore
-          --filter FullyQualifiedName~WmsProductionSqlServerTests
-          --logger "trx;LogFileName=wms-sql.trx"
-          --results-directory evidence/sql
+      - run: dotnet build CP6.Tests/CP6.Tests.csproj -c Release --no-restore /m:2
+      - name: 在 PostgreSQL 上验证 WMS 生产事务
+        shell: pwsh
+        run: ./scripts/Invoke-WmsPostgreSql.ps1 -Suite Wms -Port 55952
       - uses: actions/upload-artifact@v4
         with:
           name: sql-evidence
@@ -356,7 +353,7 @@ jobs:
           $initZip = Join-Path $env:RUNNER_TEMP "cp6-db-init.zip"
           Compress-Archive -Path (Join-Path $initDir "*") -DestinationPath $initZip
           $images = Get-Content evidence/images/image-metadata.json | ConvertFrom-Json
-          $latestMigration = Get-ChildItem CP6.Core/Migrations -File -Filter "*.cs" |
+          $latestMigration = Get-ChildItem CP6.Persistence.PostgreSql/Migrations/Core -File -Filter "*.cs" |
             Where-Object { $_.Name -match '^\d{14}_.+\.cs$' -and $_.Name -notmatch '\.Designer\.cs$' } |
             Sort-Object Name | Select-Object -Last 1 -ExpandProperty BaseName
           $evidenceRoot = "s3://${{ vars.R2_EVIDENCE_BUCKET }}/${{ vars.R2_EVIDENCE_PREFIX }}/v$env:VERSION"

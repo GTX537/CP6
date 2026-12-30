@@ -187,13 +187,19 @@ public sealed partial class SpacePublicationParticipant
     {
         var address = await DeliveryAddressFor(delivery).SingleOrDefaultAsync(ct);
         if (address == null || address.Version != version) throw Hidden();
+        return await ReadDeliveryHeadAsync(site, model, version, delivery, address, ct) ?? throw Hidden();
+    }
+
+    private async Task<PublicationDeliveryResult?> ReadDeliveryHeadAsync(Guid site, Guid model, Guid version,
+        Guid delivery, DeliveryAddress address, CancellationToken ct)
+    {
         await RequireDeliveryHistoryAsync(site, model, version, address.Publication, address.Target, ct);
         var attempt = await Attempts().Where(x => x.Delivery == delivery && x.Committed)
             .OrderByDescending(x => x.Revision).FirstOrDefaultAsync(ct);
         if (attempt == null)
         {
             if ((await SlotAsync(delivery, ct))?.Committed == true) throw Unavailable();
-            throw Hidden();
+            return null;
         }
         if (attempt.Publication != address.Publication || attempt.Target != address.Target) throw Unavailable();
         return await CurrentTransportAsync(await RecoverDeliveryAsync(site, model, version, attempt, ct), ct);

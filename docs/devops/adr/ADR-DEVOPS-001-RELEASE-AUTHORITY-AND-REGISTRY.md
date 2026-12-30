@@ -81,7 +81,7 @@ Azure 影子验证分为三步，任何一步都不改变候选：
 | Tag 指向当前 main | candidate source gate | 读取并比对完整 SHA | 必须实现 |
 | annotated freeze metadata | URI/hash/spec 写入 Tag | 逐字段与逐 hash 验证 | 必须实现 |
 | 源码/客户端/Web 门禁 | R2 source gate | 引用权威报告，不重复宣称 | 只读 |
-| SQL Server 集成 | `WmsProductionSqlServerTests` | 验证 TRX 证据哈希 | 只读 |
+| PostgreSQL 18.7 集成 | `WmsProductionSqlServerTests`（保留历史类名） | 验证 TRX 证据哈希 | 只读 |
 | WMS E2E | candidate source gate | 验证 source report 引用 | 只读 |
 | 一次构建 | Buildx images job | 严禁 Azure Build | 已决策 |
 | 版本/SHA 注入 | Docker build args | 核对运行身份字段和 manifest | 必须实现 |

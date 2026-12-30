@@ -11,7 +11,7 @@ public sealed class SpaceAiDefaultRegistrationTests
     {
         var services = new ServiceCollection();
         services.AddSpaceDesignV1Persistence(
-            "Server=(localdb)\\mssqllocaldb;Database=cp6-space-ai-test;");
+            "Host=localhost;Database=unused;Username=fixture");
         services.AddScoped<ISpaceExecutionContext>(_ =>
             new TestExecutionContext(
                 Guid.Parse("11111111-1111-1111-1111-111111111111"),

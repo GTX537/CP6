@@ -21,7 +21,7 @@ public sealed class DatabaseConnectionFactory(DatabaseOptions database)
             {
                 DatabaseProvider.SqlServer => new SqlConnection(connectionString),
                 DatabaseProvider.PostgreSql => new NpgsqlConnection(PostgreSqlConnectionString(connectionString)),
-                _ => throw new InvalidOperationException("Database:Provider must be SqlServer or PostgreSql.")
+                _ => throw new InvalidOperationException(DatabaseOptions.InvalidProviderMessage)
             };
         }
         catch (Exception exception) when (exception is ArgumentException or FormatException)
