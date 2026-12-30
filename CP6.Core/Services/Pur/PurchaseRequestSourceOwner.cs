@@ -46,6 +46,7 @@ public sealed partial class PurchaseRequestSourceOwner(CP6Context db, Operations
         internal string Environment => environment;
         internal Grant[] Grants => grants;
         internal DateTimeOffset Expires { get; private set; } = expires;
+        internal Action<DateTimeOffset>? FinalCheck { get; set; }
         internal void RequireUntil(DateTimeOffset deadline) { if (deadline < Expires) Expires = deadline; }
     }
     private sealed record Option(Guid Id, string Item, string Uom, string Purpose, string Technical, string Estimate, string? Supplier,
@@ -78,6 +79,12 @@ public sealed partial class PurchaseRequestSourceOwner(CP6Context db, Operations
                 var result = await work(access, ct);
                 if (caller == null && await authority.CurrentSubjectAsync(ct) != access.Actor.UserId) throw Error("REAUTH_REQUIRED", 401);
                 Need(access.Expires > clock.GetUtcNow(), "NOT_AUTHORIZED", 403);
+                if (access.FinalCheck != null)
+                {
+                    var now = await db.Database.SqlQueryRaw<DateTimeOffset>("""SELECT clock_timestamp() AS "Value" """).SingleAsync(ct);
+                    Need(access.Expires > now, "NOT_AUTHORIZED", 403);
+                    access.FinalCheck(now);
+                }
                 ct.ThrowIfCancellationRequested();
                 committing = true;
                 await tx.CommitAsync(ct);
@@ -215,10 +222,10 @@ public sealed partial class PurchaseRequestSourceOwner(CP6Context db, Operations
         Element(new { convertRequestId = key, outcome = "NOT_OBSERVED", replayed = false, queryRef,
             observedAt = Now(clock.GetUtcNow()), provesNoEffect = false });
 
-    private JsonElement Missing(Guid key, bool plan) => plan
+    private JsonElement Missing(Guid key, bool plan, Guid? target = null) => plan
         ? PlanNotObserved(key, Query(key, true))
         : Element(new { commandId = key, outcome = "NOT_OBSERVED", replayed = false, effect = "NONE_OBSERVED", resource = (object?)null,
-            errorCode = "NOT_OBSERVED", recordedAt = Now(clock.GetUtcNow()), queryRef = Query(key, false), provesNoEffect = false });
+            errorCode = "NOT_OBSERVED", recordedAt = Now(clock.GetUtcNow()), queryRef = ChangeQuery(key,target), provesNoEffect = false });
 
     internal Task<JsonElement> ByCommand(Guid key, PrPlanningCaller? caller, CancellationToken ct,
         string? legalEntityKey = null, string? siteKey = null) => Run(caller, false, async (a, t) =>

@@ -213,6 +213,7 @@ public sealed partial class PurchaseRequestSourceOwner
         return readable;
     }
 
+    private sealed record RevisionAuthor(DateTimeOffset Created, Guid Creator);
     internal Task<JsonElement> ReadDraft(Guid pr, PrPlanningCaller? caller, CancellationToken ct) => Run(caller,false,async (a,t) =>
     {
         var h = await ReadHead(pr,t);
@@ -224,12 +225,16 @@ public sealed partial class PurchaseRequestSourceOwner
             revision.Remove("scope");
             revision["prNo"] = Element(h.Number);
             revision["contentDigest"] = Element(Digest(h.Body));
-            revision["predecessorRevision"] = Element((string?)null);
+            revision["predecessorRevision"] = Element(h.Revision == 1 ? null : Sequence(h.Revision-1));
             revision["sourceKind"] = Element(h.Kind);
-            revision["createdAt"] = Element(Now(h.Created));
-            revision["createdBy"] = Element(h.Creator);
+            var author = h.Revision == 1 ? null : await db.Database.SqlQuery<RevisionAuthor>($"""
+                SELECT recorded_at AS "Created",subject AS "Creator" FROM cp6_main_owner_v1.pr_changes
+                WHERE tenant_id={Tenant} AND pr_id={pr} AND revision={h.Revision} AND kind='REVISE'
+                """).SingleOrDefaultAsync(t);
+            revision["createdAt"] = Element(Now(author?.Created ?? h.Created));
+            revision["createdBy"] = Element(author?.Creator ?? h.Creator);
             return Element(new { prId = pr, prNo = h.Number, businessRevision = h.Revision.ToString(),
-                rowVersion = "AAAAAAAAAAE=", documentState = h.State, approval = h.Approval, conversion = "NOT_STARTED",
+                rowVersion = RowVersion(pr,(await Control(pr,t)).Version), documentState = h.State, approval = h.Approval, conversion = "NOT_STARTED",
                 revision = new { kind = "VALUE", value = revision }, actions = Array.Empty<object>(),
                 redactedFields = Array.Empty<string>(), asOf = Now(clock.GetUtcNow()) });
         }

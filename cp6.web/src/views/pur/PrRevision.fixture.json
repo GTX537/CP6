@@ -1,0 +1,279 @@
+{
+  "before": {
+    "businessRevision": "1",
+    "departmentRef": null,
+    "legalEntityKey": "JP-A",
+    "lines": [
+      {
+        "estimate": {
+          "kind": "UNKNOWN",
+          "reasonCode": "PLAN_ESTIMATE_NOT_PROVIDED"
+        },
+        "itemKey": "轴承",
+        "lineNo": 1,
+        "lineState": "ACTIVE",
+        "lineageRefs": [],
+        "prLineId": "d6b57f49-ef49-4a8e-b5c0-733ec7465b7a",
+        "purpose": "PURCHASE",
+        "quantity": "3.00000000",
+        "requiredDate": "2026-12-15",
+        "requiredDateConstraint": "REQUESTED",
+        "sourceShares": [
+          {
+            "canonicalQuantity": "3.00000000",
+            "canonicalUom": "EA",
+            "conversionAlgorithm": "EXACT_RATIONAL_V1",
+            "conversionDenominator": "1",
+            "conversionEvidenceRef": {
+              "id": "ca9a7cab-8a2b-4725-8332-bcf437a25291",
+              "owner": "Main Procurement Policy",
+              "version": "v1"
+            },
+            "conversionNumerator": "1",
+            "generation": "1",
+            "grantRef": {
+              "id": "280ed483-64de-41ac-942f-07ec4a71b924",
+              "owner": "Main Procurement",
+              "version": "1"
+            },
+            "provenance": {
+              "authorizationScopeId": "b03f23ba-e383-49d3-8988-26f74cc35eb1",
+              "owner": "Main Procurement",
+              "sourceId": "ef7a6641-55e1-411b-9faf-ea7c356b3444",
+              "sourceKind": "MANUAL",
+              "sourceLineId": "人工材料义务-1"
+            },
+            "quantity": "3.00000000",
+            "rootKey": "ef7a6641-55e1-411b-9faf-ea7c356b3444",
+            "rootOwner": "Main Procurement",
+            "sourceBusinessVersion": "1",
+            "sourceUom": "EA",
+            "technicalBasis": {
+              "evidenceRef": {
+                "id": "专业依据",
+                "owner": "PLM",
+                "version": "v3"
+              },
+              "itemKey": "轴承",
+              "purpose": "PURCHASE",
+              "result": "APPLICABLE",
+              "revisionRef": {
+                "id": "轴承",
+                "owner": "ITEM",
+                "version": "A"
+              },
+              "siteKey": "BPA"
+            }
+          }
+        ],
+        "suggestedSupplierRef": null,
+        "technicalBasis": {
+          "evidenceRef": {
+            "id": "专业依据",
+            "owner": "PLM",
+            "version": "v3"
+          },
+          "itemKey": "轴承",
+          "purpose": "PURCHASE",
+          "result": "APPLICABLE",
+          "revisionRef": {
+            "id": "轴承",
+            "owner": "ITEM",
+            "version": "A"
+          },
+          "siteKey": "BPA"
+        },
+        "uomCode": "EA"
+      },
+      {
+        "estimate": {
+          "kind": "UNKNOWN",
+          "reasonCode": "PLAN_ESTIMATE_NOT_PROVIDED"
+        },
+        "itemKey": "轴承",
+        "lineNo": 2,
+        "lineState": "ACTIVE",
+        "lineageRefs": [],
+        "prLineId": "66db2a59-8188-4bf2-ab4a-4687f3468ac9",
+        "purpose": "PURCHASE",
+        "quantity": "3.00000000",
+        "requiredDate": "2026-12-15",
+        "requiredDateConstraint": "REQUESTED",
+        "sourceShares": [
+          {
+            "canonicalQuantity": "3.00000000",
+            "canonicalUom": "EA",
+            "conversionAlgorithm": "EXACT_RATIONAL_V1",
+            "conversionDenominator": "1",
+            "conversionEvidenceRef": {
+              "id": "ca9a7cab-8a2b-4725-8332-bcf437a25291",
+              "owner": "Main Procurement Policy",
+              "version": "v1"
+            },
+            "conversionNumerator": "1",
+            "generation": "1",
+            "grantRef": {
+              "id": "156a38f1-3a86-49fb-b05c-f23180454762",
+              "owner": "Main Procurement",
+              "version": "1"
+            },
+            "provenance": {
+              "authorizationScopeId": "b03f23ba-e383-49d3-8988-26f74cc35eb1",
+              "owner": "Main Procurement",
+              "sourceId": "5077448e-2162-474d-abbf-df2e0603baf3",
+              "sourceKind": "MANUAL",
+              "sourceLineId": "人工材料义务-2"
+            },
+            "quantity": "3.00000000",
+            "rootKey": "5077448e-2162-474d-abbf-df2e0603baf3",
+            "rootOwner": "Main Procurement",
+            "sourceBusinessVersion": "1",
+            "sourceUom": "EA",
+            "technicalBasis": {
+              "evidenceRef": {
+                "id": "专业依据",
+                "owner": "PLM",
+                "version": "v3"
+              },
+              "itemKey": "轴承",
+              "purpose": "PURCHASE",
+              "result": "APPLICABLE",
+              "revisionRef": {
+                "id": "轴承",
+                "owner": "ITEM",
+                "version": "A"
+              },
+              "siteKey": "BPA"
+            }
+          }
+        ],
+        "suggestedSupplierRef": null,
+        "technicalBasis": {
+          "evidenceRef": {
+            "id": "专业依据",
+            "owner": "PLM",
+            "version": "v3"
+          },
+          "itemKey": "轴承",
+          "purpose": "PURCHASE",
+          "result": "APPLICABLE",
+          "revisionRef": {
+            "id": "轴承",
+            "owner": "ITEM",
+            "version": "A"
+          },
+          "siteKey": "BPA"
+        },
+        "uomCode": "EA"
+      }
+    ],
+    "prId": "3d9c81f6-6d9e-488e-97eb-d0a985138f4d",
+    "remarks": null,
+    "requestDate": "2026-12-01",
+    "requesterRef": null,
+    "scope": {
+      "environmentId": "SIMULATED",
+      "tenantId": "8408031e-4a2e-4064-bf64-68670e9d73c5"
+    },
+    "siteKey": "BPA",
+    "prNo": "PR3-20261201-0001",
+    "sourceKind": "MANUAL",
+    "contentDigest": {
+      "algorithm": "sha256",
+      "canonicalizationVersion": "PUR-PR-JCS-1",
+      "value": "20ba01134ff8cd7337e476860980df4086cfe607e47b3c95a8c586506331728c"
+    },
+    "predecessorRevision": null,
+    "createdAt": "2026-12-30T04:50:28.144Z",
+    "createdBy": "e42cbd2d-5338-46c2-9929-242e8fd4734b",
+    "canonicalBytesBase64": "eyJidXNpbmVzc1JldmlzaW9uIjoiMSIsImRlcGFydG1lbnRSZWYiOm51bGwsImxlZ2FsRW50aXR5S2V5IjoiSlAtQSIsImxpbmVzIjpbeyJlc3RpbWF0ZSI6eyJraW5kIjoiVU5LTk9XTiIsInJlYXNvbkNvZGUiOiJQTEFOX0VTVElNQVRFX05PVF9QUk9WSURFRCJ9LCJpdGVtS2V5Ijoi6L205om/IiwibGluZU5vIjoxLCJsaW5lU3RhdGUiOiJBQ1RJVkUiLCJsaW5lYWdlUmVmcyI6W10sInByTGluZUlkIjoiZDZiNTdmNDktZWY0OS00YThlLWI1YzAtNzMzZWM3NDY1YjdhIiwicHVycG9zZSI6IlBVUkNIQVNFIiwicXVhbnRpdHkiOiIzLjAwMDAwMDAwIiwicmVxdWlyZWREYXRlIjoiMjAyNi0xMi0xNSIsInJlcXVpcmVkRGF0ZUNvbnN0cmFpbnQiOiJSRVFVRVNURUQiLCJzb3VyY2VTaGFyZXMiOlt7ImNhbm9uaWNhbFF1YW50aXR5IjoiMy4wMDAwMDAwMCIsImNhbm9uaWNhbFVvbSI6IkVBIiwiY29udmVyc2lvbkFsZ29yaXRobSI6IkVYQUNUX1JBVElPTkFMX1YxIiwiY29udmVyc2lvbkRlbm9taW5hdG9yIjoiMSIsImNvbnZlcnNpb25FdmlkZW5jZVJlZiI6eyJpZCI6ImNhOWE3Y2FiLThhMmItNDcyNS04MzMyLWJjZjQzN2EyNTI5MSIsIm93bmVyIjoiTWFpbiBQcm9jdXJlbWVudCBQb2xpY3kiLCJ2ZXJzaW9uIjoidjEifSwiY29udmVyc2lvbk51bWVyYXRvciI6IjEiLCJnZW5lcmF0aW9uIjoiMSIsImdyYW50UmVmIjp7ImlkIjoiMjgwZWQ0ODMtNjRkZS00MWFjLTk0MmYtMDdlYzRhNzFiOTI0Iiwib3duZXIiOiJNYWluIFByb2N1cmVtZW50IiwidmVyc2lvbiI6IjEifSwicHJvdmVuYW5jZSI6eyJhdXRob3JpemF0aW9uU2NvcGVJZCI6ImIwM2YyM2JhLWUzODMtNDlkMy04OTg4LTI2Zjc0Y2MzNWViMSIsIm93bmVyIjoiTWFpbiBQcm9jdXJlbWVudCIsInNvdXJjZUlkIjoiZWY3YTY2NDEtNTVlMS00MTFiLTlmYWYtZWE3YzM1NmIzNDQ0Iiwic291cmNlS2luZCI6Ik1BTlVBTCIsInNvdXJjZUxpbmVJZCI6IuS6uuW3peadkOaWmeS5ieWKoS0xIn0sInF1YW50aXR5IjoiMy4wMDAwMDAwMCIsInJvb3RLZXkiOiJlZjdhNjY0MS01NWUxLTQxMWItOWZhZi1lYTdjMzU2YjM0NDQiLCJyb290T3duZXIiOiJNYWluIFByb2N1cmVtZW50Iiwic291cmNlQnVzaW5lc3NWZXJzaW9uIjoiMSIsInNvdXJjZVVvbSI6IkVBIiwidGVjaG5pY2FsQmFzaXMiOnsiZXZpZGVuY2VSZWYiOnsiaWQiOiLkuJPkuJrkvp3mja4iLCJvd25lciI6IlBMTSIsInZlcnNpb24iOiJ2MyJ9LCJpdGVtS2V5Ijoi6L205om/IiwicHVycG9zZSI6IlBVUkNIQVNFIiwicmVzdWx0IjoiQVBQTElDQUJMRSIsInJldmlzaW9uUmVmIjp7ImlkIjoi6L205om/Iiwib3duZXIiOiJJVEVNIiwidmVyc2lvbiI6IkEifSwic2l0ZUtleSI6IkJQQSJ9fV0sInN1Z2dlc3RlZFN1cHBsaWVyUmVmIjpudWxsLCJ0ZWNobmljYWxCYXNpcyI6eyJldmlkZW5jZVJlZiI6eyJpZCI6IuS4k+S4muS+neaNriIsIm93bmVyIjoiUExNIiwidmVyc2lvbiI6InYzIn0sIml0ZW1LZXkiOiLovbTmib8iLCJwdXJwb3NlIjoiUFVSQ0hBU0UiLCJyZXN1bHQiOiJBUFBMSUNBQkxFIiwicmV2aXNpb25SZWYiOnsiaWQiOiLovbTmib8iLCJvd25lciI6IklURU0iLCJ2ZXJzaW9uIjoiQSJ9LCJzaXRlS2V5IjoiQlBBIn0sInVvbUNvZGUiOiJFQSJ9LHsiZXN0aW1hdGUiOnsia2luZCI6IlVOS05PV04iLCJyZWFzb25Db2RlIjoiUExBTl9FU1RJTUFURV9OT1RfUFJPVklERUQifSwiaXRlbUtleSI6Iui9tOaJvyIsImxpbmVObyI6MiwibGluZVN0YXRlIjoiQUNUSVZFIiwibGluZWFnZVJlZnMiOltdLCJwckxpbmVJZCI6IjY2ZGIyYTU5LTgxODgtNGJmMi1hYjRhLTQ2ODdmMzQ2OGFjOSIsInB1cnBvc2UiOiJQVVJDSEFTRSIsInF1YW50aXR5IjoiMy4wMDAwMDAwMCIsInJlcXVpcmVkRGF0ZSI6IjIwMjYtMTItMTUiLCJyZXF1aXJlZERhdGVDb25zdHJhaW50IjoiUkVRVUVTVEVEIiwic291cmNlU2hhcmVzIjpbeyJjYW5vbmljYWxRdWFudGl0eSI6IjMuMDAwMDAwMDAiLCJjYW5vbmljYWxVb20iOiJFQSIsImNvbnZlcnNpb25BbGdvcml0aG0iOiJFWEFDVF9SQVRJT05BTF9WMSIsImNvbnZlcnNpb25EZW5vbWluYXRvciI6IjEiLCJjb252ZXJzaW9uRXZpZGVuY2VSZWYiOnsiaWQiOiJjYTlhN2NhYi04YTJiLTQ3MjUtODMzMi1iY2Y0MzdhMjUyOTEiLCJvd25lciI6Ik1haW4gUHJvY3VyZW1lbnQgUG9saWN5IiwidmVyc2lvbiI6InYxIn0sImNvbnZlcnNpb25OdW1lcmF0b3IiOiIxIiwiZ2VuZXJhdGlvbiI6IjEiLCJncmFudFJlZiI6eyJpZCI6IjE1NmEzOGYxLTNhODYtNDlmYi1iMDVjLWYyMzE4MDQ1NDc2MiIsIm93bmVyIjoiTWFpbiBQcm9jdXJlbWVudCIsInZlcnNpb24iOiIxIn0sInByb3ZlbmFuY2UiOnsiYXV0aG9yaXphdGlvblNjb3BlSWQiOiJiMDNmMjNiYS1lMzgzLTQ5ZDMtODk4OC0yNmY3NGNjMzVlYjEiLCJvd25lciI6Ik1haW4gUHJvY3VyZW1lbnQiLCJzb3VyY2VJZCI6IjUwNzc0NDhlLTIxNjItNDc0ZC1hYmJmLWRmMmUwNjAzYmFmMyIsInNvdXJjZUtpbmQiOiJNQU5VQUwiLCJzb3VyY2VMaW5lSWQiOiLkurrlt6XmnZDmlpnkuYnliqEtMiJ9LCJxdWFudGl0eSI6IjMuMDAwMDAwMDAiLCJyb290S2V5IjoiNTA3NzQ0OGUtMjE2Mi00NzRkLWFiYmYtZGYyZTA2MDNiYWYzIiwicm9vdE93bmVyIjoiTWFpbiBQcm9jdXJlbWVudCIsInNvdXJjZUJ1c2luZXNzVmVyc2lvbiI6IjEiLCJzb3VyY2VVb20iOiJFQSIsInRlY2huaWNhbEJhc2lzIjp7ImV2aWRlbmNlUmVmIjp7ImlkIjoi5LiT5Lia5L6d5o2uIiwib3duZXIiOiJQTE0iLCJ2ZXJzaW9uIjoidjMifSwiaXRlbUtleSI6Iui9tOaJvyIsInB1cnBvc2UiOiJQVVJDSEFTRSIsInJlc3VsdCI6IkFQUExJQ0FCTEUiLCJyZXZpc2lvblJlZiI6eyJpZCI6Iui9tOaJvyIsIm93bmVyIjoiSVRFTSIsInZlcnNpb24iOiJBIn0sInNpdGVLZXkiOiJCUEEifX1dLCJzdWdnZXN0ZWRTdXBwbGllclJlZiI6bnVsbCwidGVjaG5pY2FsQmFzaXMiOnsiZXZpZGVuY2VSZWYiOnsiaWQiOiLkuJPkuJrkvp3mja4iLCJvd25lciI6IlBMTSIsInZlcnNpb24iOiJ2MyJ9LCJpdGVtS2V5Ijoi6L205om/IiwicHVycG9zZSI6IlBVUkNIQVNFIiwicmVzdWx0IjoiQVBQTElDQUJMRSIsInJldmlzaW9uUmVmIjp7ImlkIjoi6L205om/Iiwib3duZXIiOiJJVEVNIiwidmVyc2lvbiI6IkEifSwic2l0ZUtleSI6IkJQQSJ9LCJ1b21Db2RlIjoiRUEifV0sInBySWQiOiIzZDljODFmNi02ZDllLTQ4OGUtOTdlYi1kMGE5ODUxMzhmNGQiLCJyZW1hcmtzIjpudWxsLCJyZXF1ZXN0RGF0ZSI6IjIwMjYtMTItMDEiLCJyZXF1ZXN0ZXJSZWYiOm51bGwsInNjb3BlIjp7ImVudmlyb25tZW50SWQiOiJTSU1VTEFURUQiLCJ0ZW5hbnRJZCI6Ijg0MDgwMzFlLTRhMmUtNDA2NC1iZjY0LTY4NjcwZTlkNzNjNSJ9LCJzaXRlS2V5IjoiQlBBIn0=",
+    "rowVersion": "STLZY2PKUIE=",
+    "currentRevision": "1",
+    "differences": []
+  },
+  "validation": {
+    "prId": "3d9c81f6-6d9e-488e-97eb-d0a985138f4d",
+    "businessRevision": "1",
+    "rowVersion": "STLZY2PKUIE=",
+    "contentDigest": {
+      "algorithm": "sha256",
+      "canonicalizationVersion": "PUR-PR-JCS-1",
+      "value": "20ba01134ff8cd7337e476860980df4086cfe607e47b3c95a8c586506331728c"
+    },
+    "documentState": "DRAFT",
+    "canSubmit": true,
+    "validForSubmit": true,
+    "validForRestructure": false,
+    "validForConversion": false,
+    "blockers": [],
+    "warnings": [
+      "SOURCING_REQUIRED"
+    ],
+    "issues": [],
+    "sourceLedgerDigest": {
+      "algorithm": "sha256",
+      "canonicalizationVersion": "PUR-PR-JCS-1",
+      "value": "e3e30769fc784cce9d996b59ec6e53f646fc124de354226ba423ea0df5d89a2e"
+    },
+    "checkedAt": "2026-12-30T04:50:28.452Z",
+    "isExecutionPermit": false
+  },
+  "context": {
+    "prId": "3d9c81f6-6d9e-488e-97eb-d0a985138f4d",
+    "businessRevision": "1",
+    "rowVersion": "STLZY2PKUIE=",
+    "contentDigest": {
+      "algorithm": "sha256",
+      "canonicalizationVersion": "PUR-PR-JCS-1",
+      "value": "20ba01134ff8cd7337e476860980df4086cfe607e47b3c95a8c586506331728c"
+    },
+    "policyLocator": "b20d4eb8-286f-46cd-a2eb-bdc2c205c56e",
+    "policyRef": {
+      "owner": "Main Procurement Policy",
+      "id": "b20d4eb8-286f-46cd-a2eb-bdc2c205c56e",
+      "version": "rev-1"
+    },
+    "policyDigest": {
+      "algorithm": "sha256",
+      "canonicalizationVersion": "PUR-PR-JCS-1",
+      "value": "b498cbfb6db275c3e5589515300cb569d79befdd15559fa90ffa04c8ce648921"
+    },
+    "round": "1",
+    "oaSubjectQuery": {
+      "businessOwner": "MainProcurement",
+      "bizType": "PUR_PR",
+      "subjectKind": "PURCHASE_REQUEST_APPROVAL",
+      "subjectId": "3d9c81f6-6d9e-488e-97eb-d0a985138f4d"
+    },
+    "actions": [
+      "SUBMIT"
+    ],
+    "asOf": "2026-12-30T04:50:28.349Z"
+  },
+  "result": {
+    "commandId": "360dc096-a514-44db-9bdb-98babf879300",
+    "prId": "3d9c81f6-6d9e-488e-97eb-d0a985138f4d",
+    "outcome": "PENDING",
+    "replayed": true,
+    "effect": "PR_SUBMITTED",
+    "submissionId": "18feac03-ce33-4a52-b071-bfbf906cc574",
+    "round": "1",
+    "resource": {
+      "kind": "REQUEST",
+      "id": "3d9c81f6-6d9e-488e-97eb-d0a985138f4d",
+      "businessRevision": "1",
+      "rowVersion": "d7AD/GGG5VU="
+    },
+    "request": {
+      "schema": "pur.pr/1.0",
+      "commandId": "360dc096-a514-44db-9bdb-98babf879300",
+      "expectedRowVersion": "STLZY2PKUIE=",
+      "expectedBusinessRevision": "1",
+      "policyLocator": "b20d4eb8-286f-46cd-a2eb-bdc2c205c56e",
+      "reason": "申请审批"
+    },
+    "errorCode": null,
+    "recordedAt": "2026-12-30T04:50:28.647Z",
+    "queryRef": "/api/pur/pr/v1/commands/360dc096-a514-44db-9bdb-98babf879300?prId=3d9c81f6-6d9e-488e-97eb-d0a985138f4d"
+  }
+}

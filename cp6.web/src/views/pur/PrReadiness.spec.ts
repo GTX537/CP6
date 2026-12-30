@@ -55,6 +55,20 @@ beforeEach(() => {
 })
 
 describe('登记采购申请只读核对', () => {
+  it('乙一返工 展示授权、审批人与估价的具体原因和下一步', async () => {
+    const report = sample()
+    report.blockers = ['TECHNICAL_BASIS_UNRESOLVED','NOT_AUTHORIZED','REQUESTER_ID_UNRESOLVED',
+      'SOURCE_POLICY_MISMATCH','ESTIMATE_STALE','INDEPENDENT_APPROVER_REQUIRED','APPROVAL_AUTHORITY_EXPIRED',
+      'SUPPLY_BASIS_REQUIRED','SUPPLY_POLICY_UNKNOWN','SHARE_NOT_MOVABLE','SUPPLIER_STALE']
+    api.get.mockResolvedValueOnce(report)
+    const { page } = open()
+    await flushPromises()
+    const panel = page.get('[aria-label="申请修订与份额"]')
+    expect(panel.text()).not.toContain('依据未知，请核实原件')
+    for (const text of ['技术依据','权限','系统用户编号','当前政策','估价已失效','独立审批人','建议供应商'])
+      expect(panel.text()).toContain(text)
+  })
+
   it('人工来源核实受限时提示由有权限的人核对，不误报登记失效', async () => {
     const report = sample()
     report.sourceKind = 'MANUAL'
@@ -175,4 +189,11 @@ describe('登记采购申请只读核对', () => {
     await flushPromises()
     expect(page.text()).not.toContain('轴承')
   })
+})
+it('乙一按申请入口提供只读送审校验，不走旧审批', async () => {
+  const { page } = open()
+  await flushPromises()
+  const panel = page.get('[aria-label="申请修订与份额"]')
+  expect(panel.text()).toContain('校验送审条件')
+  expect(api.oldDetail).not.toHaveBeenCalled()
 })

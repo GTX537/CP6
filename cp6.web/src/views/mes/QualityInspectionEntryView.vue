@@ -200,6 +200,10 @@
         </div>
       </el-form>
     </el-card>
+    <details class="ipqc-task" @toggle="taskOpen = ($event.currentTarget as HTMLDetailsElement).open">
+      <summary>{{ t('检验任务明细（只读）') }}</summary>
+      <IpqcTaskPanel v-if="taskOpen" :key="route.fullPath" />
+    </details>
     <details @toggle="policyOpen = ($event.currentTarget as HTMLDetailsElement).open">
       <summary>{{ t('检验计划与策略') }}</summary>
       <QualityPolicyPanel v-if="policyOpen" :inspection="form" @adopted="acceptPolicyInspection" />
@@ -226,6 +230,8 @@ import {
 } from '@/types/mes/mes'
 
 const route = useRoute()
+const IpqcTaskPanel = defineAsyncComponent(() => import('./IpqcTaskPanel.vue'))
+const taskOpen = ref(false)
 const QualityPolicyPanel = defineAsyncComponent(() => import('./QualityPolicyPanel.vue'))
 const policyOpen = ref(false)
 const { t } = useI18n()
@@ -430,4 +436,6 @@ onMounted(async () => {
 
 <style scoped>
 .quality-inspection-entry { padding: 16px; }
+.ipqc-task { margin: 16px 0; padding: 14px 16px; border: 1px solid var(--el-border-color); border-radius: 6px; color: var(--el-text-color-primary); }
+.ipqc-task > summary { cursor: pointer; font-weight: 600; }
 </style>
