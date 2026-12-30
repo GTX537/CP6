@@ -48,8 +48,10 @@ public sealed partial class FormalQuoteOwnerV1
                 return await DiscloseAction(session, action, token);
             if (await Acceptances(session).OriginalCorrection(actor, key, token) is { } correction)
                 return await DiscloseCorrection(session, correction, token);
-            var result = await Acceptances(session).Original(actor, key, token) ?? throw Missing();
-            return await DiscloseAcceptance(session, result, token);
+            if (await Acceptances(session).Original(actor, key, token) is { } result)
+                return await DiscloseAcceptance(session, result, token);
+            var intent = await session.Offers.OriginalIntent(actor, key, token) ?? throw Missing();
+            return await DiscloseIntent(session, intent.Result, token);
         }, ct);
 
     internal async Task<QuoteIssueCheckV1> CheckIssue(Guid root, long number, QuoteIssueInputV1 input,

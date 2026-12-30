@@ -121,3 +121,76 @@
 以上 8 项无失败、无跳过。来源与客户答复使用既有隔离夹具。新计划的来源、审批头、IAM、策略和观察水位为样本，销售订单、回执标识和来源摘要为模拟输入。未实测生产来源、有效释放、跨版本释放后再分配、真实销售建单、确认和取消、未知提交恢复或页面。未跑全量、远端 Actions、真实迁移或部署。
 
 直接依赖边沿用上表。WP02-10 和 WP02-13（含 WP02-13b）的共同事务原件已用于本段，业务审计、持久消息和原号恢复仍须随真实写门核对。WP04-11 的接受原件已接入，WP04-14 的真实草稿留丙。原乙段还剩乙二 Q33–35 与 Q25、乙三 Q23。丙负责 Q24/I10 同事务建单和多单不重占，丁负责确认不二扣、I11 未知保占与整单取消、页面。WP04-16 和 WP14-02、03、06、08、09 的出口均保留，未将模拟的分配写入计为整卡验收。
+
+## 乙二｜准备、查看、取消准备及按原号查回
+
+基线 `87294e479efaffdb897e9b201b3f5edbbeceb797` 已含甲段和乙一。本段只处理正式报价。准备不占量，不创建订单，不追加 BPUse、订单采用、商业事件或出站消息。Q34 返回当前意图，不给出分配坐标或金额。Q23 留乙三。未改旧报价工厂、页面、Sales 白名单、迁移和角色授权。
+
+### 调用合同
+
+共同前缀为 `/api/main/v1/quotations`。POST 的 `Idempotency-Key` 按既有 UUID D 形解析，按值比较。可选 `If-Match` 按报价控制强标签校验。Q35 必须另传单个 `X-Intent-If-Match`，格式为 `"QTN-INTENT:{orderIntentId:D}:{revision}"`，拒绝弱标签、通配符、列表及重复值。不接受 Fact 条件头。输入、行和取消正文均封闭。经办人、租户和环境均取自宿主及当前事务。
+
+|入口|输入与返回|授权和决定|
+|---|---|---|
+|Q33 POST `/{id}/versions/{versionNo}/order-intents`|`clientIntentRef` 和 `lines`。每行指定原 `lineId`、`unit` 与规范十进制字符串 `requestedQuantity`。返回 `commandKey`、`action` 和 `intent`。|普通报价读权、来源及回执字段权、`order-source.read`，新写另需 `order-source.prepare`。首次核准确封版、控制、原接受决定、有效指针、更正链、争议及原行单位、精度、数量和整批限制。服务器分配意图号，首修订 1。|
+|Q34 GET `/{id}/order-intents/{intentId}`|按租户、环境、报价和意图查当前修订，返回报价、版本、意图号、修订、状态、强标签、引用和原行。|普通对象和字段读门、`order-source.read`。不要求仍有准备权或原命令查询权。|
+|Q35 POST `/{id}/order-intents/{intentId}/cancel`|正文 `reason`，结果形状同 Q33。|同 Q33 新写。只准 PREPARED 及已证无订单。缺证明返回 503 `QUOTE_ORDER_ABSENCE_UNPROVEN`。过期或错对象强标签返回 412，终态不再取消。|
+|Q25 GET `/commands/{key}`|按当前租户和原 Actor 读已提交的历史结果。先查要约、签发、控制、事实更正、接受，再查意图命令。|原人当前 `command.read` 加该原件全部披露权。新写动作撤回仍能查。其他人的命令不会进入本人的查回结果。|
+
+`erp-quotation` 的两个新动作只登记到菜单 204 的目录，未自动授予任何角色。Q33 按租户、报价和显式业务引用定位。行按 UUID 排序，异版、异行、异量、异单位均冲突。另号同义只写自己的查回原件，不再次准备。取消后继续返回 CANCELLED，新业务用新引用。原命令用原号同体重放返回当时结果，异义且可披露返回 409。没有读权、不可见、缺对象及子键均沿用同一 404。响应禁止缓存。命令保护封套绑定环境、主体、方法、规范路由、完整正文及实收条件头，保留实收头数组。回读核原件、摘要、对象、结果、审计及历史修订，暂写只供提交前核对。
+
+### 取消的生产边界和状态出路
+
+`SalesOrderDraftOwnerV1.ValidateCreate` 只接 DIRECT_EVIDENCED、EXTERNAL_AUTHORIZED 和 REPEAT_REFERENCE。`QuoteAllocationStoreV1.AppendAllocation` 只保存调用方给出的关联标识。现有代码不能证明全部销售草稿只能和本账同事务产生。生产 Q35 未接无订单证明方，即使账中没有占用也拒绝取消。销售 Owner 后续须锁定真实业务槽，按租户、环境、报价、意图、修订及摘要出具同一事务持续到提交的独立证明，并排除在途和未知。隔离提供者仅用于验证该合同。取消仅追加修订，不动分配集合或旧计划。旧计划按原事件顺序仍可核对，采用前必须仍为 PREPARED 且修订一致。
+
+|当前事实|可执行动作及下一步|
+|---|---|
+|可读且准确接受有效|有准备权者 Q33。单位不合、精度或整批限制不满足时改正该批，换新命令号。|
+|PREPARED|获准读者 Q34，原人 Q25。来源换代、跨日、政策变化或撤回后旧命令仍是历史。新业务须重核接受。后续 Q23 会另核当时全部交易资格。|
+|无订单已证|具准备权者持当前标签 Q35 后为 CANCELLED。引用终态保留。生产缺证明时继续保留准备，销售 Owner 核实并补接证明前不能取消，可独立准备其他业务。|
+|已采用、在途、订单未知或已经取消|查看 Q34、原人 Q25，由销售经办人核对原单。不能通过 Q35 放回数量，不影响其他独立意图。整单取消和释放属 I11。|
+|撤权、缺证、不可读|停止操作，身份管理员或原件 Owner 核实授权与证据后按原号重查。查不到不能证明未提交，不以坏账当空账。|
+|回滚、迟交、断线、未知|确证本次回滚才能同号同体重试。先前已有未知时仍保留原号和正文，原人查 Q25，未观察到不换号。持续未决交报价 Owner 按原件与授权核实。|
+
+### 逐入口锁和数据库权限
+
+下表按路径叠加。涉及的模式均需 USAGE，表读均需 SELECT，函数调用均需 EXECUTE。测试的普通成员通过组继承，未变更迁移或生产实授。
+
+|入口和顺序|所需对象与操作|
+|---|---|
+|四入口，认证前|Program.cs 的 PrivacyRestoreAdmissionMiddlewareV1 先读 pg_catalog.pg_database 的 oid、datname，调用 current_database()、shobj_description(oid,text)。普通库到此为止。带恢复标记时才读目标 cp6_privacy_disposition_v1.restore_admission，核两库身份用 inet_server_addr、inet_server_port，控制库事务内取认证根、读 cp6_scope_authorization_v1.environment 和 cp6_privacy_disposition_v1.restore_epoch、restore_outcomes，保持至响应完成。恢复角色独立，不给普通业务组恢复权限。|
+|四入口，会话及租户|沿用登录签发和请求认证。AccessTokenAuthentication、AuthenticationInteractionStoreV1 查撤销、有效主体及会话，读 public.Sys_Users、Sys_Tenants、Sys_TenantSsoConfigs、Sys_RefreshTokens，cp6_authentication_v1.access_sessions、session_evidence、interactions。设备会话另核设备与策略版本 device_versions、device_policy_versions、shared_windows 及设备目录。TenantMiddleware 确定租户，沿用 CSRF、强制改密和 Authorize。非 Space 路由，不触发 Space_AuditEvent 或 cp6_cp936_length_v1。|
+|四入口，业务读门|IAM 先取 cp6_authentication_v1.acquire → cp6_platform_admin_guard_v1.acquire，root 需 SELECT、UPDATE(revision)。身份、角色、部门、菜单、动作、字段及数据范围逐表见 [WP04-11 身份与范围](../WP04-11/DELIVERY.md#身份与范围)。cp6_scope_authorization_v1.writers_ready 核 pg_trigger、current_setting、unnest、format、to_regclass，读 environment，fences 按租户、环境、WF_AUTH 取 FOR UPDATE，需列级 UPDATE 权，终检再核 epoch、row_version、enabled、writer_profile 及映射。复用 Visible、RequireDisclosure 的 query、price.read、source.read、UnitPrice、Amount 和业务组织范围，有估算时另核 costbasis.read、估算查询范围及金额。|
+|Q33、Q35|IAM 与范围 → 按主体和命令号预读、取 offer-command 事务咨询锁并复查 → 准确版及适用来源披露 → 跨入口碰撞核对 → 新写动作及报价根 → 封版、控制、接受、Fact、意图与全账 → 适用无订单证明 → 审计及末检。跨入口披露使用独立保存点，回滚不带出其锁与终检。意图和引用串行保护复用报价根，无倒取来源锁。Q33 首次 INSERT cp6_quote_v1.order_intents、order_intent_revisions，第一笔再 INSERT allocation_sets。Q35 有证仅 INSERT order_intent_revisions。两者 INSERT cp6_main_owner_v1.operations，含受保护回执和 audit_json。无 UPDATE、DELETE 或释放写权。|
+|Q34|走 ExecuteOfferAsync 的只读 query 分支，身份和可信范围 → 普通对象可见门 → 准确子键和来源 → 报价根与完整重放 → 复读权限 → 最后整体核来源期限。无新交易运营图表锁、命令写锁、业务追加或独立提交。|
+|Q25 及跨入口核对|IAM、范围及原件读权 → 本人共同原件 → 原有各自披露路径或意图准确版、来源、报价根与重放。旧命令所需表、来源和函数沿用 [WP04-11 公共读和签发原件](../WP04-11/DELIVERY.md#公共读和签发原件) 及该文历史用途清单。命中意图不要求当前仍可新签发或接受。无新写。|
+|四入口，来源和业务原件|受理来源仅复用 HoldQuoteAsync 的历史 query、result 和 ReadQuoteMapping 的法人、据点读门，见 [WP04-11 条件来源](../WP04-11/DELIVERY.md#受理续证和有条件的工程来源)。读 cp6_main_owner_v1.operations 的租户、Owner、操作、Actor、合同、状态、对象、输入与摘要、结果、审计。读 cp6_quote_v1.bindings、claims、seals、controls、acceptance_plans、customer_decisions、acceptance_facts、active_acceptances 及乙一七表全部列。读原件执行 pg_current_snapshot、pg_current_xact_id_if_assigned、pg_backend_pid、current_setting、pg_locks、pg_stat_xact_all_tables，共根锁用 set_config、hashtextextended、pg_advisory_xact_lock。核账用 to_jsonb、jsonb_each、jsonb_array_elements、jsonb_build_object，写入用 jsonb_populate_recordset。|
+|写入内层|operations 的 authority_gate 经 cp6_authentication_v1.before_change 取上述两层 acquire。延迟检查、内层 JSON 及二进制函数沿用 [WP04-11 提交和间接调用](../WP04-11/DELIVERY.md#提交和间接调用)。七表沿用 cp6_main_owner_v1.immutable。已安装触发器由数据库调用。报价根锁由 OwnerAdmissionLocksV1 在同事务登记，回滚保存点后重取。业务和命令原件由外层一次提交。|
+
+### 乙二验收与原卡出口
+
+证据目录为 `D:/CP6-test-artifacts/WP04-12/b2-20261230T152835Z/`，步骤见 steps.log，逐例结果见 verified-tests.txt。十项目 Release、/m:2，每次构建结束释放编译服务。数据库为本席位 PostgreSQL 18 隔离库，使用分配区间内的 55850–55854。每步单独经 heavy-guard，--no-build、--jobs 1，单组最多四条库例。分组见下表，编号对应 [意图用例](../../../../CP6.Tests/Erp/QuoteOrderIntentPostgreSqlTests.cs) 的方法前缀。
+
+|检查|实测范围与证据|
+|---|---|
+|红态与构建|red-build、green-build、final-build 各 316 条警告、0 个错误。red-routes 只运行新增权限断言，缺路由失败，见 logs/p001.test.log 第 3–10 行。routes/results/p001.trx 两个完整权限测试类 20 项通过，含新增断言，未放宽旧豁免。|
+|A1–A4|first-a 的两连接同引用、同号异体、准确行单位及数量、强标签、并发取消与采用、缺证或失证、已占和未知共四项通过。旧计划仍可核验，无法继续采用。|
+|B1–B4|first-b 双向碰撞和隐藏、40001 和丢提交回包、对象或子键与撤权同体、保存点与最后一笔审计失败四项通过。|
+|D1–D4|first-d 四项通过。Kestrel 实际 HTTP、普通组成员、严格输入、缓存头与隐藏字节，接受撤回及异版重用，查空后迟交，乙一原件属性顺序、原文和摘要比对。|
+|最终读路径|复核发现 Q34 若在普通事务的前置回调核期限，后续授权等待仍可能跨过到期点。最终改为报价只读事务，授权结束后按数据库时点复验。source 组 A3、A4、B3 和受理过期 Source 四项通过，read 组 D1、D2、D4 三项通过。其余 A1、A2、B1、B2、B4、D3 不经过变动的 Q34 事务分支，命令写入和原号查询的实际参数及验证输入未变，复用 first-a、first-b、first-d，不重复执行。|
+|原路径回归|ledger-1 的 QuoteAllocationStorePostgreSqlTests 四项与 recovery-1 的 QuoteIssuePostgreSqlTests.Recovery 三项全部通过。QuoteAcceptanceRacePostgreSqlTests 选择 24 项，race-8、race-2、race-6、race-1、race-3、race-7 均通过，涵盖并发、普通成员、原编号、提交未知、受理和更正。按影响定向选择，另有 8 项没有运行，未计入通过。详见 remaining-race.txt。|
+|合计|候选 70 次通过，去重 64 项，无失败、无跳过。红态单独保留。分组脚本在剩余 317 有效秒时以 65 停止排入后续组，已执行的测试组退出码均为 0。|
+
+验证期间本地 origin/main 从派工基线推进至 `52c85d877df93831e37e07c24665d65a29c4099a`。#1608 涉及 PostgreSQL 工程配置和两个工作流，480 个差异文件与本卡 18 个文件无交集。上述实测只对应派工基线上的本地候选，未合入新目标联验。
+
+测试服务使用隔离主体和动作过滤适配器，Owner 的授权、范围、共同事务、封套重放和数据库写入为实际代码。没有用生产身份、实际 CRM 或客户证据，未跑完整 Program 登录链。成功取消使用模拟销售证明，失证在提交前拦截。旧计划和模拟占用只用于核验状态迁移，没有创建真实订单。甲段未变计算复用上文 29 项，乙一未变迁移和目录复用上文 A1、C1、C2。没有运行全量、远端 Actions、真实迁移、发布或部署。
+
+|原 AC 或依赖|本次覆盖和剩余出口|
+|---|---|
+|正例一报价多单不重占|A1、A2 证明不同业务引用可以独立准备、同义不重建。乙三 Q23 核全门和向量，丙 Q24/I10 核真实多单并发、同事务建单与不超量。|
+|正例确认不二扣|本段不消费数量，丁随订单确认核原占用复用。|
+|反例 UNKNOWN 不释放|A3、A4 确认缺证明、未知或已占均不能用 Q35 退量。真实整单取消未知与释放原件由丁 I11 验证。|
+|反例不按机会一单去重、不冒部分释放|意图按报价和业务引用区分，未改旧机会工厂。丙核真实按意图防第二单，丁核不允许部分释放及页面恢复。|
+|WP02-10、WP02-13（含 13b）→ WP04-12|已消费共同事务、可信身份、原件及审计。此段无外部业务消息，丙随订单核持久交付。|
+|WP04-11、WP04-14 → WP04-12|已使用封版、原接受及更正事实。Sales 草稿和稳定行、实际无订单持续证明待 Sales 接入，不能据 Q34 推断已建单。|
+|WP04-12 → WP04-16、WP14-02、03、06、08、09|逐边责任沿用上文“直接依赖边”。重新从 task-definitions.json 反查一致，未提前解锁。|

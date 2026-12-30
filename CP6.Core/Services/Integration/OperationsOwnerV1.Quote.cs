@@ -15,8 +15,8 @@ public sealed partial class OperationsOwnerV1
     }
 
     internal Task<T> ExecuteOfferAsync<T>(FormalQuoteOwnerV1.PartnerValidation validation,
-        Func<OperationsAccessV1, CancellationToken, Task<T>> body, CancellationToken ct) =>
-        ExecuteCoreAsync(FormalQuoteOwnerV1.Resource, "query", true, body, ct, quotePartner: validation);
+        Func<OperationsAccessV1, CancellationToken, Task<T>> body, CancellationToken ct, bool write = true) =>
+        ExecuteCoreAsync(FormalQuoteOwnerV1.Resource, "query", write, body, ct, quotePartner: validation);
 
     internal Task LockQuotePartnerGraphAsync(CancellationToken ct) => LockGraph(true, ct, FormalQuoteOwnerV1.Resource);
 

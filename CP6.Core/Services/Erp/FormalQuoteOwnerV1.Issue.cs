@@ -28,8 +28,10 @@ public sealed partial class FormalQuoteOwnerV1
     private sealed record OfferSealPlan(PartnerValidation Validation, Func<EngineeringQuoteDecisionV1, CancellationToken, Task> Verify);
     private sealed record OfferEvidence(QuoteOfferBindingV1 Binding, CommercialIntakeService.PreparedQuote? Publication);
 
+    private enum IntentAccess { None, Read, Write }
+
     private async Task<T> OfferRun<T>(Func<OfferSession, CancellationToken, Task<T>> execute, CancellationToken ct,
-        bool document = false)
+        bool document = false, IntentAccess intent = IntentAccess.None)
     {
         if (!authority.Owns(db) || !scope.Owns(db) || Mode != "REAL") throw Unavailable();
         Guid? rolledBack = null;
@@ -43,16 +45,18 @@ public sealed partial class FormalQuoteOwnerV1
             {
                 return await authority.ExecuteOfferAsync(validation, async (access, token) =>
                 {
-                    if (!access.OwnsContext(db) || !access.HoldsWriteFence) throw BpUseScopeGate.LockUnproven();
+                    if (!access.OwnsContext(db) || access.HoldsWriteFence != (intent != IntentAccess.Read))
+                        throw BpUseScopeGate.LockUnproven();
                     await EngineeringQuoteStoreV1.RequireCommitted(db, token);
                     var lease = await scope.AcquireAsync(token);
                     access.AtCommit(last => scope.ValidateAsync(lease, last));
                     if (document) await RequireDocumentAccess(access, token);
+                    else if (intent != IntentAccess.None) await RequireIntentRead(access, token);
                     else await RequireDisclosure(access, null, token);
                     session = new(access, validation, new(db, scope.EnvironmentId, Mode, protection),
                         new(db, scope.EnvironmentId, Mode, protection));
                     return await execute(session, token);
-                }, ct);
+                }, ct, write: intent != IntentAccess.Read);
             }
             catch (Exception error) when (session?.LockedNewCommand is Guid key &&
                 error is OrderPriceCorrectionException { Message: not "OPERATIONS_OUTCOME_UNKNOWN" } or
@@ -431,7 +435,7 @@ public sealed partial class FormalQuoteOwnerV1
 
     private sealed class OfferCheckRollback : InvalidOperationException;
 
-    private enum CommandEntry { Offer, Preview, Issue, Partner, Acceptance, Action, Correction }
+    private enum CommandEntry { Offer, Preview, Issue, Partner, Acceptance, Action, Correction, Intent }
 
     // 已持共同原号。跨入口的披露可能取得财务锁并登记终检，隐藏时两者均不得带入空号试办。
     private async Task<bool> HiddenCommandCollision(OfferSession session, Guid key, CommandEntry entry, CancellationToken ct,
@@ -458,6 +462,9 @@ public sealed partial class FormalQuoteOwnerV1
             }
             throw Invalid("COMMAND_KEY_REUSED", 409);
         }
+        // 新号命中即结束，隐藏时也不进入旧入口的新写或试办。
+        if (entry != CommandEntry.Intent && !hasUse && await session.Offers.OriginalIntent(actor, key, ct) is { } intent)
+            await Conflict(probe => DiscloseIntent(probe, intent.Result, ct));
         try
         {
             // 签发和其用途共用原号，必须先查外层。已命中独立用途时保留历史重放优先级。
@@ -473,7 +480,7 @@ public sealed partial class FormalQuoteOwnerV1
             if (entry != CommandEntry.Offer && await session.Offers.Original(actor, key, ct) is { } offer)
                 await Conflict(probe => DiscloseOffer(probe, offer.Result, ct));
             // 签发自身在持伙伴原号的 PartnerSession 中区分独立用途。
-            if (entry is CommandEntry.Offer or CommandEntry.Preview or CommandEntry.Acceptance or CommandEntry.Action or CommandEntry.Correction &&
+            if (entry is CommandEntry.Offer or CommandEntry.Preview or CommandEntry.Acceptance or CommandEntry.Action or CommandEntry.Correction or CommandEntry.Intent &&
                 await PartnerOriginal(db, protection, actor, key, ct) is { } prior)
                 await Conflict(probe => DisclosePartner(probe, prior, ct));
         }
