@@ -4,10 +4,10 @@
     <p v-if="notice" role="alert">{{ notice }}</p>
     <p v-if="receipt?.applicationId" role="status">
       {{ t('wms.iqc.stockApplied', '库存已应用') }} · {{ receipt.applicationId }}<br>
-      {{ t('wms.iqc.atApplication', '应用时在库量') }} {{ receipt.currentQuantity }} ·
-      {{ t('wms.iqc.notCurrent', '非当前量') }} {{ receipt.noncurrentQuantity }}<br>
-      {{ t('wms.iqc.currentHold', '在库保留量') }} {{ receipt.currentHold }} ·
-      {{ t('wms.iqc.pastHold', '非当前保留量') }} {{ receipt.noncurrentHold }}<br>
+      {{ t('wms.iqc.atApplication', '应用时在库量') }} {{ quantityText(receipt.currentQuantity) }} ·
+      {{ t('wms.iqc.notCurrent', '非当前量') }} {{ quantityText(receipt.noncurrentQuantity) }}<br>
+      {{ t('wms.iqc.currentHold', '在库保留量') }} {{ quantityText(receipt.currentHold) }} ·
+      {{ t('wms.iqc.pastHold', '非当前保留量') }} {{ quantityText(receipt.noncurrentHold) }}<br>
       {{ t('wms.iqc.noPhysical', '实物变动量为零。普通可用量请在库存查询中按用途核对。') }}
     </p>
     <p v-else-if="receipt?.state === 'GAP'">{{ t('wms.iqc.stockGap', '存在前序缺口，续办将按原键顺序核对前序决定。') }}</p>
@@ -34,6 +34,7 @@ import { matchesStockReceipt, validStockIntent, type Decision, type StockReceipt
 
 const props = defineProps<{ task: IqcTask; decision: Decision; locked: boolean }>()
 const { t } = useI18n()
+const quantityText = (value: string | null) => value ?? t('wms.iqc.inexactBoxes', '不能换算成整箱')
 const receipt = ref<StockReceipt>()
 const busy = ref(false), unknown = ref(false), notice = ref('')
 let serial = 0

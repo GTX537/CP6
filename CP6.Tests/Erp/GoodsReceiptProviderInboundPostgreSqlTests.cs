@@ -482,6 +482,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         internal Guid? MissingQualityPart { get; set; }
         internal bool SameInventoryLot { get; init; }
         internal int? UnitsPerBox { get; init; }
+        internal int PurchaseDenominator { get; init; } = 1;
         internal bool HasQuality { get; set; }
         internal bool Disclose { get; set; } = true;
         internal Guid? EvidenceTenant { get; set; }
@@ -513,10 +514,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 var available = !HasQuality ? "UNKNOWN" : RequiresInspection ? "PENDING" : "RELEASED";
                 var decision = MoveDecisions.GetValueOrDefault(part.Id, proof);
                 var conversion = UnitsPerBox is { } size
-                    ? new StockPostingConversionV1(part.Unit, dimensions.BaseUomRef, size, 1) : null;
+                    ? new StockPostingConversionV1(part.Unit, dimensions.BaseUomRef, size, PurchaseDenominator) : null;
                 var conversionRef = conversion == null ? null : GrTestRef("SIMULATED_GR_UOM", line);
                 var physical = conversion == null ? part.Quantity :
-                    InboundReceiptContractV1.Fixed(InboundReceiptContractV1.Quantity(part.Quantity) * UnitsPerBox!.Value);
+                    InboundReceiptContractV1.Fixed(InboundReceiptContractV1.Quantity(part.Quantity) * UnitsPerBox!.Value / PurchaseDenominator);
                 var input = new ReturnStockReceiptLineV1(line, dimensions, destination, part.Quantity,
                     new(part.Source, proof, part.Unit, conversionRef), new(quality, decision));
                 var authority = new StockPostingLineAuthorityV1(line, dimensions, part.Item, lot, null, proof,

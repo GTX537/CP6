@@ -182,6 +182,7 @@ public sealed partial class GoodsReceiptAcceptanceV1(CP6Context db, OperationsOw
             tag != GoodsReceiptReductionV1.Tag(receipt, input.Heads, previous?.Id) &&
             !(same && tag == GoodsReceiptReductionV1.Tag(receipt, input.Heads, previous!.PreviousId)))
             throw Error("GR_ACCEPTANCE_STALE", 412);
+        if (context.State == "UNIT_NOT_EXACT") throw Error("UNIT_NOT_EXACT", 422);
         if (context.State is not ("READY" or "APPLIED" or "EMPTY_SCOPE")) throw Error("GR_" + context.State, 409);
         var fact = previous;
         GrVerifiedDecisionV1[] verified = [];

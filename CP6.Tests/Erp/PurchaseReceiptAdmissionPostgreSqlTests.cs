@@ -977,7 +977,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
         private async Task<Purchase> CreatePurchaseFixture(string database, string receiptEnd, string? financeKind, Func<Harness, Task>? prepareProfessional,
             Func<Harness, GoodsReceiptProviderV1, InboundReceiptProtocolV1, Task>? beforeReceipt,
-            bool inventory, bool sameLot, IInterceptor[] interceptors, string? splitAt = null, int? unitsPerBox = null)
+            bool inventory, bool sameLot, IInterceptor[] interceptors, string? splitAt = null, int? unitsPerBox = null,
+            int purchaseDenominator = 1)
         {
             var h = await fixtures.SeedForDatabase(database, interceptors);
             try
@@ -1004,7 +1005,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                     order.Supplier, order.Site, DateTimeOffset.UnixEpoch, [new("1", item, "100", purchaseUnit)]),
                     proof, dim, new("LOCATION", warehouse.Id, location.Id))
                     { HasQuality = true, RequiresInspection = prepareProfessional != null, SameInventoryLot = sameLot,
-                        UnitsPerBox = unitsPerBox };
+                        UnitsPerBox = unitsPerBox, PurchaseDenominator = purchaseDenominator };
                 var catalog = new AuthorizationCatalogStoreV1();
                 catalog.RegisterScope("pur-po", "采购订单", [1, 2, 3, 4, 5], 1);
                 catalog.RegisterFields("pur-po", PurchaseOrderCommercialOwner.PermissionFields);

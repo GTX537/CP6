@@ -93,6 +93,7 @@ public class PurPermissionAttributeTests
         ("GET", "/api/pur/gr/v1/commands/{id:guid}"),
         ("GET", "/api/pur/gr/v1/receipts/{id:guid}/acceptance"),
         ("GET", "/api/pur/gr/v1/receipts/{id:guid}/inspection-sources"),
+        ("GET", "/api/pur/gr/v1/receipts/{id:guid}/lines/{lineId:guid}/handoff-basis"),
         ("GET", "/api/pur/gr/v1/receipts/{id:guid}/scope-sets/{version:long}"),
         ("POST", "/api/pur/gr/v1/receipts/{id:guid}/acceptance/apply"),
         ("POST", "/api/pur/gr/v1/receipts/{id:guid}/acceptance/resolve"),

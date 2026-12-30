@@ -95,8 +95,8 @@ internal sealed class StockIqcRestrictionsV1(IqcInspectionOwnerV1 iqc, IStockRes
                     foreach (var gap in proof.Excluded())
                     foreach (var item in group)
                     {
-                        var start = Math.Max(item.Start, InboundReceiptContractV1.Quantity(gap.From));
-                        var end = Math.Min(item.End, InboundReceiptContractV1.Quantity(gap.To));
+                        var start = Math.Max(item.Start, notice.Scale.Stock(InboundReceiptContractV1.Quantity(gap.From)));
+                        var end = Math.Min(item.End, notice.Scale.Stock(InboundReceiptContractV1.Quantity(gap.To)));
                         if (start < end) blocked.Add(new(root, RmaRangeSetV1.Text(start), RmaRangeSetV1.Text(end)));
                     }
                     continue;

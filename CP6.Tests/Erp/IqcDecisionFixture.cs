@@ -38,14 +38,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Func<Harness, OperationsOwnerV1, IQualityConsumerResultSourceV1>? stockSource, int? accepted,
             IInterceptor[] probes, string? splitAt = null, bool waivable = false, bool currentMove = false,
             string policyMinimum = "40", int? unitsPerBox = null,
-            Func<GoodsReceiptPolicyLeafV1, DateTimeOffset>? commercialUntil = null)
+            Func<GoodsReceiptPolicyLeafV1, DateTimeOffset>? commercialUntil = null, int purchaseDenominator = 1)
         {
             var commit = new IqcLostCommitReply();
             QualityFixture professional = null!;
             var purchase = await CreatePurchaseFixture(database, receiptEnd, null, async h =>
             {
                 professional = await fixtures.QualitySetup(h);
-            }, null, false, false, [commit, ..probes], splitAt, unitsPerBox);
+            }, null, false, false, [commit, ..probes], splitAt, unitsPerBox, purchaseDenominator);
             var h = purchase.H;
             foreach (var action in new[] { "query", "add", "edit", "judge", "cancel" })
                 await EngineeringAction(h, "wms-qc-inspection", action);

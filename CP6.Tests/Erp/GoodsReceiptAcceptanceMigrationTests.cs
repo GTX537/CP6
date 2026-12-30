@@ -41,6 +41,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.Equal(2, before.Length);
             await db.GetService<IMigrator>().MigrateAsync();
             Assert.Equal(before, await Originals());
+            Assert.True(await db.Database.SqlQueryRaw<bool>("""
+                SELECT EXISTS(SELECT FROM pg_index WHERE indexrelid='cp6_pur_gr_v1.gr_resume_receipt_events'::regclass
+                    AND indrelid='cp6_pur_gr_v1.acceptance_outbox'::regclass AND indisvalid AND indisready) AS "Value"
+                """).SingleAsync());
             var tables = new[] { "cp6_pur_gr_v1.quality_inbox", "cp6_pur_gr_v1.acceptance_claims",
                 "cp6_pur_gr_v1.acceptance_applications", "cp6_pur_gr_v1.acceptance_commands",
                 "cp6_pur_gr_v1.acceptance_outbox", "cp6_po_v1.acceptance_snapshots" };

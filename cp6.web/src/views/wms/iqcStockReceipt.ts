@@ -3,10 +3,19 @@ import { iqcId, sameIqcId } from './iqcPurchaseRecovery'
 
 export type Decision = NonNullable<IqcDisposition['lastDecision']>
 export interface StockReceipt {
+  taskId: string
+  messageId: string
+  decisionId: string
+  partId: string
+  rootId: string
   state: string
   applicationId: string | null
+  sequence: string
   currentQuantity: string | null
   noncurrentQuantity: string | null
+  physicalDelta: string
+  semanticDigest: string
+  decisionRef: IqcRef
   currentHold: string | null
   noncurrentHold: string | null
 }
@@ -31,6 +40,14 @@ function ticks(value: unknown) {
   return BigInt(whole + fraction.padEnd(8, '0'))
 }
 
+// 每对数量的合计都能精确表示。只有两项明确为 null 才表示不能换算，其他非法输入仍拒绝。
+function quantityPair(current: unknown, past: unknown) {
+  if (current === null && past === null) return null
+  const onHand = ticks(current), noncurrent = ticks(past)
+  if (onHand === null || noncurrent === null) return undefined
+  return { onHand, noncurrent }
+}
+
 export function validStockIntent(task: IqcTask, decision: Decision) {
   return present(task, ['id', 'partId', 'stockRoot', 'quantity']) && !!iqcId(task.id) && !!iqcId(task.partId) &&
     !!iqcId(task.stockRoot) && (ticks(task.quantity) ?? 0n) > 0n &&
@@ -53,9 +70,16 @@ export function matchesStockReceipt(task: IqcTask, decision: Decision, result: u
   if (result.state === 'RECEIVED' || result.state === 'PENDING_SOURCE' || result.state === 'GAP' || result.state === 'SUPERSEDED')
     return result.applicationId === null && result.currentQuantity === null && result.noncurrentQuantity === null &&
       result.currentHold === null && result.noncurrentHold === null
-  const current = ticks(result.currentQuantity), past = ticks(result.noncurrentQuantity)
-  const currentHold = ticks(result.currentHold), pastHold = ticks(result.noncurrentHold)
-  return sameIqcId(result.applicationId, decision.stockKey) && current !== null && past !== null &&
-    currentHold !== null && pastHold !== null && currentHold <= current && pastHold <= past &&
-    current + past === ticks(task.quantity) && result.state === (past === 0n ? 'APPLIED' : 'APPLIED_WITH_NONCURRENT_SUBJECTS')
+  if (!sameIqcId(result.applicationId, decision.stockKey)) return false
+  const total = ticks(task.quantity)!
+  const amount = quantityPair(result.currentQuantity, result.noncurrentQuantity)
+  const hold = quantityPair(result.currentHold, result.noncurrentHold)
+  if (amount === undefined || hold === undefined) return false
+  if (amount === null)
+    return result.state === 'APPLIED_WITH_NONCURRENT_SUBJECTS' &&
+      (hold === null || hold.onHand + hold.noncurrent < total)
+  if (amount.onHand + amount.noncurrent !== total ||
+    result.state !== (amount.noncurrent === 0n ? 'APPLIED' : 'APPLIED_WITH_NONCURRENT_SUBJECTS')) return false
+  if (hold === null) return amount.onHand > 0n && amount.noncurrent > 0n
+  return hold.onHand <= amount.onHand && hold.noncurrent <= amount.noncurrent
 }
