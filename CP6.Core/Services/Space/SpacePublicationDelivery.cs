@@ -25,6 +25,7 @@ public sealed record PublicationDeliveryResult(Guid PublicationId, Guid TargetId
     public SpaceDeliveryObservationV1? WmsResult { get; init; }
     internal SpaceCommandProofV1? CommandRef { get; init; }
     internal Guid RequesterId { get; init; }
+    internal Guid ObserverId { get; init; }
     public string WmsAdoption => WmsResult?.Check == "PARTIAL_LEGACY" ? "PARTIAL_LEGACY" : WmsResult?.State ?? "UNKNOWN";
     public string? ErrorCode { get; init; }
     public bool OriginalResultAvailable => WmsResult != null && ErrorCode == null;
@@ -131,7 +132,29 @@ public sealed partial class SpacePublicationParticipant
             result, approval, seal.Operation, stored.Snapshot, envelope);
     }
 
-    public Task<PublicationDeliveryResult> PrepareDeliveryAsync(Guid actor, Guid site, Guid model, Guid version,
+    // 只认延迟约束明确拒绝的提交。清理失败不改变第一项提交异常的含义。
+    private static bool ApprovalExpiredAtCommit(OrderPriceCorrectionException error)
+    {
+        if (error.Message != "OPERATIONS_OUTCOME_UNKNOWN") return false;
+        var cause = error.InnerException is AggregateException { InnerExceptions.Count: 2 } pair
+            ? pair.InnerExceptions[0] : error.InnerException;
+        return cause?.GetBaseException() is Npgsql.PostgresException
+        {
+            SqlState: "23514", MessageText: "SPACE_DELIVERY_APPROVAL_EXPIRED" or InvalidApproval
+        };
+    }
+
+    public async Task<PublicationDeliveryResult> PrepareDeliveryAsync(Guid actor, Guid site, Guid model, Guid version,
+        Guid publication, string key, PublicationDeliveryRequest request, CancellationToken ct)
+    {
+        try { return await RegisterDeliveryAsync(actor, site, model, version, publication, key, request, ct); }
+        catch (OrderPriceCorrectionException error) when (ApprovalExpiredAtCommit(error))
+        {
+            throw new OrderPriceCorrectionException(InvalidApproval, 409, error);
+        }
+    }
+
+    private Task<PublicationDeliveryResult> RegisterDeliveryAsync(Guid actor, Guid site, Guid model, Guid version,
         Guid publication, string key, PublicationDeliveryRequest request, CancellationToken ct) =>
         owner.ExecuteAsync(OperationsOwnerV1.PhysicalSite, "query", true, async (access, t) =>
         {

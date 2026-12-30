@@ -54,6 +54,14 @@ public sealed partial class SpacePublicationParticipant
         if (send && ticket == null) return current;
         // 此时认领已经提交。即使进程在第一块发出前退出，也不能把认领重新当成排队。
         RequireOutsideTransaction();
+        var (result, error) = await ReadTransportProofAsync(warehouse, current, ticket, send, operation, ct);
+        return await ObserveTransportAsync(current, result, error, ct);
+    }
+
+    private static async Task<(SpaceDeliveryProofV1? Proof, string? Error)> ReadTransportProofAsync(
+        Func<DeliveryTicket?, SpaceTargetAdoptionService> warehouse, PublicationDeliveryResult current,
+        DeliveryTicket? ticket, bool send, Guid? operation, CancellationToken ct)
+    {
         var delivery = PublicationDeliveryTransport.Parts(current);
         var w = current.ConsumerLocator.WarehouseId;
         SpaceDeliveryProofV1? result = null;
@@ -75,7 +83,7 @@ public sealed partial class SpacePublicationParticipant
         {
             error = "WMS_ORIGINAL_UNAVAILABLE";
         }
-        return await ObserveTransportAsync(current, result, error, ct);
+        return (result, error);
     }
 
     private void RequireOutsideTransaction()
@@ -96,12 +104,16 @@ public sealed partial class SpacePublicationParticipant
                     return await body(access, t);
                 }, ct), ct, maxAttempts: 3, retryDeadlock: true);
         }
+        catch (OrderPriceCorrectionException error) when (ApprovalExpiredAtCommit(error))
+        {
+            throw new OrderPriceCorrectionException(InvalidApproval, 409, error);
+        }
         catch (OrderPriceCorrectionException error) when (error.Status is 403 or 404 ||
             error.Message == "PHYSICAL_SITE_UNAVAILABLE") { throw Hidden(); }
     }
 
-    private async Task<PublicationDeliveryResult> TransportOriginalAsync(OperationsAccessV1 access, Guid attemptId,
-        CancellationToken ct)
+    private async Task<(PublicationDeliveryResult Original, SpaceTargetDefinitionService.AdoptionReader Reader)>
+        TransportOriginalAsync(OperationsAccessV1 access, Guid attemptId, CancellationToken ct)
     {
         var attempt = await Attempts().SingleOrDefaultAsync(a => a.Attempt == attemptId && a.Committed, ct);
         if (attempt == null) throw Hidden();
@@ -116,7 +128,7 @@ public sealed partial class SpacePublicationParticipant
         var p = SpaceAdoptionWireV1.Decode(PublicationDeliveryTransport.Parts(original)).Envelope.Publication;
         await reader.Definition(p.Definition, ct);
         if (attempt.State != "QUEUED") throw StaleTransport();
-        return original;
+        return (original, reader);
     }
 
     internal Task<(PublicationDeliveryResult Current, DeliveryTicket? Ticket)> SelectTransportAsync(
@@ -141,7 +153,7 @@ public sealed partial class SpacePublicationParticipant
                     blocked = error.Message;
                 }
             }
-            else original = await TransportOriginalAsync(access, attempt, t);
+            else original = (await TransportOriginalAsync(access, attempt, t)).Original;
             if (sending && access.ActorId != original.RequesterId) throw Hidden();
             await HoldDeliveryHeadAsync(original.DeliveryId, t);
             var progress = await ProgressAsync(original, t);
@@ -183,7 +195,7 @@ public sealed partial class SpacePublicationParticipant
         SpaceDeliveryProofV1? result, string? error, CancellationToken ct) =>
         TransportTransaction(async (access, t) =>
         {
-            var original = await TransportOriginalAsync(access, selected.AttemptId, t);
+            var (original, _) = await TransportOriginalAsync(access, selected.AttemptId, t);
             await HoldDeliveryHeadAsync(original.DeliveryId, t);
             var progress = await ProgressAsync(original, t);
             var current = progress.Current;

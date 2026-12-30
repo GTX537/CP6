@@ -8,6 +8,16 @@ export const ORDER_FX_RECOVERY_PREFIX = 'cp6-order-fx-original:'
 export const LOCATION_DRAFT_RECOVERY_PREFIX = 'cp6_location_draft_v1:'
 export const QUALITY_POLICY_RECOVERY_KEY = 'cp6-quality-policy-originals-v1'
 export const SPACE_FREEZE_RECOVERY_KEY = 'cp6-space-freeze-v1'
+export const SPACE_DELIVERY_PREFIX = 'cp6-space-delivery-v1:'
+
+export function clearOtherDeliveryIdentities(stamp = identityStamp()) {
+  for (const name of Object.keys(sessionStorage)) {
+    if (!name.startsWith(SPACE_DELIVERY_PREFIX)) continue
+    const record = readRecoveryRecord(name)
+    if (record && typeof record === 'object' && 'identityStamp' in record && record.identityStamp !== stamp)
+      sessionStorage.removeItem(name)
+  }
+}
 export const SHEET_PRICE_RECOVERY_PREFIX = 'cp6-sheet-price-original-v1:'
 export const FIN_RATE_RECOVERY_PREFIX = 'cp6-fin-rate-command:'
 export const PR_CHANGE_RECOVERY_PREFIX = 'cp6.pr.change.v1/'
@@ -103,6 +113,7 @@ function clearOtherQualityPolicyIdentities(stamp: string): void {
 export function clearTabIdentity(): void {
   const stamp = identityStamp()
   const freeze = readRecoveryRecord(SPACE_FREEZE_RECOVERY_KEY)
+  clearOtherDeliveryIdentities(stamp)
   if (freeze && typeof freeze === 'object' && 'identityStamp' in freeze && freeze.identityStamp !== stamp)
     sessionStorage.removeItem(SPACE_FREEZE_RECOVERY_KEY)
   clearOtherSubstitutionIdentities(stamp)

@@ -341,6 +341,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         settings["ScopeAuthorization__EnvironmentId"] = ScopeEnvironment.ToString("D");
         await using var host = await AuthenticationApiProcess.Start(db.GetConnectionString()!, settings);
         var actor = await Login(host, f.H);
+        var peer = await DeliveryPeer(f.H);
+        var other = await DocumentReviewerLogin(host, f.H, peer.User);
+        var handoff = JsonSerializer.Deserialize<JsonElement>(await ResumeCall(host, other, $"deliveries/{q.DeliveryId:D}"));
+        Assert.Equal("非本人，不披露", handoff.GetProperty("wmsResult").GetProperty("commandDisclosure").GetString());
         await db.OpenConnectionAsync();
         using var quoting = new NpgsqlCommandBuilder();
         var database = quoting.QuoteIdentifier(f.Database);
@@ -369,6 +373,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.Contains("CONFIRMED", text);
             Assert.DoesNotContain("WMSA1:", text);
             Assert.DoesNotContain("executionRevision", text);
+            var head = JsonSerializer.Deserialize<JsonElement>(
+                await ResumeCall(host, actor, $"deliveries/{q.DeliveryId:D}?view=progress"));
+            Assert.False(head.GetProperty("canRegister").GetBoolean());
+            Assert.Empty(head.GetProperty("allowedSteps").EnumerateArray());
+            Assert.Equal("CONFIRMED", head.GetProperty("current").GetProperty("wmsResult").GetProperty("postCommit").GetString());
+            await ResumeCall(host, actor, ResumeLookup(q.DeliveryId, "absent"), HttpStatusCode.NotFound);
         }
         finally
         {

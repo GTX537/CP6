@@ -301,6 +301,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                     ScopeFence(local), sp.GetRequiredService<IPublicationApprovalSource>()) { DeliveryProvider = source.Delivery };
             })
             .AddSingleton<IPublicationApprovalSource>(source)
+            .AddScoped(sp => Adoptions(h with { Db = sp.GetRequiredService<CP6Context>() }))
             .AddScoped<ISpaceWarehouseResolver, Cp6SpaceWarehouseResolver>()
             .AddScoped<ISpaceWmsAdapter, Cp6SpaceWmsAdapter>()
             .AddScoped<ISpaceValidationProfileProvider, DefaultSpaceValidationProfileProvider>()
