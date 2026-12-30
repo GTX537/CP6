@@ -9,6 +9,16 @@
       </template>
     </div>
     <p v-if="message" role="status">{{ t(message) }}</p>
+    <div v-if="retained && !editing && !context && !pending" class="warning">
+      <p>{{ t('上次填写的操作原因') }} · {{ retained.reason }}</p>
+      <template v-if="'content' in retained && editable">
+        <p>{{ t('上次填写的备注') }} · {{ retained.content.remarks ?? t('无备注') }}</p>
+        <template v-for="(m,i) in retained.content.lines" :key="i">
+          <p v-if="m.kind==='EDIT_METADATA'">{{ i+1 }} · {{ m.requiredDate }} · {{ t(constraints[m.requiredDateConstraint] ?? '未知') }} · {{ describePrevious(m) }}</p>
+          <p v-if="m.kind==='ADD_MANUAL'">{{ m.line.itemKey }} · {{ m.line.quantity }} {{ m.line.uomCode }} · {{ describePrevious(m.line) }}</p>
+        </template>
+      </template>
+    </div>
     <p v-if="warning" class="warning">{{ t('待寻源。此提醒不能作为转单依据。') }}</p>
     <ul v-if="check"><li v-for="code in check.blockers" :key="code">{{ explain(code) }}</li></ul>
     <template v-if="pending">
@@ -27,12 +37,14 @@
         <b>{{ line.lineNo }} · {{ line.itemKey }} · {{ line.quantity }} {{ line.uomCode }}</b>
         <span>{{ line.purpose }} · {{ line.technicalBasis.evidenceRef?.id ?? t('缺少技术依据') }}</span>
         <template v-if="editing && edits[i]">
+          <span v-for="code in sourceIssues(line.prLineId)" :key="code" class="warning">{{ explain(code) }}</span>
           <label>{{ t('要求日期') }} <input v-model="edits[i]!.date" type="date" :disabled="busy"></label>
           <label>{{ t('交期约束') }} <select v-model="edits[i]!.constraint" :disabled="busy">
             <option v-for="(label,k) in constraints" :key="k" :value="k">{{ t(label) }}</option>
           </select></label>
           <label>{{ t('估价和建议供应商') }} <select v-model="edits[i]!.option" :disabled="busy">
             <option value="">{{ t('保留原值') }}</option>
+            <option v-if="edits[i]!.previous" value="previous">{{ t('上次填写') }} · {{ describePrevious(edits[i]!.previous!) }}</option>
             <option v-for="o in compatible(line)" :key="o.optionKey" :value="o.optionKey">{{ describe(o) }}</option>
           </select></label>
         </template>
@@ -40,9 +52,10 @@
       </div>
       <div v-if="editing" class="row">
         <button type="button" :disabled="busy" @click="loadOptions">{{ t('读取授权物料和估价') }}</button>
-        <template v-if="options.length">
+        <template v-if="options.length || previousAddition">
           <label>{{ t('新增人工行') }} <select v-model="extra" :disabled="busy">
             <option value="">{{ t('不新增') }}</option>
+            <option v-if="previousAddition" value="previous">{{ t('上次填写') }} · {{ previousAddition.itemKey }} · {{ describePrevious(previousAddition) }}</option>
             <option v-for="o in options" :key="o.optionKey" :value="o.optionKey">{{ describe(o) }}</option>
           </select></label>
           <label v-if="extra">{{ t('数量') }} <input v-model="quantity" inputmode="decimal" :disabled="busy"></label>
@@ -61,14 +74,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { identityStamp, AUTH_EVENT } from '@/auth/identity'
+import { identityStamp, AUTH_EVENT, PR_CHANGE_RECOVERY_PREFIX } from '@/auth/identity'
 import { usePermissionStore } from '@/stores/permission'
 import http from '@/api/http'
 import type { PrOption } from '@/api/pur/prSources'
-import { matchesResult, same, uuid, validContext, validIntent, validRevision, validValidation,
+import { matchesCheck, matchesMissing, matchesResult, reviewReasons, same, uuid, validContext, validIntent, validRevision, validValidation,
+  type Checked, type Missing,
   type Context, type LineInput, type Mutation, type Pending, type Result, type Revision, type Validation } from './prRevision'
 
-const props = defineProps<{ prId:string; revision:string; rowVersion?:string }>()
+const props = defineProps<{ prId:string; revision:string; rowVersion?:string; issues?:Validation['issues'] }>()
 const { t } = useI18n()
 const perm = usePermissionStore()
 const history = computed(() => perm.has('pur-pr:history.read'))
@@ -76,17 +90,19 @@ const editable = computed(() => history.value && perm.has('pur-pr:revise'))
 const submitRight = computed(() => perm.has('pur-pr:approval.read') && perm.has('pur-pr:approval.submit'))
 const constraints: Record<string,string> = { NONE:'无约束', REQUESTED:'期望日期', HARD:'硬约束', UNKNOWN:'未知' }
 const messages: Record<string,string> = {
+  ...reviewReasons,
   APPROVAL_SOURCE_MISSING:'审批来源尚未接入，暂不能送审。', NOT_CONFIGURED:'审批登记尚未完成，请联系管理员。',
-  NOT_AUTHORIZED:'当前无送审权限，请核对授权。', APPROVAL_AUTHORITY_EXPIRED:'审批资格已过期，请重新核实。',
-  INDEPENDENT_APPROVER_REQUIRED:'需要独立审批人。', TECHNICAL_BASIS_UNRESOLVED:'技术依据或变更影响尚未核实。',
-  SUPPLY_BASIS_REQUIRED:'采购政策要求提供供应证明。', SUPPLY_POLICY_UNKNOWN:'供应政策未明确，暂不能送审。',
-  SHARE_NOT_MOVABLE:'份额已受保护、已执行或去向未明，请核对来源。', DATE_UNKNOWN:'交期约束未知，请核实。',
+  APPROVAL_AUTHORITY_CHANGED:'审批资格已变化，请重新校验。', DATE_UNKNOWN:'交期约束未知，请核实。',
+  AUTHORITY_FENCE_UNAVAILABLE:'暂时无法核实权限，请稍后按原编号和原文重试。',
+  HEADER_AUTHORITY_UNRESOLVED:'请刷新并保留原申请日期、申请人和部门。',
   FIELD_INVALID:'请检查行内容与技术依据。', REVISION_UNCHANGED:'申请内容没有变化。', DOCUMENT_NOT_DRAFT:'当前状态不支持修订或送审。',
   VERSION_CHANGED:'申请已变更，请刷新并核对差异后重新填写。', INTENT_PAYLOAD_CONFLICT:'编号已对应其他内容，请核对原件。',
-  TECHNICAL_RETRY:'本次已回滚，可按原编号重试。', POLICY_CHANGED:'政策已变更，请重新校验。', SOURCE_UNREGISTERED:'来源登记已失效。',
+  TECHNICAL_RETRY:'本次已回滚，可按原编号重试。', POLICY_CHANGED:'政策已变更，请重新校验。',
   PLAN_HEADER_AUTHORITY_UNRESOLVED:'不能放宽计划交期约束。', MANUAL_SOURCE_AUTHORITY_UNRESOLVED:'请重新核实人工来源授权。',
 }
 const explain = (code:string) => t(messages[code] ?? '请核实申请内容、来源和当前权限。')
+const sourceIssues = (id:string) => (props.issues ?? []).filter(x=>uuid(x.prLineId)===uuid(id)
+  && (x.code.startsWith('SOURCE_') || x.code==='ESTIMATE_STALE' || x.code==='SUPPLIER_STALE')).map(x=>x.code)
 const fieldLabel = (field:string) => t(({ remarks:'备注',lines:'申请行',requestDate:'申请日期' } as Record<string,string>)[field] ?? '申请头')
 const selected = ref(props.revision)
 const view = ref<Revision>()
@@ -94,14 +110,17 @@ const check = ref<Validation>()
 const context = ref<Context>()
 const warning = computed(() => check.value?.warnings.includes('SOURCING_REQUIRED'))
 const pending = ref<Pending>()
+const retained = ref<Pending['body']>()
 const busy = ref(false), editing = ref(false), retryable = ref(false), canEnd = ref(false)
 const message = ref(''), reason = ref(''), remarks = ref(''), extra = ref(''), quantity = ref('')
-const edits = ref<{date:string;constraint:string;option:string}[]>([])
+type Edit = Extract<Mutation,{kind:'EDIT_METADATA'}>
+const edits = ref<{date:string;constraint:string;option:string;previous?:Edit}[]>([])
+const previousAddition=ref<LineInput>()
 type Option = PrOption & { fieldProjection: { kind:'VALUE';value:Omit<LineInput,'clientLineKey'|'purpose'|'quantity'|'requiredDate'|'requiredDateConstraint'|'suggestedSupplierRef'> & { supplierRef:LineInput['suggestedSupplierRef'] } } }
 const options = ref<Option[]>([])
 const root = () => '/pur/pr/v1/requests/' + uuid(props.prId)
 let generation = 0
-const storedKey = (stamp:string) => 'cp6.pr.change.v1/' + stamp + '/' + uuid(props.prId)
+const storedKey = (stamp:string) => PR_CHANGE_RECOVERY_PREFIX + stamp + '/' + uuid(props.prId)
 const unavailable = '浏览器存储不可用，请恢复本机存储后查回。'
 const failed = '查询失败，请检查网络和权限后查回原编号。'
 const mismatch = '返回内容不完整或与本次申请不符，请重新查回。'
@@ -132,7 +151,12 @@ function reset() {
   selected.value = props.revision
   options.value = []
   edits.value = []
-  try { pending.value = readSaved(identityStamp()) } catch { message.value = unavailable }
+  previousAddition.value=undefined
+  retained.value=undefined
+  try {
+    pending.value = readSaved(identityStamp())
+    retryable.value=pending.value?.resume==='retry'
+  } catch { message.value = unavailable }
 }
 function storage(e:StorageEvent) { if (e.key === null || e.key === storedKey(identityStamp())) reset() }
 watch([() => props.prId,() => props.revision,() => props.rowVersion,history,editable,submitRight],reset,{immediate:true,flush:'sync'})
@@ -150,6 +174,7 @@ async function run(work:(current:Live,stamp:string)=>Promise<void>) {
   try { await work(current,stamp) }
   catch (e) {
     if (current()) message.value = e instanceof Error && e.message === 'STORAGE' ? unavailable
+      : e instanceof Error && e.message === 'VERSION_CHANGED' ? explain('VERSION_CHANGED')
       : e instanceof Error && e.message === 'MISMATCH' ? mismatch : failed
   } finally { if (current()) busy.value=false }
 }
@@ -163,11 +188,18 @@ async function locked(stamp:string,work:()=>Promise<void>,current:Live) {
 }
 async function inspect() {
   const v=await get<Validation>(root()+'/validation')
+  if (uuid(v?.prId)===uuid(props.prId) && (v.businessRevision!==props.revision || v.rowVersion!==props.rowVersion))
+    throw new Error('VERSION_CHANGED')
   if (!validValidation(v,props.prId,props.revision,props.rowVersion ?? '')) throw new Error('MISMATCH')
   return v
 }
 function validate() {
+  const prior=retained.value
   reset()
+  if (prior && 'policyLocator' in prior) {
+    retained.value=prior
+    reason.value=prior.reason
+  }
   return run(async current=>{
     const v=await inspect()
     if (!current()) return
@@ -181,6 +213,8 @@ function validate() {
 }
 async function exact(n:string) {
   const v=await get<Revision>(root()+'/revisions/'+encodeURIComponent(n))
+  if (uuid(v?.prId)===uuid(props.prId) && (v.currentRevision!==props.revision || v.rowVersion!==props.rowVersion))
+    throw new Error('VERSION_CHANGED')
   if (!await validRevision(v,props.prId,n,props.revision,props.rowVersion ?? '')) throw new Error('MISMATCH')
   return v
 }
@@ -225,6 +259,10 @@ function describe(o:Option) {
   return [o.label,v.technicalBasis.purpose,v.estimate.kind==='KNOWN' ? v.estimate.amount+' '+v.estimate.currencyCode+'/'+v.estimate.priceUom : t('无确定估价'),
     v.supplierRef?.id ?? t('未建议供应商')].join(' · ')
 }
+function describePrevious(v:Edit|LineInput) {
+  return [v.estimate.kind==='KNOWN' ? v.estimate.amount+' '+v.estimate.currencyCode+'/'+v.estimate.priceUom : t('无确定估价'),
+    v.suggestedSupplierRef?.id ?? t('未建议供应商')].join(' · ')
+}
 const base = () => ({ schema:'pur.pr/1.0',commandId:crypto.randomUUID(),expectedRowVersion:props.rowVersion ?? '',
   expectedBusinessRevision:props.revision,reason:reason.value })
 function submit() {
@@ -237,6 +275,7 @@ function save() {
   if (!v || !editing.value || !editable.value) return
   const lines:Mutation[]=v.lines.map((l,i)=>{
     const e=edits.value[i]!
+    if (e.option==='previous' && e.previous) return {...e.previous,requiredDate:e.date || null,requiredDateConstraint:e.constraint}
     const choice=compatible(l).find(o=>o.optionKey===e.option)?.fieldProjection.value
     if (!choice && (e.date || null)===l.requiredDate && e.constraint===l.requiredDateConstraint)
       return {kind:'KEEP',prLineId:l.prLineId}
@@ -244,6 +283,8 @@ function save() {
       estimate:choice?.estimate ?? l.estimate,suggestedSupplierRef:choice ? choice.supplierRef : l.suggestedSupplierRef}
   })
   const value=options.value.find(o=>o.optionKey===extra.value)?.fieldProjection.value
+  if (extra.value==='previous' && previousAddition.value)
+    lines.push({kind:'ADD_MANUAL',line:{...previousAddition.value,quantity:quantity.value}})
   if (value) lines.push({kind:'ADD_MANUAL',line:{ clientLineKey:crypto.randomUUID(),itemKey:value.itemKey,uomCode:value.uomCode,
     quantity:quantity.value,technicalBasis:value.technicalBasis,purpose:value.technicalBasis.purpose,estimate:value.estimate,
     suggestedSupplierRef:value.supplierRef,requiredDate:null,requiredDateConstraint:'NONE' }})
@@ -251,13 +292,48 @@ function save() {
     body:{...base(),content:{requesterRef:v.requesterRef,departmentRef:v.departmentRef,requestDate:v.requestDate,
       remarks:remarks.value || null,lines}}})
 }
-function clearSaved(p:Pending) {
+// 所有存档写入都在同一身份和申请的锁内进行。发送之前先撤回重试资格。
+function storePending(p:Pending, resume?:Pending['resume']) {
+  const next={...p}
+  if (resume) next.resume=resume
+  else delete next.resume
+  try { localStorage.setItem(storedKey(p.stamp),JSON.stringify(next)) } catch { throw new Error('STORAGE') }
+  if (!same(readSaved(p.stamp),next)) throw new Error('STORAGE')
+  pending.value=next
+  retryable.value=resume==='retry'
+  canEnd.value=false
+  return next
+}
+function clearSaved(p:Pending, keepDraft=false) {
   if (!same(readSaved(p.stamp),p)) throw new Error('MISMATCH')
   try { localStorage.removeItem(storedKey(p.stamp)) } catch { throw new Error('STORAGE') }
   pending.value=undefined
+  retained.value=keepDraft ? p.body : undefined
   editing.value=retryable.value=canEnd.value=false
+  if (keepDraft) {
+    editing.value=p.kind==='revisions' && !!view.value && editable.value
+    reason.value=p.body.reason
+    return
+  }
   context.value=view.value=check.value=undefined
   reason.value=''
+}
+function restoreRevision(p:Pending, v:Revision) {
+  if (!('content' in p.body)) return
+  const content=p.body.content
+  view.value=v
+  remarks.value=content.remarks ?? ''
+  edits.value=v.lines.map(l=>{
+    const previous=content.lines.find((m):m is Edit=>m.kind==='EDIT_METADATA' && uuid(m.prLineId)===uuid(l.prLineId))
+    const metadata=previous ?? l
+    const changed=previous && (!same(previous.estimate,l.estimate) || !same(previous.suggestedSupplierRef,l.suggestedSupplierRef))
+    return {date:metadata.requiredDate ?? '',constraint:metadata.requiredDateConstraint,
+      previous:changed ? previous : undefined,option:changed ? 'previous' : ''}
+  })
+  previousAddition.value=content.lines.find(m=>m.kind==='ADD_MANUAL')?.line
+  extra.value=previousAddition.value ? 'previous' : ''
+  quantity.value=previousAddition.value?.quantity ?? ''
+  editing.value=true
 }
 function success(p:Pending) {
   message.value=p.kind==='submit' ? '已送审，审批结果尚未应用。请刷新查看当前状态。' : '已保存新修订，请刷新查看当前版本。'
@@ -268,9 +344,14 @@ function refusal(e:unknown) {
   if (!r?.status || r.status!==r.data?.status || !r.data.code) return
   return r.data
 }
+function definitive(status:number,code:string) {
+  if (status===503) return code==='NOT_CONFIGURED'
+  return [400,403,404,409,412,422].includes(status) && !['INTENT_PAYLOAD_CONFLICT','OPERATIONS_OUTCOME_UNKNOWN'].includes(code)
+}
 function send(p:Pending) {
   if (!validIntent(p)) { message.value='请核对操作原因、日期、数量及来源。'; return }
   const retry=!!pending.value
+  if (retry && (!retryable.value || !same(pending.value,p))) return
   return run(async (current,stamp)=>locked(stamp,async ()=>{
     if (p.stamp!==stamp || !same(readSaved(stamp) ?? null,retry ? p : null)) { message.value=occupied; return }
     if (!retry) {
@@ -287,12 +368,9 @@ function send(p:Pending) {
         if (!same(doc,view.value)) throw new Error('MISMATCH')
       }
       if (readSaved(stamp)) { message.value=occupied; return }
-      try { localStorage.setItem(storedKey(stamp),JSON.stringify(p)) } catch { throw new Error('STORAGE') }
-      if (!same(readSaved(stamp),p)) throw new Error('STORAGE')
-      pending.value=p
-      editing.value=false
     }
-    retryable.value=canEnd.value=false
+    p=storePending(p)
+    editing.value=false
     let r:Result
     try {
       r=await http.post<unknown,Result>(root()+'/'+p.kind,p.body,{...cache,headers:{'Idempotency-Key':p.body.commandId}})
@@ -301,9 +379,13 @@ function send(p:Pending) {
       const error=refusal(e)
       const code=error?.code
       if (!error || !code) { message.value=failed; return }
-      if (code==='TECHNICAL_RETRY') retryable.value=true
-      else if (!retry && [400,403,404,409,412,422,503].includes(error.status!)
-        && !['INTENT_PAYLOAD_CONFLICT','AUTHORITY_FENCE_UNAVAILABLE','OPERATIONS_OUTCOME_UNKNOWN'].includes(code)) clearSaved(p)
+      if (!same(readSaved(stamp),p)) throw new Error('MISMATCH')
+      if (error.status===503 && (code==='TECHNICAL_RETRY' || code==='AUTHORITY_FENCE_UNAVAILABLE'))
+        storePending(p,'retry')
+      else if (definitive(error.status!,code)) {
+        if (retry) storePending(p,'rejected')
+        else clearSaved(p,true)
+      }
       message.value=explain(code)
       if (code==='VERSION_CHANGED' && error.differences?.length) message.value+=' '+error.differences.map(fieldLabel).join('、')
       return
@@ -315,25 +397,28 @@ function send(p:Pending) {
   },current))
 }
 async function lookup(p:Pending) {
-  const r=await get<{kind:string;result:Result & {provesNoEffect?:boolean}}>('/pur/pr/v1/commands/'+p.body.commandId+'?prId='+p.prId)
+  const r=await get<{kind:string;result:Result|Missing}>('/pur/pr/v1/commands/'+p.body.commandId+'?prId='+p.prId)
   if (r?.kind!=='COMMAND') throw new Error('MISMATCH')
-  if (matchesResult(p,r.result)) return true
-  if (r.result?.outcome!=='NOT_OBSERVED' || uuid(r.result.commandId)!==uuid(p.body.commandId)
-    || r.result.provesNoEffect!==false || r.result.effect!=='NONE_OBSERVED') throw new Error('MISMATCH')
+  if (r.result && 'request' in r.result && matchesResult(p,r.result)) return true
+  if (!r.result || !('provesNoEffect' in r.result) || !matchesMissing(p,r.result)) throw new Error('MISMATCH')
   return false
 }
-async function rejected(p:Pending) {
+async function checkOriginal(p:Pending) {
   try {
-    const r=await http.post<unknown,Result>(root()+'/commands/'+p.body.commandId+'/check',p.body,cache)
-    if (matchesResult(p,r)) return 'REGISTERED'
-    if (r?.outcome!=='NOT_OBSERVED' || !same(r.request,p.body) || uuid(r.prId)!==p.prId || r.commandId!==p.body.commandId)
-      throw new Error('MISMATCH')
-    return ''
+    const r=await http.post<unknown,Result|Checked>(root()+'/commands/'+p.body.commandId+'/check',p.body,cache)
+    if (r && 'resource' in r && matchesResult(p,r)) return 'REGISTERED'
+    if (!r || !('eligibility' in r) || !matchesCheck(p,r)) throw new Error('MISMATCH')
+    return 'NOT_OBSERVED'
   } catch (e) {
     const error=refusal(e)
-    // 只有单调版本已经前进，才排除迟到原文随后成功的可能。
-    if (error?.status===412 && error.code==='VERSION_CHANGED' && error.currentRowVersion
-      && error.currentRowVersion!==p.body.expectedRowVersion) return 'VERSION_CHANGED'
+    if (error?.status===412 && error.code==='VERSION_CHANGED') {
+      if (error.currentRowVersion && /^[A-Za-z0-9+/]{10}[AEIMQUYcgkosw048]=$/.test(error.currentRowVersion)
+        && error.currentRowVersion!==p.body.expectedRowVersion) return 'VERSION_CHANGED'
+      throw new Error('MISMATCH')
+    }
+    // 不把查回时的不可读、异体冲突或暂时故障认成未登记。
+    if (error?.code && [400,409,412,422,503].includes(error.status!) && definitive(error.status!,error.code))
+      return 'REFUSED'
     throw e
   }
 }
@@ -341,28 +426,49 @@ function recover() {
   const p=pending.value
   if (!p) return
   return run(async (current,stamp)=>{
+    retryable.value=canEnd.value=false
     const found=await lookup(p)
     if (!current()) return
-    if (found) {
+    const status=found ? 'REGISTERED' : await checkOriginal(p)
+    if (!current()) return
+    if (status==='REGISTERED') {
       success(p)
       await locked(stamp,async ()=>{ clearSaved(p); success(p) },current)
       return
     }
-    const status=await rejected(p)
-    if (!current()) return
-    canEnd.value=status==='VERSION_CHANGED'
-    message.value=canEnd.value ? '原编号未登记，版本已变化。可重新核实后结束。'
-      : status==='REGISTERED' ? '原编号刚刚登记，请再次查回。' : '尚未观察到结果，请稍后继续查回。'
+    if (status==='VERSION_CHANGED' || p.resume==='rejected') {
+      canEnd.value=true
+      message.value=status==='VERSION_CHANGED' ? '原编号未登记，版本已变化。可重新核实后结束。'
+        : '重试已被拒绝，尚未观察到登记。请再次核实后结束本次操作。'
+      return
+    }
+    message.value='尚未观察到登记，可按原编号和原文重试。'
+    await locked(stamp,async ()=>{
+      if (!same(readSaved(stamp),p)) throw new Error('MISMATCH')
+      storePending(p,'retry')
+    },current)
   })
 }
 function end() {
   const p=pending.value
   if (!p || !canEnd.value) return
   return run(async (current,stamp)=>locked(stamp,async ()=>{
+    if (!same(readSaved(stamp),p)) throw new Error('MISMATCH')
     if (await lookup(p)) { if (current()) { clearSaved(p); success(p) }; return }
-    if (!current() || await rejected(p)!=='VERSION_CHANGED' || !current()) return
+    if (!current()) return
+    const status=await checkOriginal(p)
+    if (!current()) return
+    if (status==='REGISTERED') { clearSaved(p); success(p); return }
+    if (status!=='VERSION_CHANGED' && p.resume!=='rejected') throw new Error('MISMATCH')
+    const keep=status!=='VERSION_CHANGED'
+    const revision=keep && p.kind==='revisions' && editable.value ? await exact(p.body.expectedBusinessRevision) : undefined
+    if (!current()) return
     if (await lookup(p)) { if (current()) { clearSaved(p); success(p) }; return }
-    if (current()) { clearSaved(p); message.value='原编号已结束，请刷新后重新填写。' }
+    if (!current()) return
+    clearSaved(p,keep)
+    if (revision) restoreRevision(p,revision)
+    if (!keep && p.resume==='rejected') retained.value=p.body
+    message.value=keep ? '已核实原编号未登记，本次操作已结束。请核对填写内容。' : '原编号已结束，请刷新后重新填写。'
   },current))
 }
 </script>

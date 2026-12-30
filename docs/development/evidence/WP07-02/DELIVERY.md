@@ -71,6 +71,8 @@ DEV-3 从 Main 的 `5c729c7c27e6765192e182dfa037e923113e1171` 开始。范围按
 
 以下每条人工路径从宿主开始。所有列出的模式均要求 USAGE，读表需 SELECT，调用函数需 EXECUTE。未授予业务角色恢复管理权限。旧机间来源、人工建单及普通读取继续使用甲段和 WP07-01 的权限清单。
 
+管理员须在启用的 `pur-pr` 菜单下逐项登记 `revise`、`history.read`、`approval.read`、`approval.submit`，再按职责分别授权。四项均不由种子默认授予角色。页面修订需要读历史版和修订权，读取人工授权选项还要 `pur-pr:add`，送审需要同时具备审批读取和提交权。所有操作都保留 `pur-pr:query` 和对象范围门。
+
 | 路径 | 必经顺序、角色与内层依赖 |
 | --- | --- |
 | 所有 Web 请求进入宿主 | Program.cs:3910–3911,3945，先由 PrivacyRestoreAdmissionMiddlewareV1 检查恢复标记。普通目标连接需 pg_catalog.pg_database、current_database()、shobj_description(oid,text)。有标记时另需 cp6_privacy_disposition_v1.restore_admission、inet_server_addr()、inet_server_port()，独立控制源另取 cp6_authentication_v1.acquire() → cp6_platform_admin_guard_v1.acquire() → root 行锁及 UPDATE(revision)，再读 cp6_scope_authorization_v1.environment、cp6_privacy_disposition_v1.restore_epoch、restore_outcomes。权限不足或不匹配时在控制器前 503、no-store。各连接条件和持锁期见甲段表 15–17 行。 |
@@ -80,11 +82,30 @@ DEV-3 从 Main 的 `5c729c7c27e6765192e182dfa037e923113e1171` 开始。范围按
 | GET requests/{prId}?view=readiness、validation、approval-context | 公共门。上下文另需 approval.read。读 pr_lines、pr_assignments、pr_shares、pr_roots、pr_claims、pr_outbox。pr_options_for 在 pr_manual_options 上按选项顺序 FOR SHARE，计划另由 pr_registry_for 对 pr_source_registry FOR SHARE。定义者函数不授调用者授权源写权。校验无写、无许可，供应证明缺失只在政策明确允许且没有建议供应商时改提示待寻源。 |
 | GET commands/{commandId}?prId=…、POST requests/{prId}/commands/{commandId}/check | 公共门、当前本人及目标、pr_changes、operations 原文原结果。只读核对不取业务写锁，不发供应使用回执。未登记且当前可确定的阻断返回业务原因，无法完整预判写入时返回 UNDETERMINED。NOT_OBSERVED 不证明没有效果。旧 GET 不带 prId 仍走原创建查询。 |
 | POST requests/{prId}/revisions | 写门、公共门、命令事务咨询锁、pr_changes / operations 查重、revise、选项和计划登记、按根 FOR UPDATE、按份额 FOR UPDATE、申请头 FOR UPDATE，随后整版、叶、控制、原件复查。需 UPDATE(root_id)、UPDATE(version)、头的业务版、控制版、状态、审批轮和指针列权限。新增 pr_revisions、pr_lines、pr_assignments，人工加行还写 pr_roots、pr_shares。pr_changes 记录原请求，头 CAS、operations 原结果和审计随外层提交。 |
-| 人工新增或更新建议供应商 | 沿用 WP07-01 的 Supplier 和 BpUseParticipant.EnlistAsync。public.T_WebBusinessPartner 取 ROW SHARE，main_bp.scopes、use_writer_scopes 取 FOR SHARE，读取 use_receipts、heads、bases、当前映射和伙伴证据，插入 use_receipts。存在财务上下文时另核伙伴 query、当前财务引用及最终权限。此条件路径沿用原参加者，本段普通组样本无供应商。 |
+| 人工新增或更新建议供应商 | 修订写门内从 Supplier 进入 BpUseParticipant.EnlistAsync，与修订共用同一连接和事务。逐项权限见下表。只读核对不调用伙伴使用参加者。 |
 | POST requests/{prId}/submit | 写门和对象读门、命令锁与查重、approval.read 和独立的 approval.submit、登记、排序根、份额、头、整版、当前资格。写 pr_changes、pr_outbox、pr_submissions 和头 CAS，写 operations 的结果和审计，最后一次等待后以数据库统一时点再核期限和资格。无网络。原提交查询 Submission 经公共门和 approval.read 读 pr_submissions、pr_outbox、pr_revisions 并用 OA 解析器核对。 |
 | 旧回调 | PurchaseRequestService.LoadCallbackTargetAsync 在 PostgreSQL 对来源号或申请标识读 pr_heads。命中登记申请时拒绝缺版旧决定 UNVERIFIED_LEGACY，不改状态。未命中沿用旧流程、旧表锁和实例关联。 |
 
+#### 建议供应商的附加权限
+
+依次核对 `PurchaseRequestSourceOwner.Commands.cs` 的 Supplier、`BpUseParticipant.cs:45–137`、`BpUseScopeGate.cs:16–84` 和 `BusinessPartnerWorkspaceV1.Use.cs:351–417`、`Store.cs:204–243`。下列模式均需 USAGE。每张取 FOR SHARE 的表除 SELECT 外还要至少一列 UPDATE，括号给出可用列。SHARE 表锁另需能取该锁的表级权限，例如表级 UPDATE。权限不足导致数据库拒绝时返回 503 `AUTHORITY_FENCE_UNAVAILABLE`，保留原编号查回或原文重试。普通组用例没有建议供应商，本表依据代码与 [伙伴门清单](../WP04-42/DELIVERY.md) 核对。
+
+| 顺序与条件 | 表、函数与锁 |
+| --- | --- |
+| 切换与锁序 | pg_catalog.to_regclass、pg_backend_pid 需 EXECUTE，pg_catalog.pg_locks、main_bp.use_writer_scopes 需 SELECT。对估算、产品、报价、订单仅以 regclass 核锁序。cp6_platform_admin_guard_v1.root 取 FOR SHARE，需 UPDATE(revision)。 |
+| 法人共享门 | 逐层 EXECUTE main_bp.lock_use_scope(uuid,text,boolean) → main_bp.use_scope_held(uuid,text,boolean) → main_bp.use_scope_key(uuid,text)。pg_catalog.pg_locks、pg_database 需 SELECT，current_database、pg_backend_pid、hashtextextended、pg_advisory_xact_lock_shared 需 EXECUTE。采购传 false，独占分支才用 pg_advisory_xact_lock。函数权限已从 PUBLIC 收回，见 20261120052000_BusinessPartnerUseV1.cs:19–48,163–166。 |
+| 当前守卫与法人范围 | public."T_WebBusinessPartner" 需 SELECT 和 ROW SHARE 表锁。EXECUTE main_bp.use_guards_ready()，内层 SELECT pg_catalog.pg_trigger，EXECUTE current_setting、unnest、format、to_regclass。核 main_bp.guard_use_business_partner()、guard_use_scope_catalogue() 的触发器登记，不直接执行触发函数。main_bp.scopes、main_bp.use_writer_scopes 均需 SELECT，FOR SHARE 各需 UPDATE(legal_entity_key)。 |
+| 原件、伙伴及角色依赖 | main_bp.use_receipts 需 SELECT、INSERT。main_bp.option_values 取 FOR SHARE，需 SELECT、UPDATE(code)。逐个角色读 public."T_WebBusinessPartner"、main_bp.heads、main_bp.profile_revisions、main_bp.relations、main_bp.bases 和 public."M_Base"，均需 SELECT。M_Base 另取 FOR SHARE，需 UPDATE("BaseCd")，使用 rtrim。采购不带账户映射。 |
+| 有财务上下文及财务引用时 | 另核伙伴 query、finance-reference-read、字段与原人权限及提交前复验。BusinessPartnerFinanceReferenceReader.cs:75–170,351–382 读取 cp6_fin_mfg_v1.ledgers、members、contexts，伙伴身份 cp6_business_partner_identity_v1.heads、versions，适用时读 cp6_fin_gl_v1.roots。旧财务路径另读 public."T_WebBusinessPartner"、public."Fin_BankAccount"、cp6_bp_finance_ref_v1.scopes、links、versions、frontiers、guards，这七张表和上述三张账簿范围表取 SHARE NOWAIT。旧银行需 EXECUTE cp6_bp_finance_ref_v1.bank_proof(jsonb,uuid) → bank_material(jsonb)，内层用 encode、sha256、convert_to、jsonb_build_array。 |
+
 前滚 20270112100000 只从 pr_slots、operations、pr_heads、pr_revisions 的直接授权交集授予变更原件权限，提交还需 pr_outbox 对应授权。无 PUBLIC 或成员展开授权。pr_changes 和 pr_submissions 的 UPDATE、DELETE、TRUNCATE 使用原 cp6_main_owner_v1.immutable() 语句级触发器，身份目录按对象登记。没有放宽未知对象检查。单一活动轮由每张申请唯一头上的状态和 last_submission 指向。原件按申请、轮次、命令和发件号防重，下一轮保留 replaces。乙二须共用控制版本和绑定入口，审批收件或状态文本不能代替生效事实。
+
+### 乙一返工的来源和独立审批规则
+
+1. 修订沿用原申请日期、申请人和部门。当前操作人须通过现有对象范围、字段、修订动作及 can_draft 检查。新增人工行用操作人当前授权和业务日写入新根的 source_portion，人工或计划申请均不改原单头。计划行仍不能放宽交期。
+2. 先核原件、份额和登记。人工份额以原 authorizationRef 的政策编号和版本、冻结的 conversionEvidenceRef 查登记。政策编号不同不查对方政策，原选项不披露时也返回 SOURCE_VERIFICATION_RESTRICTED。只有同一政策才可用 pr_options_for(uuid,uuid,text) 按原版本复查，缺失或 BLOCKED 阻断，STALE 仅能证明原换算登记。原份额、原版本及原正文不变。
+3. 当前物料、单位、用途与技术依据必须相符，估价和建议供应商要在同一有效选项中。修订按改后内容核对。同版 KEEP 保留失效估价时允许保存，查阅和送审校验标明“估价已失效，送审前要换”，送审阻断。计划原估价沿用计划登记，人工替换后也核现行选项。换版必须通过现行条件，条件不符分别报 SOURCE_POLICY_MISMATCH、ESTIMATE_STALE 或 SUPPLIER_STALE。
+4. 接入审批来源且当前版本高于 1 时，按租户、申请和当前版读取 pr_changes 的 REVISE 主体，需 SELECT。未接入审批来源时普通只读组仍可查看修订后的申请，无需变更原件读权。审批人排除建单人、提交人、申请人和本版修订人，资格核验与 OA separationSubjectIds 共用同一集合。非空申请人无法解析为非零系统用户编号时返回 REQUESTER_ID_UNRESOLVED。pr_submissions.eligibility 的 request.reviewedPolicy 记录实际复核的来源政策，和 OA 审批政策分开。原份额与现行政策版本不同时，审批原文 snapshot.immutableEvidenceRefs 在修订引用后追加复核政策，读原件与资格证据逐项核对。
 
 ### 页面和查回
 
@@ -93,10 +114,19 @@ DEV-3 从 Main 的 `5c729c7c27e6765192e182dfa037e923113e1171` 开始。范围按
 | 查看与编辑 | 当前身份、代次、申请、版号、当前控制版本。历史版按完整规范原文与 SHA-256 校对后才进入编辑区。 | 缺必需字段、无效引用、错主体不采用。 |
 | 提交前 | 取浏览器锁，重读该身份和申请存档，修订重读全版，送审重读校验与上下文。校验 checkedAt、上下文 asOf 是观察时刻，重取时允许变化。 | 存储、锁、查询各自提示。未通过不发命令。 |
 | 首答与查回 | 同一个 matchesResult 校对原命令全文、目标、原号、效果、版号、轮次、结果种类和查询地址。换申请、权限、身份或卸载作废旧请求，按身份和申请保留未决。 | 对必填两侧执行自有字段、非空、格式检查。显式可空字段依合同处理。错轮、原文异体、返回未知都保留原号。 |
+| 未观察到 | matchesMissing 核原编号、查询地址、无效果观察、记录时间和空资源，matchesCheck 核目标、原号、整份正文和 UNDETERMINED。两处均需 provesNoEffect 为 false。 | 任一必需字段缺失、异体或应为空的资源不为 null 时不采信。404 不能证明没有登记。 |
 
-修订入口包括备注、日期及约束、授权估价及建议、人工新增。取消编辑、查看其他版、切换单据、权限变化和重新校验统一撤下旧编辑内容。发送前才生成新编号，先同步持久化，再 POST。未决不自动重发。查回无需页面锁，清除和重试需要锁。收到明确回滚可同键同体重试。暂时失败和未知继续查回，版本已前进且反复核实原号未登记后允许本人结束。
+修订入口包括备注、日期及约束、授权估价及建议、人工新增。取消编辑、查看其他版、切换单据、权限变化和重新校验统一撤下旧编辑内容。发送前才生成新编号，先同步持久化，再 POST。首次明确拒绝保留填写内容，改稿重发生成新号。跨页签存档变化作废在途请求，退出登录时 newEpoch 清理本次身份的采购申请存档。
+
+未决不自动重发。查回无需页面锁，改写存档、清除、重试和结束需要锁。明确回滚、AUTHORITY_FENCE_UNAVAILABLE 或双重查回未观察到登记时，允许原编号原文重试，刷新后仍可用。重发前先把存档改回结果未明，在途刷新只能查回。重试被明确拒绝或版本已前进时，本人可在查回后选择再次核实并结束。结束时再次查原号、核对原文和当前条件，清除前最后查一次原号。已登记则采用原结果，查询失败保留原号。同版修订恢复填写内容，版本过期提示刷新。迟到请求仍受原号防重和版本控制。
 
 ### 余项与后继
+
+| 接续阶段 | 乙一复核余项 |
+| --- | --- |
+| 乙二 | F6 审批快照的 262144 字节上限目前只在提交时核对，校验可能显示可送审。乙二应在校验时提前提示，确需拆分的单据交丙段。F8 建单答复仍给固定 rowVersion，页面先重读当前版再修订，直接复用建单值可能返回 412，乙二接入时统一。 |
+| 乙二 | F9 修订和提交 POST 在对象存在但字段不可读时可能返回 403，缺对象返回 404，沿用普通读取差异，待统一披露口径。F10 OperLogFilter 对 POST 尝试写 public."Sys_OperLogs"，需 public 的 USAGE 和表 INSERT，失败不影响业务，不能代替 operations 的同事务审计。 |
+| 丙 | F7 计划交期为 UNKNOWN 时该行不能编辑，也不能送审，需计划端更正或丙段提供取消路径。丙段同时接续超限申请的拆分、重组和来源保护。 |
 
 本段覆盖 AC006–011、013、040、052–054 的修订与提交分支。既有估价分币种、计价单位展示，不作为成交价。AC054 的真实拆分新版交丙联验。乙二负责 AC014–018、036、039、042、047 的决定、撤回、恢复和真实登记，丙、丁、R1 及其余原 AC 仍逐行按甲段出口表 37–41 行，真实 PO 缺参加者分支由丁承担。直接下游 WP14-04 接来料链，WP14-06 接财务处置，WP14-08 接撤权与未明恢复，WP14-09 接前滚存量与旧写者切换。不关闭整卡。
 
@@ -113,3 +143,16 @@ DEV-3 从 Main 的 `5c729c7c27e6765192e182dfa037e923113e1171` 开始。范围按
 | pg-dispatch/p001 | 追加的隔离收件端用例通过。PrRevisionPostgreSqlTests.cs:491–末尾从 OA 收件控制器核对固定 POST 路由，第二条数据库连接只取已提交的发件原文，模拟两次投递中断，原键仍查回同一轮，提交和发件各一份。模拟处理器没有外部网络传输。 |
 | build-dispatch、types-replay | 十项目 Release /m:2 最终编译通过，239 个警告、0 错误。新增样本及两个页面和测试的定向 vue-tsc --noEmit 退出 0。未运行整库类型检查。 |
 | 未覆盖 | 无真实登录、实际 OA 登记和网络联验。普通角色从控制器前切换，认证中间件依代码核查。无生产发送任务、决定收件、撤回、真实拆合、商业资格或 PO 联验。没有执行真实库迁移、全量回归或浏览器端到端。 |
+
+### 乙一返工 R1 验证
+
+DEV-3 在 `codex/wp07-02y` 从候选 `77b6cd54cfb7781f2a466daaa3eadf39079504b5` 开始。证据根为 `D:/CP6-test-artifacts/WP07-02/y-20261230T061907Z/`。各步骤独立经 heavy-guard，命令和用时见 step.ps1、各步 args 与 steps.txt。后端 Release 十项目、/m:2，隔离 PostgreSQL 18 使用 55850–55899，单作业、无构建、每组上限 900 秒。
+
+| 证据 | 结果 |
+| --- | --- |
+| pg-red/results/p001.trx、ui-red.log | 新增后端 5 项、组件 8 项均红。分别复现隔天或同事修订、失效估价、政策换版、申请人映射及断线、刷新、留稿、退出清理、提示问题。前端过滤未选中的用例不计通过。 |
+| build-green.log、pg-green/results/p001.trx | 0 个编译错误。5 条 WP07_02y_ 和 9 条 WP07_02b1_ 全通过。双连接同号同文只提交一次，换版复核引用 v2 而份额保留 v1。含原版逐字节核对、驳回模拟、修改日期、计划加行、原选项 BLOCKED、其他政策、独立审批与原键恢复。 |
+| pg-reader-red、build-reader-green.log、pg-reader-green | 自查追加普通只读组第二版探针，初验因无 pr_changes 读权失败。仅在有审批来源时查修订人。最终增量构建 76 个警告、0 错误，改动文件未见警告。新增只读组、隔天修订、同事修订、版本竞争和普通业务组共 5 项通过。其余输入未受读权条件影响，复用前组，去重共 15 项，无跳过。 |
+| ui-green.log、types-green.time | PrReadiness 和 PrRevision 两个组件文件 41 项全通过，定向 vue-tsc --noEmit 退出 0。实测组件交互、原号与原文核对、重发在途重挂、拒绝留稿、结束前迟到结果、退出清理。HTTP、身份和浏览器锁为模拟，合法原件样本沿用乙一隔离库序列化。 |
+
+业务日、目录选项、政策升级、驳回后状态和审批来源均为隔离建样。未接真实 OA、计划方、伙伴及财务系统，未做真实登录、浏览器端到端或全量回归。仅本地提交，未执行远程操作、真实库迁移或发布。权限清单按代码核对，仍待独立复核。

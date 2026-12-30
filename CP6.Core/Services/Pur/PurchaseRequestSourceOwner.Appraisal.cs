@@ -15,7 +15,8 @@ internal interface IPrApprovalSource
 }
 internal sealed record PrApprovalLine(Guid Id, PrDraftLine Line);
 internal sealed record PrApprovalRequest(Guid Tenant, string Environment, Guid Pr, Guid Actor, Guid Creator,
-    ApprovalSubjectV2 Subject, PrApprovalLine[] Lines, PrNativeRef? Requester, PrNativeRef? Department, string Legal, string Site);
+    ApprovalSubjectV2 Subject, PrApprovalLine[] Lines, PrNativeRef? Requester, PrNativeRef? Department, string Legal, string Site,
+    PrNativeRef ReviewedPolicy, Guid[] SeparationSubjects);
 internal sealed record PrApprovalLineProof(Guid Id, PrTechnicalBasis? CurrentBasis, bool SourceCurrent, bool SupplyProven);
 internal sealed record PrApprovalProof(PrApprovalRequest Request, Guid Reviewer, Guid Policy, string Version,
     DateTimeOffset Until, bool? AllowSourcing, PrApprovalLineProof[] Lines, string Route);
@@ -27,7 +28,7 @@ public sealed partial class PurchaseRequestSourceOwner
     private sealed record RevisionData(byte[] Body, string Digest, Guid Creator, DateTimeOffset Created);
     private sealed record Frame(Guid Pr, Head Head, Grant Grant, PrControl Control, JsonElement Content);
     private sealed record Appraisal(PrApprovalRequest Request, PrApprovalProof? Proof, ApprovalPolicyV2? Policy,
-        string[] Blockers, string[] Warnings, JsonElement[] Lines, PrNativeDigest Ledger);
+        string[] Blockers, string[] Warnings, JsonElement[] Lines, PrNativeDigest Ledger, SourceReview Sources);
     private static string Sequence(long value) => value.ToString(CultureInfo.InvariantCulture);
     private string RowVersion(Guid pr,long value)
     {
@@ -107,7 +108,7 @@ public sealed partial class PurchaseRequestSourceOwner
         return new(reference,proof.Version,ApprovalDigest(Canonical(Element(new { reference, proof.AllowSourcing, proof.Route }))));
     }
 
-    private async Task<Appraisal> Assess(Access a,Frame f,Option[] options,string? planIssue,CancellationToken ct)
+    private async Task<Appraisal> Assess(Access a,Frame f,Option[] options,PlanReview? plan,CancellationToken ct,bool revising=false)
     {
         var h=f.Head;
         var rows=await db.Database.SqlQuery<CurrentLine>($"""
@@ -117,15 +118,29 @@ public sealed partial class PurchaseRequestSourceOwner
         var frozen=f.Content.GetProperty("lines").EnumerateArray().ToArray();
         Need(rows.Length>0 && rows.Length==frozen.Length,"REVISION_UNAVAILABLE",503);
         var all=await CurrentLeaves(f.Pr,h.Revision,ct);
+        var sources=await ReviewSources(f.Grant,options,all,plan,ct);
         var leaves=all.ToLookup(x=>x.Line);
         var executions=await ReadExecutions(f.Pr,ct);
         var lines=rows.Select(row=>new PrApprovalLine(row.Id,Parse<PrDraftLine>(JsonSerializer.Deserialize<JsonElement>(row.Body)))).ToArray();
-        var request=new PrApprovalRequest(Tenant,a.Environment,f.Pr,a.Actor.UserId,h.Creator,Binding(f.Pr,h.Revision,h.Body).Subject,lines,
-            f.Content.GetProperty("requesterRef").Deserialize<PrNativeRef>(WireJson),
-            f.Content.GetProperty("departmentRef").Deserialize<PrNativeRef>(WireJson),h.Legal,h.Site);
-        var proof=ApprovalSource?.Resolve(request);
         var blockers=new List<string>();
         var warnings=new List<string>();
+        var requester=f.Content.GetProperty("requesterRef").Deserialize<PrNativeRef>(WireJson);
+        var separated=new HashSet<Guid>{h.Creator,a.Actor.UserId};
+        if (requester!=null)
+        {
+            if (Guid.TryParse(requester.Id,out var user) && user!=Guid.Empty) separated.Add(user);
+            else blockers.Add("REQUESTER_ID_UNRESOLVED");
+        }
+        // 没有审批来源时不判审批人，普通只读角色无需读取变更原件。
+        if (h.Revision>1 && ApprovalSource!=null)
+            separated.UnionWith(await db.Database.SqlQuery<Guid>($"""
+                SELECT subject AS "Value" FROM cp6_main_owner_v1.pr_changes
+                WHERE tenant_id={Tenant} AND pr_id={f.Pr} AND revision={h.Revision} AND kind='REVISE'
+                """).ToArrayAsync(ct));
+        var request=new PrApprovalRequest(Tenant,a.Environment,f.Pr,a.Actor.UserId,h.Creator,Binding(f.Pr,h.Revision,h.Body).Subject,lines,
+            requester,f.Content.GetProperty("departmentRef").Deserialize<PrNativeRef>(WireJson),h.Legal,h.Site,
+            PolicyRef(f.Grant),separated.Order().ToArray());
+        var proof=ApprovalSource?.Resolve(request);
         if (h.State is not ("DRAFT" or "REJECTED")) blockers.Add("DOCUMENT_NOT_DRAFT");
         if (h.Approval is not ("NOT_SUBMITTED" or "REJECTED" or "WITHDRAWN" or "STALE")) blockers.Add("APPROVAL_NOT_READY");
         if (proof==null || proof.Request!=request || proof.Route!=request.Subject.SubjectKind || proof.Policy==Guid.Empty
@@ -137,8 +152,7 @@ public sealed partial class PurchaseRequestSourceOwner
         else
         {
             if (proof.Until<=clock.GetUtcNow()) blockers.Add("APPROVAL_AUTHORITY_EXPIRED");
-            if (proof.Reviewer==Guid.Empty || proof.Reviewer==h.Creator || proof.Reviewer==a.Actor.UserId
-                || request.Requester is { } r && (!Guid.TryParse(r.Id,out var requester) || requester==proof.Reviewer))
+            if (proof.Reviewer==Guid.Empty || separated.Contains(proof.Reviewer))
                 blockers.Add("INDEPENDENT_APPROVER_REQUIRED");
             if (proof.AllowSourcing==null) blockers.Add("SUPPLY_POLICY_UNKNOWN");
         }
@@ -149,7 +163,7 @@ public sealed partial class PurchaseRequestSourceOwner
             var row=rows[i];
             var line=lines[i].Line;
             var parts=leaves[row.Id].ToArray();
-            var report=Element(ReadinessLine(row,frozen[i],parts,executions,f.Grant,options,h.Kind,planIssue,Sequence(h.Revision)));
+            var report=Element(ReadinessLine(row,frozen[i],parts,executions,f.Grant,sources,Sequence(h.Revision),revising));
             var issues=report.GetProperty("blockers").EnumerateArray().Select(x=>x.GetString()!).ToList();
             var evidence=proof?.Lines[i];
             if (evidence!=null && (evidence.Id!=row.Id || !evidence.SourceCurrent)) issues.Add("SOURCE_VERSION_CHANGED");
@@ -171,7 +185,7 @@ public sealed partial class PurchaseRequestSourceOwner
             projected.Add(Element(values));
         }
         return new(request,proof,proof==null ? null : PolicyFor(proof),blockers.Distinct().ToArray(),
-            warnings.Distinct().ToArray(),projected.ToArray(),Digest(Canonical(Element(all))));
+            warnings.Distinct().ToArray(),projected.ToArray(),Digest(Canonical(Element(all))),sources);
     }
 
     private async Task<Appraisal> Review(Access a,Frame f,CancellationToken ct) =>

@@ -4,9 +4,10 @@ import { beforeEach, afterEach, it, vi, expect } from 'vitest'
 import { createI18n } from 'vue-i18n'
 import { createPinia, setActivePinia } from 'pinia'
 import { usePermissionStore } from '@/stores/permission'
-import { AUTH_EVENT } from '@/auth/identity'
+import { AUTH_EVENT, identityStamp, newEpoch } from '@/auth/identity'
 import PrRevision from './PrRevision.vue'
-import { matchesResult, validContext, validRevision, validValidation, type Revision, type Validation, type Pending } from './prRevision'
+import { matchesCheck, matchesMissing, matchesResult, validContext, validRevision, validValidation,
+  type Checked, type Missing, type Revision, type Validation, type Pending } from './prRevision'
 import fixture from './PrRevision.fixture.json'
 import { webcrypto } from 'node:crypto'
 
@@ -211,7 +212,7 @@ it('未明原文只可查回，版本过期后再次核对才结束',async()=>{
   await page.get('[data-test="submit"]').trigger('click')
   await flushPromises()
   const sent=api.post.mock.calls[0]![1]
-  api.get.mockResolvedValue({kind:'COMMAND',result:{commandId:sent.commandId,outcome:'NOT_OBSERVED',provesNoEffect:false,effect:'NONE_OBSERVED'}})
+  api.get.mockResolvedValue(notObserved(sent.commandId))
   api.post.mockRejectedValue({response:{status:412,data:{status:412,code:'VERSION_CHANGED',currentRowVersion:'AAAAAAAAAAI='}}})
   await page.get('[data-test="recover"]').trigger('click')
   await flushPromises()
@@ -277,5 +278,204 @@ it('通过详情修订按钮改备注，刷新不覆盖原文，收到 412 后�
   expect(sent.content.remarks).toBe('新的备注')
   expect(sent.content.lines).toEqual(v.lines.map(x=>({kind:'KEEP',prLineId:x.prLineId})))
   expect(page.text()).toContain('申请已变更')
+  expect(page.find('[data-test="recover"]').exists()).toBe(false)
+})
+
+function notObserved(id:string, target=prId) {
+  return {kind:'COMMAND',result:{commandId:id,outcome:'NOT_OBSERVED',provesNoEffect:false,effect:'NONE_OBSERVED',
+    errorCode:'NOT_OBSERVED',recordedAt:asOf,replayed:false,resource:null,queryRef:'/api/pur/pr/v1/commands/'+id+'?prId='+target}}
+}
+function unchecked(sent:typeof body,target=prId) {
+  return {prId:target,commandId:sent.commandId,request:sent,outcome:'NOT_OBSERVED',provesNoEffect:false,eligibility:'UNDETERMINED'}
+}
+it('乙一返工 未观察到答复缺字段、正文同缺或目标错位，均不开放重试',()=>{
+  const p:Pending={prId,body,kind:'submit',round:'1',stamp:'本次身份',sent:true}
+  const missing=notObserved(commandId).result as Missing
+  const checked=unchecked(body) as Checked
+  expect(matchesMissing(p,missing)).toBe(true)
+  expect(matchesCheck(p,checked)).toBe(true)
+  for (const field of Object.keys(missing)) {
+    const bad=structuredClone(missing)
+    Reflect.deleteProperty(bad,field)
+    expect(matchesMissing(p,bad),field).toBe(false)
+  }
+  for (const field of Object.keys(checked)) {
+    const bad=structuredClone(checked)
+    Reflect.deleteProperty(bad,field)
+    expect(matchesCheck(p,bad),field).toBe(false)
+  }
+  for (const field of Object.keys(body)) {
+    const bad=structuredClone(checked)
+    Reflect.deleteProperty(bad.request,field)
+    expect(matchesCheck(p,bad),field).toBe(false)
+    const incomplete=structuredClone(p)
+    Reflect.deleteProperty(incomplete.body,field)
+    expect(matchesCheck(incomplete,bad),field).toBe(false)
+  }
+  expect(matchesMissing(p,{...missing,queryRef:missing.queryRef.replace(prId,policyLocator)})).toBe(false)
+  expect(matchesCheck(p,{...checked,prId:policyLocator})).toBe(false)
+})
+it('乙一返工 断线查回后同号重试成功，核对失败或撤权不放行',async()=>{
+  const page=await prepareSubmit()
+  api.post.mockRejectedValueOnce(new Error('断线'))
+  await page.get('[data-test="submit"]').trigger('click')
+  await flushPromises()
+  const sent=api.post.mock.calls[0]![1]
+  api.get.mockResolvedValue(notObserved(sent.commandId))
+  api.post.mockRejectedValueOnce(reject(404,'NOT_FOUND'))
+    .mockResolvedValueOnce({...unchecked(sent),request:{...sent,reason:'其他事项'}})
+    .mockResolvedValueOnce(unchecked(sent)).mockResolvedValueOnce(result(sent))
+  for (const retryable of [false,false,true]) {
+    await page.get('[data-test="recover"]').trigger('click')
+    await flushPromises()
+    expect(page.find('[data-test="retry"]').exists()).toBe(retryable)
+  }
+  await page.get('[data-test="retry"]').trigger('click')
+  await flushPromises()
+  expect(api.post.mock.lastCall![1]).toEqual(sent)
+  expect(page.text()).toContain('已送审')
+  expect(page.find('[data-test="recover"]').exists()).toBe(false)
+})
+it('乙一返工 断线未达，双重核对后刷新仍能原号原文重试，重试在途刷新只可查回',async()=>{
+  const page=await prepareSubmit()
+  api.post.mockRejectedValueOnce(new Error('断线'))
+  await page.get('[data-test="submit"]').trigger('click')
+  await flushPromises()
+  const sent=api.post.mock.calls[0]![1]
+  expect(page.find('[data-test="retry"]').exists()).toBe(false)
+  api.get.mockResolvedValue(notObserved(sent.commandId))
+  api.post.mockResolvedValueOnce({...unchecked(sent),provesNoEffect:true}).mockResolvedValueOnce(unchecked(sent))
+  await page.get('[data-test="recover"]').trigger('click')
+  await flushPromises()
+  expect(page.find('[data-test="retry"]').exists()).toBe(false)
+  await page.get('[data-test="recover"]').trigger('click')
+  await flushPromises()
+  expect(page.find('[data-test="retry"]').exists()).toBe(true)
+  page.unmount()
+  const reopened=show()
+  let finish!: (r:unknown)=>void
+  api.post.mockImplementationOnce(()=>new Promise(resolve=>{ finish=resolve }))
+  await reopened.get('[data-test="retry"]').trigger('click')
+  await flushPromises()
+  expect(api.post.mock.lastCall![1]).toEqual(sent)
+  expect(api.post.mock.lastCall![2].headers['Idempotency-Key']).toBe(sent.commandId)
+  reopened.unmount()
+  const waiting=show()
+  expect(waiting.find('[data-test="retry"]').exists()).toBe(false)
+  finish(result(sent))
+  await flushPromises()
+  expect(waiting.text()).not.toContain('已送审')
+  api.get.mockResolvedValueOnce({kind:'COMMAND',result:result(sent)})
+  await waiting.get('[data-test="recover"]').trigger('click')
+  await flushPromises()
+  expect(waiting.text()).toContain('已送审')
+  expect(api.post.mock.calls.filter(c=>c[0].endsWith('/submit'))).toHaveLength(2)
+})
+it.each(['TECHNICAL_RETRY','AUTHORITY_FENCE_UNAVAILABLE'])('乙一返工 %s 刷新后仍只重发同一份，成功后清除',async code=>{
+  const page=await prepareSubmit()
+  api.post.mockRejectedValueOnce(reject(503,code))
+  await page.get('[data-test="submit"]').trigger('click')
+  await flushPromises()
+  const sent=api.post.mock.calls[0]![1]
+  page.unmount()
+  const again=show()
+  api.post.mockResolvedValueOnce(result(sent))
+  await again.get('[data-test="retry"]').trigger('click')
+  await flushPromises()
+  expect(api.post.mock.lastCall![1]).toEqual(sent)
+  expect(again.text()).toContain('已送审')
+  expect(again.find('[data-test="recover"]').exists()).toBe(false)
+})
+async function changeDraft() {
+  const v=fixture.before
+  const page=show()
+  await page.setProps({prId:v.prId,revision:v.businessRevision,rowVersion:v.rowVersion})
+  api.get.mockResolvedValue(v)
+  await page.get('[data-test="edit"]').trigger('click')
+  await vi.waitFor(()=>expect(page.find('textarea').exists()).toBe(true))
+  await page.get('textarea').setValue('隔天采购备注')
+  await page.get('input[type="date"]').setValue('2026-12-10')
+  await page.get('[data-test="reason"]').setValue('补交期')
+  return page
+}
+it('乙一返工 首次拒绝留稿，改稿用新编号，取回版本过期时明确提示刷新',async()=>{
+  const page=await changeDraft()
+  api.post.mockRejectedValueOnce(reject(422,'SOURCE_POLICY_MISMATCH'))
+  await page.get('[data-test="save"]').trigger('click')
+  await vi.waitFor(()=>expect(api.post).toHaveBeenCalledTimes(1))
+  expect(page.text()).toContain('当前政策')
+  expect(page.get('textarea').element.value).toBe('隔天采购备注')
+  await page.get('textarea').setValue('校正后的备注')
+  api.post.mockRejectedValueOnce(reject(422,'SOURCE_VERIFICATION_RESTRICTED'))
+  await page.get('[data-test="save"]').trigger('click')
+  await vi.waitFor(()=>expect(api.post).toHaveBeenCalledTimes(2))
+  expect(api.post.mock.calls[0]![1].commandId).not.toBe(api.post.mock.calls[1]![1].commandId)
+  expect(page.text()).toContain('申请人或有权限的人')
+  api.get.mockResolvedValueOnce({...fixture.before,currentRevision:'2'})
+  await page.get('[data-test="save"]').trigger('click')
+  await flushPromises()
+  expect(page.text()).toContain('申请已变更')
+  expect(api.post).toHaveBeenCalledTimes(2)
+})
+it('乙一返工 重试明确拒绝后刷新，通过查回和再次核实才能结束，保留备注日期和原因',async()=>{
+  const v=fixture.before
+  const page=await changeDraft()
+  api.post.mockRejectedValueOnce(reject(503,'TECHNICAL_RETRY')).mockRejectedValueOnce(reject(422,'FIELD_INVALID'))
+  await page.get('[data-test="save"]').trigger('click')
+  await vi.waitFor(()=>expect(page.find('[data-test="retry"]').exists()).toBe(true))
+  await page.get('[data-test="retry"]').trigger('click')
+  await flushPromises()
+  const sent=api.post.mock.calls[0]![1]
+  expect(api.post.mock.calls[1]![1]).toEqual(sent)
+  page.unmount()
+  const again=show()
+  await again.setProps({prId:v.prId,revision:v.businessRevision,rowVersion:v.rowVersion})
+  api.get.mockImplementation(async (url:string)=>url.includes('/commands/') ? notObserved(sent.commandId,v.prId) : v)
+  api.post.mockRejectedValue(reject(422,'FIELD_INVALID'))
+  await again.get('[data-test="recover"]').trigger('click')
+  await flushPromises()
+  const end=()=>again.findAll('button').find(b=>b.text().includes('核实并结束'))!
+  api.get.mockRejectedValueOnce(reject(404,'NOT_FOUND'))
+  await end().trigger('click')
+  await flushPromises()
+  expect(again.find('[data-test="recover"]').exists()).toBe(true)
+  await end().trigger('click')
+  await vi.waitFor(()=>expect(again.find('textarea').exists()).toBe(true))
+  expect(again.find('[data-test="recover"]').exists()).toBe(false)
+  expect(again.get('textarea').element.value).toBe('隔天采购备注')
+  expect((again.get('input[type="date"]').element as HTMLInputElement).value).toBe('2026-12-10')
+  expect((again.get('[data-test="reason"]').element as HTMLInputElement).value).toBe('补交期')
+  expect(api.post.mock.calls.filter(c=>c[0].endsWith('/revisions'))).toHaveLength(2)
+})
+it('乙一返工 登录周期结束清理采购申请未决，切换身份不沿用操作',async()=>{
+  const page=await prepareSubmit()
+  api.post.mockRejectedValueOnce(new Error('断线'))
+  await page.get('[data-test="submit"]').trigger('click')
+  await flushPromises()
+  const key='cp6.pr.change.v1/'+identityStamp()+'/'+prId
+  expect(localStorage.getItem(key)).toBeTruthy()
+  newEpoch()
+  await flushPromises()
+  expect(localStorage.getItem(key)).toBeNull()
+  expect(page.find('[data-test="recover"]').exists()).toBe(false)
+})
+it('乙一返工 重试后核对发现已登记，采用原件，不把迟到成功当作未登记结束',async()=>{
+  const page=await prepareSubmit()
+  api.post.mockRejectedValueOnce(reject(503,'AUTHORITY_FENCE_UNAVAILABLE')).mockRejectedValueOnce(reject(409,'POLICY_CHANGED'))
+  await page.get('[data-test="submit"]').trigger('click')
+  await flushPromises()
+  await page.get('[data-test="retry"]').trigger('click')
+  await flushPromises()
+  const sent=api.post.mock.calls[0]![1]
+  api.get.mockResolvedValueOnce(notObserved(sent.commandId))
+  api.post.mockResolvedValueOnce(unchecked(sent))
+  await page.get('[data-test="recover"]').trigger('click')
+  await flushPromises()
+  api.get.mockResolvedValueOnce(notObserved(sent.commandId)).mockResolvedValueOnce({kind:'COMMAND',result:result(sent)})
+  api.post.mockResolvedValueOnce(unchecked(sent))
+  await page.findAll('button').find(b=>b.text().includes('核实并结束'))!.trigger('click')
+  await flushPromises()
+  expect(page.text()).toContain('已送审')
+  expect(page.text()).not.toContain('本次操作已结束')
   expect(page.find('[data-test="recover"]').exists()).toBe(false)
 })

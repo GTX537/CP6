@@ -104,11 +104,12 @@ public sealed partial class PurchaseRequestSourceOwner
             Need(h.State is "DRAFT" or "REJECTED" && h.Approval is "NOT_SUBMITTED" or "REJECTED" or "WITHDRAWN" or "STALE",
                 "DOCUMENT_NOT_DRAFT",409);
             var options=await Options(f.Grant,t);
-            var planIssue=h.Kind=="PLAN" ? await CheckPlanRegistry(a,f.Grant,pr,t) : null;
+            var plan=h.Kind=="PLAN" ? await CheckPlanRegistry(a,f.Grant,pr,t) : null;
             if (!inspect) await LockRevision(f,t);
-            var check=await Assess(a,f,options,planIssue,t);
+            var check=await Assess(a,f,options,plan,t,revising:!submit);
             Need(!check.Blockers.Any(b=>b.StartsWith("SHARE_",StringComparison.Ordinal)),"SHARE_NOT_MOVABLE",409);
-            var sourceError=check.Blockers.FirstOrDefault(b=>b.StartsWith("SOURCE_",StringComparison.Ordinal));
+            var sourceError=check.Blockers.FirstOrDefault(b=>b.StartsWith("SOURCE_",StringComparison.Ordinal)
+                || b is "ESTIMATE_STALE" or "SUPPLIER_STALE");
             if (sourceError!=null) throw Error(sourceError,422);
             var next=h.Revision+(submit ? 0 : 1);
             var control=f.Control.Version+1;
@@ -166,13 +167,15 @@ public sealed partial class PurchaseRequestSourceOwner
         var proof=check.Proof!;
         var request=check.Request;
         var revision=new ApprovalRefV2(subject.BusinessOwner,subject.SubjectId,subject.BusinessRevision);
-        var separated=new HashSet<Guid>{request.Creator,request.Actor};
-        if (Guid.TryParse(request.Requester?.Id,out var requester)) separated.Add(requester);
+        var reviewed=request.ReviewedPolicy;
+        // 原份额只记录建根时的版本。发生换版时，审批原文还须显式引用本次复核的来源政策。
+        ApprovalRefV2[] references=check.Sources.Originals.Keys.Any(version=>version!=reviewed.Version)
+            ? [revision,new(reviewed.Owner,reviewed.Id,reviewed.Version)] : [revision];
         var round=f.Control.Round+1;
         var oa=new ApprovalSubmitCommandV2("oa.app/2.0",new(request.Environment,Tenant),Id(send.CommandId),Guid.NewGuid(),
             subject,check.Policy!,Sequence(round),f.Control.Last,RowVersion(f.Pr,control),request.Actor,
-            new("IAM",request.Actor.ToString("D"),f.Grant.Revision),separated.Order().ToArray(),
-            new("pur.pr.snapshot/1.0",Convert.ToBase64String(f.Head.Body),subject.ContentDigest,[revision]),
+            new("IAM",request.Actor.ToString("D"),f.Grant.Revision),request.SeparationSubjects,
+            new("pur.pr.snapshot/1.0",Convert.ToBase64String(f.Head.Body),subject.ContentDigest,references),
             null,send.Reason,Guid.NewGuid(),now);
         Need(f.Head.Body.Length<=262144,"SNAPSHOT_SCHEMA_INVALID");
         var original=ApprovalSubmissionWireV2.Parse(ApprovalCanonicalV2.Bytes(oa)).Canonical;
@@ -184,21 +187,31 @@ public sealed partial class PurchaseRequestSourceOwner
         return oa.SubmissionId;
     }
 
+    private sealed record SubmissionRow(byte[] Original,byte[] Eligibility);
+
     internal Task<byte[]> Submission(Guid pr,Guid submission,CancellationToken ct) => Run(null,false,async (a,t)=>
     {
         await FrameFor(a,pr,t,"approval.read");
-        var bytes=await db.Database.SqlQuery<byte[]>($"""
-            SELECT s.original AS "Value" FROM cp6_main_owner_v1.pr_submissions s JOIN cp6_main_owner_v1.pr_outbox o
+        var stored=await db.Database.SqlQuery<SubmissionRow>($"""
+            SELECT s.original AS "Original",s.eligibility AS "Eligibility" FROM cp6_main_owner_v1.pr_submissions s JOIN cp6_main_owner_v1.pr_outbox o
                 USING(tenant_id,pr_id,event_id) JOIN cp6_main_owner_v1.pr_revisions r USING(tenant_id,pr_id,revision)
             WHERE s.tenant_id={Tenant} AND s.pr_id={pr} AND s.submission_id={submission} AND o.body=s.original
               AND r.body=decode(convert_from(s.original,'UTF8')::jsonb->'snapshot'->>'canonicalBytesBase64','base64')
             """).SingleOrDefaultAsync(t) ?? throw Error("NOT_FOUND",404);
-        var original=ApprovalSubmissionWireV2.Parse(bytes).Value;
+        var original=ApprovalSubmissionWireV2.Parse(stored.Original).Value;
         var subject=original.Subject;
+        var references=original.Snapshot.ImmutableEvidenceRefs;
         Need(original.SubmissionId==submission && original.Scope==new ApprovalScopeV2(a.Environment,Tenant)
             && long.TryParse(subject.BusinessRevision,out var n) && subject==Binding(pr,n,Convert.FromBase64String(original.Snapshot.CanonicalBytesBase64)).Subject
-            && original.Snapshot.Digest==subject.ContentDigest && original.Snapshot.ImmutableEvidenceRefs is [var reference]
-            && reference==new ApprovalRefV2(subject.BusinessOwner,subject.SubjectId,subject.BusinessRevision),"ORIGINAL_UNAVAILABLE",503);
-        return bytes;
+            && original.Snapshot.Digest==subject.ContentDigest && references.Length is 1 or 2
+            && references[0]==new ApprovalRefV2(subject.BusinessOwner,subject.SubjectId,subject.BusinessRevision),"ORIGINAL_UNAVAILABLE",503);
+        if (references.Length==2)
+        {
+            using var eligibility=JsonDocument.Parse(stored.Eligibility);
+            Need(references[1].Owner=="Main Procurement Policy" && Guid.TryParse(references[1].Id,out var policy)
+                && policy!=Guid.Empty && eligibility.RootElement.GetProperty("request").TryGetProperty("reviewedPolicy",out var reviewed)
+                && JsonElement.DeepEquals(reviewed,Element(references[1])),"ORIGINAL_UNAVAILABLE",503);
+        }
+        return stored.Original;
     },ct);
 }

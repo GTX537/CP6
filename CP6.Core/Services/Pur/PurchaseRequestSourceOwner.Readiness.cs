@@ -76,7 +76,9 @@ public sealed partial class PurchaseRequestSourceOwner
         return bindings.ToLookup(x => Guid.Parse(x.GrantRef.Id));
     }
 
-    private async Task<string?> CheckPlanRegistry(Access access, Grant grant, Guid pr, CancellationToken ct)
+    private sealed record PlanReview(JsonElement Estimate, string? Issue);
+
+    private async Task<PlanReview> CheckPlanRegistry(Access access, Grant grant, Guid pr, CancellationToken ct)
     {
         var raw = await db.Database.SqlQuery<byte[]>($"""
             SELECT request_bytes AS "Value" FROM cp6_main_owner_v1.pr_slots
@@ -87,16 +89,16 @@ public sealed partial class PurchaseRequestSourceOwner
         try
         {
             ValidateRegistry(await Registry(access, grant, request.SourceAllocationRef, ct), request);
-            return null;
+            return new(request.Estimate,null);
         }
-        catch (OrderPriceCorrectionException e) when (e.Message == "OWNER_PROTOCOL_NOT_READY") { return "SOURCE_UNREGISTERED"; }
-        catch (OrderPriceCorrectionException e) when (e.Message == "OWNER_CONTEXT_CHANGED") { return "SOURCE_VERSION_CHANGED"; }
+        catch (OrderPriceCorrectionException e) when (e.Message == "OWNER_PROTOCOL_NOT_READY") { return new(request.Estimate,"SOURCE_UNREGISTERED"); }
+        catch (OrderPriceCorrectionException e) when (e.Message == "OWNER_CONTEXT_CHANGED") { return new(request.Estimate,"SOURCE_VERSION_CHANGED"); }
     }
 
     private static string Qty(decimal value) => value.ToString("F8", CultureInfo.InvariantCulture);
 
     private static object ReadinessLine(CurrentLine row, JsonElement frozen, CurrentLeaf[] leaves,
-        ILookup<Guid, PoExecution> executions, Grant grant, Option[] options, string kind, string? planIssue, string revision)
+        ILookup<Guid, PoExecution> executions, Grant grant, SourceReview review, string revision, bool revising)
     {
         using var doc = JsonDocument.Parse(row.Body);
         var line = Parse<PrDraftLine>(doc.RootElement);
@@ -114,7 +116,7 @@ public sealed partial class PurchaseRequestSourceOwner
         if (line.RequiredDateConstraint == "UNKNOWN") blockers.Add("DATE_UNKNOWN");
         // 建议供应商不能证明供应资格。甲段没有商业或审批执行权威。
         blockers.Add(line.SuggestedSupplierRef == null ? "SUPPLY_BASIS_MISSING" : "SUPPLY_BASIS_UNVERIFIED");
-        if (planIssue != null && leaves.Any(l => l.RootOwner != Owner)) blockers.Add(planIssue);
+        if (review.Plan?.Issue is { } planIssue && leaves.Any(l => l.RootOwner != Owner)) blockers.Add(planIssue);
         var shares = frozen.TryGetProperty("sourceShares", out var snapshot) && snapshot.ValueKind == JsonValueKind.Array
             ? snapshot.EnumerateArray().ToArray() : [];
         var byGrant = leaves.ToDictionary(l => l.Grant);
@@ -123,11 +125,19 @@ public sealed partial class PurchaseRequestSourceOwner
             && shares.All(s => s.TryGetProperty("grantRef", out var r) && r.TryGetProperty("id", out var key)
                 && Guid.TryParse(key.GetString(), out var id) && seen.Add(id) && byGrant.TryGetValue(id, out var leaf)
                 && MatchesLeaf(leaf, s, row, executions[id].ToArray(), revision));
-        if (leaves.All(l => l.RootOwner == Owner) && consistent && CheckManualSource(grant, line, leaves, shares, options) is { } manualIssue)
-            blockers.Add(manualIssue);
         if (!consistent) blockers.Add("SHARE_INCONSISTENT");
         else
         {
+            var manual = leaves.All(l => l.RootOwner == Owner);
+            if (manual && CheckManualSource(grant, byGrant, shares, review) is { } manualIssue)
+                blockers.Add(manualIssue);
+            else if (!revising && SelectionIssue(line,manual,review) is { } issue)
+            {
+                blockers.Add(issue);
+                // 兼容原只读合同：仅剩过期登记且没有任何可用替代项。
+                if (manual && issue=="ESTIMATE_STALE" && !review.Current.Any(o=>o.Disclosed && o.Availability=="AVAILABLE"))
+                    blockers.Add("SOURCE_UNREGISTERED");
+            }
             if (leaves.Any(s => s.State == "UNKNOWN")) blockers.Add("SHARE_UNKNOWN");
             if (leaves.Any(s => s.State == "BLOCKED")) blockers.Add("SHARE_BLOCKED");
             if (leaves.Any(s => s.State == "RETURNED")) blockers.Add("SHARE_RETURNED");
@@ -156,31 +166,60 @@ public sealed partial class PurchaseRequestSourceOwner
         };
     }
 
-    private static string? CheckManualSource(Grant grant, PrDraftLine line, CurrentLeaf[] leaves, JsonElement[] shares, Option[] options)
+    private sealed record SourceReview(Option[] Current, Dictionary<string,Dictionary<Guid,Option>> Originals, PlanReview? Plan);
+
+    private async Task<SourceReview> ReviewSources(Grant grant, Option[] options, CurrentLeaf[] leaves, PlanReview? plan, CancellationToken ct)
     {
-        if (leaves.Length == 0) return "SOURCE_UNREGISTERED";
-        // 选项只来自查看人的当前政策，不能据此推断其他政策下的登记已失效。
+        // 只从本租户已分配的人工份额取旧版本。其他政策即使同号选项存在也不读取。
+        var versions = leaves.Where(l=>l.RootOwner==Owner).Select(l=>ReadRef(l.Authorization))
+            .Where(r=>SamePolicy(r,grant)).Select(r=>r!.Version).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
+        var originals = new Dictionary<string,Dictionary<Guid,Option>>(StringComparer.Ordinal);
+        foreach (var version in versions)
+        {
+            var rows = version==grant.Revision ? options : await Options(grant with { Revision=version },ct);
+            originals.Add(version,rows.ToDictionary(o=>o.Id));
+        }
+        return new(options,originals,plan);
+    }
+
+    private static bool SamePolicy(PrNativeRef? policy, Grant grant) =>
+        policy is { Owner:"Main Procurement Policy" } && Guid.TryParse(policy.Id,out var id) && id==grant.Policy
+        && !string.IsNullOrWhiteSpace(policy.Version);
+
+    private static string? CheckManualSource(Grant grant, Dictionary<Guid,CurrentLeaf> leaves, JsonElement[] shares, SourceReview review)
+    {
         const string restricted = "SOURCE_VERIFICATION_RESTRICTED";
-        if (leaves.Any(l => !SamePolicyRef(ReadRef(l.Authorization), PolicyRef(grant)))) return restricted;
+        if (leaves.Values.Any(l=>!SamePolicy(ReadRef(l.Authorization),grant))) return restricted;
         foreach (var share in shares)
         {
+            var leaf = leaves[Guid.Parse(share.GetProperty("grantRef").GetProperty("id").GetString()!)];
+            var authorization = ReadRef(leaf.Authorization)!;
             var reference = Parse<PrNativeRef>(share.GetProperty("conversionEvidenceRef"));
-            var option = options.FirstOrDefault(o => SamePolicyRef(reference, OptionRef(o, grant)));
-            if (option is { Disclosed: false }) return restricted;
-            if (option == null || option.Availability != "AVAILABLE" || option.Item != line.ItemKey
-                || option.Uom != line.UomCode || option.Purpose != line.Purpose
-                || !Equal(option.Technical, line.TechnicalBasis)) return "SOURCE_UNREGISTERED";
-            // 保留原换算证据。修订后的估价、建议另按本版授权选项整体核对。
-            if (!options.Any(o => o.Disclosed && o.Availability=="AVAILABLE" && o.Item==line.ItemKey
-                && o.Uom==line.UomCode && o.Purpose==line.Purpose && Equal(o.Technical,line.TechnicalBasis)
-                && Equal(o.Estimate,line.Estimate) && Equal(o.Supplier,line.SuggestedSupplierRef))) return "SOURCE_UNREGISTERED";
+            if (reference.Owner!=authorization.Owner || reference.Version!=authorization.Version
+                || !Guid.TryParse(reference.Id,out var optionId)
+                || !review.Originals[authorization.Version].TryGetValue(optionId,out var option)) return "SOURCE_UNREGISTERED";
+            if (!option.Disclosed) return restricted;
+            if (option.Availability is not ("AVAILABLE" or "STALE")) return "SOURCE_UNREGISTERED";
         }
         return null;
     }
 
-    private static bool SamePolicyRef(PrNativeRef? actual, PrNativeRef expected) =>
-        actual != null && actual.Owner == expected.Owner && actual.Version == expected.Version
-        && Guid.TryParse(actual.Id, out var id) && id == Guid.Parse(expected.Id);
+    private static bool MatchesBasis(Option option, PrDraftLine line) =>
+        option.Item==line.ItemKey && option.Uom==line.UomCode && option.Purpose==line.Purpose
+        && Equal(option.Technical,line.TechnicalBasis);
+
+    private static string? SelectionIssue(PrDraftLine line, bool manual, SourceReview review)
+    {
+        // 计划原估价由计划登记证明。经人工选项替换的估价与建议必须仍在本版同一有效选项中。
+        if (!manual && review.Plan is { } plan && line.SuggestedSupplierRef==null
+            && JsonElement.DeepEquals(plan.Estimate,line.Estimate)) return null;
+        var candidates = review.Current.Where(o=>o.Disclosed && MatchesBasis(o,line)).ToArray();
+        var available = candidates.Where(o=>o.Availability=="AVAILABLE").ToArray();
+        if (available.Length==0 && !candidates.Any(o=>o.Availability=="STALE")) return "SOURCE_POLICY_MISMATCH";
+        var priced = available.Where(o=>Equal(o.Estimate,line.Estimate)).ToArray();
+        if (priced.Length==0) return "ESTIMATE_STALE";
+        return priced.Any(o=>Equal(o.Supplier,line.SuggestedSupplierRef)) ? null : "SUPPLIER_STALE";
+    }
 
     private static bool MatchesLeaf(CurrentLeaf leaf, JsonElement share, CurrentLine row, PoExecution[] bindings, string revision)
     {
