@@ -604,7 +604,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
 
         private static async Task<ReturnStockResponseV1> ConsumeApprovedSegment(DecisionFixture fixture, StockIqcUseV1 guard,
-            ReturnStockDimensionsV1 dimensions, StockControlReceiptV1 grant, IqcDecisionV1 decision)
+            ReturnStockDimensionsV1 dimensions, StockControlReceiptV1 grant, IqcDecisionV1 decision,
+            string from = "0", string to = "20")
         {
             var host = fixture.Purchase.H;
             var db = host.Db;
@@ -620,17 +621,18 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var source = new ReturnStockWireSourceV1(provider.Producer, "APPROVED", lineId, "1", lineId, "1");
             var unit = dimensions.BaseUomRef;
             var use = new ReturnStockUseV1("CONSUME", new("PRODUCTION", "1"), null, null);
+            var quantity = RmaRangeSetV1.Text(StockRmaPostingV1.Number(to) - StockRmaPostingV1.Number(from));
             var line = new
             {
-                clientLineKey = lineId, inputQuantity = "20",
+                clientLineKey = lineId, inputQuantity = quantity,
                 sourceUse = new ReturnStockSourceUseV1(source, Proof("allowance"), unit, null),
                 sourcePlace = new ReturnStockPlaceV1("LOCATION", warehouse.Id, location.Id),
                 destination = new { kind = "CONSUMED", consumptionRef = Proof("consumption") },
-                spans = new[] { new ReturnStockSpanV1(fixture.Task.StockRoot, "0", "20") },
+                spans = new[] { new ReturnStockSpanV1(fixture.Task.StockRoot, from, to) },
                 reservationMode = "AUTHORIZED_FREE", claimSpends = Array.Empty<object>(), freeIssueAuthority = Proof("free")
             };
-            var part = new ReturnStockPartV1(lineId, source, new(provider.Producer, lineId, use.Action), "20", unit,
-                "20", unit, Proof("allowance"), StockPostingBusinessV1.Line(line));
+            var part = new ReturnStockPartV1(lineId, source, new(provider.Producer, lineId, use.Action), quantity, unit,
+                quantity, unit, Proof("allowance"), StockPostingBusinessV1.Line(line));
             var manifest = new ReturnStockManifestV1("STK-SOURCE-EXECUTION-1", source, use.Action, use.Action, DateTimeOffset.UnixEpoch,
                 [part], Proof("approval"), new("SIMULATED-SITE", Proof("site"), Proof("site").Digest));
             var wire = JsonSerializer.SerializeToElement(new { kind = use.Action, lines = new[] { line } }, RmaJson);
@@ -639,7 +641,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var plan = new ReturnStockPlanRefV1(command, "1", RmaFormalStoreV1.Digest(request));
             provider.Plans.Add(command, new(new(host.Tenant, host.User, ScopeEnvironment, "REAL", null!), plan,
                 new(provider.Producer, lineId), manifest, request, manifest.AuthorityRef,
-                [new(lineId, dimensions, pool.ProductCd, pool.LotNo, pool.OwnerCd, Proof("allowance"), unit, "20", use,
+                [new(lineId, dimensions, pool.ProductCd, pool.LotNo, pool.OwnerCd, Proof("allowance"), unit, quantity, use,
                     Proof("purpose"), IqcQualityNoticeV1.Wire(decision.Reference), "RELEASED", Proof("free"), null, [],
                     [new(warehouse.Id, location.Id, dimensions.SiteId, Proof("site"))])],
                 new Dictionary<FulfilmentRefV1, StockPostingConversionV1>()));

@@ -95,7 +95,7 @@ public sealed partial class IqcInspectionOwnerV1 : IPurchaseQualityNoticeSourceV
             packet.BasisDigest != IqcEvidenceV1.Digest(task)) throw Invalid("IQC_CURRENT_BLOCKED", 409);
         var snapshot = state.Snapshot();
         RequireSubmitted(state, snapshot);
-        var (effect, local) = move.SelectUse(task, decision);
+        var (effect, local) = move.SelectUse(task, decision, held.Leaf.Amount);
         var program = await HoldProgram(reader, held, policy, ct);
         // 当前决定仍可能是上一笔已应用的合格决定。待办撤回必须另核，不能仅凭 Current 放行。
         if (history.Latest is { State: "FROZEN" or "APPROVED", Packet: { Kind: "WITHDRAW" } withdrawal } pending)

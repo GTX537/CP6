@@ -128,6 +128,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             private readonly TaskCompletionSource<(TimerCallback Callback, object? State)> tick =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
             private long offset;
+            internal void Advance(long seconds) => Interlocked.Add(ref offset, seconds);
             public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch.AddSeconds(Interlocked.Read(ref offset));
             public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan due, TimeSpan period)
             {
@@ -302,7 +303,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
             {
                 if (command.CommandText.Contains("/* GR_RESUME_BATCH */", StringComparison.Ordinal))
-                    command.CommandText = "SELECT '00000000-0000-0000-0000-000000000001'::uuid AS \"Value\" UNION ALL (" +
+                    command.CommandText = "SELECT '00000000-0000-0000-0000-000000000001'::uuid AS \"Id\", 1::bigint AS \"Events\" UNION ALL (" +
                         command.CommandText + ")";
                 return ValueTask.FromResult(result);
             }
