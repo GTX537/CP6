@@ -58,7 +58,7 @@ function reference(r: Ref | null, owner: string) {
   return !!r && shape(r, 'owner id version digest') && r.owner === owner && uuid(r.id) && rev(r.version) && hash(r.digest)
 }
 
-function validPlan(p: Plan, warehouse: string, canonical: string) {
+export function validPlan(p: Plan, warehouse: string, canonical: string) {
   if (!shape(p, 'warehouseId canonicalId consumerOperationId precheckId site definition publicationRef publicationVersion layout baseLayout kind rawDigest semanticDigest memberManifestDigest cutDigest members', 'baseReceipt')
     || !id(p.warehouseId, warehouse) || !id(p.canonicalId, canonical) || !uuid(p.consumerOperationId) || !uuid(p.precheckId)
     || !reference(p.site, 'Main.Space.PhysicalSiteIdentity.v1') || !reference(p.definition, 'Main.Wms.SpaceTargetDefinition.v1')
@@ -81,7 +81,7 @@ function validPlan(p: Plan, warehouse: string, canonical: string) {
   }) && [sources, anchors, mappings].every(set => set.size === p.members.length)
 }
 
-function validReceipt(r: Receipt | null, p: Plan) {
+export function validReceipt(r: Receipt | null, p: Plan) {
   return !!r && shape(r, 'reference canonicalId executionId semanticDigest writeSetDigest writeSet')
     && reference(r.reference, 'WMS-MASTER-01') && id(r.canonicalId, p.canonicalId) && uuid(r.executionId)
     && !id(r.executionId, p.canonicalId) && r.semanticDigest === p.semanticDigest && hash(r.writeSetDigest)

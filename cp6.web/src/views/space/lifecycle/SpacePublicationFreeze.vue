@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { issueLabels, messages } from './publicationMessages'
 import { usePublicationFreeze, type Scope } from './usePublicationFreeze'
+import SpacePublicationDelivery from './SpacePublicationDelivery.vue'
 
 const props = defineProps<Scope>()
 const { t, te } = useI18n({ useScope: 'local', messages, fallbackLocale: 'zh-CN' })
@@ -49,6 +50,8 @@ const globalIssues = computed(() => [...new Set(preview.value?.issues.map(i => i
         </p>
       </template>
     </div>
+    <SpacePublicationDelivery :site-id="siteId" :model-id="model?.id" :original="original"
+      @restricted="reset(); message = 'restricted'" />
     <p v-if="!siteId && !pending && !result">{{ t('site') }}</p>
     <details v-if="siteId">
       <summary>{{ t('preview') }}</summary>

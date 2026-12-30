@@ -22,6 +22,10 @@ public sealed partial class SpacePublicationFreezeService
     private static SpaceProblemException DeliveryProblem(OrderPriceCorrectionException error) => error.Status switch
     {
         403 or 404 => Hidden(),
+        503 when error.Message == "TECHNICAL_RETRY" => new(error.Message, 503,
+            "本次操作已回滚，请保留原编号和原请求重试。", recoveryAction: "retry-same-request", retryable: true),
+        412 when error.Message == "RECOVERY_VERSION_STALE" => new(error.Message, 412,
+            "尝试修订或可办步骤已变更，请重新核对交付进度。", recoveryAction: "lookup-original"),
         409 when error.Message == "SOURCE_DELIVERY_AUTHORIZATION_INVALID" => new(error.Message, 409,
             "交付授权已失效，请重新授权后再办理。", recoveryAction: "reauthorize"),
         412 when error.Message == "SOURCE_DELIVERY_REVISION_STALE" => new(error.Message, 412,
