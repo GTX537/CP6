@@ -281,15 +281,22 @@ public sealed class QuoteApprovalParticipantV1(CP6Context db, ScopeAuthorization
             throw Invalid("QUOTE_APPLICATION_REQUIRED");
     }
 
-    internal async Task<string> CheckQuoteVoters(QuoteStateV1 state, CancellationToken ct)
+    internal async Task<string> CheckQuoteVoters(QuoteStateV1 state, CancellationToken ct, bool orderPreview = false)
     {
-        if (state.Review?.Approvers is not { Length: > 0 } voters) throw Missing();
+        if (state.Review?.Approvers is not { Length: > 0 } voters)
+            throw orderPreview ? Invalid("QUOTE_REVIEW_EVIDENCE_INVALID", 409) : Missing();
         var grants = new List<string>();
         foreach (var actor in voters.Distinct().Order())
         {
             if (!await db.Sys_Users.AsNoTracking().AnyAsync(u => u.TenantId == db.CurrentTenantId &&
-                u.Id == actor && u.Enable, ct)) throw Missing();
-            grants.Add(await Eligible(state, actor, "confirm", ct));
+                u.Id == actor && u.Enable, ct))
+                throw orderPreview ? Invalid("QUOTE_APPROVER_DISABLED", 409) : Missing();
+            // 只转换原审批人本人的资格检查。经办人的可见性和动作检查仍按原协议隐藏。
+            try { grants.Add(await Eligible(state, actor, "confirm", ct)); }
+            catch (OrderPriceCorrectionException error) when (orderPreview && error.Status is 401 or 403 or 404)
+            {
+                throw Invalid("QUOTE_APPROVER_INELIGIBLE", 409);
+            }
         }
         return Digest(grants);
     }
