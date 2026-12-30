@@ -21,6 +21,7 @@
         <strong>{{ t(report.canSubmit ? '可校验送审' : '尚不能送审') }}</strong>
         <ul><li v-for="code in report.blockers" :key="code">{{ reason(code) }}</li></ul>
       </div>
+      <PrDecision :pr-id="report.prId" :revision="report.businessRevision" :row-version="report.rowVersion" />
       <PrRevision :pr-id="report.prId" :revision="report.businessRevision" :row-version="report.rowVersion"
         :issues="report.lines.flatMap(l => l.blockers.map(code => ({ prLineId:l.prLineId, code })))" />
       <div class="scroll">
@@ -84,6 +85,7 @@ import { usePermissionStore } from '@/stores/permission'
 import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import http from '@/api/http'
 import PrRevision from './PrRevision.vue'
+import PrDecision from './PrDecision.vue'
 import { reviewReasons } from './prRevision'
 
 interface Source {
@@ -126,7 +128,7 @@ const labels: Record<string, string> = {
   REJECTED: '已驳回', CANCEL_PENDING: '撤销中', PARTIALLY_EXECUTED: '部分执行', CANCELLED: '已撤销',
   SUPERSEDED_BY_MERGE: '已合并', CLOSED: '已关闭', NOT_SUBMITTED: '未送审', APPROVED_NOT_APPLIED: '批准待应用',
   APPLIED: '已应用', WITHDRAWN: '已撤回', STALE: '旧版审批已失效', GAP: '缺少前序决定',
-  CONFLICT: '决定冲突', UNVERIFIED_LEGACY: '旧审批未经核实',
+  WITHDRAW_PENDING:'撤回中', CONFLICT: '决定冲突', UNVERIFIED_LEGACY: '旧审批未经核实',
 }
 const reasons: Record<string, string> = {
   ...reviewReasons,

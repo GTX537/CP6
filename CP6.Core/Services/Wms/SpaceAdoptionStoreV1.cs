@@ -188,14 +188,18 @@ internal sealed class SpaceAdoptionStoreV1(CP6Context db)
             WHERE m.tenant_id={Tenant} AND m.execution_id={item.ExecutionId} AND b.writer_xid=pg_current_xact_id()
             """, ct);
         if (rows != item.Plan.Members.Length) throw Unproven();
-        return await db.Database.SqlQuery<SpaceAdoptionWriteV1>($"""
+        return await ReadWrites(item, ct);
+    }
+
+    // 应用与查回取同一原生有序写集。只读当时的实际行和原生快照，不取现在的目录值。
+    internal Task<SpaceAdoptionWriteV1[]> ReadWrites(SpaceAdoptionOriginalV1 item, CancellationToken ct) =>
+        db.Database.SqlQuery<SpaceAdoptionWriteV1>($"""
             SELECT bin_id AS "SourceId",(result->>'LocationId')::uuid AS "LocationId",operation_id AS "OperationId",
               action AS "Action",result->>'Effect' AS "Effect",result->>'Etag' AS "LocationEtag",
               encode(sha256(convert_to(actual::text,'UTF8')),'hex') AS "BinDigest",
               encode(sha256(convert_to(native::text,'UTF8')),'hex') AS "NativeDigest"
             FROM cp6_space_bin_v1.members WHERE tenant_id={Tenant} AND execution_id={item.ExecutionId} ORDER BY ordinal
             """).ToArrayAsync(ct);
-    }
 
     internal async Task Decide(OperationsAccessV1 access, SpaceAdoptionOriginalV1 item, SpaceAdoptionDecisionV1 decision,
         string eiDecision, CancellationToken ct)

@@ -51,7 +51,8 @@ public sealed class SpacePublicationFreezePostgreSqlTests(ITestOutputHelper outp
         Assert.Equal(new[] { "20261002161945_PostgreSqlSpaceBaselineV1", "20261216030100_SpaceWarehouseFencesV1",
             "20261220162000_SpaceFrozenWriteGateV1", "20261223090000_SpaceS5AuthorizationV1",
             "20261225010000_SpacePublicationFreezeV1", "20261226010000_SpacePublicationSealV1",
-            "20270110110000_SpacePublicationDeliveryV1", "20270113100000_SpacePublicationActivationV1" },
+            "20270110110000_SpacePublicationDeliveryV1", "20270113100000_SpacePublicationActivationV1",
+            "20270114100000_SpacePublicationTransportV1" },
             (await db.Database.GetAppliedMigrationsAsync()).ToArray());
         Assert.False(await sql.QuerySingleAsync<bool>("""
             SELECT EXISTS(

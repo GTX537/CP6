@@ -139,7 +139,8 @@ public sealed partial class SpacePublicationParticipant
             evidence.EvidenceDigest != Digest(Encode(new { definition = manifest.Definition, cut, prior = manifest.Base, manifest.WarehouseCode })) ||
             frontier.PublicationId != material.Binding.PublicationId || Rev(frontier.Revision) != material.Publication.SourceRevision ||
             !Encode(evidence.Sources.Select(x => x.Binding).OrderBy(x => x?.LogicalId)).AsSpan()
-                .SequenceEqual(Encode(manifest.Bindings))) throw Unproven();
+                .SequenceEqual(Encode(manifest.Bindings)))
+            throw new OrderPriceCorrectionException("SOURCE_DELIVERY_PREDECESSOR_STALE", 412);
         await new SpaceAdoptionStoreV1(db).RequireCoverage(ct);
         await RequireDeliveryWritersAsync(material, ct);
         await RequireDeliveryBinsAsync(manifest, ct);
@@ -180,7 +181,7 @@ public sealed partial class SpacePublicationParticipant
                 LEFT JOIN cp6_wms_adoption_v1.decisions d USING(tenant_id,canonical_id)
                 WHERE w.tenant_id={Tenant} AND d.canonical_id IS NULL
                   AND (w.target_id={manifest.Cut.TargetId} OR w.dependencies && {deps})) AS "Value"
-            """).SingleAsync(ct)) throw Unproven();
+            """).SingleAsync(ct)) throw new OrderPriceCorrectionException("SOURCE_DELIVERY_WRITER_BUSY", 409);
     }
 }
 
