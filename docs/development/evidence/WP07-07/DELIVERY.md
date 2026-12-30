@@ -465,7 +465,15 @@ build-green2 与 build-tests 的 CP6.Core.dll、CP6.WebApi.dll 摘要分别相�
 
 ### 读写边界和数量
 
-- [采购原叶](../../../../CP6.Core/Services/Pur/GoodsReceiptProviderV1.StockScope.cs)核对已提交的收货、许可、实收核对单、叶、操作、来源、原根和两种单位。[换算](../../../../CP6.Core/Services/Wms/StockKernel/StockIqcScaleV1.cs)始终使用原采购上界和原实收量。更正只排除原坐标上的区间。商业验收与[库存质量应用](../../../../CP6.Core/Services/Wms/StockKernel/StockIqcStoreV1.cs)的分区边界必须精确到八位，除不尽报 UNIT_NOT_EXACT。库存回执中的在库、非在库及 HOLD 按任务单位守恒。PO 六位限制沿用 PRECISION_BLOCKED。
+- [采购原叶](../../../../CP6.Core/Services/Pur/GoodsReceiptProviderV1.StockScope.cs)核对已提交的收货、许可、实收核对单、叶、操作、来源、原根和两种单位。[换算](../../../../CP6.Core/Services/Wms/StockKernel/StockIqcScaleV1.cs)始终使用原采购上界和原实收量。更正只排除原坐标上的区间。商业验收与[库存质量应用](../../../../CP6.Core/Services/Wms/StockKernel/StockIqcStoreV1.cs)的检验分区边界必须精确到八位，除不尽报 UNIT_NOT_EXACT。PO 六位限制沿用 PRECISION_BLOCKED。
+- 丙段 R2 保留库存切片的精确实物坐标、库位、质量和应用编号。出库或移库可切开整箱。在库、非在库及各自的 HOLD 先按实物汇总，再按原比例换算为任务单位。八位内可精确表示的数量沿用原值和格式，否则该项明确写 null，不舍入，不影响应用。总量与 HOLD 分别判断。10 箱共 120 件，消耗 10 件后，在库 110 件、非在库 10 件的箱数均留空。没有保留量时两项 HOLD 仍是 0.00000000。只移库未出库时在库合计仍为 10.00000000 箱。
+- [库存应用面板](../../../../cp6.web/src/views/wms/IqcStockApplication.vue)在直接响应和原号查回时[共用核对](../../../../cp6.web/src/views/wms/iqcStockReceipt.ts)。有应用编号且含非在库段时，不能精确表示的说明量显示“不能换算成整箱”。未应用时的空值不显示此提示。可用量依旧按实际库存和限制核算。
+
+| 回执比较项 | 缺字段处理 |
+| --- | --- |
+| 任务、叶、库存根、消息、决定及其引用、序号、摘要、状态和实物变动 | 逐项核对。单侧缺失、双方同缺或无效均不采用。 |
+| 应用编号、在库量、非在库量、在库和非在库保留量 | 键必须存在。未应用时均为 null。已应用时编号必须匹配，数量与保留量各自成对核对，显式 null 与缺失、空串、非法数字分开处理。核对失败保留未明请求供原号查回。 |
+
 - [普通使用](../../../../CP6.Core/Services/Wms/StockKernel/StockIqcUseV1.cs)的预留、分配、拣配、发运、消耗及[普通移动](../../../../CP6.Core/Services/Wms/StockKernel/StockMoveQualityUseV1.cs)按实际库存区间记账。丙段 R1 对异单位、按件检验的合格货，把每段触及的检验单位用整数商和余数向外取整，同一命令内求并集。合格段和未结义务逐箱核，碰到一箱未合格就整笔拒绝。库存坐标另核实物覆盖、占用和限制。用途按原消息及命令分别登记，撤回可定位同一箱内的多笔用途。原结果按实际库存腿重新计算同一区间。质量应用、同单位以及非计件的精确换算保持不变。多周期的普通移动与使用仍由 WP10-65、WP10-66 承接新准入。
 - [页面读门](../../../../CP6.Core/Services/Pur/GoodsReceiptAcceptanceV1.Read.cs)和供给读取都在外层 Serializable 事务内。按任务及 STOCK 原消息，经 [ReadWithin](../../../../CP6.Core/Services/Wms/StockIqcApplicationV1.cs) 共用库存授权、历史池、已提交入站、实发链、执行、出站及使用证明。RECEIVED、GAP、PENDING_SOURCE 均无应用编号，不能写成已应用观察。读门不补链、不领租、不获取 source.resume。可用量另按 RESERVE、PRODUCTION 核实同一快照的在库、占用、质量、召回、盘点、技术和库位。作废仍在库部分独立拦截。没有限制提供者、缺证、混根、多池或范围未齐时不返回可用数字。生产未配置的限制源继续未知。
 - [逐行交接](../../../../CP6.Core/Services/Pur/GoodsReceiptAcceptanceV1.Handoff.cs)使用 GET /api/pur/gr/v1/receipts/{id}/lines/{lineId}/handoff-basis。lineId 为收货叶编号。可指定 scopeVersion 与 basisRevision，不指定时取当前。同快照按普通验收与 PO 商业读权核单及子键，范围、逐叶证明、分区、应用和订单投影必须一致。不可见与不存在同为 404，未形成当前完整依据或版本不符为 409 GR_ACCEPTANCE_SCOPE_CONFLICT。原币及原商业摘要取自已发布 PO 版本。返回原份额、换算引用、实收切片、已接受区间和专业依据。估价政策和金额无独立原件时为 PENDING，分量留空。createsMatchOrReturnPermission 固定为 false，无可开票或可退余额。
@@ -538,3 +546,7 @@ HTTP 请求在认证前经 [恢复准入](../../../../CP6.WebApi/Middleware/Priv
 | regression-stock | 2/2。Wp1046_ordinary_reservation 包含同单位预留、消耗、限制和撤回。Wp1064_history_cut 包含普通移动及同根历史库位读权。 |
 
 本轮绿态后端 11 个不同用例，无跳过。verified-groups.json 核过 TRX 与汇总。真实路径包括隔离库实收、签发、质量应用、普通库存操作、使用证据及原结果读取。外部到货、采购初始资料、单位比例、需求、非质量限制、移动授权及专业资格由夹具提供。租约测试通过拦截器模拟首次写入失败和到期，页面使用模拟传输。同单位及连续量的额外换算断言直接调用换算方法。未单独实跑异单位分配、拣配、发运或连续量完整业务流程，未做真实浏览器联调和全量回归。本轮未改表、迁移、权限动作或路由。
+
+### WP07-07u 丙段返工 R2
+
+[库存重应用用例](../../../../CP6.Tests/Erp/GoodsReceiptReapplyPostgreSqlTests.cs)覆盖消耗和移库后改判、撤回重签、部分作废后重检。按原消息查回，分别核对实物、保留量、用途、可用量和历史摘要。[库存面板用例](../../../../cp6.web/src/views/wms/IqcStockApplication.spec.ts)区分已应用回执的显式空值、零、缺字段和矛盾值。旧实现下三条隔离库用例均在回执反算处报 UNIT_NOT_EXACT，两条页面用例均误判空值。逐步结果见本轮回执和 `D:/CP6-test-artifacts/WP07-07/u-20261230T044849Z/` 下的 steps.txt、各组 TRX 及页面日志。

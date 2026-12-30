@@ -38,17 +38,21 @@ internal sealed record StockIqcNoticeV1(IqcFrozenTaskV1 Task, IqcDecisionV1 Deci
 
     internal StockIqcReceiptV1 Applied(StockIqcSliceV1[] slices)
     {
-        // 库存切片保留实收坐标。回执须在原任务单位守恒，每一个在库边界都要能精确还原。
-        decimal Measure(StockIqcSliceV1 slice) =>
-            Scale.Inspection(InboundReceiptContractV1.Quantity(slice.To)) -
-            Scale.Inspection(InboundReceiptContractV1.Quantity(slice.From));
-        var current = slices.Where(slice => slice.PoolId.HasValue).Sum(Measure);
-        var holds = slices.Where(slice => slice.Quality == "HOLD").ToArray();
-        return Receipt(slices.Any(slice => slice.PoolId == null) ? "APPLIED_WITH_NONCURRENT_SUBJECTS" : "APPLIED",
-            Delivery.Key, current) with
+        // 移库和出库会切开整箱。先按实物汇总，再换算回执说明量，不要求库位边界能换回箱数。
+        decimal? Measure(bool onHand, bool holdOnly = false)
         {
-            CurrentHold = Quantity(holds.Where(slice => slice.PoolId.HasValue).Sum(Measure)),
-            NoncurrentHold = Quantity(holds.Where(slice => !slice.PoolId.HasValue).Sum(Measure))
+            var amount = slices.Where(s => s.PoolId.HasValue == onHand && (!holdOnly || s.Quality == "HOLD"))
+                .Sum(s => InboundReceiptContractV1.Quantity(s.To) - InboundReceiptContractV1.Quantity(s.From));
+            return GoodsReceiptReductionV1.Rescale(amount, Scale.Received, Scale.Purchased);
+        }
+
+        // 在库和非在库之和为精确的任务量，两者同时可表示或同时留空。保留量独立换算。
+        string? Hold(bool onHand) => Measure(onHand, holdOnly: true) is { } value ? Quantity(value) : null;
+        return Receipt(slices.Any(slice => slice.PoolId == null) ? "APPLIED_WITH_NONCURRENT_SUBJECTS" : "APPLIED",
+            Delivery.Key, Measure(onHand: true)) with
+        {
+            CurrentHold = Hold(onHand: true),
+            NoncurrentHold = Hold(onHand: false)
         };
     }
 
