@@ -63,7 +63,7 @@ public sealed partial class SpacePublicationParticipant
         [site, model, version, attempt.Publication, attempt.Target, attempt.Delivery, attempt.Attempt];
 
     // 归档可能只缺最后一行，不能用可见尝试的最大序号证明完整。按发布和目标双向配对，
-    // 每个序号都必须对应日志里的同一次登记，且末次序号等于登记数。空集只允许两侧同时为空。
+    // 每个序号都必须对应日志里的同一次登记，且末次序号等于登记数。空集还必须没有已提交槽。
     private async Task RequireDeliveryHistoryAsync(Guid site, Guid model, Guid version, Guid publication,
         Guid target, CancellationToken ct)
     {
@@ -80,6 +80,10 @@ public sealed partial class SpacePublicationParticipant
                     AND target_key={DeliveryKey(publication, target)}
             )
             SELECT count(*)=coalesce(max(a.attempt_revision),0) AND count(DISTINCT a.delivery_id)<=1
+                AND (count(*)>0 OR NOT EXISTS (
+                    SELECT FROM cp6_space_publication_v1.deliveries
+                    WHERE tenant_id={Tenant} AND publication_id={publication} AND target_id={target}
+                        AND recorded_xact IS DISTINCT FROM pg_current_xact_id_if_assigned()))
                 AND count(*)=count(*) FILTER (WHERE
                     j.object_ids=ARRAY[{site},{model},{version},{publication},{target},a.delivery_id,a.attempt_id]
                     AND j.audit_json->>'AttemptRevision'=a.attempt_revision::text

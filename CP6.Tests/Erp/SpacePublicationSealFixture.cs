@@ -109,7 +109,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     private async Task<SealFixture> PrepareSeal(bool approved = true, int extraLocations = 0, string? member = null,
-        bool attributeGap = false, bool beforeDelivery = false)
+        bool attributeGap = false, bool beforeDelivery = false, bool advanceLegacy = false, long sourceRevision = 7,
+        bool deliverySandbox = false)
     {
         var database = await server.CreateIsolatedDatabaseAsync();
         var h = await SeedForDatabase(database);
@@ -139,6 +140,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         physical.Placed = true;
         physical.Status = 1;
         physical.Col = physical.Level = physical.Depth = 1;
+        if (advanceLegacy) physical.Version = 2;
         await h.Db.SaveChangesAsync();
         h.Db.ChangeTracker.Clear();
         var current = Assert.Single((await Identities(h).ListAsync(site)).Items);
@@ -147,19 +149,27 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var old = SpaceModelVersion.CreateDraft(h.Tenant, model.Id, 3, "已采用父版");
         var version = SpaceModelVersion.CreateDraft(h.Tenant, model.Id, 4, "待封存版", old.Id);
         var publisher = new SimulatedSpacePublisher();
+        ISpaceAdoptionSourceV1 predecessor = advanceLegacy || deliverySandbox ? publisher : new HistoricalSource(publisher);
         var consumer = new SpaceTargetAdoptionService(h.Db, LocationDraftAuthority(h), SpaceTargets(h),
-            LocationDrafts(h), ScopeFence(h), new HistoricalSource(publisher));
+            LocationDrafts(h), ScopeFence(h), predecessor);
         var previous = Publication(plan) with { System = PublicationWire.SystemName,
             Namespace = PublicationWire.Namespace, Layout = old.Id.ToString("D") };
         var received = await consumer.ReceiveAsync(warehouse, Delivery(publisher, previous, plan.Cut.OperationId));
         var applied = await consumer.CommandAsync(warehouse, AdoptionCommand(received));
         Assert.Equal("APPLIED", applied.State);
         Assert.Equal("CONFIRMED", (await consumer.CommandAsync(warehouse, AdoptionCommand(applied))).PostCommit);
+        if (advanceLegacy)
+        {
+            // 父版 B 已真实采用旧号 2，本次 S 的旧号为 3，允许目录内容变化。
+            await h.Db.Space_Locations.Where(x => x.Id == id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Version, 3));
+            current = Assert.Single((await Identities(h).ListAsync(site)).Items);
+        }
         var cut = await SpaceTargets(h).CheckAsync(warehouse, plan.Cut.TargetId,
             new(Guid.NewGuid(), plan.Cut.Definition, "ADOPT", [id]));
         Assert.Equal("READY", cut.State);
         await Identities(h).RecordAsync(new(Guid.NewGuid(), h.Tenant, site, id, floorId, current.NativeEtag,
-            current.ItemDigest, "SIMULATED/SPACE/legacy/7", "57", "7", "6", new string('a', 64),
+            current.ItemDigest, $"SIMULATED/SPACE/legacy/{sourceRevision}", "57",
+            SpaceAdoptionWireV1.Rev(sourceRevision), SpaceAdoptionWireV1.Rev(sourceRevision - 1), new string('a', 64),
             Assert.Single(cut.Members).MappingDecision));
         var connection = h.Db.Database.GetConnectionString()!;
         var execution = new SpaceDesignExecution(h.Tenant, h.User);
@@ -237,7 +247,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
         var hook = new StartWriteHook();
         var fault = new CommitFault();
-        var source = new TestSealApprovals();
+        var source = new TestSealApprovals { SandboxId = predecessor.SandboxId };
         var provider = new ServiceCollection()
             .AddScoped<ITenantContext, TenantContext>()
             .AddScoped(sp => new CP6Context(new DbContextOptionsBuilder<CP6Context>().UseNpgsql(connection)
@@ -334,8 +344,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 }
 
-internal sealed class TestSealApprovals : IPublicationApprovalSource
+internal sealed class TestSealApprovals : IPublicationApprovalSource, IPublicationSandbox
 {
+    public Guid? SandboxId { get; init; }
     internal Func<NpgsqlTransaction, Task>? Before;
     internal int Reads;
     public async Task<PublicationApproval?> HoldAsync(DbTransaction transaction, Guid tenant,

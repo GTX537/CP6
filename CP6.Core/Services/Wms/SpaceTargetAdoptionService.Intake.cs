@@ -45,11 +45,14 @@ public sealed partial class SpaceTargetAdoptionService
             var semantic = Semantic(p, cut);
             if (existing != null && existing.Plan.SemanticDigest != semantic) throw Conflict();
             await Authorize(access, warehouse, "space-receive", t);
+            // 同一个已收操作的只读回放已在上面返回。新来源不得换定位、换前检或借旧别名绕过绑定。
+            var revisions = source is IBoundSpaceAdoptionSourceV1 bound
+                ? await bound.RevisionsOwnedAsync(access, delivery, cut, t) : null;
             SpaceAdoptionOriginalV1 item;
             if (existing == null)
             {
                 if (!await reader.Current(cut, t)) throw Stale();
-                item = await Plan(delivery, envelope, cut, reader.WarehouseCode, semantic, t);
+                item = await Plan(delivery, envelope, cut, reader.WarehouseCode, semantic, revisions, t);
                 await CurrentSource(access, item, t);
                 var ei = await EI.Open(db, item.Space, Authority(item.Plan.CanonicalId), t);
                 var intent = await ei.Admit(new(CommandOwner, delivery.OperationId.ToString("D")), ProtectionPlan(item), t);
@@ -60,7 +63,7 @@ public sealed partial class SpaceTargetAdoptionService
             {
                 item = existing;
                 // 同义别名只追加运输原件。历史决定和保护不因新技术前检重新执行。
-                if (item.Plan.RawDigest != delivery.RawDigest)
+                if (item.Plan.RawDigest != delivery.RawDigest || source is IBoundSpaceAdoptionSourceV1)
                     await CurrentSource(access, item with { Plan = item.Plan with { RawDigest = delivery.RawDigest }, Envelope = envelope }, t);
             }
             await Store.RecordDelivery(access, item, delivery, raw, sizes, t);
@@ -70,8 +73,11 @@ public sealed partial class SpaceTargetAdoptionService
     }
 
     private async Task<SpaceAdoptionOriginalV1> Plan(SpaceDeliveryV1 delivery, SpacePublicationEnvelopeV1 envelope,
-        SpaceTargetPrecheckV1 cut, string warehouse, string semantic, CancellationToken ct)
+        SpaceTargetPrecheckV1 cut, string warehouse, string semantic,
+        IReadOnlyDictionary<Guid, SpaceBoundRevisionV1>? revisions, CancellationToken ct)
     {
+        var sandbox = Source.SandboxId;
+        if (Source is IBoundSpaceAdoptionSourceV1 && revisions?.Count != cut.Members.Length) throw Unproven();
         var p = envelope.Publication;
         var ids = p.Members;
         var sources = await db.Space_Locations.AsNoTracking().Where(s => s.TenantId == Tenant && ids.Contains(s.Id))
@@ -92,6 +98,16 @@ public sealed partial class SpaceTargetAdoptionService
                 || m.SourcePublishRevision != Rev(s.Version) || m.BinId != id || !Ref(m.MappingDecision, MappingOwner)) throw Stale();
             var bin = bins.GetValueOrDefault(id);
             var line = items.GetValueOrDefault(id);
+            var expectedRevision = m.SourcePublishRevision;
+            if (revisions != null)
+            {
+                if (!revisions.TryGetValue(id, out var proof) || proof.LegacyPublishVersion != m.SourcePublishRevision
+                    || proof.NativeEtag != m.SourceNativeEtag || Number(proof.SourceLocationRevision) == 0) throw Unproven();
+                expectedRevision = proof.SourceLocationRevision;
+                if (line == null && (p.Kind != "DELTA" || proof.Retained is not { } old || old.SourceId != id
+                    || old.Revision != expectedRevision || old.Code != s.LocationCode || bin == null
+                    || bin.PathJson != old.Path || bin.AttrsJson != old.Attributes)) throw Stale();
+            }
             string change;
             if (bin != null && !managed.Contains(id))
             {
@@ -114,7 +130,7 @@ public sealed partial class SpaceTargetAdoptionService
             }
             else
             {
-                if (line.Revision != m.SourcePublishRevision || line.Code != s.LocationCode
+                if (line.Revision != expectedRevision || line.Code != s.LocationCode
                     || bin != null && (bin.Version > s.Version || bin.LocationCode != s.LocationCode
                         || bin.IsDeleted || bin.IsActive || bin.Version == s.Version
                         && (bin.PathJson != line.Path || bin.AttrsJson != line.Attributes))) throw Conflict();
@@ -123,11 +139,7 @@ public sealed partial class SpaceTargetAdoptionService
             var c = m.PlannedCreation;
             lines.Add(new(id, m.OperationalLocationId, m.Mode, s.LocationCode!, m.SourcePublishRevision, change,
                 c?.Code, c?.Level, c?.ParentLocationId, m.MappingDecision!));
-            dependencies.Add($"B:{id:D}");
-            dependencies.Add($"L:{m.OperationalLocationId:D}");
-            dependencies.Add($"CODE:{cut.WarehouseId:D}:{LocationDraftOwnerV1.Key(s.LocationCode!)}");
-            if (c?.ParentLocationId is { } parent) dependencies.Add($"L:{parent:D}");
-            if (c != null) dependencies.Add($"HIERARCHY:{cut.WarehouseId:D}");
+            AddMemberDependencies(dependencies, cut.WarehouseId, m, s.LocationCode!);
         }
         var head = await Store.Current(cut.TargetId, ct);
         if (head != null)
@@ -140,10 +152,19 @@ public sealed partial class SpaceTargetAdoptionService
         var plan = new SpaceAdoptionPlanV1(cut.WarehouseId, Guid.NewGuid(), delivery.OperationId, cut.OperationId,
             p.Site, cut.Definition, p.PublicationRef, p.PublicationVersion, p.Layout, p.BaseLayout, p.BaseReceipt, p.Kind,
             delivery.RawDigest, semantic, envelope.MemberManifestDigest, cut.CutDigest!, lines.ToArray());
-        var sandbox = Source.SandboxId;
         var space = new EI.Space(scope.EnvironmentId, sandbox == null ? "PRODUCTION" : "SIMULATION", sandbox);
         return new(plan, envelope, cut, warehouse, deps, check, space, Guid.NewGuid(), Guid.Empty,
             Digest(Encode(new { Tenant, p.Site, p.Definition, p.Partition, deps, cut.CutDigest })));
+    }
+
+    internal static void AddMemberDependencies(HashSet<string> dependencies, Guid warehouse,
+        SpaceTargetMemberEvidenceV1 member, string code)
+    {
+        dependencies.Add($"B:{member.SourceLocationId:D}");
+        dependencies.Add($"L:{member.OperationalLocationId:D}");
+        dependencies.Add($"CODE:{warehouse:D}:{LocationDraftOwnerV1.Key(code)}");
+        if (member.PlannedCreation?.ParentLocationId is { } parent) dependencies.Add($"L:{parent:D}");
+        if (member.PlannedCreation != null) dependencies.Add($"HIERARCHY:{warehouse:D}");
     }
 
     private sealed record NativeBin(Guid Id, string Body);

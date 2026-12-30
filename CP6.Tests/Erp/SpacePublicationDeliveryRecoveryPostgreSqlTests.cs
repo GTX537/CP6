@@ -53,6 +53,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await MissingDeliveryOriginal(() => f.Service.DeliveryAsync(first.DeliveryId, default));
             await MissingDeliveryOriginal(() => Lookup("two"));
             await MissingDeliveryOriginal(() => Lookup("one"));
+            await MissingDeliveryOriginal(() => Lookup("third"));
             await MissingDeliveryOriginal(() => Post("two"));
             await MissingDeliveryOriginal(() => Post("third"));
             Assert.Equal(counts, await DeliveryCounts(f));
@@ -82,6 +83,52 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 SELECT * FROM cp6_space_publication_v1.archive_slots WHERE false
             """);
         await CheckGap("0/0/2");
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task SpaceDelivery_B1_wrong_target_stays_hidden_when_target_archive_is_missing()
+    {
+        await using var f = await PrepareSeal();
+        var seal = (await f.Submit()).Result;
+        var body = DeliveryBody(f, seal);
+        var wrong = body with { TargetId = Guid.NewGuid() };
+        var original = await f.Service.PrepareDeliveryAsync(seal.PublicationId, "one", body, default);
+        await f.H.Db.Database.ExecuteSqlRawAsync("""
+            ALTER TABLE cp6_space_publication_v1.targets RENAME TO archive_targets;
+            CREATE VIEW cp6_space_publication_v1.targets AS SELECT * FROM cp6_space_publication_v1.archive_targets WHERE false
+            """);
+        Task Post(PublicationDeliveryRequest input) => f.Service.PrepareDeliveryAsync(seal.PublicationId, "new", input, default);
+        Task Lookup(Guid id) => f.Service.LookupDeliveryAsync(SpacePublicationParticipant.DeliveryKey(seal.PublicationId, id), "one", default);
+        await MissingDeliveryOriginal(() => Lookup(body.TargetId));
+        await MissingDeliveryOriginal(() => Post(body));
+        await MissingDeliveryOriginal(() => f.Service.DeliveryAsync(original.DeliveryId, default));
+        Assert.Equal(404, (await Assert.ThrowsAsync<SpaceProblemException>(() => Lookup(wrong.TargetId))).StatusCode);
+        Assert.Equal(404, (await Assert.ThrowsAsync<SpaceProblemException>(() => Post(wrong))).StatusCode);
+        Assert.Equal("1/1/1", await DeliveryCounts(f));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task SpaceDelivery_B1_slot_without_any_history_is_unavailable_for_all_three_entries()
+    {
+        await using var f = await PrepareSeal();
+        var seal = (await f.Submit()).Result;
+        var body = DeliveryBody(f, seal);
+        var original = await f.Service.PrepareDeliveryAsync(seal.PublicationId, "one", body, default);
+        await f.H.Db.Database.ExecuteSqlRawAsync("""
+            ALTER TABLE cp6_space_publication_v1.delivery_attempts RENAME TO archive_attempts;
+            CREATE VIEW cp6_space_publication_v1.delivery_attempts AS
+                SELECT * FROM cp6_space_publication_v1.archive_attempts WHERE false;
+            ALTER TABLE cp6_main_owner_v1.operations RENAME TO archive_operations;
+            CREATE VIEW cp6_main_owner_v1.operations AS
+                SELECT *,xmin AS xmin FROM cp6_main_owner_v1.archive_operations WHERE owner <> 'Main.Space.SourceDeliver.v1'
+            """);
+        await MissingDeliveryOriginal(() => f.Service.DeliveryAsync(original.DeliveryId, default));
+        foreach (var key in new[] { "one", "third" })
+        {
+            await MissingDeliveryOriginal(() => f.Service.LookupDeliveryAsync(original.TargetKey, key, default));
+            await MissingDeliveryOriginal(() => f.Service.PrepareDeliveryAsync(seal.PublicationId, key, body, default));
+        }
+        Assert.Equal("1/0/0", await DeliveryCounts(f));
     }
 
     [CurrentPermissionPostgresFact]
@@ -187,6 +234,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await f.H.Db.Database.ExecuteSqlRawAsync("""
             ALTER TABLE cp6_space_publication_v1.outbox RENAME TO archive_outbox;
             CREATE VIEW cp6_space_publication_v1.outbox AS SELECT * FROM cp6_space_publication_v1.archive_outbox WHERE false
+            """);
+        await CheckDamage();
+        await f.H.Db.Database.ExecuteSqlRawAsync("""
+            ALTER TABLE cp6_space_publication_v1.targets RENAME TO archive_targets;
+            CREATE VIEW cp6_space_publication_v1.targets AS SELECT * FROM cp6_space_publication_v1.archive_targets WHERE false
             """);
         await CheckDamage();
         await RevokeTransferAction(f.H, "space", "model:read");

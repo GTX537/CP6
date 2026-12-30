@@ -41,6 +41,12 @@ public sealed record PublicationEvidence(string TargetState, Guid[]? Members, Pu
 public sealed record PublicationReservation(Guid VersionId, Guid PublicationId, string PublicationRef,
     string PublicationVersion, Guid ReservationRef, string ReservationVersion, bool Abandoned);
 
+// 仅内部可信来源可限定模拟空间。正式宿主没有沙箱，不得消费模拟前驱。
+internal interface IPublicationSandbox
+{
+    Guid? SandboxId { get; }
+}
+
 // 预览和查回借用 Space 事务，封存由 Main Owner 持有唯一写根。参加者均不自行提交。
 public sealed partial class SpacePublicationParticipant(CP6Context db, OperationsOwnerV1 owner, SpaceTargetDefinitionService targets,
     ScopeAuthorizationFenceV1 scope, IPublicationApprovalSource approvals)
@@ -48,6 +54,7 @@ public sealed partial class SpacePublicationParticipant(CP6Context db, Operation
     private const string Owner = "Main.Space.PublicationReservation.v1";
     private const string Contract = "SPACE-PUBLICATION-RESERVATION/1";
     private Guid Tenant => db.CurrentTenantId;
+    private Guid? SandboxId => (approvals as IPublicationSandbox)?.SandboxId;
     private static OrderPriceCorrectionException Hidden() => new("RESOURCE_NOT_FOUND", 404);
     private static OrderPriceCorrectionException Unknown() => new("SPACE_PUBLICATION_UNKNOWN", 503);
 
@@ -191,7 +198,8 @@ public sealed partial class SpacePublicationParticipant(CP6Context db, Operation
             var plan = prior.Plan;
             var p = prior.Envelope.Publication;
             if (p.TenantId != Tenant || prior.Space.EnvironmentId != scope.EnvironmentId ||
-                prior.Space.Mode != "PRODUCTION" || prior.Space.SandboxScopeId != null ||
+                SandboxId == Guid.Empty || prior.Space.SandboxScopeId != SandboxId ||
+                prior.Space.Mode != (SandboxId == null ? "PRODUCTION" : "SIMULATION") ||
                 prior.WarehouseCode != reader.WarehouseCode || plan.WarehouseId != definition.WarehouseId ||
                 plan.Definition.Id != definition.TargetId || plan.Site.Id != definition.SiteId) throw Hidden();
             await reader.Definition(plan.Definition, ct);
