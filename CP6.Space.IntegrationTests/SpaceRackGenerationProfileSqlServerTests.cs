@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using CP6.Core.Persistence;
 using CP6.Space.Application;
 using CP6.Space.Contracts;
@@ -177,44 +176,11 @@ public sealed class SpaceRackGenerationProfileSqlServerTests(
         try
         {
             await setup.Database.MigrateAsync();
-            await ExecuteIdempotentMigrationScriptTwiceAsync(setup);
             await action(connectionString, execution, clock);
         }
         finally
         {
             await setup.Database.EnsureDeletedAsync();
-        }
-    }
-
-    private static async Task ExecuteIdempotentMigrationScriptTwiceAsync(
-        SpaceContext context)
-    {
-        var repositoryRoot = Path.GetFullPath(
-            Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
-        var scriptPath = Path.Combine(
-            repositoryRoot,
-            "CP6.Space.Infrastructure",
-            "Migrations",
-            "Scripts",
-            "20260808164544_SpaceE13RackGenerationProfiles.sql");
-        var batches = Regex.Split(
-                await File.ReadAllTextAsync(scriptPath),
-                @"(?im)^\s*GO\s*$")
-            .Where(batch => !string.IsNullOrWhiteSpace(batch))
-            .ToArray();
-
-        await context.Database.OpenConnectionAsync();
-        try
-        {
-            for (var pass = 0; pass < 2; pass++)
-            {
-                foreach (var batch in batches)
-                    await context.Database.ExecuteSqlRawAsync(batch);
-            }
-        }
-        finally
-        {
-            await context.Database.CloseConnectionAsync();
         }
     }
 

@@ -1,3 +1,4 @@
+# 已停用。历史 SQL Server 副本编排不适用于仅支持 PostgreSQL 的版本，切换须另行批准。
 # Home-hosted demo only. Uses a separately restored database and private
 # Redis/RabbitMQ/Kafka instances. Never starts the retired root cp6-api.
 name: cp6-demo

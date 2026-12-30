@@ -38,7 +38,7 @@ public static class SpaceInfrastructureRegistration
     public static IServiceCollection AddSpaceDesignV1Persistence(
         this IServiceCollection services,
         string connectionString)
-        => services.AddSpaceDesignV1Persistence(connectionString, new(DatabaseProvider.SqlServer));
+        => services.AddSpaceDesignV1Persistence(connectionString, new(DatabaseProvider.PostgreSql));
 
     public static IServiceCollection AddSpaceDesignV1Persistence(
         this IServiceCollection services,

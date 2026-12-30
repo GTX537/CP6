@@ -8,25 +8,24 @@ public enum DatabaseContextKind
     ErpIntegration
 }
 
-/// <summary>One provider's migration identity for each production context.</summary>
+/// <summary>四个上下文各自拥有独立的 PostgreSQL 迁移历史。</summary>
 public sealed class DatabaseMigrationProfile
 {
-    private DatabaseMigrationProfile(string? migrationsAssembly, string? historyTable, string? historySchema, DatabaseContextKind migrationOwner)
+    private DatabaseMigrationProfile(string historyTable, DatabaseContextKind migrationOwner)
     {
-        MigrationsAssembly = migrationsAssembly;
         HistoryTable = historyTable;
-        HistorySchema = historySchema;
         MigrationOwner = migrationOwner;
     }
 
-    public string? MigrationsAssembly { get; }
-    public string? HistoryTable { get; }
-    public string? HistorySchema { get; }
+    public string MigrationsAssembly => "CP6.Persistence.PostgreSql";
+    public string HistoryTable { get; }
+    public string HistorySchema => "public";
     public DatabaseContextKind MigrationOwner { get; }
 
     public static DatabaseMigrationProfile For(DatabaseOptions database, DatabaseContextKind context)
     {
         ArgumentNullException.ThrowIfNull(database);
+        database.EnsurePostgreSql();
         var postgreSqlHistory = context switch
         {
             DatabaseContextKind.Core => "__EFMigrationsHistory",
@@ -36,9 +35,6 @@ public sealed class DatabaseMigrationProfile
             _ => throw new ArgumentOutOfRangeException(nameof(context))
         };
 
-        return database.Provider == DatabaseProvider.PostgreSql
-            ? new("CP6.Persistence.PostgreSql", postgreSqlHistory, "public", context)
-            : new(null, context == DatabaseContextKind.Space ? postgreSqlHistory : null, null,
-                context == DatabaseContextKind.Space ? DatabaseContextKind.Space : DatabaseContextKind.Core);
+        return new(postgreSqlHistory, context);
     }
 }

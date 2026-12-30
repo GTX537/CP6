@@ -40,19 +40,14 @@ public sealed class DatabaseWiringTests
     }
 
     [Theory]
-    [InlineData("Core", null)]
-    [InlineData("Space", "__EFMigrationsHistory_Space")]
-    [InlineData("IdentityPriority", null)]
-    [InlineData("ErpIntegration", null)]
-    public void Sql_server_design_factories_preserve_existing_migration_metadata(string kind, string? expectedHistory)
+    [InlineData("Core")]
+    [InlineData("Space")]
+    [InlineData("IdentityPriority")]
+    [InlineData("ErpIntegration")]
+    public void Design_factories_reject_retired_sql_server(string kind)
     {
-        using var context = DesignContext(kind, ["--Database:Provider=SqlServer"]);
-        var relational = RelationalOptionsExtension.Extract(context.GetService<IDbContextOptions>());
-
-        Assert.Equal("Microsoft.EntityFrameworkCore.SqlServer.Infrastructure.Internal.SqlServerOptionsExtension", relational.GetType().FullName);
-        Assert.Null(relational.MigrationsAssembly);
-        Assert.Equal(expectedHistory, relational.MigrationsHistoryTableName);
-        Assert.Null(relational.MigrationsHistoryTableSchema);
+        var error = Assert.Throws<InvalidOperationException>(() => DesignContext(kind, ["--Database:Provider=SqlServer"]));
+        Assert.Contains("SqlServer 已停用", error.Message);
     }
 
     [Theory]
@@ -71,19 +66,20 @@ public sealed class DatabaseWiringTests
     }
 
     [Fact]
-    public void Existing_space_registration_retains_sql_server_and_history()
+    public void Default_space_registration_uses_postgresql_and_separate_history()
     {
         var services = new ServiceCollection();
         services.AddScoped<ISpaceExecutionContext, FixtureExecutionContext>();
-        services.AddSpaceDesignV1Persistence(SqlServerConnection);
+        services.AddSpaceDesignV1Persistence(PostgreSqlConnection);
         using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
 
         Assert.NotNull(scope.ServiceProvider.GetRequiredService<SpaceContext>());
         var relational = RelationalOptionsExtension.Extract(scope.ServiceProvider.GetRequiredService<DbContextOptions<SpaceContext>>());
-        Assert.Contains("SqlServer", relational.GetType().Name);
+        Assert.Contains("Npgsql", relational.GetType().Name);
         Assert.Equal("__EFMigrationsHistory_Space", relational.MigrationsHistoryTableName);
-        Assert.Null(relational.MigrationsAssembly);
+        Assert.Equal("CP6.Persistence.PostgreSql", relational.MigrationsAssembly);
+        Assert.Equal("public", relational.MigrationsHistoryTableSchema);
     }
 
     [Fact]
@@ -109,18 +105,19 @@ public sealed class DatabaseWiringTests
     }
 
     [Fact]
-    public void Runtime_accepts_existing_sql_server_deployment()
+    public void Runtime_rejects_retired_provider_even_with_programmatic_options()
     {
-        DatabaseRuntimeSupport.EnsureSupported(new(DatabaseProvider.SqlServer));
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            DatabaseRuntimeSupport.EnsureSupported(new(DatabaseProvider.SqlServer)));
+        Assert.Contains("SqlServer 已停用", error.Message);
     }
 
     [Theory]
-    [InlineData(DatabaseProvider.SqlServer)]
     [InlineData(DatabaseProvider.PostgreSql)]
     public void Identity_dispatcher_factories_use_same_fixed_provider_and_context_metadata(DatabaseProvider provider)
     {
         var selected = new DatabaseOptions(provider);
-        var connection = provider == DatabaseProvider.SqlServer ? SqlServerConnection : PostgreSqlConnection;
+        var connection = PostgreSqlConnection;
         using var ordinary = IdentityEventDispatchWorker.CreateOrdinaryContextFactory(selected, connection).CreateDbContext();
         using var priority = IdentityEventDispatchWorker.CreatePriorityContextFactory(selected, connection).CreateDbContext();
         var ordinaryOptions = RelationalOptionsExtension.Extract(ordinary.GetService<IDbContextOptions>());
@@ -129,10 +126,10 @@ public sealed class DatabaseWiringTests
         Assert.Equal(ordinaryOptions.GetType(), priorityOptions.GetType());
         Assert.Equal(connection, ordinaryOptions.ConnectionString);
         Assert.Equal(connection, priorityOptions.ConnectionString);
-        Assert.Equal(provider == DatabaseProvider.PostgreSql ? "CP6.Persistence.PostgreSql" : null, priorityOptions.MigrationsAssembly);
-        Assert.Equal(provider == DatabaseProvider.PostgreSql ? "__EFMigrationsHistory_IdentityPriority" : null, priorityOptions.MigrationsHistoryTableName);
-        Assert.Equal(provider == DatabaseProvider.PostgreSql ? "__EFMigrationsHistory" : null, ordinaryOptions.MigrationsHistoryTableName);
-        Assert.Equal(provider == DatabaseProvider.PostgreSql ? "public" : null, priorityOptions.MigrationsHistoryTableSchema);
+        Assert.Equal("CP6.Persistence.PostgreSql", priorityOptions.MigrationsAssembly);
+        Assert.Equal("__EFMigrationsHistory_IdentityPriority", priorityOptions.MigrationsHistoryTableName);
+        Assert.Equal("__EFMigrationsHistory", ordinaryOptions.MigrationsHistoryTableName);
+        Assert.Equal("public", priorityOptions.MigrationsHistoryTableSchema);
     }
 
     [Theory]
@@ -146,8 +143,11 @@ public sealed class DatabaseWiringTests
         using var fromEnvironment = DesignContext(kind, []);
         Assert.Contains("Npgsql", RelationalOptionsExtension.Extract(fromEnvironment.GetService<IDbContextOptions>()).GetType().Name);
 
-        using var fromArguments = DesignContext(kind, ["--Database:Provider=SqlServer"]);
-        Assert.Contains("SqlServer", RelationalOptionsExtension.Extract(fromArguments.GetService<IDbContextOptions>()).GetType().Name);
+        Assert.Throws<InvalidOperationException>(() => DesignContext(kind, ["--Database:Provider=SqlServer"]));
+        using var retired = new DesignEnvironment("SqlServer", null);
+        Assert.Throws<InvalidOperationException>(() => DesignContext(kind, []));
+        using var fromArguments = DesignContext(kind, ["--Database:Provider=PostgreSql"]);
+        Assert.Contains("Npgsql", RelationalOptionsExtension.Extract(fromArguments.GetService<IDbContextOptions>()).GetType().Name);
     }
 
     [Theory]
@@ -155,11 +155,11 @@ public sealed class DatabaseWiringTests
     [InlineData("Space")]
     [InlineData("IdentityPriority")]
     [InlineData("ErpIntegration")]
-    public void Missing_design_provider_environment_keeps_sql_server_default(string kind)
+    public void Missing_design_provider_environment_defaults_to_postgresql(string kind)
     {
         using var environment = new DesignEnvironment(null, null);
         using var context = DesignContext(kind, []);
-        Assert.Contains("SqlServer", RelationalOptionsExtension.Extract(context.GetService<IDbContextOptions>()).GetType().Name);
+        Assert.Contains("Npgsql", RelationalOptionsExtension.Extract(context.GetService<IDbContextOptions>()).GetType().Name);
     }
 
     [Theory]
@@ -255,9 +255,9 @@ public sealed class DatabaseWiringTests
     }
 
     [Theory]
-    [InlineData("identity", "C02_REQUIRES_SQL_SAVEPOINTS_DISABLE_MARS")]
-    [InlineData("erp", "C03_REQUIRES_SQL_SAVEPOINTS_DISABLE_MARS")]
-    public void Sql_server_integrations_still_reject_mars(string kind, string expectedCode)
+    [InlineData("identity")]
+    [InlineData("erp")]
+    public void Integrations_reject_sql_server_before_parsing_mars(string kind)
     {
         var configuration = IntegrationConfiguration("SqlServer", SqlServerConnection.Replace("False", "True", StringComparison.Ordinal));
         var services = new ServiceCollection();
@@ -268,7 +268,7 @@ public sealed class DatabaseWiringTests
             else services.AddErpIntegration(configuration, Oidc());
         });
 
-        Assert.Equal(expectedCode, exception.Message);
+        Assert.Contains("SqlServer 已停用", exception.Message);
     }
 
     private static DbContext DesignContext(string kind, string[] args) => kind switch

@@ -3,7 +3,7 @@ using Xunit;
 
 namespace CP6.Tests.Infra;
 
-/// <summary>Explicit WP4 database inputs make these tests required; legacy SQL discovery keeps its existing skip behavior.</summary>
+/// <summary>显式选择 WMS 或指定其专用库后必须执行，配置缺失由夹具报错。</summary>
 public sealed class WmsProductionFactAttribute : FactAttribute
 {
     public const string ProviderVariable = "CP6_WMS_TEST_PROVIDER";
@@ -13,7 +13,7 @@ public sealed class WmsProductionFactAttribute : FactAttribute
     public WmsProductionFactAttribute()
     {
         if (!UsesTaskOwnedInputs)
-            Skip = new SqlServerFactAttribute().Skip;
+            Skip = "未配置 WMS PostgreSQL 隔离测试库。";
     }
 
     internal static bool UsesTaskOwnedInputs =>

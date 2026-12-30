@@ -128,10 +128,12 @@ public sealed partial class FormalQuoteOwnerV1
     private static QuotePartnerContinuationV1 ExpectedEffect(QuotePartnerCommandV1 cmd) =>
         new(cmd.QuoteId, cmd.VersionNo, cmd.SealDigest, cmd.Action, cmd.EffectId);
 
-    private async Task RequireDisclosure(OperationsAccessV1 access, QuoteStateV1? state, CancellationToken ct)
+    private async Task RequireDisclosure(OperationsAccessV1 access, QuoteStateV1? state, CancellationToken ct,
+        bool command = true)
     {
-        foreach (var action in new[] { "command.read", "price.read", "source.read" })
-            await access.ActionAsync(Resource, action, ct);
+        if (command) await access.ActionAsync(Resource, "command.read", ct);
+        await access.ActionAsync(Resource, "price.read", ct);
+        await access.ActionAsync(Resource, "source.read", ct);
         if (state?.Body.Lines.Any(line => line.Estimate != null) == true)
         {
             await access.ActionAsync(Resource, "costbasis.read", ct);

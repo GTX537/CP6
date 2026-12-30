@@ -9,6 +9,21 @@ namespace CP6.WebApi.Controllers.Erp;
 [ApiController, Authorize, Route("api/main/v1/quotations"), AcceptanceNoStore]
 public sealed class QuoteAcceptanceController(FormalQuoteOwnerV1 owner) : ControllerBase
 {
+    [HttpPost("{id:guid}/versions/{versionNo:long}/order-intents")]
+    [RequirePermission(FormalQuoteOwnerV1.Resource, "order-source.prepare", HideDeniedResource = true, AllowQuoteRecovery = true)]
+    public Task<IActionResult> PrepareIntent(Guid id, long versionNo, [FromBody] QuoteOrderIntentInputV1 input, CancellationToken ct) =>
+        Reply(() => owner.PrepareOrderIntent(id, versionNo, input, Headers(), ct));
+
+    [HttpGet("{id:guid}/order-intents/{intentId:guid}")]
+    [RequirePermission(FormalQuoteOwnerV1.Resource, "order-source.read", HideDeniedResource = true)]
+    public Task<IActionResult> Intent(Guid id, Guid intentId, CancellationToken ct) =>
+        Reply(() => owner.ReadOrderIntent(id, intentId, ct));
+
+    [HttpPost("{id:guid}/order-intents/{intentId:guid}/cancel")]
+    [RequirePermission(FormalQuoteOwnerV1.Resource, "order-source.prepare", HideDeniedResource = true, AllowQuoteRecovery = true)]
+    public Task<IActionResult> CancelIntent(Guid id, Guid intentId, [FromBody] QuoteIntentCancelInputV1 input, CancellationToken ct) =>
+        Reply(() => owner.CancelOrderIntent(id, intentId, input, Headers(), ct));
+
     [HttpPost("{id:guid}/customer-evidence/query")]
     [RequirePermission(FormalQuoteOwnerV1.Resource, "customer.evidence.read", HideDeniedResource = true)]
     public Task<IActionResult> Evidence(Guid id, [FromBody] QuoteEvidenceQueryV1 input, CancellationToken ct) =>

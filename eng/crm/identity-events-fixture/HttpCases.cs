@@ -66,13 +66,15 @@ sealed partial class IdentitySqlFixture
             OperatingSystem.IsWindows() ? X509KeyStorageFlags.UserKeySet : X509KeyStorageFlags.EphemeralKeySet);
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development", Args = [] });
         builder.Logging.ClearProviders();
-        builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(certificate)));
+        var listenPort = Environment.GetEnvironmentVariable("CP6_C02_TEST_HTTP_PORT") is { } configuredPort
+            ? int.Parse(configuredPort, System.Globalization.CultureInfo.InvariantCulture) : 0;
+        builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, listenPort, listen => listen.UseHttps(certificate)));
         builder.Services.AddSingleton(oidc);
         builder.Services.AddSingleton(runtime);
         builder.Services.AddSingleton(protection);
         var insertFailures = new HttpServiceTokenInsertObserver(tenant, "reader-a");
         builder.Services.AddScoped(_ => CreateHttpContext(tenant, runtime, verifyNativeIssuanceFailure ? insertFailures : null));
-        builder.Services.AddScoped<IdentitySnapshotReader>();
+        builder.Services.AddScoped<IIdentitySnapshotReader, IdentitySnapshotReader>();
         builder.Services.AddScoped<CrmServiceTokenRecordStore>();
         builder.Services.AddScoped<CrmOidcDirectory>(p => new(p.GetRequiredService<CP6Context>(), new TenantContext { CurrentTenantId = tenant }, null!, null!, oidc));
         builder.Services.AddScoped<ICrmOidcServiceDirectory>(p => p.GetRequiredService<CrmOidcDirectory>());

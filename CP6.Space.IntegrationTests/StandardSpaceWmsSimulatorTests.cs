@@ -402,7 +402,7 @@ public sealed class StandardSpaceWmsSimulatorTests
     {
         var services = new ServiceCollection();
         services.AddSpaceDesignV1Persistence(
-            "Server=(localdb)\\MSSQLLocalDB;Database=unused");
+            "Host=localhost;Database=unused;Username=fixture");
 
         var adapter = Assert.Single(
             services,

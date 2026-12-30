@@ -69,6 +69,9 @@ public class ErpPermissionAttributeTests
 
     private static readonly Dictionary<(string Verb, string Template), string> QuoteAcceptance = new()
     {
+        [("POST", "{id:guid}/versions/{versionNo:long}/order-intents")] = "order-source.prepare",
+        [("GET", "{id:guid}/order-intents/{intentId:guid}")] = "order-source.read",
+        [("POST", "{id:guid}/order-intents/{intentId:guid}/cancel")] = "order-source.prepare",
         [("POST", "{id:guid}/acceptance-fact-corrections/query")] = "acceptance-fact.correct",
         [("POST", "{id:guid}/acceptance-fact-corrections/preview")] = "acceptance-fact.correct",
         [("POST", "{id:guid}/acceptance-fact-corrections")] = "acceptance-fact.correct",
@@ -83,6 +86,21 @@ public class ErpPermissionAttributeTests
         [("POST", "{id:guid}/versions/{versionNo:long}/negotiations/check")] = "command.read",
         [("POST", "{id:guid}/readiness/query")] = "query"
     };
+
+    [Fact]
+    public void WP0412B2_Intent_routes_require_explicit_actions_and_hide_denials()
+    {
+        var type = typeof(QuoteAcceptanceController);
+        foreach (var (route, action) in QuoteAcceptance.Where(x => x.Value.StartsWith("order-source.")))
+        {
+            var method = Assert.Single(ActionMethods(type), m => m.GetCustomAttributes<HttpMethodAttribute>()
+                .Any(r => r.HttpMethods.Single() == route.Verb && r.Template == route.Template));
+            Assert.Equal(("erp-quotation", action), ReadPermission(method));
+            var grant = Assert.Single(method.GetCustomAttributes<RequirePermissionAttribute>());
+            Assert.True(grant.HideDeniedResource);
+            Assert.Equal(route.Verb == "POST", grant.AllowQuoteRecovery);
+        }
+    }
 
     [Fact]
     public void WP0411A2_Customer_decision_routes_are_guarded_individually()

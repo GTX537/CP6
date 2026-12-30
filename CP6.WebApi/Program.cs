@@ -1909,22 +1909,19 @@ using (var scope = app.Services.CreateScope())
         .GetRequiredService<CP6.Space.Infrastructure.SpaceContext>();
     spaceDb.Database.Migrate();
 
-    // SQL's immutable Core history already installs both queue schemas. PostgreSQL
-    // owns their separate baseline chains, even when dispatch features are disabled.
+    // 即使未开启分发功能，两个队列上下文也要分别应用自己的 PostgreSQL 迁移。
     var identityProfile = DatabaseMigrationProfile.For(database, DatabaseContextKind.IdentityPriority);
     using (var identityDb = new CP6.Core.Services.CrmIdentity.IdentityMessagingContext(
         DatabaseContextOptions.Configure(new DbContextOptionsBuilder<CP6.Core.Services.CrmIdentity.IdentityMessagingContext>(),
             database, databaseConnection, identityProfile.MigrationsAssembly, identityProfile.HistoryTable,
             identityProfile.HistorySchema).Options))
-        if (identityProfile.MigrationOwner == DatabaseContextKind.IdentityPriority)
-            identityDb.Database.Migrate();
+        identityDb.Database.Migrate();
     var erpProfile = DatabaseMigrationProfile.For(database, DatabaseContextKind.ErpIntegration);
     using (var erpDb = new CP6.Core.Services.ErpIntegration.ErpIntegrationContext(
         DatabaseContextOptions.Configure(new DbContextOptionsBuilder<CP6.Core.Services.ErpIntegration.ErpIntegrationContext>(),
             database, databaseConnection, erpProfile.MigrationsAssembly, erpProfile.HistoryTable,
             erpProfile.HistorySchema).Options))
-        if (erpProfile.MigrationOwner == DatabaseContextKind.ErpIntegration)
-            erpDb.Database.Migrate();
+        erpDb.Database.Migrate();
 
     // SPACE observability must have one canonical UTC ordering column before
     // any seed, background worker, or request can query integration history.

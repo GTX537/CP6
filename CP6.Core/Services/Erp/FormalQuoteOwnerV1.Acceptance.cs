@@ -793,11 +793,11 @@ public sealed partial class FormalQuoteOwnerV1
     }
 
     private async Task<(QuoteReceiptV1 Seal, QuoteControlV1 Control, QuoteOfferBindingV1 Binding)> ActionTarget(
-        OfferSession s, Guid root, long number, CancellationToken ct)
+        OfferSession s, Guid root, long number, CancellationToken ct, bool command = true)
     {
         var seal = await Visible(s.Access, await s.Store.Version(root, number, ct), ct);
         var state = seal.State;
-        await RequireDisclosure(s.Access, state, ct);
+        await RequireDisclosure(s.Access, state, ct, command);
         var control = await s.Offers.Control(root, number, false, ct) ?? throw Missing();
         var binding = await s.Offers.Binding(root, ct) ?? throw Missing();
         await s.Offers.VerifyClaim(binding, ct);

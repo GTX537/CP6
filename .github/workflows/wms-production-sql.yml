@@ -11,20 +11,19 @@ jobs:
       contents: read
       packages: read
     services:
-      sqlserver:
-        image: mcr.microsoft.com/mssql/server:2022-latest
+      postgres:
+        image: postgres:18.7
         env:
-          ACCEPT_EULA: Y
-          MSSQL_SA_PASSWORD: CP6_Test_Strong_Passw0rd!
+          # 仅在临时 runner 的环回端口提供测试服务。
+          POSTGRES_HOST_AUTH_METHOD: trust
         ports:
-          - 1433:1433
+          - "127.0.0.1:55952:5432"
         options: >-
-          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'CP6_Test_Strong_Passw0rd!' -C -Q 'SELECT 1' || exit 1"
+          --health-cmd "pg_isready -U postgres -d postgres"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 20
     env:
-      CP6_TEST_SQLSERVER: Server=localhost,1433;Database=master;User Id=sa;Password=CP6_Test_Strong_Passw0rd!;TrustServerCertificate=True
       NuGetPackageSourceCredentials_github: Username=${{ github.actor }};Password=${{ secrets.GITHUB_TOKEN }};ValidAuthenticationTypes=Basic
     steps:
       - uses: actions/checkout@v4
@@ -32,25 +31,33 @@ jobs:
         with:
           global-json-file: global.json
       - run: dotnet restore CP6.Tests/CP6.Tests.csproj --locked-mode
-      - run: dotnet test CP6.Tests/CP6.Tests.csproj --no-restore --filter FullyQualifiedName~WmsProductionSqlServerTests
-      - name: Verify CRM OIDC grant and global logout SQL boundaries
-        env:
-          CP6_OIDC_TEST_SQL: ${{ env.CP6_TEST_SQLSERVER }}
-        run: >-
-          dotnet test CP6.Oidc.IntegrationTests/CP6.Oidc.IntegrationTests.csproj -p:RestoreLockedMode=true
-          --logger "trx;LogFileName=crm-oidc-sql.trx" --results-directory evidence/oidc
+      - run: dotnet build CP6.Tests/CP6.Tests.csproj -c Release --no-restore /m:2
+      - name: 在 PostgreSQL 上验证 WMS 生产事务
+        shell: pwsh
+        run: ./scripts/Invoke-WmsPostgreSql.ps1 -Suite Wms -Port 55952
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sql-evidence
+          path: evidence/sql/wms-sql.trx
+          if-no-files-found: error
+      - name: 在 PostgreSQL 上验证 CRM OIDC 授权与全局登出
+        shell: pwsh
+        run: |
+          dotnet build CP6.Oidc.IntegrationTests/CP6.Oidc.IntegrationTests.csproj -c Release /m:2 -p:RestoreLockedMode=true
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./scripts/Invoke-WmsPostgreSql.ps1 -Suite Oidc -Port 55952
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: crm-oidc-sql-evidence
           path: evidence/oidc/*.trx
           if-no-files-found: error
-      - name: Verify C02 identity transactions on real SQL
-        env:
-          CP6_C02_TEST_SQL: ${{ env.CP6_TEST_SQLSERVER }}
+      - name: 在 PostgreSQL 上验证 C02 身份事务
+        shell: pwsh
         run: |
-          dotnet restore eng/crm/identity-events-fixture/CP6.IdentityEvents.Fixture.csproj --locked-mode
-          dotnet run --project eng/crm/identity-events-fixture/CP6.IdentityEvents.Fixture.csproj --no-restore -- evidence/c02-identity "$RUNNER_TEMP/c02-identity-private"
+          dotnet build eng/crm/identity-events-fixture/CP6.IdentityEvents.Fixture.csproj -c Release /m:2 -p:RestoreLockedMode=true
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./scripts/Invoke-WmsPostgreSql.ps1 -Suite C02 -Port 55952
       - uses: actions/upload-artifact@v4
         if: always()
         with:

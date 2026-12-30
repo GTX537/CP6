@@ -1,7 +1,6 @@
 using System.Net;
 using System.Text.RegularExpressions;
 using CP6.Core.Persistence;
-using Microsoft.Data.SqlClient;
 using Npgsql;
 
 namespace CP6.WebApi.Configuration;
@@ -39,14 +38,14 @@ internal static partial class ProductionConfigurationValidator
         try
         {
             database ??= DatabaseOptions.FromConfiguration(configuration);
+            database.EnsurePostgreSql();
         }
-        catch (InvalidOperationException)
+        catch (InvalidOperationException error) when (error.Message is
+            DatabaseOptions.InvalidProviderMessage or DatabaseOptions.RetiredProviderMessage)
         {
-            errors.Add("Database:Provider must be SqlServer or PostgreSql.");
+            errors.Add(error.Message);
         }
-        if (database?.Provider == DatabaseProvider.SqlServer)
-            ValidateSqlServer(configuration, errors);
-        else if (database?.Provider == DatabaseProvider.PostgreSql)
+        if (database?.Provider == DatabaseProvider.PostgreSql)
             ValidatePostgreSql(configuration, errors);
         ValidateRedis(configuration, errors);
         ValidateMessaging(configuration, errors);
@@ -68,32 +67,6 @@ internal static partial class ProductionConfigurationValidator
                 .Any(host => host == "*" || IsLocalHost(host)))
         {
             errors.Add("AllowedHosts must contain explicit production host names.");
-        }
-    }
-
-    private static void ValidateSqlServer(IConfiguration configuration, ICollection<string> errors)
-    {
-        const string key = "ConnectionStrings:DefaultConnection";
-        var connectionString = configuration.GetConnectionString("DefaultConnection");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            errors.Add($"{key} is required.");
-            return;
-        }
-
-        try
-        {
-            var builder = new SqlConnectionStringBuilder(connectionString);
-            if (IsLocalHost(builder.DataSource))
-                errors.Add($"{key} must not target a local development SQL Server.");
-            if (builder.TrustServerCertificate)
-                errors.Add($"{key} must set TrustServerCertificate=false.");
-            if (builder.Encrypt == SqlConnectionEncryptOption.Optional)
-                errors.Add($"{key} must enable SQL transport encryption.");
-        }
-        catch (ArgumentException)
-        {
-            errors.Add($"{key} is not a valid SQL Server connection string.");
         }
     }
 

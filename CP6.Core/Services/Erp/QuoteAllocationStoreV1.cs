@@ -25,7 +25,9 @@ internal sealed partial class QuoteAllocationStoreV1(CP6Context db, Guid environ
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     private sealed record Entry(Guid Tenant, Guid Environment, Guid Root, long Sequence, string? Previous,
         Guid Actor, Guid Id, QuoteOrderIntentV1? Intent, QuoteOrderPreviewV1? Preview, QuoteOrderClaimV1? Claim,
-        QuoteReleaseHistoryV1? Release);
+        QuoteReleaseHistoryV1? Release,
+        // 乙一原件没有该属性。空值不进入序列化，保留原封套、摘要及前项链。
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] QuoteOrderAbsenceV1? Cancellation = null);
 
     private sealed record Source(QuoteSealedV1 Seal, QuoteAcceptanceReceiptV1 Acceptance, QuoteAcceptanceFactV1[] Facts);
     private sealed class Ledger(Guid root)
@@ -58,6 +60,33 @@ internal sealed partial class QuoteAllocationStoreV1(CP6Context db, Guid environ
 
     internal Task<QuoteOrderBookV1> AppendAllocation(Guid actor, Guid root, QuoteOrderClaimV1 claim, CancellationToken ct) =>
         Append(actor, root, null, null, claim, ct);
+
+    private QuoteIntentSubjectV1 Subject(QuoteIntentRevisionV1 prior) => new(Tenant, environment,
+        prior.Intent.QuoteId, prior.Intent.IntentId, prior.Revision, Digest(prior.Intent));
+
+    private static bool ProvesAbsence(QuoteOrderAbsenceV1? proof, QuoteIntentSubjectV1 subject) =>
+        proof is { State: "ABSENT", Owner: SalesOrderDraftOwnerV1.Owner } && proof.Subject == subject &&
+        proof.ProofId != Guid.Empty && Code(proof.Version) && Hash(proof.Digest);
+
+    internal async Task<QuoteIntentRevisionV1> Cancel(Guid actor, QuoteIntentRevisionV1 prior,
+        IQuoteOrderAbsenceV1? provider, Integration.OperationsAccessV1 access, CancellationToken ct)
+    {
+        var root = prior.Intent.QuoteId;
+        var ledger = await Load(root, ct);
+        if (!ledger.Intents.TryGetValue(prior.Intent.IntentId, out var current) ||
+            current.State != "PREPARED" || Digest(current) != Digest(prior)) throw Invalid("QUOTE_STALE", 412);
+        var subject = Subject(current);
+        if (provider == null) throw Invalid("QUOTE_ORDER_ABSENCE_UNPROVEN", 503);
+        var proof = await provider.Hold(db, subject, ct);
+        if (!ProvesAbsence(proof, subject)) throw Invalid("QUOTE_ORDER_ABSENCE_UNPROVEN", 503);
+        access.AtCommit(async last =>
+        {
+            if (await provider.Hold(db, subject, last) != proof) throw Invalid("QUOTE_ORDER_ABSENCE_UNPROVEN", 503);
+        });
+        await Persist(ledger, new(Tenant, environment, root, ledger.Sequence + 1, ledger.Previous,
+            actor, Guid.NewGuid(), null, null, null, null, proof), ct);
+        return ledger.Intents[subject.IntentId];
+    }
 
     private async Task<Ledger> Load(Guid root, CancellationToken ct)
     {
@@ -107,9 +136,15 @@ internal sealed partial class QuoteAllocationStoreV1(CP6Context db, Guid environ
         var ledger = await Load(root, ct);
         var entry = new Entry(Tenant, environment, root, ledger.Sequence + 1, ledger.Previous, actor, Guid.NewGuid(),
             intent, preview, claim, null);
+        return await Persist(ledger, entry, ct);
+    }
+
+    private async Task<QuoteOrderBookV1> Persist(Ledger ledger, Entry entry, CancellationToken ct)
+    {
+        var root = entry.Root;
         var rows = await Apply(ledger, entry, true, ct);
         var bytes = vault.Seal($"allocation/{entry.Id:D}", entry);
-        await new Journal(db).Store(Owner, Contract, entry.Id, actor, bytes, Digest(entry), [root, environment],
+        await new Journal(db).Store(Owner, Contract, entry.Id, entry.Actor, bytes, Digest(entry), [root, environment],
             new { entry.Sequence }, ct);
         await InsertRows(rows, ct);
         // 暂写只在这一处用于最终核写，不能作为下一条命令的依据。
@@ -162,7 +197,7 @@ internal sealed partial class QuoteAllocationStoreV1(CP6Context db, Guid environ
     private async Task<Projection> Apply(Ledger ledger, Entry entry, bool writing, CancellationToken ct)
     {
         if (entry.Sequence != ledger.Sequence + 1 || entry.Previous != ledger.Previous || entry.Actor == Guid.Empty ||
-            new object?[] { entry.Intent, entry.Preview, entry.Claim, entry.Release }.Count(x => x != null) != 1)
+            new object?[] { entry.Intent, entry.Preview, entry.Claim, entry.Release, entry.Cancellation }.Count(x => x != null) != 1)
             throw Broken();
         var rows = new Projection();
         var root = entry.Root;
@@ -188,6 +223,15 @@ internal sealed partial class QuoteAllocationStoreV1(CP6Context db, Guid environ
             rows.Revision(Tenant, root, ledger.Intents[intent.IntentId]);
             if (entry.Sequence == 1) rows.Set(Tenant, ledger.Set);
         }
+        else if (entry.Cancellation is { } cancellation)
+        {
+            if (cancellation.Subject is not { } subject || !ledger.Intents.TryGetValue(subject.IntentId, out var prior) ||
+                prior.State != "PREPARED" || !ProvesAbsence(cancellation, Subject(prior))) throw Broken();
+            var next = prior with { Revision = prior.Revision + 1, State = "CANCELLED" };
+            ledger.Intents[subject.IntentId] = next;
+            rows.Revision(Tenant, root, next);
+            // 历史计划仍须能逐份复验。后续采用只能通过 ValidatePlan 的 PREPARED 和修订校验。
+        }
         else if (entry.Preview is { } preview)
         {
             if (preview.PlanId == Guid.Empty || !ledger.Plans.TryAdd(preview.PlanId, preview)) throw Broken();
@@ -205,6 +249,7 @@ internal sealed partial class QuoteAllocationStoreV1(CP6Context db, Guid environ
                 !ledger.Claims.TryAdd(claim.AllocationId, claim)) throw Broken();
             if (writing && plan.Plan.Vector.AllocationSetRevision != ledger.Set.AllocationSetRevision)
                 throw Invalid("QUOTE_STALE", 412);
+            if (writing && ledger.Intents[plan.IntentId].State != "PREPARED") throw Invalid("QUOTE_STALE", 412);
             var source = ValidatePlan(ledger, plan);
             if (writing) await RequireCurrent(source, plan.Expected, ct);
             var prior = ledger.Intents[plan.IntentId];
