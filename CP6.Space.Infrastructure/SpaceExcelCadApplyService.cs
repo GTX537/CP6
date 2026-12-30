@@ -205,86 +205,6 @@ public sealed partial class SpaceExcelCadApplyService(
         }
     }
 
-    public async Task<SpaceExcelCadApplyDto> GetAsync(
-        Guid versionId,
-        Guid matchJobId,
-        Guid applyJobId,
-        CancellationToken cancellationToken = default)
-    {
-        EnsureExecutionContext();
-        if (versionId == Guid.Empty || matchJobId == Guid.Empty ||
-            applyJobId == Guid.Empty)
-        {
-            throw NotFound();
-        }
-
-        var scope = await (
-                from job in context.Jobs.AsNoTracking()
-                join source in context.Sources.AsNoTracking()
-                    on job.SubjectId equals source.Id
-                join version in context.Versions.AsNoTracking()
-                    on source.ModelVersionId equals version.Id
-                join model in context.Models.AsNoTracking()
-                    on version.ModelId equals model.Id
-                where job.Id == applyJobId &&
-                      job.JobType == SpaceJobType.ExcelCadApply &&
-                      job.SubjectType == SpaceJobSubjectType.ModelSource &&
-                      version.Id == versionId
-                select new { Job = job, Model = model })
-            .SingleOrDefaultAsync(cancellationToken)
-            ?? throw NotFound();
-        EnsureReadable(scope.Model);
-        var payload = DeserializePayload(scope.Job.PayloadJson);
-        if (payload.ModelVersionId != versionId ||
-            payload.MatchJobId != matchJobId ||
-            payload.ExcelSourceId != scope.Job.SubjectId)
-        {
-            throw ArtifactInvalid(
-                "The stored Apply Job does not match the requested chain.");
-        }
-
-        var checkpoint = await (
-                from step in context.JobSteps.AsNoTracking()
-                join attempt in context.JobAttempts.AsNoTracking()
-                    on step.AttemptId equals attempt.Id
-                where attempt.JobId == applyJobId &&
-                      step.StepCode ==
-                          SpaceExcelCadApplyJobProcessor.ApplyConfirmedArtifact &&
-                      (step.Status == SpaceJobStepStatus.Succeeded ||
-                       step.Status == SpaceJobStepStatus.Reused) &&
-                      step.CheckpointJson != null
-                orderby step.FinishedAtUtc descending
-                select step.CheckpointJson)
-            .FirstOrDefaultAsync(cancellationToken);
-        SpaceExcelCadApplyResultV1? result = null;
-        if (checkpoint is not null)
-        {
-            try
-            {
-                result = JsonSerializer.Deserialize<SpaceExcelCadApplyResultV1>(
-                    checkpoint,
-                    JsonOptions) ?? throw new JsonException();
-            }
-            catch (JsonException exception)
-            {
-                throw ArtifactInvalid(
-                    $"The stored Apply checkpoint is invalid: {exception.Message}");
-            }
-            ValidateResult(result, payload, applyJobId);
-        }
-
-        return new SpaceExcelCadApplyDto(
-            matchJobId,
-            applyJobId,
-            payload.CommandBatchId,
-            scope.Job.Status.ToString(),
-            payload.ExpectedContentRevision,
-            result,
-            IdempotentReplay: scope.Job.AttemptCount > 1,
-            scope.Job.LastErrorCode,
-            scope.Job.LastErrorSummary);
-    }
-
     private async Task<ApplyAuthority> LoadAuthorityAsync(
         Guid versionId,
         Guid matchJobId,
@@ -573,25 +493,13 @@ public sealed partial class SpaceExcelCadApplyService(
     {
         if (result.SchemaVersion is < SpaceExcelCadApplyVersions.LegacySchemaVersion or
                 > SpaceExcelCadApplyVersions.SchemaVersion ||
-            result.MatchJobId != payload.MatchJobId ||
-            result.ApplyJobId != applyJobId ||
-            result.ArtifactId != payload.ArtifactId ||
-            result.ArtifactPayloadSha256 != payload.ArtifactPayloadSha256 ||
-            result.ModelVersionId != payload.ModelVersionId ||
-            result.ExcelSourceId != payload.ExcelSourceId ||
-            result.FloorLogicalId != payload.FloorLogicalId ||
-            result.CommandBatchId != payload.CommandBatchId ||
-            result.ExpectedFloorRevision != payload.ExpectedFloorRevision ||
-            result.ExpectedContentRevision != payload.ExpectedContentRevision ||
-            result.ResultFloorRevision != payload.ExpectedFloorRevision + 1 ||
-            result.ResultContentRevision != payload.ExpectedContentRevision + 1 ||
+            !SpaceExcelCadApplyProof.ResultMatches(result, payload, applyJobId) ||
             result.ConfirmedBy == Guid.Empty ||
             result.ConfirmedAtUtc.Kind != DateTimeKind.Utc ||
             result.AppliedAtUtc.Kind != DateTimeKind.Utc ||
             !IsSha256(result.ApplyPlanSha256) ||
             (result.SchemaVersion >= SpaceExcelCadApplyVersions.SchemaVersion &&
-             (!IsSha256(result.HistorySha256) ||
-              result.HistoryCommandCount <= 0)))
+             !SpaceExcelCadApplyProof.HasSealedHistory(result)))
         {
             throw ArtifactInvalid("The stored Apply result identity is invalid.");
         }
