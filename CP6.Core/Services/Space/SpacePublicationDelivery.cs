@@ -22,7 +22,9 @@ public sealed record PublicationDeliveryResult(Guid PublicationId, Guid TargetId
     public string OperationKind => "SOURCE_DELIVER";
     public string TargetKey => SpacePublicationParticipant.DeliveryKey(PublicationId, TargetId);
     public long ExpectedAttemptRevision => AttemptRevision;
-    public SpaceAdoptionViewV1? WmsResult { get; init; }
+    public SpaceDeliveryObservationV1? WmsResult { get; init; }
+    internal SpaceCommandProofV1? CommandRef { get; init; }
+    internal Guid RequesterId { get; init; }
     public string WmsAdoption => WmsResult?.Check == "PARTIAL_LEGACY" ? "PARTIAL_LEGACY" : WmsResult?.State ?? "UNKNOWN";
     public string? ErrorCode { get; init; }
     public bool OriginalResultAvailable => WmsResult != null && ErrorCode == null;
@@ -167,6 +169,7 @@ public sealed partial class SpacePublicationParticipant
             var slot = await SlotAsync(delivery, t);
             var last = await Attempts().Where(x => x.Delivery == delivery).OrderByDescending(x => x.Revision)
                 .FirstOrDefaultAsync(t);
+            var restart = last?.State == "QUEUED";
             if (slot == null && last == null)
             {
                 await db.Database.ExecuteSqlInterpolatedAsync($"""
@@ -183,9 +186,10 @@ public sealed partial class SpacePublicationParticipant
             {
                 if (slot == null || last == null || !last.Committed || !slot.Committed || last.Revision == long.MaxValue)
                     throw Unavailable();
-                await VerifyAttemptAsync(site, model, version, source, slot, last, t);
+                var previous = await VerifyAttemptAsync(site, model, version, source, slot, last, t);
                 if (slot.Intent != intent) throw new OrderPriceCorrectionException("SOURCE_INTENT_CONFLICT", 409);
-                if (last.State == "QUEUED") throw new OrderPriceCorrectionException("SOURCE_DELIVERY_PENDING", 409);
+                if (restart && (await ProgressAsync(previous, t)).Current.TransportState != "STOPPED")
+                    throw new OrderPriceCorrectionException("SOURCE_DELIVERY_PENDING", 409);
             }
             var bytes = DeliveryBytes(publication, request);
             var attempt = new AttemptRow(publication, target, delivery, Guid.NewGuid(), (last?.Revision ?? 0) + 1,
@@ -206,6 +210,10 @@ public sealed partial class SpacePublicationParticipant
                 authorization = await ReadDeliveryApprovalAsync(material.Binding, provider, null, t);
                 if (authorization != null) result = result with { TransportState = "QUEUED", NewlyQueued = true };
             }
+            // 显式停止封闭的是一次未发送的尝试。保留原槽，不能用旧票或新的等待登记覆盖停止事实。
+            if (restart && (authorization == null ||
+                await UsedDeliveryApprovalAsync(delivery, authorization.Approval.Decision.Id, t)))
+                throw new OrderPriceCorrectionException(InvalidApproval, 409);
             var proof = authorization == null ? null : Encode(authorization);
             var authorizationSha = proof == null ? null : Digest(proof);
             await db.Database.ExecuteSqlInterpolatedAsync($"""

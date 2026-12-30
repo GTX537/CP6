@@ -12,8 +12,9 @@ public sealed partial class SpacePublicationParticipant
     private const string EventContract = "SPACE-DELIVERY-EVENT/1";
     private const string InvalidApproval = "SOURCE_DELIVERY_AUTHORIZATION_INVALID";
     private sealed record TransportEvent(Guid DeliveryId, Guid AttemptId, long Revision, string Kind,
-        DeliveryAuthorization? Authorization, string? AuthorizationSha, SpaceAdoptionViewV1? Result, string? ErrorCode);
-    private sealed record EventRow(long Revision, string Kind, byte[] Body, bool Complete);
+        Guid RequesterId, Guid HandlerId, DeliveryAuthorization? Authorization, string? AuthorizationSha,
+        SpaceDeliveryObservationV1? Result, SpaceCommandProofV1? CommandRef, string? ErrorCode);
+    private sealed record EventRow(long Revision, string Kind, byte[] Body, Guid Handler, bool Complete);
     private sealed record Progress(PublicationDeliveryResult Current, DeliveryAuthorization Grant);
 
     private static OrderPriceCorrectionException StaleTransport() => new("RECOVERY_VERSION_STALE", 412);
@@ -31,6 +32,7 @@ public sealed partial class SpacePublicationParticipant
         var grant = Decode<DeliveryAuthorization>(approval);
         var binding = grant.Approval?.Body?.Binding;
         if (binding == null || grant.Fence == null || binding.TenantId != Tenant || binding.Consumer != queued.ConsumerLocator ||
+            binding.RequesterId != queued.RequesterId || queued.RequesterId == Guid.Empty ||
             binding.PublicationId != queued.PublicationId || binding.IntentDigest != queued.IntentDigest ||
             binding.RawSha != queued.RawSha || binding.ByteLength != queued.ByteLength ||
             binding.SemanticDigest != queued.SemanticDigest || grant.Approval!.Decision != grant.Fence.Decision)
@@ -38,14 +40,15 @@ public sealed partial class SpacePublicationParticipant
         var events = await db.Database.SqlQuery<EventRow>($"""
             WITH facts AS (
                 SELECT * FROM cp6_space_publication_v1.delivery_events
-                WHERE tenant_id={Tenant} AND delivery_id={delivery}
+                WHERE tenant_id={Tenant} AND delivery_id={delivery} AND attempt_id={queued.AttemptId}
                   AND recorded_xact IS DISTINCT FROM pg_current_xact_id_if_assigned()
             ), history AS (
-                SELECT operation_id,object_ids,input_bytes,input_sha256,state,contract FROM cp6_main_owner_v1.operations
-                WHERE tenant_id={Tenant} AND owner={EventOwner} AND object_ids[1]={delivery}
+                SELECT operation_id,actor_id,object_ids,input_bytes,input_sha256,state,contract FROM cp6_main_owner_v1.operations
+                WHERE tenant_id={Tenant} AND owner={EventOwner} AND object_ids[1]={delivery} AND object_ids[2]={queued.AttemptId}
                   AND xmin IS DISTINCT FROM pg_current_xact_id_if_assigned()::xid
             )
             SELECT coalesce(e.revision,0) AS "Revision",coalesce(e.kind,'') AS "Kind",coalesce(e.body,''::bytea) AS "Body",
+                coalesce(j.actor_id,{Guid.Empty}) AS "Handler",
                 (e.attempt_id={queued.AttemptId} AND j.object_ids=ARRAY[{delivery},{queued.AttemptId}]
                  AND j.contract={EventContract} AND j.state='COMMITTED' AND j.input_bytes=e.body
                  AND j.input_sha256=encode(sha256(e.body),'hex')) IS TRUE AS "Complete"
@@ -56,7 +59,8 @@ public sealed partial class SpacePublicationParticipant
         {
             if (!row.Complete) throw Unavailable();
             var change = Decode<TransportEvent>(row.Body);
-            if (row.Revision != change.Revision || row.Kind != change.Kind) throw Unavailable();
+            if (row.Revision != change.Revision || row.Kind != change.Kind || row.Handler != change.HandlerId ||
+                !Encode(change).AsSpan().SequenceEqual(row.Body)) throw Unavailable();
             progress = Advance(progress, change);
         }
         return progress;
@@ -66,6 +70,12 @@ public sealed partial class SpacePublicationParticipant
     {
         var r = prior.Current;
         if (e.DeliveryId != r.DeliveryId || e.AttemptId != r.AttemptId || r.AttemptRevision == long.MaxValue ||
+            e.RequesterId != r.RequesterId || e.HandlerId == Guid.Empty ||
+            e.Kind is "CLAIM" or "RENEW" or "PAUSE" && e.RequesterId != e.HandlerId ||
+            e.CommandRef != null && (e.Result == null || e.CommandRef.OperationId == Guid.Empty ||
+                !SpaceAdoptionWireV1.Hash(e.CommandRef.Digest)) ||
+            (e.CommandRef != null) != (e.Result?.CommandDisclosure != null) ||
+            e.Result != null && r.CommandRef != null && e.CommandRef == null ||
             e.Revision != r.AttemptRevision + 1 || (e.Kind is "RENEW" or "CLAIM") != (e.Authorization != null) ||
             (e.Kind == "OBSERVE") != (e.Result != null) ||
             (e.Kind is "PAUSE" or "UNAVAILABLE" or "CLAIM") != !string.IsNullOrEmpty(e.ErrorCode))
@@ -86,10 +96,10 @@ public sealed partial class SpacePublicationParticipant
             _ => throw Unavailable()
         };
         return new(r with { AttemptRevision = e.Revision, TransportState = state, WmsResult = e.Result ?? r.WmsResult,
-            ErrorCode = e.ErrorCode }, e.Authorization ?? prior.Grant);
+            CommandRef = e.CommandRef ?? r.CommandRef, ErrorCode = e.ErrorCode }, e.Authorization ?? prior.Grant);
     }
 
-    private static bool CanObserve(PublicationDeliveryResult r, SpaceAdoptionViewV1 view)
+    private static bool CanObserve(PublicationDeliveryResult r, SpaceDeliveryObservationV1 view)
     {
         var old = r.WmsResult;
         if (view.Transport != "RECEIVED" || view.Plan is not { } plan || plan.CanonicalId == Guid.Empty ||
@@ -113,12 +123,12 @@ public sealed partial class SpacePublicationParticipant
     }
 
     private async Task<Progress> AppendTransportAsync(OperationsAccessV1 access, Progress progress, string kind,
-        DeliveryAuthorization? grant, SpaceAdoptionViewV1? result, string? error, CancellationToken ct)
+        DeliveryAuthorization? grant, SpaceDeliveryProofV1? result, string? error, CancellationToken ct)
     {
         var r = progress.Current;
         if (r.AttemptRevision == long.MaxValue) throw Unavailable();
-        var change = new TransportEvent(r.DeliveryId, r.AttemptId, r.AttemptRevision + 1, kind, grant,
-            grant == null ? null : Digest(Encode(grant)), result, error);
+        var change = new TransportEvent(r.DeliveryId, r.AttemptId, r.AttemptRevision + 1, kind, r.RequesterId,
+            access.ActorId, grant, grant == null ? null : Digest(Encode(grant)), result?.Observation, result?.CommandRef, error);
         var next = Advance(progress, change);
         var id = Guid.NewGuid();
         var bytes = Encode(change);
@@ -128,7 +138,8 @@ public sealed partial class SpacePublicationParticipant
             """, ct);
         await new MainOwnerOperationJournalV1(db).Store(EventOwner, EventContract, id, access.ActorId, bytes,
             new { change.Revision, next.Current.TransportState, next.Current.WmsAdoption }, [r.DeliveryId, r.AttemptId],
-            new { kind, r.IntentDigest, r.ConsumerLocator, change.Revision, change.AuthorizationSha, error }, ct);
+            new { kind, change.RequesterId, change.HandlerId, r.IntentDigest, r.ConsumerLocator, change.Revision,
+                change.AuthorizationSha, error }, ct);
         access.AtCommit(async final =>
         {
             if (!await db.Database.SqlQuery<bool>($"""
@@ -153,8 +164,6 @@ public sealed partial class SpacePublicationParticipant
             await reader.Definition(view.Plan.Definition, ct);
             if (view.Receipt != null) await reader.Locations(view.Plan.Members.Select(m => m.LocationId).ToArray(), ct);
             await owner.ValidateFinalAuthorityAsync(access, access.ActorId, ct);
-            // 交付读者可以核对原回执。命令原文只有 WMS 的本人原号入口可以披露。
-            return current with { WmsResult = view with { Command = null } };
         }
         return current;
     }

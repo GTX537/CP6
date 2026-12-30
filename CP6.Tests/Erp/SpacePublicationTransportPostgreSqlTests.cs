@@ -77,13 +77,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     private static async Task<PublicationDeliveryResult> TransportCall(DeliverySample s,
-        Func<PublicationDeliveryTransport, Task<PublicationDeliveryResult>> call, Func<DeliveryTicket, SpaceTargetAdoptionService>? receiver = null)
+        Func<PublicationDeliveryTransport, Task<PublicationDeliveryResult>> call, Func<DeliveryTicket?, SpaceTargetAdoptionService>? receiver = null)
     {
         await using var scope = s.Fixture.Provider.CreateAsyncScope();
         var services = scope.ServiceProvider;
         services.GetRequiredService<CP6.Core.Services.Common.ITenantContext>().CurrentTenantId = s.Fixture.H.Tenant;
         var publisher = services.GetRequiredService<SpacePublicationParticipant>();
-        return await call(new(publisher, receiver ?? s.Receiver));
+        return await call(new(publisher, receiver ?? (ticket => ticket == null ? Adoptions(s.Fixture.H) : s.Receiver(ticket))));
     }
 
     private static Task<PublicationDeliveryResult> Send(DeliverySample s, PublicationDeliveryResult current) =>
@@ -111,7 +111,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 {
                     Interlocked.Increment(ref calls);
                     Assert.Equal(TransportTicket(s, queued), ticket);
-                    return s.Receiver(ticket);
+                    return s.Receiver(ticket!);
                 });
             }
             catch (OrderPriceCorrectionException error) when (error.Status == 412) { return null; }
@@ -286,9 +286,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(q.ConsumerLocator, final.ConsumerLocator);
         Assert.Equal("QUEUED", (await f.Service.LookupDeliveryAsync(q.TargetKey, q.OperationKey, default)).TransportState);
         var current = await f.Service.DeliveryAsync(q.DeliveryId, default);
-        Assert.Equal(confirm.OperationId, final.WmsResult.Command!.OperationId);
-        Assert.Null(current.WmsResult!.Command);
-        Assert.Equal(Journal.Encode(final.WmsResult with { Command = null }), Journal.Encode(current.WmsResult));
+        Assert.Equal(confirm.OperationId, final.CommandRef!.OperationId);
+        Assert.Equal(Journal.Digest(Journal.Encode(confirm)), final.CommandRef.Digest);
+        Assert.Equal(Journal.Encode(final.WmsResult), Journal.Encode(current.WmsResult));
         Assert.Equal(412, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Query(s, pending))).Status);
         Assert.Equal(1, await f.H.Db.Database.SqlQuery<int>($"""
             SELECT count(*)::int AS "Value" FROM cp6_space_bin_v1.batches WHERE execution_id={actual.Receipt.ExecutionId}
@@ -391,7 +391,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var received = await Send(s, q);
         var w = q.ConsumerLocator.WarehouseId;
         var warehouse = s.Receiver(TransportTicket(s, q));
-        var abandon = AdoptionCommand(received.WmsResult!, abandon: true);
+        var abandon = AdoptionCommand(await warehouse.PrecheckAsync(w, received.WmsResult!.Plan.CanonicalId), abandon: true);
         var closed = await warehouse.CommandAsync(w, abandon);
         Assert.Equal("SEALED_NO_EFFECT", closed.State);
         var pending = await Query(s, received, abandon.OperationId);
@@ -536,11 +536,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await paused.Task.WaitAsync(TimeSpan.FromSeconds(30));
         try
         {
-            var command = AdoptionCommand(received.WmsResult!);
+            var command = AdoptionCommand(await warehouse.PrecheckAsync(w, received.WmsResult!.Plan.CanonicalId));
             await warehouse.CommandAsync(w, command);
             var applied = await Query(s, received);
             Assert.Equal("APPLIED", applied.WmsAdoption);
-            Assert.Equal(command.OperationId, applied.WmsResult!.Command!.OperationId);
+            Assert.Equal(command.OperationId, applied.CommandRef!.OperationId);
         }
         finally { resume.TrySetResult(); }
         Assert.Equal("APPLIED", (await late).WmsAdoption);
@@ -563,7 +563,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var read = await TransportCall(s, t => t.DispatchAsync(q.AttemptId, q.AttemptRevision), ticket =>
         {
             held = clock.Elapsed;
-            return s.Receiver(ticket);
+            return s.Receiver(ticket!);
         });
         var end = clock.Elapsed;
         Assert.Equal("RECEIVED", read.TransportState);

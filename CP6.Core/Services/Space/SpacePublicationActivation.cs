@@ -77,6 +77,19 @@ public sealed partial class SpacePublicationParticipant
             """, ct);
     }
 
+    private Task<bool> UsedDeliveryApprovalAsync(Guid delivery, Guid decision, CancellationToken ct) =>
+        db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS(
+              SELECT FROM cp6_space_publication_v1.delivery_activations
+              WHERE tenant_id={Tenant} AND delivery_id={delivery}
+                AND convert_from(authorization_bytes,'UTF8')::jsonb->'Approval'->'Decision'->>'Id'={decision.ToString("D")}
+              UNION ALL
+              SELECT FROM cp6_space_publication_v1.delivery_events
+              WHERE tenant_id={Tenant} AND delivery_id={delivery} AND kind='RENEW'
+                AND convert_from(body,'UTF8')::jsonb->'Authorization'->'Approval'->'Decision'->>'Id'={decision.ToString("D")}
+            ) AS "Value"
+            """).SingleAsync(ct);
+
     private async Task AppendActivationAsync(AttemptRow attempt, byte[] proof, string sha, CancellationToken ct)
     {
         await db.Database.ExecuteSqlInterpolatedAsync($"""
@@ -102,7 +115,7 @@ public sealed partial class SpacePublicationParticipant
                   AND q.transport_state='QUEUED' AND x.authorization_bytes={Encode(authorization)}) AS "Value"
             """).SingleAsync(ct)) throw Unavailable();
         await RequireCurrentDeliveryAsync(material, ct);
-        if (await RequireDeliveryApprovalAsync(material.Binding, provider, null, ct) != authorization)
-            throw Unproven();
+        if (await ReadDeliveryApprovalAsync(material.Binding, provider, null, ct) != authorization)
+            throw new OrderPriceCorrectionException(InvalidApproval, 409);
     }
 }

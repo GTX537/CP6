@@ -118,7 +118,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var delay = deadline - DateTimeOffset.UtcNow;
             if (delay > TimeSpan.Zero) await Task.Delay(delay + TimeSpan.FromMilliseconds(50));
         };
-        await MissingDeliveryOriginal(() => Activate(s));
+        var invalid = await Assert.ThrowsAsync<SpaceProblemException>(() => Activate(s));
+        Assert.Equal((409, "SOURCE_DELIVERY_AUTHORIZATION_INVALID", "reauthorize"),
+            (invalid.StatusCode, invalid.Code, invalid.RecoveryAction));
         Assert.Equal(2, calls);
         Assert.Equal(0, await QueuedCount(f));
         Assert.Equal("1/1/1", await DeliveryCounts(f));

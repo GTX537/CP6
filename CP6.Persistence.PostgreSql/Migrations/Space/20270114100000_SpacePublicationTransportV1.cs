@@ -8,7 +8,10 @@ namespace CP6.Persistence.PostgreSql.Migrations.Space;
 public sealed class SpacePublicationTransportV1 : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder) => migrationBuilder.Sql("""
-        -- 原排队决定不改写。每次转移都接在同一尝试上，认领一经提交只能查回原结果。
+        -- 只放开同一交付上已停止的尝试。保留旧激活、原排队观察及其五列外键，认领仍按整份交付唯一。
+        ALTER TABLE cp6_space_publication_v1.delivery_activations
+          DROP CONSTRAINT delivery_activations_pkey,
+          ADD PRIMARY KEY(tenant_id,delivery_id,attempt_id);
         CREATE TABLE cp6_space_publication_v1.delivery_events(
           tenant_id uuid NOT NULL, delivery_id uuid NOT NULL, attempt_id uuid NOT NULL,
           revision bigint NOT NULL CHECK(revision>1), event_id uuid NOT NULL,
@@ -16,25 +19,49 @@ public sealed class SpacePublicationTransportV1 : Migration
           body bytea NOT NULL CHECK(octet_length(body)>0),
           recorded_xact xid8 NOT NULL DEFAULT pg_current_xact_id(),
           recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-          PRIMARY KEY(tenant_id,delivery_id,revision), UNIQUE(tenant_id,event_id),
-          FOREIGN KEY(tenant_id,delivery_id) REFERENCES cp6_space_publication_v1.delivery_activations,
-          FOREIGN KEY(tenant_id,attempt_id) REFERENCES cp6_space_publication_v1.delivery_activations(tenant_id,attempt_id));
+          PRIMARY KEY(tenant_id,delivery_id,attempt_id,revision), UNIQUE(tenant_id,event_id),
+          FOREIGN KEY(tenant_id,delivery_id,attempt_id) REFERENCES cp6_space_publication_v1.delivery_activations);
         CREATE UNIQUE INDEX single_claim ON cp6_space_publication_v1.delivery_events(tenant_id,delivery_id)
           WHERE kind='CLAIM';
         CREATE TRIGGER permanent BEFORE UPDATE OR DELETE OR TRUNCATE ON cp6_space_publication_v1.delivery_events
           FOR EACH STATEMENT EXECUTE FUNCTION cp6_space_gate_v1.immutable();
 
+        CREATE OR REPLACE FUNCTION cp6_space_publication_v1.check_delivery_head() RETURNS trigger
+        LANGUAGE plpgsql SET search_path=pg_catalog AS $head$
+        DECLARE root text:='space-delivery:'||NEW.tenant_id::text||':'||NEW.delivery_id::text;
+        BEGIN
+          IF current_setting('cp6.delivery_head',true) IS DISTINCT FROM root THEN
+            PERFORM pg_advisory_xact_lock(hashtextextended(root,0));
+          END IF;
+          IF EXISTS(SELECT FROM cp6_space_publication_v1.delivery_activations
+              WHERE tenant_id=NEW.tenant_id AND delivery_id=NEW.delivery_id) THEN
+            IF EXISTS(SELECT FROM cp6_space_publication_v1.delivery_activations a
+                WHERE a.tenant_id=NEW.tenant_id AND a.delivery_id=NEW.delivery_id
+                  AND NOT EXISTS(SELECT FROM cp6_space_publication_v1.delivery_events e
+                    WHERE e.tenant_id=a.tenant_id AND e.delivery_id=a.delivery_id AND e.attempt_id=a.attempt_id
+                      AND e.kind='STOP' AND e.recorded_xact<>pg_current_xact_id())) THEN
+              RAISE EXCEPTION 'SOURCE_DELIVERY_PENDING' USING ERRCODE='23514';
+            END IF;
+          END IF;
+          RETURN NEW;
+        END $head$;
+
         CREATE FUNCTION cp6_space_publication_v1.require_transport() RETURNS trigger
         LANGUAGE plpgsql SET search_path=pg_catalog AS $guard$
-        DECLARE prior text; first_revision bigint; proof jsonb; instant timestamptz;
+        DECLARE prior text; first_revision bigint; proof jsonb; instant timestamptz; requester uuid;
         BEGIN
-          SELECT a.attempt_revision INTO first_revision FROM cp6_space_publication_v1.delivery_activations a
+          proof:=convert_from(NEW.body,'UTF8')::jsonb;
+          SELECT a.attempt_revision,r.actor_id INTO first_revision,requester
+            FROM cp6_space_publication_v1.delivery_activations a
+            JOIN cp6_space_publication_v1.delivery_attempts r USING(tenant_id,delivery_id,attempt_id,attempt_revision,recorded_xact)
             WHERE a.tenant_id=NEW.tenant_id AND a.delivery_id=NEW.delivery_id AND a.attempt_id=NEW.attempt_id
               AND a.recorded_xact<>pg_current_xact_id();
           IF first_revision IS NULL OR NEW.revision<=first_revision OR NEW.recorded_xact<>pg_current_xact_id()
             OR NOT EXISTS(SELECT FROM cp6_main_owner_v1.operations j
               WHERE j.tenant_id=NEW.tenant_id AND j.owner='Main.Space.DeliveryEvent.v1' AND j.state='COMMITTED'
                 AND j.operation_id=NEW.event_id AND j.object_ids=ARRAY[NEW.delivery_id,NEW.attempt_id]
+                AND j.actor_id::text=proof->>'HandlerId' AND requester::text=proof->>'RequesterId'
+                AND (NEW.kind NOT IN ('PAUSE','RENEW','CLAIM') OR j.actor_id=requester)
                 AND j.input_bytes=NEW.body AND j.input_sha256=encode(sha256(NEW.body),'hex')
                 AND j.xmin=pg_current_xact_id()::xid) THEN
             RAISE EXCEPTION 'SPACE_DELIVERY_ORIGINAL_UNAVAILABLE' USING ERRCODE='23514';
@@ -45,9 +72,9 @@ public sealed class SpacePublicationTransportV1 : Migration
               WHERE tenant_id=NEW.tenant_id AND delivery_id=NEW.delivery_id AND attempt_id=NEW.attempt_id
                 AND revision=NEW.revision-1 AND recorded_xact<>pg_current_xact_id();
           END IF;
-          proof:=convert_from(NEW.body,'UTF8')::jsonb;
           IF (proof->>'Kind'=NEW.kind AND proof->>'Revision'=NEW.revision::text
             AND proof->>'AttemptId'=NEW.attempt_id::text AND proof->>'DeliveryId'=NEW.delivery_id::text
+            AND NOT coalesce((proof->'Result') ?| ARRAY['Command','Etag','Step'],false)
             AND CASE WHEN prior IN ('QUEUED','RENEW') THEN NEW.kind IN ('CLAIM','PAUSE','STOP')
                      WHEN prior='PAUSE' THEN NEW.kind IN ('RENEW','STOP')
                      WHEN prior IN ('CLAIM','OBSERVE','UNAVAILABLE') THEN NEW.kind IN ('OBSERVE','UNAVAILABLE')
@@ -84,7 +111,8 @@ public sealed class SpacePublicationTransportV1 : Migration
           LEFT JOIN LATERAL (
             SELECT revision,kind,recorded_at,convert_from(body,'UTF8')::jsonb->>'AuthorizationSha' AS authorization_sha
             FROM cp6_space_publication_v1.delivery_events
-            WHERE tenant_id=x.tenant_id AND delivery_id=x.delivery_id AND recorded_xact IS DISTINCT FROM pg_current_xact_id_if_assigned()
+            WHERE tenant_id=x.tenant_id AND delivery_id=x.delivery_id AND attempt_id=x.attempt_id
+              AND recorded_xact IS DISTINCT FROM pg_current_xact_id_if_assigned()
             ORDER BY revision DESC LIMIT 1) e ON true
           WHERE NOT o.sendable AND x.recorded_xact IS DISTINCT FROM pg_current_xact_id_if_assigned()
             AND (e.kind IS NULL OR e.kind='RENEW');

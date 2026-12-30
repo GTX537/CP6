@@ -22,6 +22,8 @@ public sealed partial class SpacePublicationFreezeService
     private static SpaceProblemException DeliveryProblem(OrderPriceCorrectionException error) => error.Status switch
     {
         403 or 404 => Hidden(),
+        409 when error.Message == "SOURCE_DELIVERY_AUTHORIZATION_INVALID" => new(error.Message, 409,
+            "交付授权已失效，请重新授权后再办理。", recoveryAction: "reauthorize"),
         412 when error.Message == "SOURCE_DELIVERY_REVISION_STALE" => new(error.Message, 412,
             "正式版本或封存绑定已变更，请重新核对原封存件。", recoveryAction: "lookup-original"),
         412 when error.Message == "SOURCE_DELIVERY_PREDECESSOR_STALE" => new(error.Message, 412,

@@ -8,42 +8,28 @@ using static CP6.Core.Services.Wms.SpaceAdoptionWireV1;
 
 namespace CP6.Core.Services.Wms;
 
+// 交付只披露当前阶段和可办动作名。办命令需要的步骤、修订及强标签不出仓库。
+public sealed record SpaceDeliveryObservationV1(SpaceAdoptionPlanV1 Plan, string Transport, string Check, string State,
+    string PostCommit, string? Next, string? Abandon, SpaceAdoptionReceiptV1? Receipt, EngineeringSourceRefV1? Closure,
+    string? CommandDisclosure)
+{
+    public string PrecheckStatus => Receipt != null || Closure != null ? "NOT_REQUIRED" : Check;
+    public bool AdmissionGrant => false;
+    public string Runtime => "UNPROVEN";
+}
+
+internal sealed record SpaceCommandProofV1(Guid OperationId, string Digest);
+internal sealed record SpaceDeliveryProofV1(SpaceDeliveryObservationV1 Observation, SpaceCommandProofV1? CommandRef);
+
 public sealed partial class SpaceTargetAdoptionService
 {
     // 只读已提交原件。恢复时不得调用 CommandAsync，也不能把运输操作号当成仓库命令号。
-    internal async Task<SpaceAdoptionViewV1> ReadDeliveryProofAsync(Guid warehouse, SpaceDeliveryV1 delivery,
-        Guid? canonical, Guid? operation, CancellationToken ct)
+    internal async Task<SpaceDeliveryProofV1> ReadDeliveryProofAsync(Guid warehouse, SpaceDeliveryV1 delivery,
+        Guid? canonical, SpaceCommandProofV1? bound, Guid? operation, CancellationToken ct)
     {
         var transport = await DeliveryAsync(warehouse, delivery.OperationId, ct);
         var id = transport.Plan.CanonicalId;
         if (id == Guid.Empty || canonical.HasValue && canonical != id) throw Unproven();
-        var view = await PrecheckAsync(warehouse, id, ct);
-        if (operation == null && view.State != "OPEN")
-        {
-            // 回包丢失时只从当前主体本人的登记中取已确认的原命令。没有可读命令就保持未明。
-            operation = await Run(warehouse, false, async (access, reader, t) =>
-            {
-                await Disclose(reader, warehouse, id, t);
-                var action = view.State == "SEALED_NO_EFFECT" ? "ABANDON" : "ADOPT";
-                return await db.Database.SqlQuery<Guid>($"""
-                    SELECT operation_id AS "Value" FROM cp6_main_owner_v1.operations
-                      WHERE tenant_id={Tenant} AND owner={CommandOwner} AND contract={Contract} AND state='COMMITTED'
-                        AND actor_id={access.ActorId} AND object_ids=ARRAY[{warehouse},{id}] AND audit_json->>'action'={action}
-                        AND xmin IS DISTINCT FROM pg_current_xact_id_if_assigned()::xid
-                      ORDER BY operation_id LIMIT 1
-                    """).SingleOrDefaultAsync(t);
-            }, ct);
-            if (operation == Guid.Empty) throw Unproven();
-        }
-        if (operation is { } command)
-        {
-            var current = await OperationAsync(warehouse, command, ct);
-            if (current.Command == null || current.Command.OperationId != command || current.Command.CanonicalId != id ||
-                current.Command.SemanticDigest != view.Plan.SemanticDigest ||
-                !Encode(current.Plan).AsSpan().SequenceEqual(Encode(view.Plan))) throw Unproven();
-            view = current;
-        }
-
         var (envelope, raw) = Decode(delivery);
         return await Run(warehouse, false, async (access, reader, t) =>
         {
@@ -60,19 +46,74 @@ public sealed partial class SpaceTargetAdoptionService
             var cut = await new SpaceTargetDefinitionStoreV1(db).Precheck(delivery.PrecheckId, null, t);
             if (cut == null || !Encode(item.Cut).AsSpan().SequenceEqual(Encode(cut))) throw Unproven();
             RequireDeliveryPlan(item, delivery);
-            if (view.Command is { } c)
-            {
-                var entry = await Journal.ReadCommitted(CommandOwner, c.OperationId, t);
-                if (await CommandOriginal(access, warehouse, c.OperationId, t) != c ||
-                    entry == null || !entry.Result.AsSpan().SequenceEqual(Encode(new { c.CanonicalId, c.Step, item.ExecutionId })))
-                    throw Unproven();
-            }
             var frame = await Open(item, t);
-            var verified = await View(reader, frame, view.Command, t, verify: view.Command == null);
-            if (!Encode(verified).AsSpan().SequenceEqual(Encode(view))) throw Unproven();
+            var command = await DeliveryCommandAsync(access, frame, bound, operation, t);
             if (frame.Decision != null) await RequireDecisionProof(frame, t);
-            return verified;
+            // 命令证明只核登记。可办动作一律来自持有本次执行意图行锁的最后一次前检。
+            var view = await View(reader, frame, null, t, verify: true);
+            var disclosure = command == null ? null : command.Personal ? "仅本人按原号查回" : "非本人，不披露";
+            return new SpaceDeliveryProofV1(new(plan, view.Transport, view.Check, view.State, view.PostCommit,
+                view.Next?.Kind, view.Abandon?.Kind, view.Receipt, view.Closure, disclosure),
+                command == null ? null : new(command.OperationId, command.Digest));
         }, ct);
+    }
+
+    private sealed record CommandRegistration(Guid OperationId, string Digest, bool Personal);
+
+    private async Task<CommandRegistration?> DeliveryCommandAsync(OperationsAccessV1 access, Frame frame,
+        SpaceCommandProofV1? bound, Guid? operation, CancellationToken ct)
+    {
+        var item = frame.Item;
+        var plan = item.Plan;
+        var warehouse = plan.WarehouseId;
+        var id = plan.CanonicalId;
+        if (frame.Intent.State == "OPEN" && operation == null && bound == null) return null;
+        // 只向调用方投影编号、摘要和是否本人。指定新号必须本人可读，既有绑定即使换人也须先验真。
+        async Task<CommandRegistration> Registration(Guid? number)
+        {
+            var candidate = number.GetValueOrDefault();
+            if (number == Guid.Empty) throw Unproven();
+            var row = await db.Database.SqlQuery<CommandRegistration>($"""
+                WITH registration AS MATERIALIZED (
+                    SELECT operation_id,input_sha256,actor_id,convert_from(input_bytes,'UTF8')::jsonb AS request,
+                        convert_from(result_bytes,'UTF8')::jsonb AS result
+                    FROM cp6_main_owner_v1.operations
+                    WHERE tenant_id={Tenant} AND owner={CommandOwner} AND contract={Contract} AND state='COMMITTED'
+                      AND object_ids=ARRAY[{warehouse},{id}] AND xmin IS DISTINCT FROM pg_current_xact_id_if_assigned()::xid
+                      AND ({number == null} OR operation_id={candidate})
+                      AND input_sha256=encode(sha256(input_bytes),'hex')
+                    ORDER BY (actor_id={access.ActorId}) DESC,operation_id LIMIT 1
+                )
+                SELECT operation_id AS "OperationId",input_sha256 AS "Digest",actor_id={access.ActorId} AS "Personal"
+                FROM registration WHERE request->>'OperationId'=operation_id::text
+                  AND request->>'CanonicalId'={id.ToString("D")} AND request->>'SemanticDigest'={plan.SemanticDigest}
+                  AND result->>'ExecutionId'={item.ExecutionId.ToString("D")} AND result->>'CanonicalId'={id.ToString("D")}
+                  AND result->'Step'=request->'Step' AND jsonb_typeof(request->'Step')='object'
+                """).SingleOrDefaultAsync(ct);
+            if (row == null || row.OperationId == Guid.Empty || !Hash(row.Digest)) throw Unproven();
+            return row;
+        }
+
+        CommandRegistration? prior = null;
+        if (bound != null)
+        {
+            prior = await Registration(bound.OperationId);
+            if (prior.Digest != bound.Digest) throw Unproven();
+        }
+        var selected = operation != null && operation != prior?.OperationId
+            ? await Registration(operation) : prior ?? await Registration(null);
+        if (!selected.Personal)
+        {
+            if (operation != null) throw Unproven();
+            return selected;
+        }
+        var original = await CommandOriginal(access, warehouse, selected.OperationId, ct);
+        var entry = await Journal.ReadCommitted(CommandOwner, selected.OperationId, ct);
+        if (original == null || original.CanonicalId != id || original.SemanticDigest != plan.SemanticDigest ||
+            Digest(Encode(original)) != selected.Digest || entry == null ||
+            !entry.Result.AsSpan().SequenceEqual(Encode(new { original.CanonicalId, original.Step, item.ExecutionId })))
+            throw Unproven();
+        return selected;
     }
 
     private static void RequireDeliveryPlan(SpaceAdoptionOriginalV1 item, SpaceDeliveryV1 delivery)
