@@ -92,6 +92,9 @@ public sealed partial class SpaceTargetAdoptionService(CP6Context db, Operations
                 || proof.ExpiresAt <= await Now(t)) throw Unproven();
             if (guard != null && !await Source.GuardCurrentOwnedAsync(access, Tenant, item.ExecutionId,
                 item.Plan.SemanticDigest, item.ScopeDigest, guard, t)) throw Unproven();
+            // 保护原件也可能等待撤销围栏。最后一次等待后再核整份交付的最早到期时刻。
+            if (guard != null && Source is IBoundSpaceAdoptionSourceV1 && proof.ExpiresAt <= await Now(t))
+                throw Unproven();
         }
         await Check(ct);
         access.AtCommit(Check);

@@ -79,11 +79,7 @@ internal sealed partial class PublicationManifest
             string.IsNullOrWhiteSpace(input.Reason) || input.Reason.Length > 1000 ||
             !SpaceAdoptionWireV1.Ref(input.Approval, SpaceAdoptionWireV1.SourceOwner))
             throw SpaceAdoptionWireV1.Invalid();
-        var request = Digest(Encode(new { version = PublicationWire.RequestVersion, input, SnapshotDigest }));
-        // 同一截点重做技术前检可以产生新操作键。请求保留原键，业务意图只绑定准确的截点和决定。
-        var intent = Digest(Encode(new { version = PublicationWire.IntentVersion, identity, input.Approval,
-            input.SourceRevision, Design, Definition, Cut.CutDigest, Cut.Members, WarehouseCode, Bindings, Base,
-            ManifestDigest, MemberManifestDigest }));
+        var (request, intent) = ProducerDigests(input);
         var publication = new SpacePublicationV1("1", Design.TenantId, PublicationWire.SystemName, PublicationWire.Namespace,
             Definition.Site, identity.PublicationId, identity.PublicationRef, identity.PublicationVersion,
             input.SourceRevision, Design.VersionId.ToString("D"), Base?.Layout ?? "INITIAL", Base?.Receipt.Id,
@@ -93,5 +89,16 @@ internal sealed partial class PublicationManifest
         if (result.Envelope.ManifestDigest != ManifestDigest || result.Envelope.MemberManifestDigest != MemberManifestDigest ||
             Digest(Snapshot()) != SnapshotDigest) throw SpaceAdoptionWireV1.Conflict();
         return result;
+    }
+
+    // 重核原生产者摘要时不重绘信封。技术前检操作号只属于原请求，意图只绑定准确截点和决定。
+    internal (string Request, string Intent) ProducerDigests(PublicationEnvelopeInput input)
+    {
+        var identity = input.Identity;
+        var request = Digest(Encode(new { version = PublicationWire.RequestVersion, input, SnapshotDigest }));
+        var intent = Digest(Encode(new { version = PublicationWire.IntentVersion, identity, input.Approval,
+            input.SourceRevision, Design, Definition, Cut.CutDigest, Cut.Members, WarehouseCode, Bindings, Base,
+            ManifestDigest, MemberManifestDigest }));
+        return (request, intent);
     }
 }
