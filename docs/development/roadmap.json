@@ -185912,6 +185912,30 @@
           "basis": "主总控调拨已完成卡结余，见 AUTORUN-20261126.md 第 5378 行。"
         }
       ]
+    },
+    {
+      "at": "2026-12-30T10:52:23.060258+00:00",
+      "evidence": "docs/development/evidence/WP13-07/DELIVERY.md",
+      "related_evidence": [
+        "docs/development/evidence/WP13-09/DELIVERY.md",
+        "docs/development/evidence/WP07-02/DELIVERY.md",
+        "docs/development/evidence/WP09-05/DELIVERY.md",
+        "docs/development/evidence/WP09-15/DELIVERY.md",
+        "docs/development/evidence/WP10-33/DELIVERY.md"
+      ],
+      "change": "LEDGER-1235 登记 WP13-07 甲段 #1596、WP13-09 乙二 #1597、WP07-02 乙一 #1594、WP09-05 丙一 #1598、WP09-15 甲段 #1599、WP10-33 甲段 #1602 按复核头合入。WP13-09 乙三、WP07-02 乙二返工中。六卡均未完成，原验收不变，交付 239/428，目标完成 11/125。",
+      "budget_scope": "WP13-02 结余 2722→1222 秒，WP10-66 上限 14400→15900 秒。仅增拨一次，补卡初拨不变。原卡池 2052 小时、项目总额 2503.55 小时不变。",
+      "budget_transfers": [
+        {
+          "source_task_id": "WP13-02",
+          "target_task_id": "WP10-66",
+          "seconds": 1500,
+          "source_surplus_before_seconds": 2722,
+          "source_surplus_after_seconds": 1222,
+          "target_budget_after_seconds": 15900,
+          "basis": "主总控调拨已完成卡结余，见 AUTORUN-20261126.md 第 5468 行。"
+        }
+      ]
     }
   ],
   "implementation_assessment": {
@@ -229813,20 +229837,20 @@
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
       ],
       "partial_delivery": {
-        "stage": "甲段",
-        "source_sha": "090b22fa97a4614e21fc216b4af2cf4d2d535402",
-        "remote_main_sha": "2cddd20625aee3e87bab54ad2cb301417df5f165",
-        "pr_url": "https://github.com/GTX537/CP6/pull/1589",
+        "stage": "甲段、乙一",
+        "source_sha": "138e6f9f36fa2df070b17842806ed2d28ae4145b",
+        "remote_main_sha": "0aae39ed90aa7d93b3d362037b9eddb1e9a97b42",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1594",
         "review": {
-          "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP07-02/VERIFY-R1/RECEIPT.md",
-          "sha256": "74a6ddda8ee4d2169a88e401af32a9cb1e34f0ed260047aa0d7d739843733a08"
+          "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP07-02/VERIFY-B1/RECEIPT-YE.md",
+          "sha256": "cf25cbf1168afd97ac486842c3f4e802d993ab19cc4300384ca4b06d2feceffb"
         },
         "execution": {
-          "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP07-02/r1/RECEIPT.md",
-          "sha256": "df528d2c139283ee28813eb009515fee5bac487a64146b8d328aa51689f855d3"
+          "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP07-02/y/RECEIPT.md",
+          "sha256": "3fa44f8e1c486fcd977a8fbffbc051952387b20a4cd14c40785e0b7e37607e9e"
         },
         "result": "PASS",
-        "scope": "已登记采购申请的只读核对，显示当前版、份额、估价和送审缺项，未开放写入。",
+        "scope": "已登记采购申请的只读核对，显示当前版、份额、估价和送审缺项，未开放写入。乙一 #1594 接通整版修订、按版校验、送审、发件原件和原号恢复。生产宿主尚无审批权威。",
         "report": "docs/development/evidence/WP07-02/DELIVERY.md",
         "validation_history": [
           {
@@ -229851,22 +229875,77 @@
             },
             "reviewed_sha": "090b22fa97a4614e21fc216b4af2cf4d2d535402",
             "result": "PASS",
-            "scope": "两项关闭，区分披露受限和登记失效，补全权限表。隔离库 2/2、页面 8/8，类型检查退出 0。"
+            "scope": "两项关闭，区分披露受限和登记失效，补全权限表。隔离库 2/2、页面 8/8，类型检查退出 0。",
+            "source_sha": "090b22fa97a4614e21fc216b4af2cf4d2d535402",
+            "remote_main_sha": "2cddd20625aee3e87bab54ad2cb301417df5f165",
+            "pr_url": "https://github.com/GTX537/CP6/pull/1589",
+            "execution": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP07-02/r1/RECEIPT.md",
+              "sha256": "df528d2c139283ee28813eb009515fee5bac487a64146b8d328aa51689f855d3"
+            }
+          },
+          {
+            "stage": "VERIFY-B1",
+            "review": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP07-02/VERIFY-B1/RECEIPT.md",
+              "sha256": "a351e01f09b6eb591046a3038cba544ec25be9e3cc465ea6c1b4330c5d037940"
+            },
+            "reviewed_sha": "77b6cd54cfb7781f2a466daaa3eadf39079504b5",
+            "result": "FAIL",
+            "scope": "乙一首轮未通过，跨日修订、失效估价与政策换版、断线重试及权限清单四项必改。",
+            "execution": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP07-02/b1/RECEIPT.md",
+              "sha256": "dea1b5e7f87e65b8cbb914e2f3283cc573b8c058012bc8d08a78199692c05109"
+            }
+          },
+          {
+            "stage": "VERIFY-B1-Y",
+            "review": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP07-02/VERIFY-B1/RECEIPT-Y.md",
+              "sha256": "4231b170ca80fa82767264f5005754107ad9dfd0f5d5052b2b1e4f954041ec72"
+            },
+            "reviewed_sha": "7f0506b03e4e0439fb916833d58db4f1dae73307",
+            "result": "FAIL",
+            "scope": "乙一 R1 修复前三项，复验后端 15 项、页面 41 项通过。权限清单仍漏银行路径及修订读取。",
+            "execution": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP07-02/y/RECEIPT.md",
+              "sha256": "3fa44f8e1c486fcd977a8fbffbc051952387b20a4cd14c40785e0b7e37607e9e"
+            }
+          },
+          {
+            "stage": "VERIFY-B1-YD",
+            "review": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP07-02/VERIFY-B1/RECEIPT-YD.md",
+              "sha256": "08d4fa42ae38d5582b14f695b88fdc3cca39d98cfb73cc47a83c0df197827f22"
+            },
+            "reviewed_sha": "af045a032900830244afd57cb84c82ebfd1a2f96",
+            "result": "FAIL",
+            "scope": "主控补文后仍漏供应商财务路径的三处权限。"
+          },
+          {
+            "stage": "VERIFY-B1-YE",
+            "review": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP07-02/VERIFY-B1/RECEIPT-YE.md",
+              "sha256": "cf25cbf1168afd97ac486842c3f4e802d993ab19cc4300384ca4b06d2feceffb"
+            },
+            "reviewed_sha": "138e6f9f36fa2df070b17842806ed2d28ae4145b",
+            "result": "PASS",
+            "scope": "主控再次补文，M1–M4 全部关闭。接合头未重跑身份目录，后续乙二执行时补验两条。"
           }
         ],
         "original_acceptance": "仅登记已合入分段，原卡正反例及目标均未核销。",
-        "effective_seconds": 3705,
+        "effective_seconds": 8239,
         "budget_seconds": 28800,
-        "remaining_seconds": 25095,
-        "rework_rounds": 1,
-        "accounting": "仅计已合入甲段。a/RECEIPT.md 第 26 行 2523 秒，r1/RECEIPT.md 第 56 行 1182 秒。乙一另计。",
+        "remaining_seconds": 20561,
+        "rework_rounds": 2,
+        "accounting": "甲段含返工 3705 秒。b1/RECEIPT.md 第 100 行 2421 秒，y/RECEIPT.md 第 93 行 R1 为 2113 秒，已合入累计 8239 秒。流水约 8013 秒采用约数，按逐段原件复算。甲段、乙一各一轮，主控两次补文属乙一同轮。",
         "direct_successors": [
           "WP14-04",
           "WP14-06",
           "WP14-08",
           "WP14-09"
         ],
-        "remaining_scope": "乙一返工中，不登记合入。审批决定与撤回恢复、份额拆合和撤销、来源保护与真实 PO 同事务转单仍待验收。"
+        "remaining_scope": "乙二返工中。审批决定应用、撤回与恢复，丙段份额拆合、取消和来源保护，丁段商业预览冻结、真实 PO 同事务转单及处置仍待验收。"
       }
     },
     {
@@ -236348,7 +236427,7 @@
           "sha256": "6db9b3df096bc3760735b5dd8158ed80b32e3be6a547610073610f345ae7e2c2"
         },
         "scope": "第 3、7、62–63 行。甲段真实派发、绑定声明、解析、建单和停用后读回按分段证据通过复核并合入，仅确认甲段。",
-        "remaining_scope": "仍缺同一多绑定库先工序 EXEC 后产出 OUTPUT 的完整运行，含停用后两任务四位置，未验最终产出乙二整链。丙段来源重评、完整族屏障、连续收货主体映射与缺口补链恢复、页面及旧写者切换未做。整卡和目标保持开放。",
+        "remaining_scope": "同一多绑定库先 EXEC 后 OUTPUT、停用后两任务四位置和终检乙二整链仍待运行。尚缺来源重评、完整任务族屏障、连续收货主体与缺口补链、测量复核交互、原键恢复及旧写者切换。后段估 6–9 小时，余额不足，待总控排期。",
         "report": "docs/development/evidence/WP09-05/DELIVERY.md",
         "subsequent_stages": [
           {
@@ -236382,10 +236461,26 @@
             },
             "result": "PASS",
             "scope": "I12–I15 复测批准、裁决及完整结果冻结。隔离短链新增 3 项，角色路径另验 1 项，门禁 18 项通过。未证明生产 OA 投递或真实现场采用。"
+          },
+          {
+            "stage": "丙一段",
+            "source_sha": "ccc7a43ac4b9e29fa095dce67ece03eb4bdb3c93",
+            "remote_main_sha": "e099bebccbd158ebc5c577f475a6530133b9232c",
+            "pr_url": "https://github.com/GTX537/CP6/pull/1598",
+            "review": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP09-05/VERIFY-C1/RECEIPT.md",
+              "sha256": "06b74ccabb3694880c7ea3efdd47a7fe6213e0b55634864a6d3e91995ddfad37"
+            },
+            "execution": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP09-05/c1/RECEIPT.md",
+              "sha256": "f10441da75b855963c031bbf6d4dbbe8a1b3d3fb0e497b3b94a939b21372f645"
+            },
+            "result": "PASS",
+            "scope": "按工单根、任务号和版本只读展示 EXEC 与 OUTPUT 的来源、任务进度、应测位置及复测轮次。新面板 41 项、旧单 5 项通过，浏览器使用模拟数据，未接测量写入或最终处置。"
           }
         ],
-        "effective_seconds_upper_bound": 65375,
-        "accounting": "乙一回执第 82 行累计 62486.13 秒。乙二第 107 行按前值上取整 62487 加 2887.333 得 65374.333 秒，上取整至 65375 秒。"
+        "effective_seconds_upper_bound": 66436,
+        "accounting": "乙一回执第 82 行累计 62486.13 秒。乙二第 107 行按前值上取整 62487 加 2887.333 得 65374.333 秒，上取整至 65375 秒。 丙一 c1/RECEIPT.md 第 70 行有效 1060.969 秒，累计上取整至 66436 秒，上限 70500 秒，保守余 4064 秒。"
       },
       "card_budget_seconds": 70500,
       "budget_note": "LEDGER-1228 按主总控决定从已完成卡结余调入 32400 秒，整卡累计上限由 28800 秒调至 61200 秒。逐笔见 change_log 同名记录，不重复计入补卡初拨。 LEDGER-1229 从 WP13-04 结余再调入 6000 秒，整卡上限由 61200 秒调至 67200 秒。 LEDGER-1230 从 WP13-04 结余调入 3300 秒，上限由 67200 秒调至 70500 秒，累计实用至多 65375 秒。"
@@ -237531,7 +237626,64 @@
       ],
       "split_parent": null,
       "card_budget_seconds": 15900,
-      "budget_note": "LEDGER-1234 从 WP13-02 剩余工时增拨 1500 秒，原补卡预算 14400→15900 秒。"
+      "budget_note": "LEDGER-1234 从 WP13-02 剩余工时增拨 1500 秒，原补卡预算 14400→15900 秒。",
+      "partial_delivery": {
+        "stage": "甲段",
+        "source_sha": "7d64a361c2eba7e34c0ac7161a8ae1ec9822128b",
+        "remote_main_sha": "281f936532407fffa1eb6c7af193f4caa5765305",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1599",
+        "review": {
+          "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP09-15/VERIFY-A/RECEIPT-B.md",
+          "sha256": "b4e2d3fc422ebeed21381792d820be9b4181438fe96afdd2fb7bc12b8856bc39"
+        },
+        "execution": {
+          "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP09-15/b/RECEIPT.md",
+          "sha256": "2bed117cf9366ce650fecc88f0ad8edcefe29211b68e59b6ec5bd5f65d2ddce5"
+        },
+        "result": "PASS",
+        "scope": "同单一批作废后，已登记且未变的另一批可继续首检、开复测、裁决及签发。本批作废仍阻断。",
+        "report": "docs/development/evidence/WP09-15/DELIVERY.md",
+        "validation_history": [
+          {
+            "stage": "VERIFY-A",
+            "review": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP09-15/VERIFY-A/RECEIPT.md",
+              "sha256": "80c1de98fea061309b5834d5252fbbcc4f223ccaa3156e9c93ca369dc4626e98"
+            },
+            "reviewed_sha": "5278a3a93492c2054885de9cfef0dae201824daf",
+            "result": "FAIL",
+            "scope": "首轮 9 项通过，复核发现同单另一批作废后首检不能开复测或裁决。",
+            "execution": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP09-15/a/RECEIPT.md",
+              "sha256": "e1feb1b762a8ebef2d3d9d0deb15a614fd45eec2a8946fde7ed7cb4ba7fcc409"
+            }
+          },
+          {
+            "stage": "VERIFY-A-B",
+            "review": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP09-15/VERIFY-A/RECEIPT-B.md",
+              "sha256": "b4e2d3fc422ebeed21381792d820be9b4181438fe96afdd2fb7bc12b8856bc39"
+            },
+            "reviewed_sha": "7d64a361c2eba7e34c0ac7161a8ae1ec9822128b",
+            "result": "PASS",
+            "scope": "R1 补 EPISODE、RULING，新用例 2/2 通过。执行回执为 BLOCKED，原回归一条超时、四条未跑。主控复用同一构建补跑 gates 3/3、flow 2/2，原 5 条全部通过，增量复核 PASS。补跑原件见 D:/CP6-test-artifacts/WP09-15/b-lead-20261230T085942Z。",
+            "execution": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP09-15/b/RECEIPT.md",
+              "sha256": "2bed117cf9366ce650fecc88f0ad8edcefe29211b68e59b6ec5bd5f65d2ddce5"
+            }
+          }
+        ],
+        "original_acceptance": "仅登记已合入分段，原卡正反例及目标均未核销。",
+        "effective_seconds": 4988,
+        "budget_seconds": 15900,
+        "remaining_seconds": 10912,
+        "rework_rounds": 1,
+        "accounting": "a/RECEIPT.md 第 103 行 3202 秒，b/RECEIPT.md 第 3 行 R1 为 1786 秒，执行累计 4988 秒。主控补跑另计，流水未列有效秒，余额仅扣已知执行工时。",
+        "direct_successors": [
+          "WP14-04"
+        ],
+        "remaining_scope": "乙段核签发历史、撤回、改判、未签中间轮及作废时尚未登记的另一批。丙段核连续更正、整组裁决及失败继承。丁段核方法换版、指定另测和独立限制。旧原件、后继准入和跨域联验仍待核。"
+      }
     },
     {
       "id": "WP10-01",
@@ -244050,7 +244202,52 @@
         "workspace_status": "fixed-seat-detached-for-reuse",
         "seat_released": true
       },
-      "remaining_scope": "本窗仅验证旧卷材元数据当前授权、创建/分切原子性、完整子宽输入和当前剩长；真实IN/Root绑定、批准几何/用途/损耗profile、stockToGeometryMap、RollCompositionBridge-1、父CONSUME/输出RECEIPT和真实废边/Stock效果未实现/采用。旧家树不补造Stock Root，旧状态不作批准组成证明。可按同一完整合同使用明确模拟数据/服务；完整WP10-33/34保持PLANNED/NOT_CHECKED及原直接前置。"
+      "remaining_scope": "本窗仅验证旧卷材元数据当前授权、创建/分切原子性、完整子宽输入和当前剩长；真实IN/Root绑定、批准几何/用途/损耗profile、stockToGeometryMap、RollCompositionBridge-1、父CONSUME/输出RECEIPT和真实废边/Stock效果未实现/采用。旧家树不补造Stock Root，旧状态不作批准组成证明。可按同一完整合同使用明确模拟数据/服务；完整WP10-33/34保持PLANNED/NOT_CHECKED及原直接前置。",
+      "partial_delivery": {
+        "stage": "甲段",
+        "source_sha": "bfcfc736788af2fe3d5ea24263d95efff2d39d68",
+        "remote_main_sha": "df4d4b77d08545064ace162184d5d3e5a54f8ac1",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1602",
+        "review": {
+          "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-33/VERIFY-A/RECEIPT.md",
+          "sha256": "15d72d3d21b0a041d46f626094ad8c1871a12f4205cd5e5578b53aea5143141e"
+        },
+        "execution": {
+          "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-33/a/RECEIPT.md",
+          "sha256": "46b389e839fa1ed1c910e97dd71eb51bcc7e79473a5eb5031581cd0e557f7c2d"
+        },
+        "result": "PASS",
+        "scope": "仅交付卷材单根几何、份额、来源隔离及匹配的内部规则。输入为测试样本，无工程批准原件，无任何正式入口采用，未迁移或写库。",
+        "report": "docs/development/evidence/WP10-33/DELIVERY.md",
+        "validation_history": [
+          {
+            "stage": "VERIFY-A",
+            "review": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-33/VERIFY-A/RECEIPT.md",
+              "sha256": "15d72d3d21b0a041d46f626094ad8c1871a12f4205cd5e5578b53aea5143141e"
+            },
+            "reviewed_sha": "bfcfc736788af2fe3d5ea24263d95efff2d39d68",
+            "result": "PASS",
+            "scope": "静态复核通过。执行方新增 14 项由红转绿，旧匹配 1 项通过。未验证真实收货、生产工程签发或接合头运行。"
+          }
+        ],
+        "original_acceptance": "仅登记已合入分段，原卡正反例及目标均未核销。",
+        "effective_seconds": 1353,
+        "budget_seconds": 14400,
+        "remaining_seconds": 13047,
+        "rework_rounds": 0,
+        "accounting": "a/RECEIPT.md 第 38 行，墙钟 3079 秒扣等锁 1726 秒，有效 1353 秒。第 31–34 行重估剩余三段共 10800 秒，不含新增生产提供者或额外跨域写门。",
+        "direct_successors": [
+          "WP10-34",
+          "WP14-04",
+          "WP14-05",
+          "WP14-06",
+          "WP14-07",
+          "WP14-08",
+          "WP14-09"
+        ],
+        "remaining_scope": "乙一 3200 秒，PostgreSQL 建账、隔离、来源与覆盖约束。乙二 4200 秒，真实 IN/Root、1000 M 登记零增量、同号并发、别名、撤权与原键恢复。丙段 3400 秒，真实需求、同切点库存和限制、披露、选择复验及页面，适配器须固定份额顺序。工程批准和撤销原件、跨 Owner 最终门待核。分切、消费、废边和处置归 WP10-34。"
+      }
     },
     {
       "id": "WP10-34",
@@ -249414,7 +249611,9 @@
         "主总控 2026-12-30 裁定，接入预留前先修 StockIqcRestrictionsV1 读取有效范围时的换算错误。作废不满一箱会抛 422，连带同一库存行的可用量查询和报表报错。按不可用处理受阻批次，核对同一行其他批次不受影响。",
         "承接 WP07-07 未实跑的异单位分配、拣配和发运。重检有效窗到期后保留已有预留和已拣实物，暂停新用，允许查回和安全处置。可用量未知不写 0，新预留缺证答 409，不自动释放或部分满足。"
       ],
-      "split_parent": null
+      "split_parent": null,
+      "card_budget_seconds": 15900,
+      "budget_note": "LEDGER-1235 从 WP13-02 结余增拨 1500 秒，原补卡上限 14400→15900 秒。"
     },
     {
       "id": "WP11-01",
@@ -261013,7 +261212,7 @@
         ],
         "remaining_scope": "DELIVERY.md 第 56–68 行。WP13-03 接编码、拖拽、重建预览和位置保护，WP13-07 接导入原子应用与恢复，WP13-08 接完整 Target、正式源批准、发布信封与 outbox，WP13-12 接后继草稿、模板与底图兼容，WP13-16 接真实 AI 生成、预算与来源，WP13-17 接提案审阅和应用。WP14-07、WP14-08、WP14-09 分别接实际采用、跨域撤权和迟到恢复、存量迁移及旧写者演练。WP10-06 仅按条件消费，完整 Owner 集涉及 SPACE 时还须 WP10-51 实际纳管，否则保持 PENDING。"
       },
-      "budget_note": "LEDGER-1234 复算。28800−7178−14400（已划 WP09-15 原额）=7222 秒。增拨 WP09-15 1500 秒，再拨 WP07-07 2000、1000 秒，余 2722 秒。"
+      "budget_note": "LEDGER-1234 复算。28800−7178−14400（已划 WP09-15 原额）=7222 秒。增拨 WP09-15 1500 秒，再拨 WP07-07 2000、1000 秒，余 2722 秒。 LEDGER-1235 再划 1500 秒给 WP10-66，余 1222 秒。"
     },
     {
       "id": "WP13-03",
@@ -261672,7 +261871,48 @@
         "WP02：JOB durable状态/epoch、撤权与最终提交共同门。",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。",
         "主总控 2026-12-30 裁定，承接 WP13-06 审核后的预览再确认和真实应用。固定审核后提案、版本和摘要，排队与实际提交时均复核冻结门、租约和当前权限，未知结果按原作业和原键查回。"
-      ]
+      ],
+      "partial_delivery": {
+        "stage": "甲段",
+        "source_sha": "63d278aa890ec10c84c391e7b3b92490e2d32ffa",
+        "remote_main_sha": "f8ac4347a854a17a26ee94e1aa47edfa4547f1d9",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1596",
+        "review": {
+          "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP13-07/VERIFY-A/RECEIPT.md",
+          "sha256": "8747cb44078329f2471f402d519ff6ae8681a4532b91f193c60c3723697e1993"
+        },
+        "execution": {
+          "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP13-07/a/RECEIPT.md",
+          "sha256": "5b002662d7fce4f547cf6d703e96448a78353315867976b2dc1a2eefbd5249f7"
+        },
+        "result": "PASS",
+        "scope": "原确认链接按作业查回已提交但检查点未写的导入结果，核批次、有序历史、来源和原制品。前次失败不借用后次结果。",
+        "report": "docs/development/evidence/WP13-07/DELIVERY.md",
+        "validation_history": [
+          {
+            "stage": "VERIFY-A",
+            "review": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP13-07/VERIFY-A/RECEIPT.md",
+              "sha256": "8747cb44078329f2471f402d519ff6ae8681a4532b91f193c60c3723697e1993"
+            },
+            "reviewed_sha": "63d278aa890ec10c84c391e7b3b92490e2d32ffa",
+            "result": "PASS",
+            "scope": "静态复核通过。执行方最终 60 项通过，含查回、后台应用、控制器和权限。"
+          }
+        ],
+        "original_acceptance": "仅登记已合入分段，原卡正反例及目标均未核销。",
+        "effective_seconds": 2558,
+        "budget_seconds": 28800,
+        "remaining_seconds": 26242,
+        "rework_rounds": 0,
+        "accounting": "a/RECEIPT.md 第 95 行，墙钟 4547 秒扣等锁 1989 秒，有效 2558 秒。",
+        "direct_successors": [
+          "WP14-07",
+          "WP14-08",
+          "WP14-09"
+        ],
+        "remaining_scope": "乙一固定审核后提案、版本、摘要及绑定，补引用模板样本。乙二接预览再确认、排队和真实提交双门。丙一统一旧 CAD、重试、冻结及检查点恢复。丙二补原号查回、409/503 续查、区分失败空结果与从未写入、页面及接口对账。"
+      }
     },
     {
       "id": "WP13-08",
@@ -262178,20 +262418,20 @@
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
       ],
       "partial_delivery": {
-        "stage": "甲段、乙一",
-        "source_sha": "4db2566c3cb133644ea389cf244fb582f4cec060",
-        "remote_main_sha": "284efc9d6d83277b25c1f2978fc441b8f3e4417a",
-        "pr_url": "https://github.com/GTX537/CP6/pull/1592",
+        "stage": "甲段、乙一、乙二",
+        "source_sha": "7f0080d5d447ae1ef9e09ed8ccf95490934dab09",
+        "remote_main_sha": "96a9db95e14c2b00875754ebf6623e0f2b54e22d",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1597",
         "review": {
-          "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP13-09/VERIFY-B1/RECEIPT.md",
-          "sha256": "821bb8396a97917714df79635a29a43168ba4e89830980885762d502e638baf8"
+          "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP13-09/VERIFY-B2/RECEIPT.md",
+          "sha256": "e149ff6ad5076e399bbf729687b9c78c0654e6b6c5447666b2bfb475dbd962c4"
         },
         "execution": {
-          "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP13-09/b1/RECEIPT.md",
-          "sha256": "e2d274cd396df6d94f33087084540ecb22e584adc2a941a9059a7684a9c3abfe"
+          "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP13-09/b2/RECEIPT.md",
+          "sha256": "18129dd15845dc79592da0547c024b467f4dd40e493579ab89cf6d1db21bbf76"
         },
         "result": "PASS",
-        "scope": "甲段 #1588 完成封存后本地登记和查回。乙一 #1592 核独立 SOURCE_DELIVER 及逐位置对应，隔离库使用模拟授权与保护。",
+        "scope": "甲段 #1588 完成封存后本地登记和查回。乙一 #1592 核独立 SOURCE_DELIVER 及逐位置对应，隔离库使用模拟授权与保护。乙二 #1597 按已提交的消费者定位和独立授权激活原交付，末检写集、权限及有效窗，提交后才入队。",
         "report": "docs/development/evidence/WP13-09/DELIVERY.md",
         "validation_history": [
           {
@@ -262243,15 +262483,32 @@
             },
             "reviewed_sha": "4db2566c3cb133644ea389cf244fb582f4cec060",
             "result": "PASS",
-            "scope": "甲段两项修正及乙一通过。按 testId 去重 80 项，旧发布版本 3 与逐位置修订 7 分别核对。"
+            "scope": "甲段两项修正及乙一通过。按 testId 去重 80 项，旧发布版本 3 与逐位置修订 7 分别核对。",
+            "source_sha": "4db2566c3cb133644ea389cf244fb582f4cec060",
+            "remote_main_sha": "284efc9d6d83277b25c1f2978fc441b8f3e4417a",
+            "pr_url": "https://github.com/GTX537/CP6/pull/1592",
+            "execution": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP13-09/b1/RECEIPT.md",
+              "sha256": "e2d274cd396df6d94f33087084540ecb22e584adc2a941a9059a7684a9c3abfe"
+            }
+          },
+          {
+            "stage": "VERIFY-B2",
+            "review": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP13-09/VERIFY-B2/RECEIPT.md",
+              "sha256": "e149ff6ad5076e399bbf729687b9c78c0654e6b6c5447666b2bfb475dbd962c4"
+            },
+            "reviewed_sha": "7f0080d5d447ae1ef9e09ed8ccf95490934dab09",
+            "result": "PASS",
+            "scope": "复核包含接合头。执行方按 testId 去重 85 项通过，未验证真实发送或 WMS 采用。"
           }
         ],
         "original_acceptance": "仅登记已合入分段，原卡正反例及目标均未核销。",
-        "effective_seconds": 9385,
+        "effective_seconds": 13290,
         "budget_seconds": 28800,
-        "remaining_seconds": 19415,
+        "remaining_seconds": 15510,
         "rework_rounds": 1,
-        "accounting": "a、r1、b1 执行回执分别为 2922、2061、4402 秒。甲段累计 4983，乙一后 9385 秒。R1D 为同轮说明复核。",
+        "accounting": "甲段及返工、乙一合计 9385 秒，b2/RECEIPT.md 第 111 行加 3905 秒，已合入累计 13290 秒。",
         "direct_successors": [
           "WP13-10",
           "WP13-11",
@@ -262259,7 +262516,7 @@
           "WP14-08",
           "WP14-09"
         ],
-        "remaining_scope": "乙二在做。缺真实交付授权、分区及保护来源，生产保持 HOLD_OWNER_GATE。激活、原字节运输、原回执与写集查验、受控续办及页面仍待交付。"
+        "remaining_scope": "乙三返工中。真实授权、分区和保护来源仍缺，正式宿主保持 HOLD_OWNER_GATE，WMS 采用未知。原字节运输、原回执与写集核验、断线恢复、丙段受控续办、原键保护和页面待验。"
       }
     },
     {
