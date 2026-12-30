@@ -16,17 +16,16 @@ public sealed class SpaceDesignV1SqlServerTests(SpaceRelationalFixture database,
     private const string RequestHash =
         "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
 
-    [SpaceMigrationFact]
-    public async Task Migration_creates_only_the_idempotency_table_and_indexes()
+    [SpaceMigrationFact(allowPostgreSql: true)]
+    public async Task Migration_creates_the_idempotency_table_and_indexes()
     {
         await WithMigrationDatabaseAsync(async context =>
         {
             var table = await context.Database
                 .SqlQueryRaw<string>(
                     """
-                    SELECT [name] AS [Value]
-                    FROM sys.tables
-                    WHERE [name] = 'Space_IdempotencyRecord'
+                    SELECT tablename AS "Value" FROM pg_catalog.pg_tables
+                    WHERE schemaname = 'public' AND tablename = 'Space_IdempotencyRecord'
                     """)
                 .SingleAsync();
             Assert.Equal("Space_IdempotencyRecord", table);
@@ -34,10 +33,8 @@ public sealed class SpaceDesignV1SqlServerTests(SpaceRelationalFixture database,
             var indexes = await context.Database
                 .SqlQueryRaw<string>(
                     """
-                    SELECT [name] AS [Value]
-                    FROM sys.indexes
-                    WHERE [object_id] = OBJECT_ID('Space_IdempotencyRecord')
-                      AND [name] IS NOT NULL
+                    SELECT indexname AS "Value" FROM pg_catalog.pg_indexes
+                    WHERE schemaname = 'public' AND tablename = 'Space_IdempotencyRecord'
                     """)
                 .ToListAsync();
             Assert.Contains(
@@ -47,18 +44,8 @@ public sealed class SpaceDesignV1SqlServerTests(SpaceRelationalFixture database,
                 "UX_Space_IdempotencyRecord_Tenant_Principal_Operation_Key",
                 indexes);
 
-            var migration = await context.Database
-                .SqlQueryRaw<string>(
-                    """
-                    SELECT [MigrationId] AS [Value]
-                    FROM [__EFMigrationsHistory_Space]
-                    WHERE [MigrationId] =
-                        '20260726092519_SpaceE01S05DesignApiIdempotency'
-                    """)
-                .SingleAsync();
-            Assert.Equal(
-                "20260726092519_SpaceE01S05DesignApiIdempotency",
-                migration);
+            Assert.Contains("20261002161945_PostgreSqlSpaceBaselineV1",
+                await context.Database.GetAppliedMigrationsAsync());
         });
     }
 
@@ -113,12 +100,8 @@ public sealed class SpaceDesignV1SqlServerTests(SpaceRelationalFixture database,
 
     private async Task WithMigrationDatabaseAsync(Func<SpaceContext, Task> action)
     {
-        var selected = await SpaceMigrationTestDatabase.OpenIfSelectedAsync(output);
-        if (selected is null)
-        {
-            await WithLegacyDatabaseAsync((context, _, _) => action(context));
-            return;
-        }
+        var selected = await SpaceMigrationTestDatabase.OpenIfSelectedAsync(output, allowPostgreSql: true)
+            ?? throw new InvalidOperationException("必须选择隔离的 PostgreSQL 迁移测试库。");
 
         await using var context = selected.CreateContext(
             new TestExecutionContext(Guid.NewGuid(), Guid.NewGuid()), new TestClock());

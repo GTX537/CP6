@@ -1,12 +1,10 @@
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.RegularExpressions;
 using CP6.Core.Persistence;
 using CP6.DatabaseCompatibility.Testing;
 using CP6.Space.Application;
 using CP6.Space.Infrastructure;
 using Dapper;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
@@ -44,12 +42,11 @@ public sealed class SpaceMigrationTestDatabase
     public string ConnectionString { get; }
 
     public static async Task<SpaceMigrationTestDatabase?> OpenIfSelectedAsync(
-        ITestOutputHelper output, bool allowPostgreSql = false)
+        ITestOutputHelper output, bool allowPostgreSql = true)
     {
         if (!IsSelected) return null;
         var (database, connection, owner) = ValidateSelectedInputs();
-        Require(allowPostgreSql || database.Provider == DatabaseProvider.SqlServer,
-            "This historical SQL script case requires SqlServer; PostgreSql has its own Space-only schema case.");
+        Require(allowPostgreSql, "SQL Server 历史迁移测试已停用。");
         var selected = new SpaceMigrationTestDatabase(database, connection, owner, output);
         await selected.VerifyOwnerAsync();
         return selected;
@@ -83,9 +80,8 @@ public sealed class SpaceMigrationTestDatabase
         await using (var connection = new DatabaseConnectionFactory(Database).Create(ConnectionString))
         {
             await connection.OpenAsync();
-            var tables = (await connection.QueryAsync<string>(Database.Provider == DatabaseProvider.PostgreSql
-                ? "SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname='public'"
-                : "SELECT [name] FROM sys.tables WHERE is_ms_shipped=0", commandTimeout: 30)).ToArray();
+            var tables = (await connection.QueryAsync<string>(
+                "SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname='public'", commandTimeout: 30)).ToArray();
             Require(tables.All(name => name == SpaceContext.MigrationsHistoryTable
                 || name.StartsWith("Space_", StringComparison.Ordinal)), "Only a Space-only catalog may enter the migration lane.");
             Require(!tables.Contains("Space_Site", StringComparer.Ordinal), "Core runtime tables are forbidden in the Space-only lane.");
@@ -111,15 +107,6 @@ public sealed class SpaceMigrationTestDatabase
         output.WriteLine("PendingMigrationIds=" + string.Join(',', pending));
     }
 
-    public static async Task<string> ReadScriptAsync(string relativePath, ITestOutputHelper output)
-    {
-        var path = Path.Combine(RepositoryRoot, relativePath);
-        var bytes = await File.ReadAllBytesAsync(path);
-        output.WriteLine($"Script={relativePath}; SHA256={Convert.ToHexString(SHA256.HashData(bytes))}.");
-        using var reader = new StreamReader(new MemoryStream(bytes), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-        return await reader.ReadToEndAsync();
-    }
-
     // Pure input validation also runs during discovery, before a mixed shared fixture could migrate Core.
     internal static (DatabaseOptions Database, string Connection, string Owner) ValidateSelectedInputs()
     {
@@ -127,12 +114,9 @@ public sealed class SpaceMigrationTestDatabase
             Require(Environment.GetEnvironmentVariable(prefix + "PROVIDER") is null
                 && Environment.GetEnvironmentVariable(prefix + "CONNECTION") is null,
                 "Space migration inputs must not be mixed with shared Space or Core relational inputs.");
-        var database = new DatabaseOptions(Environment.GetEnvironmentVariable(ProviderVariable) switch
-        {
-            "SqlServer" => DatabaseProvider.SqlServer,
-            "PostgreSql" => DatabaseProvider.PostgreSql,
-            _ => throw new InvalidOperationException("CP6_SPACE_MIGRATION_TEST_PROVIDER must select SqlServer or PostgreSql.")
-        });
+        Require(Environment.GetEnvironmentVariable(ProviderVariable) == "PostgreSql",
+            "CP6_SPACE_MIGRATION_TEST_PROVIDER 仅支持 PostgreSql。");
+        var database = new DatabaseOptions(DatabaseProvider.PostgreSql);
         var owner = Environment.GetEnvironmentVariable(OwnerVariable) ?? "";
         var supplied = Environment.GetEnvironmentVariable(ConnectionVariable) ?? "";
         var ownedDatabase = OwnedTestDatabase.FromEnvironment(database, supplied,
@@ -142,28 +126,15 @@ public sealed class SpaceMigrationTestDatabase
         Require(Regex.IsMatch(owner, "\\A[0-9a-f]{32}\\z"), "A WP5 ownership receipt is required.");
         Require(!string.IsNullOrWhiteSpace(supplied), "The selected migration lane requires its runner-owned connection.");
         var expectedName = "CP6Compat_WP5_20261003_" + owner[..8];
-        if (database.Provider == DatabaseProvider.PostgreSql)
-        {
-            var pg = new NpgsqlConnectionStringBuilder(supplied);
-            Require(pg.Host is "localhost" or "127.0.0.1" or "::1", "A literal loopback PostgreSQL host is required.");
-            Require(pg.Database == expectedName && !pg.Multiplexing, "The migration database must match its owner and use dedicated connections.");
-            pg.IncludeErrorDetail = false;
-            pg.ApplicationName = "CP6Compat.WP5.SpaceMigrations";
-            pg.Timeout = 15;
-            pg.CommandTimeout = 60;
-            using var canonical = new DatabaseConnectionFactory(database).Create(pg.ConnectionString);
-            return (database, canonical.ConnectionString, owner);
-        }
-
-        var sql = new SqlConnectionStringBuilder(supplied);
-        var source = sql.DataSource.StartsWith("tcp:", StringComparison.OrdinalIgnoreCase) ? sql.DataSource[4..] : sql.DataSource;
-        Require(source.Split('\\', ',')[0] is "localhost" or "127.0.0.1" or "::1" or "[::1]", "A literal loopback SQL Server host is required.");
-        Require(sql.InitialCatalog == expectedName && string.IsNullOrEmpty(sql.AttachDBFilename)
-            && !sql.MultipleActiveResultSets, "The migration database must match its owner, without attached files or MARS.");
-        sql.ApplicationName = "CP6Compat.WP5.SpaceMigrations";
-        sql.ConnectTimeout = 15;
-        sql.CommandTimeout = 60;
-        return (database, sql.ConnectionString, owner);
+        var pg = new NpgsqlConnectionStringBuilder(supplied);
+        Require(pg.Host is "localhost" or "127.0.0.1" or "::1", "A literal loopback PostgreSQL host is required.");
+        Require(pg.Database == expectedName && !pg.Multiplexing, "The migration database must match its owner and use dedicated connections.");
+        pg.IncludeErrorDetail = false;
+        pg.ApplicationName = "CP6Compat.WP5.SpaceMigrations";
+        pg.Timeout = 15;
+        pg.CommandTimeout = 60;
+        using var canonical = new DatabaseConnectionFactory(database).Create(pg.ConnectionString);
+        return (database, canonical.ConnectionString, owner);
     }
 
     private async Task VerifyOwnerAsync()
@@ -175,18 +146,15 @@ public sealed class SpaceMigrationTestDatabase
         }
         await using var connection = new DatabaseConnectionFactory(Database).Create(ConnectionString);
         await connection.OpenAsync();
-        var postgres = Database.Provider == DatabaseProvider.PostgreSql;
-        var actual = await connection.QuerySingleOrDefaultAsync<string>(postgres
-            ? "SELECT shobj_description(oid,'pg_database') FROM pg_database WHERE datname=current_database()"
-            : "SELECT CONVERT(nvarchar(200),value) FROM sys.extended_properties WHERE class=0 AND name=N'CP6CompatOwner' AND EXISTS(SELECT 1 FROM sys.extended_properties WHERE class=0 AND name=N'CP6CompatTask' AND CONVERT(nvarchar(200),value)=N'DB-COMPAT-01-WP5')",
+        var actual = await connection.QuerySingleOrDefaultAsync<string>(
+            "SELECT shobj_description(oid,'pg_database') FROM pg_database WHERE datname=current_database()",
             commandTimeout: 30);
-        Require(actual == (postgres ? TaskName + ":" + owner : owner), "Actual database task and owner must match before migration writes.");
+        Require(actual == TaskName + ":" + owner, "Actual database task and owner must match before migration writes.");
     }
 
     private async Task RecordMigrationSourcesAsync(IEnumerable<string> migrations)
     {
-        var directory = Database.Provider == DatabaseProvider.PostgreSql
-            ? "CP6.Persistence.PostgreSql/Migrations/Space" : "CP6.Space.Infrastructure/Migrations";
+        const string directory = "CP6.Persistence.PostgreSql/Migrations/Space";
         foreach (var migration in migrations)
         {
             var path = Path.Combine(directory, migration + ".cs");
@@ -206,13 +174,13 @@ public sealed class SpaceMigrationTestDatabase
 [AttributeUsage(AttributeTargets.Method)]
 public sealed class SpaceMigrationFactAttribute : FactAttribute
 {
-    public SpaceMigrationFactAttribute(bool allowPostgreSql = false)
+    public SpaceMigrationFactAttribute(bool allowPostgreSql = true)
     {
         AllowPostgreSql = allowPostgreSql;
         if (SpaceMigrationTestDatabase.IsSelected)
             _ = SpaceMigrationTestDatabase.ValidateSelectedInputs();
-        else if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(SqlServerFactAttribute.EnvVar)))
-            Skip = "Select the owned Space migration lane or CP6_TEST_SQLSERVER for the legacy SQL lifecycle.";
+        else
+            Skip = "请指定隔离的 PostgreSQL Space 迁移测试库。";
     }
 
     // Provider eligibility is enforced when the selected case opens its database, not while discovering other cases.

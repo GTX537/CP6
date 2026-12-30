@@ -59,7 +59,7 @@ public sealed class SpaceAiCapacityPersistenceTests(SpaceRelationalFixture datab
         services.AddSingleton<ISpaceExecutionContext>(
             new TestExecutionContext(Guid.NewGuid(), Guid.NewGuid()));
         services.AddSpaceDesignV1Persistence(
-            "Server=(localdb)\\mssqllocaldb;Database=unused;");
+            "Host=localhost;Database=unused;Username=fixture");
         using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
         Assert.IsType<EfSpaceAiCapacityLedger>(

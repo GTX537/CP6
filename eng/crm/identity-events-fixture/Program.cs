@@ -344,7 +344,14 @@ sealed partial class IdentitySqlFixture : IAsyncDisposable
         IdentityVersionPage first;
         await using (var db = Create(tenant)) first = await new IdentitySnapshotReader(db, runtime, protection).ReadVersionsAsync(tenant, null, 2);
         Require(first.Items.Length == 2 && first.NextCursor is not null, "bounded first page missing");
-        await using (var db = Create(tenant)) await ExpectFailure(() => new IdentitySnapshotReader(db, runtime, protection).ReadVersionsAsync(Guid.NewGuid(), first.NextCursor, 2), "C02_INVALID_CURSOR");
+        // 先让目标租户通过来源准入，才能验证游标本身不能跨租户使用。
+        var otherTenant = await SeedAsync();
+        var otherRuntime = Runtime(otherTenant);
+        await using (var db = Create(otherTenant))
+            await new IdentityBootstrapService(db, otherRuntime).InitializeAsync(otherTenant);
+        await using (var db = Create(otherTenant))
+            await ExpectFailure(() => new IdentitySnapshotReader(db, otherRuntime, protection)
+                .ReadVersionsAsync(otherTenant, first.NextCursor, 2), "C02_INVALID_CURSOR");
         await using (var db = Create(tenant)) { (await db.Sys_Users.SingleAsync()).ManagerId = Guid.NewGuid(); await db.SaveChangesAsync(); }
         await using (var db = Create(tenant))
         {

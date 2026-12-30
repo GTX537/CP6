@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using CP6.Space.Application;
 using CP6.Space.Contracts;
 using CP6.Space.Domain;
@@ -337,51 +336,11 @@ public sealed partial class SpaceCadProviderSqlServerTests(
         try
         {
             await setup.Database.MigrateAsync();
-            await ExecuteIdempotentMigrationScriptTwiceAsync(setup);
             await action(connectionString, tenantId, siteId);
         }
         finally
         {
             await setup.Database.EnsureDeletedAsync();
-        }
-    }
-
-    private static async Task ExecuteIdempotentMigrationScriptTwiceAsync(
-        SpaceContext context)
-    {
-        var repositoryRoot = Path.GetFullPath(
-            Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
-        await context.Database.OpenConnectionAsync();
-        try
-        {
-            foreach (var scriptName in new[]
-                     {
-                         "20260814011926_SpaceCadProviderRouting.sql",
-                         "20260814051514_SpaceCadProviderQualificationEvidence.sql",
-                         "20260814063519_SpaceCadProviderVersionFence.sql",
-                     })
-            {
-                var scriptPath = Path.Combine(
-                    repositoryRoot,
-                    "CP6.Space.Infrastructure",
-                    "Migrations",
-                    "Scripts",
-                    scriptName);
-                var batches = Regex.Split(
-                        await File.ReadAllTextAsync(scriptPath),
-                        @"(?im)^\s*GO\s*$")
-                    .Where(batch => !string.IsNullOrWhiteSpace(batch))
-                    .ToArray();
-                for (var pass = 0; pass < 2; pass++)
-                {
-                    foreach (var batch in batches)
-                        await context.Database.ExecuteSqlRawAsync(batch);
-                }
-            }
-        }
-        finally
-        {
-            await context.Database.CloseConnectionAsync();
         }
     }
 

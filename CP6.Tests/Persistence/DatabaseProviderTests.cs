@@ -15,15 +15,23 @@ public sealed class DatabaseProviderTests
     private const string PostgreSqlConnectionString = "Host=localhost;Database=provider_fixture;Username=fixture;Password=secret-value;Search Path=public";
 
     [Fact]
-    public void Missing_provider_defaults_to_sql_server_without_guessing_from_connection_string()
+    public void Missing_provider_defaults_to_postgresql_without_guessing_from_connection_string()
     {
-        var configuration = Configuration(new() { ["ConnectionStrings:DefaultConnection"] = PostgreSqlConnectionString });
+        var configuration = Configuration(new() { ["ConnectionStrings:DefaultConnection"] = SqlConnectionString });
 
-        Assert.Equal(DatabaseProvider.SqlServer, DatabaseOptions.FromConfiguration(configuration).Provider);
+        Assert.Equal(DatabaseProvider.PostgreSql, DatabaseOptions.FromConfiguration(configuration).Provider);
+    }
+
+    [Fact]
+    public void Retired_provider_fails_before_parsing_a_connection()
+    {
+        var error = Assert.Throws<InvalidOperationException>(() => DatabaseOptions.FromConfiguration(
+            Configuration(new() { ["Database:Provider"] = "SqlServer" })));
+        Assert.Contains("SqlServer 已停用", error.Message);
+        Assert.Contains("PostgreSql", error.Message);
     }
 
     [Theory]
-    [InlineData("SqlServer", DatabaseProvider.SqlServer)]
     [InlineData("PostgreSql", DatabaseProvider.PostgreSql)]
     public void Canonical_provider_value_selects_requested_provider(string value, DatabaseProvider expected)
     {
@@ -44,7 +52,7 @@ public sealed class DatabaseProviderTests
         var exception = Assert.Throws<InvalidOperationException>(() =>
             DatabaseOptions.FromConfiguration(Configuration(new() { ["Database:Provider"] = value })));
 
-        Assert.Equal("Database:Provider must be SqlServer or PostgreSql.", exception.Message);
+        Assert.Equal("Database:Provider 仅支持 PostgreSql。", exception.Message);
         Assert.DoesNotContain("secret-value", exception.ToString());
     }
 
@@ -59,12 +67,12 @@ public sealed class DatabaseProviderTests
     [Fact]
     public void Selected_provider_does_not_change_when_configuration_changes()
     {
-        var configuration = Configuration(new() { ["Database:Provider"] = "SqlServer" });
+        var configuration = Configuration(new() { ["Database:Provider"] = "PostgreSql" });
         var selected = DatabaseOptions.FromConfiguration(configuration);
 
-        configuration["Database:Provider"] = "PostgreSql";
+        configuration["Database:Provider"] = "SqlServer";
 
-        Assert.Equal(DatabaseProvider.SqlServer, selected.Provider);
+        Assert.Equal(DatabaseProvider.PostgreSql, selected.Provider);
     }
 
     [Fact]
@@ -220,15 +228,15 @@ public sealed class DatabaseProviderTests
     }
 
     [Fact]
-    public void Sql_server_existing_migration_selection_is_not_replaced_by_implicit_defaults()
+    public void Postgre_sql_existing_migration_selection_is_not_replaced_by_implicit_defaults()
     {
-        var builder = new DbContextOptionsBuilder<ProviderFixtureContext>().UseSqlServer(SqlConnectionString, sql =>
-            sql.MigrationsAssembly("CP6.Core").MigrationsHistoryTable("__EFMigrationsHistory_Space", "existing_schema"));
+        var builder = new DbContextOptionsBuilder<ProviderFixtureContext>().UseNpgsql(PostgreSqlConnectionString, pg =>
+            pg.MigrationsAssembly("CP6.Persistence.PostgreSql").MigrationsHistoryTable("__EFMigrationsHistory_Space", "existing_schema"));
 
-        DatabaseContextOptions.Configure(builder, new(DatabaseProvider.SqlServer), SqlConnectionString);
+        DatabaseContextOptions.Configure(builder, new(DatabaseProvider.PostgreSql), PostgreSqlConnectionString);
         var relational = RelationalOptionsExtension.Extract(builder.Options);
 
-        Assert.Equal("CP6.Core", relational.MigrationsAssembly);
+        Assert.Equal("CP6.Persistence.PostgreSql", relational.MigrationsAssembly);
         Assert.Equal("__EFMigrationsHistory_Space", relational.MigrationsHistoryTableName);
         Assert.Equal("existing_schema", relational.MigrationsHistoryTableSchema);
     }

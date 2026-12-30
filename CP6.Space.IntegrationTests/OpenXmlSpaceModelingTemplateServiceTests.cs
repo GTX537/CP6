@@ -43,7 +43,7 @@ public sealed class OpenXmlSpaceModelingTemplateServiceTests
     {
         var services = new ServiceCollection();
         services.AddSpaceDesignV1Persistence(
-            "Server=(localdb)\\mssqllocaldb;Database=cp6-space-template-test;");
+            "Host=localhost;Database=unused;Username=fixture");
         using var provider = services.BuildServiceProvider();
 
         Assert.IsType<OpenXmlSpaceModelingTemplateService>(

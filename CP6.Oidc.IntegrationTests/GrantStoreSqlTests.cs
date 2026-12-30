@@ -1,4 +1,3 @@
-using CP6.Core.Migrations;
 using CP6.Core.EFDbContext;
 using CP6.Core.Persistence;
 using CP6.DatabaseCompatibility.Testing;
@@ -9,8 +8,6 @@ using CP6.WebApi.Services;
 using Dapper;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -24,8 +21,6 @@ public sealed partial class GrantStoreSqlTests : IAsyncLifetime
     private string _master = "";
     private string _connection = "";
     private OwnedTestDatabase? ownedDatabase;
-    private readonly Guid _legacyTokenId = Guid.NewGuid();
-    private readonly Guid _legacyUserId = Guid.NewGuid();
     public async Task InitializeAsync()
     {
         if (OwnedTestDatabase.IsRequested())
@@ -54,53 +49,17 @@ public sealed partial class GrantStoreSqlTests : IAsyncLifetime
             _connection = builder.ConnectionString;
         }
         await using var db = new SqlConnection(_connection);
-        await db.ExecuteAsync(CrmOidcGrantStore.CreateSql);
+        await db.ExecuteAsync(LegacyOidcTestSchema.CreateGrantTables);
         await using var model = new CP6Context(new DbContextOptionsBuilder<CP6Context>().UseSqlServer(_connection).Options);
         // Extract the real EF table/index DDL rather than approximating the production refresh-token schema.
         var ddl = model.Database.GenerateCreateScript();
         foreach (var batch in System.Text.RegularExpressions.Regex.Split(ddl, @"^GO\s*$", System.Text.RegularExpressions.RegexOptions.Multiline))
             if (batch.Contains("CREATE TABLE [Sys_RefreshTokens]", StringComparison.Ordinal)
                 || batch.Contains("CREATE TABLE [Sys_Users]", StringComparison.Ordinal)
+                || batch.Contains("CREATE TABLE [Sys_BrowserSessions]", StringComparison.Ordinal)
                 || batch.Contains("CREATE TABLE [Sys_FieldAuditLogs]", StringComparison.Ordinal)
                 || batch.Contains("CREATE UNIQUE INDEX [UX_Sys_RefreshToken_TokenHash]", StringComparison.Ordinal))
                 await db.ExecuteAsync(batch);
-        // Exercise the actual forward upgrade against the preceding refresh/user column shape.
-        await db.ExecuteAsync("ALTER TABLE dbo.Sys_Users DROP COLUMN AuthenticationEpoch; ALTER TABLE dbo.Sys_RefreshTokens DROP COLUMN BrowserSessionId;");
-        await db.ExecuteAsync("""
-            INSERT dbo.Sys_Users(Id,TenantId,UserName,Password,Enable,FailedLoginCount,MustChangePassword,TwoFactorEnabled,AllowPasswordFallback,IsPlatformAdmin,CreateDate)
-            VALUES(@userId,NEWID(),N'pre-migration-user',N'pre-migration-hash',1,0,0,0,0,0,GETDATE());
-            INSERT dbo.Sys_RefreshTokens(Id,UserId,TenantId,TokenHash,ExpiresAt,ClientKind,CreateDate)
-            VALUES(@tokenId,@userId,NEWID(),N'pre-migration-token-hash',DATEADD(day,1,GETDATE()),N'Web',GETDATE());
-            """, new { userId = _legacyUserId, tokenId = _legacyTokenId });
-        await db.ExecuteAsync(CrmOidcBrowserSessionFamily.CreateSql);
-    }
-
-    [Fact]
-    public async Task Forward_family_migration_preserves_legacy_credentials_without_upgrading_their_authentication()
-    {
-        await using var db = new SqlConnection(_connection);
-        var row = await db.QuerySingleAsync<Sys_RefreshToken>("SELECT * FROM dbo.Sys_RefreshTokens WHERE Id=@id", new { id = _legacyTokenId });
-        Assert.Equal("pre-migration-token-hash", row.TokenHash);
-        Assert.Null(row.RevokedAt);
-        Assert.Null(row.BrowserSessionId);
-        Assert.Equal(Guid.Empty, await db.QuerySingleAsync<Guid>("SELECT AuthenticationEpoch FROM dbo.Sys_Users WHERE Id=@id", new { id = _legacyUserId }));
-        Assert.Equal(0, await db.QuerySingleAsync<int>("SELECT COUNT(*) FROM dbo.Sys_BrowserSessions"));
-    }
-
-    [Fact]
-    public void Forward_migration_is_discoverable_and_generates_an_idempotent_script()
-    {
-        using var context = new CP6Context(new DbContextOptionsBuilder<CP6Context>().UseSqlServer(_connection).Options);
-        var migrations = context.Database.GetMigrations().ToArray();
-        var familyIndex = Array.IndexOf(migrations, "20260908011000_CrmOidcBrowserSessionFamily");
-        Assert.True(familyIndex >= 2);
-        Assert.False(context.Database.HasPendingModelChanges());
-        var script = context.GetService<IMigrator>().GenerateScript(migrations[familyIndex - 2], migrations[familyIndex], MigrationsSqlGenerationOptions.Idempotent);
-        Assert.Contains("CREATE TABLE dbo.CrmOidcGrant", script);
-        Assert.Contains("CREATE TABLE dbo.CrmOidcLogout", script);
-        Assert.Contains("CREATE TABLE dbo.Sys_BrowserSessions", script);
-        Assert.Contains("__EFMigrationsHistory", script);
-        Assert.DoesNotContain("DROP TABLE", script, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

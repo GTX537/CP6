@@ -44,7 +44,7 @@ function Invoke-DotNet([string]$Label, [string[]]$Arguments) {
 }
 Push-Location $repository
 try {
-    $common = @('--artifacts-path', (Join-Path $artifacts 'build'), '-p:Cp6PostgreSqlDevelopment=true')
+    $common = @('--artifacts-path', (Join-Path $artifacts 'build'))
     $build = @('--disable-build-servers', '-m:1', '/p:UseSharedCompilation=false', '/p:BuildInParallel=false')
     foreach ($project in @('CP6.Tests/CP6.Tests.csproj', 'tools/CP6.DatabaseCompatibility.Probe/CP6.DatabaseCompatibility.Probe.csproj')) {
         $label = [IO.Path]::GetFileNameWithoutExtension($project)

@@ -1,5 +1,7 @@
 # 数据库选择、本地验收与恢复
 
+> **SQL Server 已停用（2026-12-30）**。按[更新后的开发基线](../development/08-postgresql-baseline.md)，应用、一次性初始化和设计期只接受 `PostgreSql`，省略 `Database:Provider` 也使用 PostgreSQL。显式指定 `SqlServer` 会在连接前失败。下文双库配置、旧迁移及恢复步骤仅供追溯，不能用于当前版本。现有 SQL Server 环境须另行决定迁移和切换，发布门禁不变。
+
 ## 2026-10-04：双库兼容版已交付并通过合并后冒烟
 
 [PR165](https://github.com/GTX537/CP6/pull/165)已正常保护合并到远端main 8b64bc8a510e9ad4a82c21c8c6ac13c138e332c3；候选4243c67d7ac2e3cfafb809d2a4efba54f4ec927a是其ancestor，完整树68f7d4accfc58897a6bb430f5f90dded50c4ba94相同，2,389个PR文件均完成分页与Git blob核对。原洁净实现e940825fc7511b41a1a80b4b73897dcc69e51bbb的双库105个适用入口、当前配置/接线139项、56项HTTP与真实原生独立恢复均通过，所有31个正式库已清理。2,091份原始证据与Git index字节一致，失败及复用来源保持。
