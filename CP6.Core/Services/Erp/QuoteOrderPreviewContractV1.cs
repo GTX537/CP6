@@ -7,7 +7,8 @@ using static CP6.Core.Services.Erp.FormalQuoteRulesV1;
 namespace CP6.Core.Services.Erp;
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record QuoteOrderSourcePreviewInputV1(Guid OrderIntentId, string SalesOrganization, Guid? ExpectedPlanId = null);
+public sealed record QuoteOrderSourcePreviewInputV1(Guid OrderIntentId, string SalesOrganization, Guid? ExpectedPlanId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? MappingRenewalId = null);
 
 public sealed record QuoteOrderSourcePreviewV1(Guid PlanId, string SalesOrganization, string Currency,
     long AllocationSetRevision, ImmutableArray<QuoteAllocatedLineV1> Lines)

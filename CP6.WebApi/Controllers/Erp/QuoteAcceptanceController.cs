@@ -115,28 +115,62 @@ public sealed class QuoteAcceptanceController(FormalQuoteOwnerV1 owner) : Contro
         "QUOTE_SALES_CREATION_DENIED" => "销售方已拒绝本次建单资格，请销售订单负责人核实该意图的建单条件。",
         "QUOTE_SALES_CREATION_CHANGED" or "QUOTE_SALES_CREATION_EXPIRED" => "建单资格已变化或过期，请销售负责人核实后重新预览。",
         "QUOTE_INTENT_NOT_PREPARED" => "该意图已不在准备状态，请销售经办人查看意图和原订单。",
-        "QUOTE_NOT_ACCEPTED" or "QUOTE_EXPIRED" => "该版本未处于有效接受期，请报价经办人核对客户决定和有效期。",
+        "QUOTE_EXPIRED" => "报价已过有效期，请报价经办人找客户重新确认或出新版。",
+        "QUOTE_MAPPING_EXPIRED" => "客户关系证明已过期，请先重新续证，再带上续证编号预览。",
+        "QUOTE_MAPPING_RENEWAL_INVALID" => "无法核实该续证适用于本报价，请经办人核对续证编号、受理来源、客户和关系修订。",
+        "QUOTE_MAPPING_RENEWAL_EXPIRED" => "选用的续证已过期，请客户档案负责人重新续证，再带上新编号预览。",
+        "QUOTE_MAPPING_UNPROVEN" => "无法核实受理账户和客户的当前关系，请客户档案负责人核对映射决定、修订及使用资格。",
+        "QUOTE_PREVIEW_RENEWAL_CHANGED" => "已更换客户关系证明，请经办人核对原结果，使用新续证另行预览。",
+        "QUOTE_NOT_ACCEPTED" => "该版本没有有效接受决定，请报价经办人核对客户决定。",
+        "QUOTE_NOT_ISSUED" or "QUOTE_REISSUE_REQUIRED" or "DOCUMENT_NOT_REGISTERED" =>
+            "无法确认该版签发件，请报价经办人核实封版和签发记录，必要时重新签发。",
+        "QUOTE_APPROVER_DISABLED" => "原审批人已停用，请审批负责人核实人员安排，必要时重新送审。",
+        "QUOTE_APPROVER_INELIGIBLE" => "原审批人已失去该报价的审批资格，请审批负责人核对权限和范围，必要时重新送审。",
+        "QUOTE_SALESPERSON_DISABLED" => "报价业务员在原据点已停用，请销售负责人核实人员档案或换人出新版。",
+        "QUOTE_SALESPERSON_CHANGED" => "预览期间业务员档案已变化，请销售负责人核实后重新预览。",
         "QUOTE_PREVIEW_FACT_CHANGED" or "CUSTOMER_EVIDENCE_CHANGED" or "ACCEPTANCE_EVIDENCE_REQUIRED"
             or "CUSTOMER_EVIDENCE_UNAVAILABLE" or "ASSESSMENT_UNAVAILABLE" => "请客户证据负责人核实当前接受证据和更正记录，再重新预览。",
         "QUOTE_PREVIEW_AUTHORITY_CHANGED" => "授权依据已变化，请经办人核实当前权限并重新预览。",
-        "QUOTE_SOURCE_STALE" or "QUOTE_SOURCE_UNAVAILABLE" or "QUOTE_PREVIEW_BASIS_CHANGED" =>
-            "报价来源当前无法确认，请报价负责人核实来源版本后重新预览。",
+        "QUOTE_SOURCE_EXPIRED" => "报价的商业依据已到期，请报价负责人更新依据并重新报价。",
+        "QUOTE_SOURCE_STALE" => "商业来源与封版不再一致，请报价负责人核对当前版本和价格。",
+        "QUOTE_SOURCE_UNAVAILABLE" => "无法取得报价来源，请报价负责人核实受理、伙伴及商业来源服务。",
+        "QUOTE_PREVIEW_BASIS_CHANGED" => "旧计划的依据已变化，请报价经办人核对当前报价和意图后另行预览。",
+        "QUOTE_SOURCES_REQUIRED" or "QUOTE_LINE_SOURCE_INVALID" or "QUOTE_OWNER_PRICE_MISMATCH" or
+            "QUOTE_ZERO_FORBIDDEN" or "QUOTE_PRICE_SOURCE_INVALID" =>
+            "报价行或定价依据不完整，请报价负责人核对原行、单位、精度、价格及定价政策。",
+        "ASSESSMENT_UNPROVEN" or "CORRECTION_PLAN_STALE" =>
+            "接受更正依据失效，请更正负责人重新核对评估和更正记录。",
+        "PARTIAL_ACCEPTANCE_REQUIRES_NEW_VERSION" or "EVIDENCE_DOCUMENT_MISMATCH" =>
+            "证据未覆盖整份签发件，请报价经办人核对客户确认的版本和内容，必要时出新版。",
         "QUOTE_ESTIMATE_MISMATCH" => "估价依据已变化，请估价负责人核对原版本和用途。",
-        "QUOTE_ENGINEERING_CHANGED" => "技术依据已变化，请工程负责人核实后重新预览。",
-        "QUOTE_RATE_CHANGED" => "原汇率依据已变化，请财务负责人核对适用日期和版本。",
+        "QUOTE_ENGINEERING_CHANGED" or "QUOTE_ENGINEERING_COVERAGE_UNPROVEN" =>
+            "技术依据已变化或不能覆盖当前报价，请工程负责人核实后重新预览。",
+        "QUOTE_RATE_CHANGED" or "QUOTE_FX_INVALID" => "原汇率依据已变化或无效，请财务负责人核对币对、适用日期和版本。",
         "BP_FROZEN" => "客户已冻结，请客户档案负责人核实交易资格。",
-        "OWNER_PARTICIPANT_UNPROVEN" or "LOCK_PLAN_UNPROVEN" =>
-            "无法同时核实本次交易依据，请报价负责人核实来源保护后再试。",
+        "QUOTE_PARTNER_CHANGED" => "客户档案或交易依赖已变化，请客户档案负责人核实伙伴版本和交易资格。",
+        "SOURCE_OFFER_CLAIM_REQUIRED" or "INCOMPLETE" or "SOURCE_BINDING_CONFLICT" =>
+            "受理来源、要约认领或发布记录不一致，请报价负责人和受理方核对原件及发布顺序。",
+        "QUOTE_ORIGINAL_UNAVAILABLE" or "REPLAY_EVIDENCE_UNAVAILABLE" =>
+            "无法核实报价或命令原件，请报价负责人核对历史记录和审计后再试。",
+        "OWNER_PARTICIPANT_UNPROVEN" => "交易参与方无法证明本次资格，请报价负责人联系对应来源方核对原件和当前资格。",
+        "LOCK_PLAN_UNPROVEN" => "本次未能持续保护全部交易依据，请平台负责人核实事务和锁状态后再试。",
+        "AUDIT_UNAVAILABLE" => "无法登记审计，请平台负责人恢复审计服务后按原号查回。",
+        "TECHNICAL_RETRY" => "本次核对暂时失败，请经办人保留原号和正文，核实结果后重试。",
         "QUOTE_STALE" => "报价或控制版本已变化，请经办人核对当前版本后重新预览。",
-        "QUOTE_PREVIEW_APPROVAL_CHANGED" or "QUOTE_DECISION_CHANGED" or "QUOTE_APPLICATION_REQUIRED" =>
+        "QUOTE_PREVIEW_APPROVAL_CHANGED" or "QUOTE_DECISION_CHANGED" or "QUOTE_APPLICATION_REQUIRED" or
+            "QUOTE_DECISION_MISMATCH" or "QUOTE_REVIEW_EVIDENCE_INVALID" or "QUOTE_REVIEW_POLICY_INVALID" or
+            "QUOTE_REVIEW_ACTOR_MISMATCH" or "QUOTE_WITHDRAWAL_MISMATCH" =>
             "审批依据已变化，请报价审批人核实原批准记录后重新预览。",
-        "QUOTE_PREVIEW_ALLOCATION_CHANGED" or "QUOTE_ALLOCATION_EXCEEDED" or "QUOTE_ALLOCATION_RANGE_LIMIT" =>
+        "QUOTE_ALLOCATION_BATCH_INVALID" => "整批计价行不能拆分，请销售经办人按完整批次重新准备。",
+        "QUOTE_ALLOCATION_RANGE_LIMIT" => "单行超过 200 个分配区间，请销售经办人核对占用并调整本次数量。",
+        "QUOTE_PREVIEW_ALLOCATION_CHANGED" or "QUOTE_ALLOCATION_EXCEEDED" =>
             "可分配区间已变化或无法满足本次数量，请销售经办人核对占用后重新准备或预览。",
-        "QUOTE_ADOPTIONS_UNPROVEN" or "QUOTE_ALLOCATION_EVIDENCE_UNAVAILABLE" =>
+        "QUOTE_ADOPTIONS_UNPROVEN" or "QUOTE_ALLOCATION_EVIDENCE_UNAVAILABLE" or "QUOTE_ALLOCATION_OVERLAP" or
+            "QUOTE_ALLOCATION_INVALID" or "QUOTE_ALLOCATION_RANGE_INVALID" =>
             "无法核实完整分配记录，请报价和销售负责人核对原订单及占用。",
         "COMMAND_KEY_REUSED" => "命令号已用于其他请求，请原经办人按原号查回。",
         "OPERATIONS_OUTCOME_UNKNOWN" => "提交结果未明，请原经办人保留原请求并按原号查回。",
-        "QUOTE_COMMAND_INVALID" => "请经办人检查意图编号、销售组织和请求头。",
+        "QUOTE_COMMAND_INVALID" => "请经办人检查意图编号、销售组织、计划号和请求头。只有受理报价可带非空续证编号。",
         _ => "尚不能预览。请报价负责人按错误码核实该项依据，确认后重新预览。"
     };
 

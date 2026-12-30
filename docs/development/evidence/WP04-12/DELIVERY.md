@@ -201,7 +201,7 @@
 
 ### 输入、结果和后续办理
 
-- 使用单个 UUID D 形 `Idempotency-Key`。可选 `If-Match` 按控制强标签核对，拒绝意图和 Fact 条件头。封闭正文为 `orderIntentId`、`salesOrganization`、可选 `expectedPlanId`。组织代码须对应当前租户启用的销售部门映射及健康组织树。租户、环境、主体、原行、单位、数量及价格均从受保护上下文和原件读取。
+- 使用单个 UUID D 形 `Idempotency-Key`。可选 `If-Match` 按控制强标签核对，拒绝意图和 Fact 条件头。封闭正文为 `orderIntentId`、`salesOrganization`、可选 `expectedPlanId` 和 `mappingRenewalId`。组织代码须对应当前租户启用的销售部门映射及健康组织树。租户、环境、主体、原行、单位、数量及价格均从受保护上下文和原件读取。
 - 首次预览不传旧计划号。指定旧计划时只核同一经办人、准确意图和版本，依据改变会拒绝，不能静默改段。要采用变动后的依据，经办人须核清原结果，再显式发起新预览。每份计划有独立 `planId`，同一空档可同时预览。返回 `commandKey`、`action`、`intent` 和 `preview`。后者列组织、币种、集合修订、按行单价、数量、净额、税、含税额、净额尾差和升序半开区间的净税。十进制保持字符串。历史及新回执均标 `requiresRevalidation=true`。
 - Q25 和同号同体为历史查回。共用乙二的命令地址、保护封套、实收头、方法、路由、完整正文和审计。新增可空属性为空时不序列化。已提交的计划按原账重放，历史披露核实原件、准确意图与当时全计划。异义且可披露返回 409。撤销新写资格不会让已提交历史变成未登记。原人失去回执读权、对象或子键不可见时统一 404，禁止据此换号。
 - 采用仍归丙段。旧 `AppendAllocation` 不能直接消费携带销售资格的 Q23 计划。丙段须持同一事务的全部共同门，精确比对全向量、计划和销售原件，再与真实订单及采用清单一次提交。只按旧余额、只看预览号或以历史查回代替当前核准均不可用。
@@ -210,16 +210,47 @@
 |---|---|
 |可读 PREPARED，依据完整|有预览、准备和销售资格的经办人发起 Q23。本人查 Q25，读者查 Q34。计划不改变准备状态。|
 |缺建单证明、临时不可用或锁未证|销售负责人接入正式证明，相关来源负责人恢复共同门。原意图保留，可办其他独立业务。已证本次回滚才能原号同体再试。|
-|销售方答复不符合资格|仅在销售证明主体准确、有效且受保护时返回 409 `QUOTE_SALES_CREATION_DENIED`。由销售订单负责人核实该意图的建单条件。证明过期返回 412，未核实证明返回 503，都不记成确定拒绝。|
-|争议、换证、停用、审批或来源变化、跨日过期|对应负责人核证、处理争议或重新审批，报价经办人核对有效接受版。依据恢复后重新预览，原决定和旧计划可追溯。换版或改行改量用新业务引用。|
+|QUOTE_SALES_CREATION_DENIED|仅在销售证明主体准确、有效且受保护时返回 409。由销售订单负责人核实该意图的建单条件。|
+|QUOTE_SALES_CREATION_CHANGED、QUOTE_SALES_CREATION_EXPIRED、QUOTE_SALES_CREATION_UNPROVEN|证明变化或过期返回 412，未核实证明返回 503。销售订单负责人核对证明对象、当前期限和版本。恢复后重新预览，不记成确定拒绝。|
+|经办人不可读、缺动作或字段权限，找不到报价、版本、组织、意图或本人计划|统一 404。经办人核对地址、组织和身份，权限管理员恢复后再查。不能据此判断原号未登记。|
+|QUOTE_EXPIRED|报价经办人找客户重新确认或出新版。续办客户关系证明不能延长报价期限。|
+|QUOTE_NOT_ISSUED、QUOTE_REISSUE_REQUIRED、DOCUMENT_NOT_REGISTERED、QUOTE_NOT_ACCEPTED|报价经办人核对封版、签发件及客户决定，补办签发或接受后再准备。换版须用新业务引用。|
+|QUOTE_MAPPING_EXPIRED|接受时的关系证明已过期。请先重新续证，再带上续证编号预览。只办证、只确认原关系均不换证。|
+|QUOTE_MAPPING_RENEWAL_INVALID、QUOTE_MAPPING_RENEWAL_EXPIRED|经办人核对本次受理的客户、账户、法人和关系修订。错号改正，过期请客户档案负责人重新续证。|
+|QUOTE_PREVIEW_RENEWAL_CHANGED|经办人核对旧结果，带新续证另号预览，不沿用旧计划号。其他人另办续证不会自动替换已选证。|
+|QUOTE_APPROVER_DISABLED、QUOTE_APPROVER_INELIGIBLE|原审批人停用或不再具有该报价的审批资格。请审批负责人核对人员和确认权限，必要时按现行流程重新送审。|
+|QUOTE_SALESPERSON_DISABLED、QUOTE_SALESPERSON_CHANGED|销售负责人核实原业务员及所属据点，恢复有效档案或换人出新版。复核期间档案变化须重新预览。|
+|QUOTE_PREVIEW_FACT_CHANGED、CUSTOMER_EVIDENCE_CHANGED、ACCEPTANCE_EVIDENCE_REQUIRED、CUSTOMER_EVIDENCE_UNAVAILABLE|客户证据负责人核对原决定、争议、代表权和证据版本，必要时完成更正。证据失效时不能凭历史预览继续。|
+|PARTIAL_ACCEPTANCE_REQUIRES_NEW_VERSION、EVIDENCE_DOCUMENT_MISMATCH|报价经办人向客户核对签发文件、范围和内容。仅部分接受或附带改动时出新版。|
+|ASSESSMENT_UNAVAILABLE、ASSESSMENT_UNPROVEN、CORRECTION_PLAN_STALE|更正负责人复核最新评估和更正链。待可取得有效评估后重新预览。|
+|QUOTE_STALE、QUOTE_PREVIEW_AUTHORITY_CHANGED、QUOTE_PREVIEW_APPROVAL_CHANGED、QUOTE_PREVIEW_BASIS_CHANGED|经办人核实最新封版和控制、部门和权限、审批政策及依据，变化后另号预览。|
+|QUOTE_SOURCE_STALE、QUOTE_SOURCE_EXPIRED、QUOTE_SOURCES_REQUIRED、QUOTE_LINE_SOURCE_INVALID|报价负责人核对商业版本、有效期、行单位、精度及价格原件。原版不再适用时重出新版。|
+|QUOTE_OWNER_PRICE_MISMATCH、QUOTE_PRICE_SOURCE_INVALID、QUOTE_ZERO_FORBIDDEN|定价负责人核对原价来源、零价政策和适用版本，修正后重新报价。|
+|QUOTE_RATE_CHANGED、QUOTE_FX_INVALID、QUOTE_ENGINEERING_CHANGED、QUOTE_ENGINEERING_COVERAGE_UNPROVEN、QUOTE_ESTIMATE_MISMATCH|财务、工程或估价负责人按原币对、适用日、技术裁定和估算用途复核。变更后按新依据办理。|
+|BP_FROZEN、QUOTE_PARTNER_CHANGED、QUOTE_MAPPING_UNPROVEN|客户档案负责人核实交易冻结、伙伴档案、关联账户及映射决定，恢复有效关系或按新客户依据重出报价。|
+|QUOTE_DECISION_CHANGED、QUOTE_DECISION_MISMATCH、QUOTE_APPLICATION_REQUIRED、QUOTE_WITHDRAWAL_MISMATCH|审批负责人核对批准决定、撤回记录和应用回执，补齐或重走审批。|
+|QUOTE_REVIEW_EVIDENCE_INVALID、QUOTE_REVIEW_POLICY_INVALID、QUOTE_REVIEW_ACTOR_MISMATCH|审批负责人按提交时的政策核对审批人、代理人和投票原件，必要时重新送审。|
+|SOURCE_OFFER_CLAIM_REQUIRED、SOURCE_BINDING_CONFLICT、INCOMPLETE、QUOTE_ORIGINAL_UNAVAILABLE、REPLAY_EVIDENCE_UNAVAILABLE|报价负责人会同受理方核对认领、受理结果、发布前驱及受保护原件，补齐后再试。|
+|QUOTE_PREVIEW_ALLOCATION_CHANGED、QUOTE_ALLOCATION_EXCEEDED、QUOTE_ALLOCATION_BATCH_INVALID、QUOTE_ALLOCATION_RANGE_LIMIT|销售经办人重核剩余量、完整批次和每行 200 段限制，调整需求后另行准备。|
+|QUOTE_ADOPTIONS_UNPROVEN、QUOTE_ALLOCATION_EVIDENCE_UNAVAILABLE、QUOTE_ALLOCATION_OVERLAP、QUOTE_ALLOCATION_INVALID、QUOTE_ALLOCATION_RANGE_INVALID|报价与销售负责人对账，核清采用、占量及释放的逐笔对应后再试。|
+|QUOTE_COMMAND_INVALID、COMMAND_KEY_REUSED|经办人核对请求字段及条件头。原号已用于其他正文时先查回，确认另办才换号。|
+|QUOTE_SOURCE_UNAVAILABLE、OWNER_PARTICIPANT_UNPROVEN、LOCK_PLAN_UNPROVEN、AUDIT_UNAVAILABLE、TECHNICAL_RETRY|来源、平台或审计负责人分别恢复读源、共同事务保护或审计。仅在本次已证回滚、此前无未决提交时可按原号同体再试。|
 |部门、菜单、字段或身份变化|权限管理员复核。不可读时不披露存在性，恢复当前读权后原人查原号。权限版本变化须重新预览。|
 |另一行占用、整份释放、余量不足、整批或段数限制|经办人重核全账，不自动替换，按原行和单位重新准备或显式重新预览。已释放历史仍入戳。只阻断该报价不完备的核对。|
-|CANCELLED、COMMITTED、在途或未知|停止新预览，查 Q34、本人 Q25 和销售原结果。取消后的新需求另立意图。未明交销售与报价负责人核实，不释放坐标。|
-|提交回包丢失、断线、未观察到|保留编号、正文与条件头，原人查 Q25。仍未明时由报价负责人核实命令原件、账与审计，不覆盖原请求。|
+|QUOTE_INTENT_NOT_PREPARED，包括 CANCELLED、COMMITTED、在途或未知|停止新预览，查 Q34、本人 Q25 和销售原结果。取消后的新需求另立意图。未明交销售与报价负责人核实，不释放坐标。|
+|OPERATIONS_OUTCOME_UNKNOWN、断线、未观察到|保留编号、正文与条件头，原人查 Q25。仍未明时由报价负责人核实命令原件、账与审计，不覆盖原请求。|
+
+### 乙三返工 R1｜受理报价选证与丙段准入
+
+直接录入时省略 `mappingRenewalId`。CRM 受理时，不传沿用原接受所用的关系证明，传入时只能使用指定的已提交证明。编号为非空 UUID，空值省略，保留旧命令封套。办理续证仍用 WP04-42 的独立入口。经办人先确认本报价的受理来源，再按该来源的账户和客户关系办理，取返回的 `proofId`。续证从本次账户取证的来源时刻起十分钟内有效，右端点已失效。不得自动改取较新的证明。
+
+Q23 复用 Q28 的接受原件、伙伴用途及映射门。BP 证明按关系签发，不含报价号。报价方另外核对报价、封版、要约、受理请求和结果。更换证明时，按原观察或原续证还原当时的全部依赖，与接受回执逐项比对。新证明须对应同租户、法人、账户、伙伴、关系修订、原始观察、身份版本和签认决定。计划在 `MAPPING_RENEWAL` 来源中保存新证明编号、版本和摘要，不改原接受回执或用途。客户接受证据仍核完整原件、代表权和授权版本，单独刷新观察到期时刻不改变旧计划依据。每次使用和最后一次授权等待后均核有效期。
+
+丙段 Q24/I10 生成草稿须在同一事务重新核对上述来源、明确选用的续证和计划全部依据，再核销售证明、占量和订单。过期、换证、人员或依据变化均不得直接采用历史计划。换证后须重新预览。Q28 仍按原接受证据查询，Q25 仅返回历史结果。
 
 ### 锁序、原件和失效
 
-1. Q23 经 `OfferRun` 取得身份、可信范围、普通披露和报价意图读权。预读本人原号，缺号时先保护审批人，取得 `offer-command` 后复查。先核目标版、组织及意图子键。已命中走原披露，跨域碰撞复用乙二保存点。新写再查独立 `order-source.preview`、`order-source.prepare`、订单读写和字段。菜单 204 仅登记预览动作，默认不授角色。
+1. Q23 经 `OfferRun` 取得身份、可信范围、普通披露和报价意图读权。预读本人原号，缺号时先保护审批人，取得 `offer-command` 后复查。先核目标版、组织及意图子键。已命中走原披露，跨域碰撞复用乙二保存点。新写再查独立 `order-source.preview`、`order-source.prepare`、订单读写和字段、受理及映射范围、文档和客户证据读权。原审批人预检失败时仍先核经办人的伙伴披露及指定旧计划的归属。菜单 204 仅登记预览动作，默认不授角色。
 2. 新预览与 Q28 共用 `CurrentAcceptanceBasis` 和 `ProtectAcceptance`。核签发件、文档、接受原决定、原用途、原计划和完整更正前驱。依次为伙伴命令、要约业务范围、适用受理和 BP 法人门、映射与反向认领、伙伴和身份、运营图及适用工程和 EST 取证、原审批复算、评估及当前客户证据、报价根。持根后复验已持来源、最新封版、控制和接受指针，核事实、争议、采用清单、意图及七表。Q23 不创建封版，不取新封版槽。
 3. 以准确版的订单、回执、分配和来源摘要双向比对采用清单。错位拒绝，不叠加两边数量。报价账仍重放全部历史，按原版核释放证明。按每条原行最左空档计算，单行最多 200 段，整批不可拆。依次固化根和工作头修订、控制、封版摘要、意图修订和摘要、有效 Fact、审批决定流与应用回执、政策、IAM 和范围快照、BP 与来源、逐行 EST 水位、接受复核摘要、采用清单修订与摘要、分配集合及含释放的逐笔戳。新计划另绑定经办人、销售组织及映射部门、计划摘要和销售证明。
 4. 最后取得 Sales 同连接保护。预览与命令、审计同事务追加，复读计划原件和七表、命令、控制及销售证明。最终授权等待之后按数据库时点整体复核有效期。40001 整笔重试，提交未明不出回滚证明。Q25 走乙二原顺序和历史读门，只增销售读范围与计划比对，不取新销售资格、不执行新交易。
@@ -237,7 +268,7 @@
 |Q25 及 Q23 原号重放|原人 command.read、query、price.read、source.read、order-source.read、报价范围及金额和单价读权。有估算另核 costbasis.read 和 EST 查询、范围、金额。销售订单 erp-order.query 和 order 的单价、金额读权，按已存组织重新核映射和范围。受理仅走 [历史披露](../WP04-11/DELIVERY.md#受理续证和有条件的工程来源)，不因原号重放重新登记用途。命中别类原号按其自身披露权限核对，沿用乙二及 [签发原件](../WP04-41/DELIVERY.md#丙段普通角色权限清单)。|
 |Q23 新预览，资格和签发|以上读权另加 order-source.preview、order-source.prepare、document.read、customer.evidence.read 和 erp-order.add，销售字段 UnitPrice、Amount 读写交集。销售组织按请求的业务代码核真实映射，不从报价据点推导。cp6_quote_v1.document_plans、issued_documents 和 main_bp.use_receipts SELECT。I08 和更正后适用的 I18 需同连接保护；原件责任方另核其权限。Sales 提供方未接入，无订单表写权需求。|
 |Q23 新预览，BP 与 EST|[完整准入](../WP04-11/DELIVERY.md#历史用途和完整准入)及[条件来源逐表清单](../WP04-11/DELIVERY.md#受理续证和有条件的工程来源)按 Q28 分支。main_bp.scopes、use_writer_scopes、bases、base_grants、option_values、public.M_Base 均 SELECT 和 FOR SHARE，需要 UPDATE，分别可用 revision、primary_writer、base_cd、base_cd、code 与 M_Base 锁列权限。public.M_Staff SELECT 并复验行版本。读伙伴 heads、profile_revisions、relations，调用 main_bp.lock_use_scope、use_scope_held、use_scope_key、use_guards_ready 及 cp6_business_partner_identity_v1.payload。公开伙伴主表、身份表、财务和工程来源各 SHARE 或 SHARE ROW EXCLUSIVE 表锁需相应表级 UPDATE。运营图按 [WP04-41 运营图](../WP04-41/DELIVERY.md#丙段普通角色权限清单) 第 269–277 行逐表 UPDATE 取锁，单纯取锁不要求额外 SELECT。EST 有引用时查 cp6_estimate_price_v2.estimate_drafts、versions、calculation_runs、usages、controls、usage_corrections，按原件复核，不追加使用。|
-|Q23 受理、财务与审批增量|仅受理来源读 erp_integration.ic_inbox_v1、ic_slot_v1、ic_handoff_v1、ic_request_v1、ic_decision_v1、ic_intake_v1、ic_command_v1、ic_execution_v1、ic_result_v1 和 cp6_quote_v1.outbox。main_bp.mapping_slots、mapping_reverse_claims、mapping_use_guards、mapping_authorities 需 SELECT、UPDATE(tenant_id) 支持 FOR SHARE；映射版本、观察、身份、决定、事件和指定 mapping_renewals 只读。原接受使用续证时另核 customer.decide。不发布。财务依赖的 SHARE NOWAIT 亦需表级 UPDATE，bank_proof 内调 bank_material，汇率适用 gate、pin_context。审批 decisions、submissions 和 ready 逐层调用按 [WP04-41 间接路径](../WP04-41/DELIVERY.md#五条路径的函数视图和间接调用)，覆盖 decision、tasks、start、intake、binding、workflow_authoring 各模式，核 pg_trigger 和 to_regprocedure。|
+|Q23 受理、财务与审批增量|仅受理来源读 erp_integration.ic_inbox_v1、ic_slot_v1、ic_handoff_v1、ic_request_v1、ic_decision_v1、ic_intake_v1、ic_command_v1、ic_execution_v1、ic_result_v1 和 cp6_quote_v1.outbox。main_bp.mapping_slots、mapping_reverse_claims、mapping_use_guards、mapping_authorities 需 SELECT、UPDATE(tenant_id) 支持 FOR SHARE。映射版本、观察、身份、决定、事件和指定 mapping_renewals 只读。沿用或显式选用续证时另核 customer.decide，换证最多再开封一份原接受时的旧证。预览不写续证、命令或审计三表，不发布。财务依赖的 SHARE NOWAIT 亦需表级 UPDATE，bank_proof 内调 bank_material，汇率适用 gate、pin_context。审批 decisions、submissions 和 ready 逐层调用按 [WP04-41 间接路径](../WP04-41/DELIVERY.md#五条路径的函数视图和间接调用)，覆盖 decision、tasks、start、intake、binding、workflow_authoring 各模式，核 pg_trigger 和 to_regprocedure。|
 |Q23 追加及内层|仅 INSERT cp6_quote_v1.order_previews 的 tenant_id、quote_id、intent_id、intent_revision、plan_id、set_revision、plan_digest 和 cp6_main_owner_v1.operations 的计划与命令原件。调用 jsonb_populate_recordset。authority_gate 经 cp6_authentication_v1.before_change 及两层 acquire。延迟触发 cp6_location_rule_review_control_v1.command_complete、cp6_controlled_document_v1.availability_complete、cp6_requirement_impact_v1.complete，按 Owner 分流。内层 JSON、二进制和外键检查见 [提交和间接调用](../WP04-11/DELIVERY.md#提交和间接调用)。已安装触发器由数据库调用。无配额集合、订单、用途和 outbox 写入。|
 
 ### 原 AC 与依赖边
@@ -271,3 +302,21 @@
 成功组共 59 次通过，按用例去重 56 项，零失败、零跳过。qualified 重验的 D2、D5、销售证明用例只各计一次。两份预期失败的红态和一次编译错误单列，不计入通过。各 TRX 汇总在 counts.txt。preview-unit 有一个旧权限用例名称被脱敏，按全组 26 项均执行且通过核数。原算法仅将结果类型公开以便返回，未变算术与旧迁移沿用甲段及乙一 A1、C1、C2 证据。
 
 已按影响选取接受竞态 8/32 和原意图 8/13，其他 24 项接受竞态和 5 项原意图未在本轮运行，不计通过。来源和外部决定使用原隔离夹具，模拟 Sales 证明仅在测试中接入。C2–C4 使用构造的数量、占用和释放历史，未执行真实释放。HTTP 为 Kestrel、隔离主体及权限适配器，Owner、数据库和成员组为实测，未跑完整 Program 登录链或生产最小权限组。无正式 Sales 建单、确认、取消、迁移、真实 CRM 采用、页面、全量、远端 Actions、推送或部署。
+
+
+### 乙三返工 R1 验证记录
+
+本轮以 `17bd5bd5b679c428feaa71f6b62de419bb5869b1` 为开工头。证据根为 `D:/CP6-test-artifacts/WP04-12/b4-20261230T204410Z/`。以下只列本轮实测，上一节保留原候选的历史记录。每步均经本机重任务锁。十项目 Release 构建，使用 PostgreSQL 18 隔离库，测试串行，组内数据库用例不超过 4 条。详见 steps.log、locks.txt、counts.txt、verified-tests.txt 和各组 TRX。
+
+|分组|结果|
+|---|---|
+|红态|red-reasons 四项分别得到 422、404、404、404。red-renewal 两项分别因客户证据仅刷新期限误判旧计划变化、原关系证明到期返回 503 失败。|
+|构建与复测|red-build、green-build 均 316 条警告、0 错误。focus-reasons 三项人员用例通过，报价到期用例误将不足一微秒的尾数截到截止前。只改测试，按 PostgreSQL 首个不早于截止的可表示时间复测。boundary-build 239 条警告、0 错误。产品输入比对见 green-inputs.txt、boundary-inputs.txt。|
+|[新增隔离库用例](../../../../CP6.Tests/Erp/QuoteOrderPreviewRenewalPostgreSqlTests.cs)|focus-reasons 的 A2–A4、boundary-expiry 的 A1、boundary-renewal 的 B1–B3 共 7 项通过。包括商业来源和报价先后到期、三种人员改变及撤权同体、有效期单独刷新、终检时到期、原观察和原续证两条换证路径、另一租户报价及同租户其他客户的证明、无效编号、命令异体和旧计划失效。|
+|上轮预览|extra-preview-first 4 项、extra-preview-last 3 项、extra-preview-unit 26 项通过。覆盖乙三预览全部 7 条数据库用例、分配和证明 5 项、权限清单 21 项。decision-preview 另跑原接受预览 4 项通过，覆盖受理前证据到期、换版、客户冻结和普通成员。|
+|受影响的旧入口|acceptance 4 项、original 4 项通过。覆盖原受理接受、再谈、直接录入、错误客户、映射保存点、旧封版的审批人停用和失权、业务员行版本竞态。|
+|历史和读权|access-history 4 项通过。覆盖同根锁及保存点、旧封套、不可读子键和受理授权期限。|
+
+最终按用例去重 56 项通过，零跳过。包含上轮 41 项、本轮新增 7 项和补选 8 项。上轮其余 15 项按影响未跑，逐项见证据根的 b3-not-run.txt。红态 6 项及测试时钟问题 1 项单列，不计通过。
+
+未改变生产证明提供方。模拟时钟、客户证据、销售证明和本机受理夹具只用于隔离测试。未连接真实 CRM、销售系统或真实库，未跑完整登录链、页面、全量回归和远端 Actions。控制器明确列出的 75 个错误码与状态表逐项静态核对，见 reasons.txt，未逐码注入。

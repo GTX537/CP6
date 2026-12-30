@@ -539,7 +539,9 @@ public sealed partial class FormalQuoteOwnerV1
         }
         void Capture(string evidence, BpUseReceipt receipt)
         {
-            vector = Digest(new { target.Seal.ETag, target.Control, target.Manifest, observed, evidence, voters,
+            // Q23 只比较已验证的证据和授权版本。租期仍由 HoldEvidence 在本次读和最终时点分别核实。
+            object? observation = validation.Preview == null ? observed : new { observed!.Evidence, observed.AuthorityVersion };
+            vector = Digest(new { target.Seal.ETag, target.Control, target.Manifest, observed = observation, evidence, voters,
                 session.Access.ReadScopeVersion, receipt.Bp, receipt.AccountId, receipt.Mapping, receipt.Currency,
                 receipt.Roles, receipt.DependencyRefs, body.MappingRenewalId, Previous = predecessor?.BusinessDigest });
             if (current == null && plan != null && plan.Vector != vector) throw Invalid("ACCEPTANCE_PLAN_CHANGED", 412);

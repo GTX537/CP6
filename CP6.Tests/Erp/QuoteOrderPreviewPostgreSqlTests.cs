@@ -49,9 +49,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
     }
 
-    private async Task<LedgerSample> PreviewSample(Harness h)
+    private async Task<LedgerSample> PreviewSample(Harness h) => await GrantPreview(h, await IntentSample(h));
+
+    private static async Task<LedgerSample> GrantPreview(Harness h, LedgerSample f)
     {
-        var f = await IntentSample(h);
         await GrantOrderWrites(h);
         await EngineeringAction(h, FormalQuoteOwnerV1.Resource, "order-source.preview");
         var department = Guid.NewGuid();
@@ -178,7 +179,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await h.Db.Sys_Users.Where(u => u.Id == f.Offer.Fixture.Quote.Reviewer)
             .ExecuteUpdateAsync(s => s.SetProperty(u => u.Enable, false));
         var check = next with { ExpectedPlanId = current.PlanId };
-        AcceptanceRefusal(api, await api.PreviewOrderSource(f.Root, 1, check, default), 404);
+        Assert.Contains("QUOTE_APPROVER_DISABLED", AcceptanceRefusal(api,
+            await api.PreviewOrderSource(f.Root, 1, check, default), 409));
         Assert.Equal(2, (await PreviewBook(h, f)).Previews.Length);
     }
 

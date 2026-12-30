@@ -11,12 +11,14 @@ namespace CP6.Core.Services.Erp;
 
 public sealed partial class FormalQuoteOwnerV1
 {
+    internal sealed record OrderPreviewTerms(DateTimeOffset ValidUntil, Guid? RenewalId, Guid? AcceptedRenewalId);
+
     internal Task<QuoteIntentCommandV1> PreviewOrderSource(Guid root, long version, QuoteOrderSourcePreviewInputV1 input,
         QuoteOfferHeadersV1 headers, CancellationToken ct)
     {
         var (key, control, _) = IntentCommandHeaders(headers, false);
         if (input == null || input.OrderIntentId == Guid.Empty || input.ExpectedPlanId == Guid.Empty ||
-            !Code(input.SalesOrganization, 10)) throw Invalid("QUOTE_COMMAND_INVALID", 400);
+            input.MappingRenewalId == Guid.Empty || !Code(input.SalesOrganization, 10)) throw Invalid("QUOTE_COMMAND_INVALID", 400);
         var attempt = new QuoteIntentAttemptV1(root, version, null, key, control, null, null, null, input);
         return OfferRun((s, token) => PreviewCommand(s, attempt, headers, token), ct, intent: IntentAccess.Write);
     }
@@ -38,7 +40,7 @@ public sealed partial class FormalQuoteOwnerV1
             try
             {
                 var candidate = await Visible(s.Access, await s.Store.Version(root, version, ct), ct);
-                voters = await approval.CheckQuoteVoters(candidate.State, ct);
+                voters = await approval.CheckQuoteVoters(candidate.State, ct, orderPreview: true);
             }
             catch (Exception e) when (e is OrderPriceCorrectionException or ScopeAuthorizationExceptionV1 or CommercialProtocolException)
             {
@@ -76,13 +78,29 @@ public sealed partial class FormalQuoteOwnerV1
         await ScopedAction(s, seal.State, "order-source.prepare", ct);
         await SalesDepartment(s.Access, body.SalesOrganization, true, ct);
         s.LockedNewCommand = key;
-        refusal?.Throw();
-        if (state != "PREPARED") throw Invalid("QUOTE_INTENT_NOT_PREPARED", 409);
-        if (attempt.IfMatch != null && attempt.IfMatch != control.ETag) throw Invalid("QUOTE_STALE", 412);
+        await ReadOrigin(s, binding, ct);
         var target = await AcceptanceVersion(s, root, version, ct);
         if (target.Control != control || target.Seal.ETag != seal.ETag) throw Invalid("QUOTE_STALE", 412);
+        if (state != "PREPARED") throw Invalid("QUOTE_INTENT_NOT_PREPARED", 409);
+        if (attempt.IfMatch != null && attempt.IfMatch != control.ETag) throw Invalid("QUOTE_STALE", 412);
+        var until = seal.State.Body.ValidUntilUtc ?? throw OriginalUnavailable();
+        if (body.MappingRenewalId != null && !binding.Origin.IsIntake) throw Invalid("QUOTE_COMMAND_INVALID", 400);
+        RequireAcceptanceWindow(target.Manifest.Issue.IssuedAt, until, await s.Validation.DatabaseTime(ct));
         var basis = await CurrentAcceptanceBasis(s, target, ct);
-        var cut = await ProtectAcceptance(s, target, new(root, version, key, basis.First.IfMatch, basis.Request),
+        var renewal = body.MappingRenewalId ?? basis.Request.MappingRenewalId;
+        if (renewal != null) await ScopedAction(s, seal.State, "customer.decide", ct);
+        s.Validation.Preview = new(until, body.MappingRenewalId, basis.Request.MappingRenewalId);
+        if (refusal != null)
+        {
+            // 预读时的审批人异常不能越过经办人的文档、客户证据、受理与伙伴读门。
+            await DisclosePartner(s, basis.Use, ct, audit: true);
+            if (body.ExpectedPlanId is Guid id && (await IntentStore().Read(root, ct))?.Previews.Any(p =>
+                p.PlanId == id && p.IntentId == body.OrderIntentId && p.Sales?.Subject.Actor == actor) != true) throw Missing();
+            await s.Validation.Validate(actor, ct);
+            refusal.Throw();
+        }
+        var request = basis.Request with { MappingRenewalId = renewal };
+        var cut = await ProtectAcceptance(s, target, new(root, version, key, basis.First.IfMatch, request),
             voters ?? throw BpUseScopeGate.LockUnproven(), null, basis.Plan, basis.Use, false, false, ct, basis.Amendment);
         var fact = basis.Amendment?.Fact ?? basis.First.Fact;
         var inventory = await Impacts(s).HoldCurrent(s.Store, basis.First, ct, fact, basis.Request.Evidence)
@@ -213,6 +231,13 @@ public sealed partial class FormalQuoteOwnerV1
             new("ORIGIN", basis.Use.Origin.Digest, basis.Use.Origin.Version, Digest(basis.Use.Origin)),
             new("ACCEPTANCE", fact.Digest, fact.Revision, proof)
         };
+        if (s.Validation.Mapping is { RenewalId: { } renewal } mapping)
+        {
+            if (mapping.References is not [.., { Owner: BusinessPartnerWorkspaceV1.DirectoryOwner,
+                    Purpose: "ACCOUNT_MAPPING_RENEWAL", Version: "1" } selected] ||
+                selected.Id != renewal.ToString("D") || !Hash(selected.Digest)) throw OriginalUnavailable();
+            sources.Add(new("MAPPING_RENEWAL", selected.Id, 1, selected.Digest));
+        }
         foreach (var line in version.Body.Lines.OrderBy(l => l.LineId))
             if (line.Estimate is { } estimate)
                 sources.Add(new($"EST/{line.LineId:D}", estimate.SourceSetDigest, estimate.ControlRevision,
@@ -231,6 +256,9 @@ public sealed partial class FormalQuoteOwnerV1
             throw Invalid("QUOTE_PREVIEW_FACT_CHANGED", 412);
         if (prior.Plan.Vector.AllocationSetRevision != setRevision)
             throw Invalid("QUOTE_PREVIEW_ALLOCATION_CHANGED", 412);
+        if (before.Sources.SingleOrDefault(x => x.Scope == "MAPPING_RENEWAL") !=
+            current.Sources.SingleOrDefault(x => x.Scope == "MAPPING_RENEWAL"))
+            throw Invalid("QUOTE_PREVIEW_RENEWAL_CHANGED", 412);
         if (before.IamDigest != current.IamDigest) throw Invalid("QUOTE_PREVIEW_AUTHORITY_CHANGED", 412);
         if (before.PolicyDigest != current.PolicyDigest || !before.ReviewHeads.SequenceEqual(current.ReviewHeads))
             throw Invalid("QUOTE_PREVIEW_APPROVAL_CHANGED", 412);
