@@ -1,25 +1,12 @@
 using System.Text.RegularExpressions;
-using CP6.Core.EFDbContext;
-using CP6.Core.Migrations;
 using CP6.Core.Persistence;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
-using Microsoft.EntityFrameworkCore.Migrations;
-using Microsoft.EntityFrameworkCore.Migrations.Operations;
 
 namespace CP6.Tests.Persistence;
 
 public sealed class OrderModelIndexRepairTests
 {
-    private const string OriginalLastMigration = "20260916130000_RetireLegacyCrmModel";
-    private const string RepairMigration = "20261002175000_RestoreMissingOrderModelIndexes";
-    private static readonly Lazy<string> CompleteChain = new(() => GenerateScript());
-    private static readonly Lazy<string> OriginalChain = new(() => GenerateScript(OriginalLastMigration));
-    private static readonly Lazy<IModel> FrozenModel = new(() => new CP6ContextModelSnapshot().Model);
-
-    // The unchanged d6074aaa snapshot is the definition oracle, independently
-    // checked against these 21 native-catalog omissions from Issue #139.
     public static TheoryData<string, string, string[]> MissingIndexes => new()
     {
         { "T_Order", "IX_T_Order_OrderType_IsDeleted", ["OrderType", "IsDeleted"] },
@@ -47,36 +34,16 @@ public sealed class OrderModelIndexRepairTests
 
     [Theory]
     [MemberData(nameof(MissingIndexes))]
-    public void Complete_sql_chain_installs_each_frozen_nonunique_query_index(string table, string name, string[] columns)
+    public void Postgre_sql_snapshot_retains_each_nonunique_query_index(string table, string name, string[] columns)
     {
-        AssertFrozenDefinition(table, name, columns);
-        var expected = $"CREATE NONCLUSTERED INDEX [{name}] ON [dbo].[{table}] ({string.Join(", ", columns.Select(column => $"[{column}] ASC"))})";
-        Assert.Contains(expected, Regex.Replace(CompleteChain.Value, @"\s+", " "), StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void Original_136_chain_does_not_install_any_of_the_21_omissions()
-    {
-        using var context = Context();
-        var migrations = context.GetService<IMigrationsAssembly>().Migrations;
-        Assert.Equal(136, migrations.Keys.Count(id => string.CompareOrdinal(id, OriginalLastMigration) <= 0));
-        foreach (var row in MissingIndexes)
-        {
-            var name = (string)row[1];
-            Assert.DoesNotMatch($@"CREATE\s+(?:NONCLUSTERED\s+)?INDEX\s+\[{Regex.Escape(name)}\]", OriginalChain.Value);
-        }
-    }
-
-    [Fact]
-    public void Forward_repair_is_discovered_and_contains_only_21_transactional_sql_operations()
-    {
-        using var context = Context();
-        var assembly = context.GetService<IMigrationsAssembly>();
-        Assert.Contains(RepairMigration, assembly.Migrations.Keys);
-        var migration = assembly.CreateMigration(assembly.Migrations[RepairMigration], "Microsoft.EntityFrameworkCore.SqlServer");
-        Assert.Equal(21, migration.UpOperations.Count);
-        Assert.All(migration.UpOperations, operation => Assert.False(Assert.IsType<SqlOperation>(operation).SuppressTransaction));
-        Assert.DoesNotContain("CREATE UNIQUE", CompleteChain.Value[(CompleteChain.Value.IndexOf("DECLARE @cp6_object_id", StringComparison.Ordinal))..], StringComparison.OrdinalIgnoreCase);
+        var entity = Assert.Single(PostgreSqlCoreSnapshot.Model.GetEntityTypes(), entity => entity.GetTableName() == table);
+        var index = Assert.Single(entity.GetIndexes(), index =>
+            index.FindAnnotation(PostgreSqlModelConfiguration.OriginalNameAnnotation)?.Value as string == name);
+        Assert.False(index.IsUnique);
+        Assert.Null(index.GetFilter());
+        Assert.True(index.IsDescending is null || index.IsDescending.All(descending => !descending));
+        var store = StoreObjectIdentifier.Table(table, entity.GetSchema());
+        Assert.Equal(columns, index.Properties.Select(property => property.GetColumnName(store)));
     }
 
     [Fact]
@@ -95,37 +62,4 @@ public sealed class OrderModelIndexRepairTests
         Assert.DoesNotContain(statements, sql => sql.Contains("IX_T_Order_WebOrderNo", StringComparison.Ordinal));
         Assert.DoesNotContain(statements, sql => sql.Contains("UX_OrderDetail_OrderProduct", StringComparison.Ordinal));
     }
-
-    [Fact]
-    public void Repair_rejects_other_providers_before_creating_operations_and_rejects_down()
-    {
-        using var context = Context();
-        var assembly = context.GetService<IMigrationsAssembly>();
-        var type = assembly.Migrations[RepairMigration];
-        var wrongProvider = assembly.CreateMigration(type, "Npgsql.EntityFrameworkCore.PostgreSQL");
-        Assert.Throws<NotSupportedException>(() => wrongProvider.UpOperations);
-        var sqlServer = assembly.CreateMigration(type, "Microsoft.EntityFrameworkCore.SqlServer");
-        Assert.Throws<NotSupportedException>(() => sqlServer.DownOperations);
-    }
-
-    private static void AssertFrozenDefinition(string table, string name, string[] columns)
-    {
-        var entity = Assert.Single(FrozenModel.Value.GetEntityTypes(), entity => entity.GetTableName() == table);
-        var index = Assert.Single(entity.GetIndexes(), index => index.GetDatabaseName() == name);
-        Assert.False(index.IsUnique);
-        Assert.Null(index.GetFilter());
-        Assert.Null(index.FindAnnotation("SqlServer:Include"));
-        Assert.True(index.IsDescending is null || index.IsDescending.All(descending => !descending));
-        var store = StoreObjectIdentifier.Table(table, entity.GetSchema());
-        Assert.Equal(columns, index.Properties.Select(property => property.GetColumnName(store)));
-    }
-
-    private static string GenerateScript(string? target = null)
-    {
-        using var context = Context();
-        return context.GetService<IMigrator>().GenerateScript(toMigration: target);
-    }
-
-    private static CP6Context Context() => new(new DbContextOptionsBuilder<CP6Context>()
-        .UseSqlServer("Server=database.cp6.test;Database=fixture;Integrated Security=True;MultipleActiveResultSets=False").Options);
 }

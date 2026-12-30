@@ -140,7 +140,8 @@ sealed partial class IdentitySqlFixture
 
         await using var core = Create(Guid.NewGuid(), enabled: false);
         var coreAvailable = core.Database.GetMigrations().ToArray();
-        Require(coreAvailable.Length == (database.Provider == DatabaseProvider.PostgreSql ? 1 : 140), "C02_CURRENT_CORE_MIGRATION_CHAIN_REQUIRED");
+        Require(database.Provider == DatabaseProvider.PostgreSql ? coreAvailable.Length > 0 : coreAvailable.Length == 140,
+            "C02_CURRENT_CORE_MIGRATION_CHAIN_REQUIRED");
         if (database.Provider == DatabaseProvider.PostgreSql)
             Require(coreAvailable[0] == "20261002161715_PostgreSqlCoreBaselineV1", "C02_CURRENT_PG_CORE_BASELINE_REQUIRED");
         await MigrateKnownPrefixAsync(core, coreAvailable);

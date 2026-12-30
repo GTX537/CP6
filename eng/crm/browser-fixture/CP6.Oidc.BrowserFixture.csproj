@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../CP6.WebApi/CP6.WebApi.csproj" />
+    <Compile Include="../../../CP6.Oidc.IntegrationTests/LegacyOidcTestSchema.cs" Link="LegacyOidcTestSchema.cs" />
   </ItemGroup>
 </Project>

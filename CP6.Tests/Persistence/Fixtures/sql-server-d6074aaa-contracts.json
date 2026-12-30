@@ -1,28 +1,28 @@
 {
   "BaseSha": "d6074aaad3098b61adaeda902b92bf24b3eb0c04",
-  "Source": "git show of the four immutable pre-WP2 SQL snapshots; namespace only renamed for offline compilation",
+  "Source": "四份快照均来自 BaseSha 对应的 Git 对象。离线生成时仅更改命名空间，测试只读取本文件内嵌的合同。",
   "Snapshots": [
     {
       "Context": "Core",
-      "Path": "CP6.Core/Migrations/CP6ContextModelSnapshot.cs",
+      "GitObject": "d6074aaad3098b61adaeda902b92bf24b3eb0c04:CP6.Core/Migrations/CP6ContextModelSnapshot.cs",
       "GitBlob": "21ed77b4056ee44b4f44e61de13d5d34774d6934",
       "GeneratorSourceSha256": "DEF57A83810BB4BF58985FF8C3BC533156CAA6EA52B9BE1F89A0045829431B54"
     },
     {
       "Context": "Space",
-      "Path": "CP6.Space.Infrastructure/Migrations/SpaceContextModelSnapshot.cs",
+      "GitObject": "d6074aaad3098b61adaeda902b92bf24b3eb0c04:CP6.Space.Infrastructure/Migrations/SpaceContextModelSnapshot.cs",
       "GitBlob": "2d0fe5a3a66be15162a8289d416d606ce3c848ca",
       "GeneratorSourceSha256": "F2FF11778B24C2245BB8BCCF2A5B24D4062F6638704975EEC90107761F242910"
     },
     {
       "Context": "IdentityPriority",
-      "Path": "CP6.Core/Migrations/IdentityPriority/IdentityMessagingContextModelSnapshot.cs",
+      "GitObject": "d6074aaad3098b61adaeda902b92bf24b3eb0c04:CP6.Core/Migrations/IdentityPriority/IdentityMessagingContextModelSnapshot.cs",
       "GitBlob": "c484b62e30c55543f824373733d604fc0cd7d8a6",
       "GeneratorSourceSha256": "E5EB3E7635E786D3375ED8D008E481566480092AD3618B3B9FD8F3FD1305C9D1"
     },
     {
       "Context": "ErpIntegration",
-      "Path": "CP6.Core/Migrations/ErpIntegration/ErpIntegrationContextModelSnapshot.cs",
+      "GitObject": "d6074aaad3098b61adaeda902b92bf24b3eb0c04:CP6.Core/Migrations/ErpIntegration/ErpIntegrationContextModelSnapshot.cs",
       "GitBlob": "13a9c701d3cc11ed4e8197c9d102d9d2b5dbbae0",
       "GeneratorSourceSha256": "7868EB6CD7110350B31831584CA3023CFD4007E55F5A4D77B0C1F2612C440DDB"
     }

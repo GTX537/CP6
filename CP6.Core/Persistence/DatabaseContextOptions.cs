@@ -22,7 +22,7 @@ public static class DatabaseContextOptions
                 sql => ConfigureMigrations(sql, migrationsAssembly, migrationsHistoryTable, migrationsHistorySchema)),
             DatabaseProvider.PostgreSql => ConfigurePostgreSql(builder.UseNpgsql(validatedConnection.ConnectionString,
                 pg => ConfigureMigrations(pg, migrationsAssembly, migrationsHistoryTable, migrationsHistorySchema))),
-            _ => throw new InvalidOperationException("Database:Provider must be SqlServer or PostgreSql.")
+            _ => throw new InvalidOperationException(DatabaseOptions.InvalidProviderMessage)
         };
     }
 
@@ -39,7 +39,7 @@ public static class DatabaseContextOptions
                 sql => ConfigureMigrations(sql, migrationsAssembly, migrationsHistoryTable, migrationsHistorySchema)),
             DatabaseProvider.PostgreSql => ConfigurePostgreSql(builder.UseNpgsql(connection, contextOwnsConnection: false,
                 pg => ConfigureMigrations(pg, migrationsAssembly, migrationsHistoryTable, migrationsHistorySchema))),
-            _ => throw new InvalidOperationException("Database:Provider must be SqlServer or PostgreSql.")
+            _ => throw new InvalidOperationException(DatabaseOptions.InvalidProviderMessage)
         };
     }
 

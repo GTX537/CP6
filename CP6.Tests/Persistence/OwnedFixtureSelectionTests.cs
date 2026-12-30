@@ -31,6 +31,31 @@ public sealed class OwnedFixtureSelectionTests
     }
 
     [Fact]
+    public async Task Wms_ignores_legacy_sql_selection()
+    {
+        using var environment = new SelectionEnvironment(null);
+        Environment.SetEnvironmentVariable("CP6_TEST_SQLSERVER", "unused");
+        Assert.NotNull(new WmsProductionFactAttribute().Skip);
+        var fixture = new WmsProductionSqlFixture();
+        await fixture.InitializeAsync();
+        Assert.Empty(fixture.ConnectionString);
+    }
+
+    [Theory]
+    [InlineData("SqlServer", "WMS_REQUIRED_DATABASE_PROVIDER_INVALID")]
+    [InlineData("PostgreSql", "WMS_REQUIRED_DATABASE_CONNECTION_MISSING")]
+    public async Task Wms_explicit_selection_never_skips_or_falls_back(string provider, string expected)
+    {
+        using var environment = new SelectionEnvironment(null);
+        Environment.SetEnvironmentVariable(WmsProductionFactAttribute.ProviderVariable, provider);
+        Assert.Null(new WmsProductionFactAttribute().Skip);
+        var fixture = new WmsProductionSqlFixture();
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.InitializeAsync());
+        Assert.Equal(expected, error.Message);
+        Assert.Empty(fixture.ConnectionString);
+    }
+
+    [Fact]
     public async Task Wms_role_without_wms_aliases_rejects_selection_instead_of_taking_legacy_sql()
     {
         using var environment = new SelectionEnvironment("corewms");

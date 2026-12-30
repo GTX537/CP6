@@ -20,7 +20,9 @@ cp6-release]` runner 上运行。
 
 1. 执行 `scripts/test-r2-source-gate.ps1`，包含 .NET/Web/客户端/部署契约、
    依赖漏洞和 EF 模型检查。
-2. 对 SQL Server 2022 执行 `WmsProductionSqlServerTests`。
+2. 在 PostgreSQL 18.7 隔离库执行 `WmsProductionSqlServerTests`。保留原类名和
+   `sql-integration` 作业名。8 条仓库用例和同类的 17 条事务回归必须逐项通过。
+   空报告、漏项、重复、跳过或失败均阻止上传 `sql-evidence`。
 3. 构建并推送 API/Web OCI 镜像，生成 provenance、SBOM 和漏洞报告；存在
    High/Critical 漏洞时失败。
 4. Windows runner 调用 `CP6.Desktop/scripts/publish-msix.ps1` 和
@@ -43,7 +45,8 @@ Main 的 PostgreSQL 本地兼容源审查使用以下两份采用资料。资料
 - `ReleaseVersion`、40 位 `GitSha`、`GeneratedAtUtc`；
 - MSIX、AppInstaller、APK 的文件名、字节数、SHA-256、签名身份和 HTTPS 地址；
 - API/Web 镜像 repository 与不可变 `sha256` digest；
-- SBOM、漏洞报告、源码门禁报告和 SQL Server 集成报告的 SHA-256；
+- SBOM、漏洞报告、源码门禁报告和 PostgreSQL 集成报告
+  `evidence/sql/wms-sql.trx`（`SqlIntegrationReport`）的 SHA-256；
 - 最新 EF 迁移、初始化制品 SHA-256 和 `ForwardOnly=true`；
 - `ExecutionSpec` 的仓库路径、Spec SHA-256、冻结快照 URI/SHA-256、变更工单
   和批准时间；

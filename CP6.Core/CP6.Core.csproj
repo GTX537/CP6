@@ -39,10 +39,6 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
-  <ItemGroup Condition="'$(Cp6PostgreSqlDevelopment)' == 'true'">
-    <Compile Remove="Migrations/**/*.cs" />
-  </ItemGroup>
-
   <ItemGroup>
     <Content Include="../contracts/events/platform/**/*" Link="contracts/events/platform/%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

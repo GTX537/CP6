@@ -6,6 +6,14 @@ namespace CP6.Tests.Sys;
 public class ProductionConfigurationValidatorTests
 {
     [Fact]
+    public void GetErrors_rejects_retired_provider()
+    {
+        var configuration = BuildConfiguration(new Dictionary<string, string?> { ["Database:Provider"] = "SqlServer" });
+        var errors = ProductionConfigurationValidator.GetErrors(configuration);
+        Assert.Contains(errors, error => error.Contains("SqlServer 已停用", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void GetErrors_AcceptsCompleteProductionConfiguration()
     {
         var configuration = BuildConfiguration();
@@ -175,7 +183,7 @@ public class ProductionConfigurationValidatorTests
         {
             ["AllowedHosts"] = "api.cp6.example",
             ["ConnectionStrings:DefaultConnection"] =
-                "Server=sql.cp6.internal;Database=CP6;User ID=cp6;Password=a-strong-db-password;Encrypt=True;TrustServerCertificate=False",
+                "Host=db.cp6.example;Database=fixture;SSL Mode=VerifyFull",
             ["ConnectionStrings:Redis"] =
                 "cache.cp6.internal:6380,ssl=True,password=a-strong-cache-password",
             ["RabbitMQ:HostName"] = "rabbitmq.cp6.internal",

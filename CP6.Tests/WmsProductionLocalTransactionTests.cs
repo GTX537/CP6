@@ -2,11 +2,14 @@ using System.Data.Common;
 using System.Text.Json;
 using System.Transactions;
 using CP6.Core.EFDbContext;
+using CP6.Core.Services.Erp;
+using CP6.Core.Services.Platform;
+using CP6.Core.Services.Sys;
 using CP6.Core.Services.Wms;
 using CP6.Entity.DomainModels.Erp;
 using CP6.Entity.DomainModels.Wms;
 using CP6.Tests.Infra;
-using Microsoft.Data.SqlClient;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Npgsql;
@@ -15,6 +18,8 @@ namespace CP6.Tests;
 
 public sealed partial class WmsProductionSqlServerTests
 {
+    private readonly Guid _transactionActor = Guid.NewGuid();
+
     [WmsProductionFact]
     public async Task Bug163_LpnCreate_UsesOneLocalTransactionAndReplaysOnce()
     {
@@ -212,7 +217,7 @@ public sealed partial class WmsProductionSqlServerTests
         await using var db = fixture.Create(tenant, trace);
         var job = await db.LabelJobs.SingleAsync();
         var request = Bug163LabelCommand(Bug163RowVersion(job.RowVersion));
-        var service = new LabelJobService(db);
+        var service = NewLabelService(db);
         Task<LabelJobDto> Execute() => claim
             ? service.ClaimAsync(job.JobNo, request, "operator")
             : service.CompleteAsync(job.JobNo, request, success, "operator");
@@ -233,13 +238,14 @@ public sealed partial class WmsProductionSqlServerTests
     {
         var tenant = await SeedBug163Async(tree: command != "create");
         var baseline = await Bug163StateAsync(tenant);
-        var fault = new AfterWmsBusinessSave(() => throw new WmsBusinessSaveFailure());
+        var injected = new WmsBusinessSaveFailure();
+        var fault = new AfterWmsBusinessSave(() => throw injected);
         await using (var db = fixture.Create(tenant, fault))
         {
             var service = NewLpn(db);
             var source = command == "create" ? null : await service.GetOneAsync(command == "merge" ? "OTHER" : "ROOT");
             var version = source?.RowVersion ?? string.Empty;
-            await Assert.ThrowsAsync<WmsBusinessSaveFailure>(async () =>
+            var failure = await Assert.ThrowsAsync<OrderPriceCorrectionException>(async () =>
             {
                 _ = command switch
                 {
@@ -254,6 +260,10 @@ public sealed partial class WmsProductionSqlServerTests
                     _ => throw new ArgumentOutOfRangeException(nameof(command))
                 };
             });
+            // PostgreSQL Owner 在确认回滚后包装未知异常。必须是本次业务写入后的原故障。
+            Assert.Equal(503, failure.Status);
+            Assert.Equal("AUTHORITY_FENCE_UNAVAILABLE", failure.Message);
+            Assert.Same(injected, failure.InnerException);
             Assert.Equal(1, fault.BusinessSaves);
             Assert.Null(db.Database.CurrentTransaction);
         }
@@ -269,7 +279,7 @@ public sealed partial class WmsProductionSqlServerTests
         {
             var row = await db.LabelJobs.SingleAsync();
             var request = Bug163LabelCommand(Bug163RowVersion(row.RowVersion));
-            var service = new LabelJobService(db);
+            var service = NewLabelService(db);
             await Assert.ThrowsAsync<WmsBusinessSaveFailure>(() => claim
                 ? service.ClaimAsync(row.JobNo, request, "operator")
                 : service.CompleteAsync(row.JobNo, request, true, "operator"));
@@ -315,6 +325,7 @@ public sealed partial class WmsProductionSqlServerTests
                 AttemptCount = labelStatus == LabelJobStatus.Printing ? 2 : 0 });
         }
         await db.SaveChangesAsync();
+        await SeedAuthorityAsync(db, tenant, _transactionActor, labels: labelStatus != null);
         return tenant;
     }
 
@@ -339,8 +350,27 @@ public sealed partial class WmsProductionSqlServerTests
         });
     }
 
-    private static LpnService NewLpn(CP6Context db)
-        => new(db, new StockMovementService(db, new WmsSequenceService(db)));
+    private LpnService NewLpn(CP6Context db)
+    {
+        var owner = WarehouseOwner(db, _transactionActor);
+        return new(db, new StockMovementService(db, new WmsSequenceService(db), owner: owner), owner);
+    }
+
+    private LabelJobService NewLabelService(CP6Context db)
+    {
+        var permissions = new LabelPermissions(db, _transactionActor);
+        var administration = new IamAdministrationV1(db, permissions, new EphemeralDataProtectionProvider());
+        var session = new TenantManagementSessionV1(_ => Task.FromResult(_transactionActor), _ => Task.CompletedTask);
+        return new LabelJobService(db, administration, session);
+    }
+
+    private sealed class LabelPermissions(CP6Context db, Guid actor) : ICurrentPermissionContext
+    {
+        public Task<UserPermissionContext> GetAsync() => PrewarmAsync(actor);
+        public Task<UserPermissionContext> PrewarmAsync(Guid id) => PostgreSqlPermissionReader.ReadAsync(db, id, default);
+        public void Invalidate(Guid userId) { }
+        public void InvalidateByRole(int roleId) { }
+    }
 
     private static LabelJobCommand Bug163LabelCommand(string version)
         => new() { OperationId = Guid.NewGuid(), RowVersion = version, DeviceId = "bug163-printer", ResultMessage = "printed" };
@@ -352,9 +382,9 @@ public sealed partial class WmsProductionSqlServerTests
         return Convert.ToBase64String(bytes);
     }
 
-    private static async Task ClaimAndCompleteBug163LabelAsync(CP6Context db)
+    private async Task ClaimAndCompleteBug163LabelAsync(CP6Context db)
     {
-        var service = new LabelJobService(db);
+        var service = NewLabelService(db);
         var job = await db.LabelJobs.SingleAsync();
         var claimed = await service.ClaimAsync(job.JobNo, Bug163LabelCommand(Bug163RowVersion(job.RowVersion)), "operator");
         var completed = await service.CompleteAsync(job.JobNo, Bug163LabelCommand(claimed.RowVersion), true, "operator");
@@ -388,12 +418,7 @@ public sealed partial class WmsProductionSqlServerTests
 
         private void Record(DbCommand command, CommandEventData eventData)
         {
-            var physical = command.Connection switch
-            {
-                SqlConnection sql => sql.ClientConnectionId.ToString("N"),
-                NpgsqlConnection pg => pg.ProcessID.ToString(),
-                _ => "unknown"
-            };
+            var physical = Assert.IsType<NpgsqlConnection>(command.Connection).ProcessID.ToString();
             var ambient = Transaction.Current is not null;
             var local = eventData.Context?.Database.CurrentTransaction is not null;
             _ambientObserved |= ambient;

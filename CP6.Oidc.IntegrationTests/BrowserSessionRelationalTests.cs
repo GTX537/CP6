@@ -4,6 +4,7 @@ using CP6.Core.Persistence;
 using CP6.Core.Services.Common;
 using CP6.Core.Services.Sys;
 using CP6.Entity.DomainModels.Sys;
+using CP6.Tests.Platform;
 using CP6.WebApi.Services;
 using Dapper;
 using Microsoft.Data.SqlClient;
@@ -32,7 +33,16 @@ public sealed partial class GrantStoreRelationalTests
             await fixture.CreateStore().RevokeSourceFamilyAsync(grant);
             pause.Release.TrySetResult();
             var error = Assert.IsType<InvalidOperationException>(await Record.ExceptionAsync(async () => { await rotation; }));
-            Assert.Equal("E-SEC-007", error.Message);
+            if (fixture.IsPostgreSql)
+            {
+                // 登出触发器先撤销原认证记录，轮换必须要求重新认证。
+                Assert.Equal("REAUTH_REQUIRED", error.Message);
+                var receipt = await new AuthenticationInteractionStoreV1(context)
+                    .ReadSessionByRefreshAsync(CrmOidcCrypto.Hash(logins.Original));
+                Assert.NotNull(receipt);
+                Assert.True(receipt.Rejected);
+            }
+            else Assert.Equal("E-SEC-007", error.Message);
         }
         finally
         {
@@ -146,7 +156,8 @@ public sealed partial class GrantStoreRelationalTests
             var winner = Assert.Single(results, x => x.Error is null);
             Assert.False(string.IsNullOrEmpty(winner.Token));
             var loser = Assert.Single(results, x => x.Error is not null);
-            Assert.Equal("E-SEC-008", Assert.IsType<InvalidOperationException>(loser.Error).Message);
+            Assert.Equal(fixture.IsPostgreSql ? "E-SEC-007" : "E-SEC-008",
+                Assert.IsType<InvalidOperationException>(loser.Error).Message);
         }
         finally
         {
@@ -158,7 +169,20 @@ public sealed partial class GrantStoreRelationalTests
         var root = await check.Sys_RefreshTokens.IgnoreQueryFilters().SingleAsync(x => x.TokenHash == originalHash);
         Assert.Equal(2, await check.Sys_RefreshTokens.IgnoreQueryFilters().CountAsync(x => x.BrowserSessionId == root.BrowserSessionId));
         Assert.NotNull(root.ReplacedByTokenHash);
-        // Existing reuse handling intentionally revokes even the winner's successor and other user sessions.
+        if (fixture.IsPostgreSql)
+        {
+            // 两次读取均发生在提交前。并发失败方应保留胜者和另外两个会话。
+            var active = await check.Sys_RefreshTokens.IgnoreQueryFilters()
+                .Where(x => x.UserId == logins.User.Id && x.RevokedAt == null).Select(x => x.TokenHash).ToArrayAsync();
+            Assert.Equal(new[] { root.ReplacedByTokenHash, CrmOidcCrypto.Hash(logins.OtherBrowser),
+                CrmOidcCrypto.Hash(logins.Native) }.Order(), active.Order());
+            // 提交后再次使用原值才是重用，仍须撤销全部会话。
+            var tenant = new TenantContext();
+            await using var retry = fixture.CreateContext(tenant);
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                CreateRefresh(retry, tenant).RotateAsync(logins.Original, null, null));
+            Assert.Equal("E-SEC-008", error.Message);
+        }
         Assert.Equal(0, await check.Sys_RefreshTokens.IgnoreQueryFilters().CountAsync(x => x.UserId == logins.User.Id && x.RevokedAt == null));
     }
 
@@ -225,9 +249,26 @@ public sealed partial class GrantStoreRelationalTests
             Id = Guid.NewGuid(), TenantId = tenant.CurrentTenantId,
             UserName = "browser-" + Guid.NewGuid().ToString("N"), Password = "original-hash"
         };
+        if (fixture.IsPostgreSql)
+        {
+            context.Sys_Tenants.Add(new Sys_Tenant
+            {
+                Id = user.TenantId, TenantCode = "oidc_" + user.TenantId.ToString("N"), TenantName = "OIDC"
+            });
+            user.Enable = true;
+            user.Password = new BCryptPasswordHasher(4).Hash(AuthenticationFixtureSessionV1.Password);
+        }
         context.Sys_Users.Add(user);
         await context.SaveChangesAsync();
         var refresh = CreateRefresh(context, tenant);
+        if (fixture.IsPostgreSql)
+        {
+            context.ChangeTracker.Clear();
+            return new(user, await AuthenticationFixtureSessionV1.IssueAsync(context, refresh, user),
+                await AuthenticationFixtureSessionV1.IssueAsync(context, refresh, user),
+                await AuthenticationFixtureSessionV1.IssueAsync(context, refresh, user,
+                    new RefreshTokenClientContext("Windows", user.Id.ToString("D"), "1.0.0")));
+        }
         return new(user, await refresh.IssueAsync(user, null, null), await refresh.IssueAsync(user, null, null),
             await refresh.IssueAsync(user, null, null, new RefreshTokenClientContext("Windows", "unrelated-device", "1")));
     }
@@ -307,8 +348,10 @@ public sealed partial class GrantStoreRelationalTests
         public override async ValueTask<DbDataReader> ReaderExecutedAsync(DbCommand command, CommandExecutedEventData eventData,
             DbDataReader result, CancellationToken cancellationToken = default)
         {
+            // PostgreSQL 在读取账户前已持有完成锁，需在首次读取原刷新记录后同步两个请求。
             if (!afterUpdate && (command.CommandText.Contains("FROM [Sys_Users]", StringComparison.Ordinal)
-                || command.CommandText.Contains("FROM \"Sys_Users\"", StringComparison.Ordinal)))
+                || command.CommandText.Contains("FROM \"Sys_RefreshTokens\"", StringComparison.Ordinal)
+                || command.CommandText.Contains("FROM public.\"Sys_RefreshTokens\"", StringComparison.Ordinal)))
                 await PauseAsync(command, cancellationToken);
             return result;
         }

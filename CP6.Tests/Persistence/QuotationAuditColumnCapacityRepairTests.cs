@@ -1,26 +1,15 @@
 using System.ComponentModel.DataAnnotations;
 using System.Reflection;
 using System.Text.RegularExpressions;
-using CP6.Core.EFDbContext;
-using CP6.Core.Migrations;
 using CP6.Core.Persistence;
 using CP6.Entity.DomainModels.Erp;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
-using Microsoft.EntityFrameworkCore.Migrations;
-using Microsoft.EntityFrameworkCore.Migrations.Operations;
 
 namespace CP6.Tests.Persistence;
 
 public sealed class QuotationAuditColumnCapacityRepairTests
 {
-    private const string OriginalLastMigration = "20260916130000_RetireLegacyCrmModel";
-    private const string RepairMigration = "20261002193500_RestoreQuotationAuditColumnCapacity";
-    private static readonly Lazy<string> CompleteChain = new(() => GenerateScript());
-    private static readonly Lazy<string> OriginalChain = new(() => GenerateScript(OriginalLastMigration));
-    private static readonly Lazy<IModel> FrozenModel = new(() => new CP6ContextModelSnapshot().Model);
-
     public static TheoryData<string, string> AuditColumns => new()
     {
         { "T_Quotation", "Creator" }, { "T_Quotation", "Modifier" },
@@ -32,17 +21,17 @@ public sealed class QuotationAuditColumnCapacityRepairTests
     [MemberData(nameof(AuditColumns))]
     public void Frozen_model_and_inherited_attribute_require_nullable_unicode_100(string table, string column)
     {
-        var entity = Assert.Single(FrozenModel.Value.GetEntityTypes(), entity => entity.GetTableName() == table);
+        var entity = Assert.Single(PostgreSqlCoreSnapshot.Model.GetEntityTypes(), entity => entity.GetTableName() == table);
         var property = entity.FindProperty(column)!;
-        Assert.Equal("dbo", entity.GetSchema() ?? "dbo");
+        Assert.Equal("public", entity.GetSchema() ?? "public");
         Assert.Equal(typeof(string), property.ClrType);
         Assert.True(property.IsNullable);
         Assert.Equal(100, property.GetMaxLength());
-        Assert.Equal("nvarchar(100)", property.GetColumnType());
+        Assert.Equal("bpchar", property.GetColumnType());
         Assert.Equal(column, property.GetColumnName(StoreObjectIdentifier.Table(table, entity.GetSchema())));
         Assert.False(property.IsConcurrencyToken);
         Assert.Equal(ValueGenerated.Never, property.ValueGenerated);
-        // Snapshot entities are name-based property bags; reflect the actual domain CLR type.
+        // 快照使用按名称映射的属性包，另从实际领域类型核对继承的长度约束。
         var clrType = table switch
         {
             "T_Quotation" => typeof(Quotation),
@@ -55,25 +44,6 @@ public sealed class QuotationAuditColumnCapacityRepairTests
         var annotation = member.GetCustomAttribute<MaxLengthAttribute>();
         Assert.NotNull(annotation);
         Assert.Equal(100, annotation.Length);
-    }
-
-    [Theory]
-    [MemberData(nameof(AuditColumns))]
-    public void Complete_chain_restores_each_capacity_while_preserving_native_collation(string table, string column)
-        => Assert.Contains($"ALTER TABLE [dbo].[{table}] ALTER COLUMN [{column}] nvarchar(100) COLLATE ",
-            CompleteChain.Value, StringComparison.Ordinal);
-
-    [Fact]
-    public void Legacy_136_chain_preserves_the_historical_rebuild_and_has_no_capacity_repair()
-    {
-        using var context = Context();
-        Assert.Equal(136, context.GetService<IMigrationsAssembly>().Migrations.Keys.Count(id => string.CompareOrdinal(id, OriginalLastMigration) <= 0));
-        foreach (var table in new[] { "T_Quotation", "T_QuotationCalc", "T_QuotationDetail" })
-        {
-            Assert.Matches($@"CREATE TABLE \[{table}\] \([\s\S]*?\[Creator\] nvarchar\(max\) NULL,[\s\S]*?\[Modifier\] nvarchar\(max\) NULL", OriginalChain.Value);
-            foreach (var column in new[] { "Creator", "Modifier" })
-                Assert.DoesNotContain($"ALTER TABLE [dbo].[{table}] ALTER COLUMN [{column}] nvarchar(100) COLLATE ", OriginalChain.Value, StringComparison.Ordinal);
-        }
     }
 
     [Fact]
@@ -136,35 +106,4 @@ public sealed class QuotationAuditColumnCapacityRepairTests
             Assert.DoesNotContain("__EFMigrationsHistory", sql, StringComparison.Ordinal);
         }
     }
-
-    [Fact]
-    public void Forward_repair_contains_only_six_separate_default_transaction_sql_operations()
-    {
-        using var context = Context();
-        var assembly = context.GetService<IMigrationsAssembly>();
-        Assert.Contains(RepairMigration, assembly.Migrations.Keys);
-        var migration = assembly.CreateMigration(assembly.Migrations[RepairMigration], "Microsoft.EntityFrameworkCore.SqlServer");
-        Assert.Equal(6, migration.UpOperations.Count);
-        Assert.All(migration.UpOperations, operation => Assert.False(Assert.IsType<SqlOperation>(operation).SuppressTransaction));
-        Assert.Equal(QuotationAuditColumnCapacityRepairSql.CreateStatements(), migration.UpOperations.Cast<SqlOperation>().Select(operation => operation.Sql));
-    }
-
-    [Fact]
-    public void Repair_rejects_non_sql_providers_and_is_forward_only()
-    {
-        using var context = Context();
-        var assembly = context.GetService<IMigrationsAssembly>();
-        var type = assembly.Migrations[RepairMigration];
-        Assert.Throws<NotSupportedException>(() => assembly.CreateMigration(type, "Npgsql.EntityFrameworkCore.PostgreSQL").UpOperations);
-        Assert.Throws<NotSupportedException>(() => assembly.CreateMigration(type, "Microsoft.EntityFrameworkCore.SqlServer").DownOperations);
-    }
-
-    private static string GenerateScript(string? target = null)
-    {
-        using var context = Context();
-        return context.GetService<IMigrator>().GenerateScript(toMigration: target);
-    }
-
-    private static CP6Context Context() => new(new DbContextOptionsBuilder<CP6Context>()
-        .UseSqlServer("Server=database.cp6.test;Database=fixture;Integrated Security=True;MultipleActiveResultSets=False").Options);
 }

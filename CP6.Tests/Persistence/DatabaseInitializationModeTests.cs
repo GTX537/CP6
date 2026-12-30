@@ -9,8 +9,12 @@ public sealed class DatabaseInitializationModeTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void SqlServerSupportsApplicationAndOneShotInitialization(bool initializeOnly)
-        => DatabaseRuntimeSupport.EnsureSupported(Options("SqlServer"), initializeOnly);
+    public void SqlServerIsRetiredForApplicationAndOneShotInitialization(bool initializeOnly)
+    {
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            DatabaseRuntimeSupport.EnsureSupported(Options("SqlServer"), initializeOnly));
+        Assert.Contains("SqlServer 已停用", error.Message);
+    }
 
     [Theory]
     [InlineData(false)]

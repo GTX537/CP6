@@ -27,8 +27,7 @@ public sealed class SpaceJobProcessorPersistenceTests(SpaceRelationalFixture fix
                 Guid.NewGuid(),
                 Guid.NewGuid()));
         services.AddSpaceDesignV1Persistence(
-            "Server=(localdb)\\MSSQLLocalDB;Database=unused;" +
-            "Trusted_Connection=True;TrustServerCertificate=True");
+            "Host=localhost;Database=unused;Username=fixture");
         services.AddScoped<ISpacePublishJobExecutor, RecordingExecutor>();
         services.AddScoped<
             ISpaceHistoricalRepublishJobExecutor,
