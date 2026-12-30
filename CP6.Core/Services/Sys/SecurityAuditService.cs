@@ -10,7 +10,7 @@ namespace CP6.Core.Services.Sys;
 
 /// <summary>
 /// 安全事件审计服务实现。仿 OperLog 的 WriteLogSafely：审计写入失败仅记日志、绝不阻断登录/改密主流程。
-/// 写入前对有界字符串字段防御式截断，避免超长输入在 SQL Server 触发截断异常→审计静默丢失。
+/// 写入前截断有长度限制的字符串，防止超长输入造成审计记录丢失。
 /// </summary>
 public class SecurityAuditService : ISecurityAuditService
 {

@@ -1,5 +1,8 @@
 using System.Globalization;
-using CP6.Core.Persistence;
+using CP6.Core.Services.Erp;
+using CP6.Core.Services.Mes;
+using Microsoft.Data.Sqlite;
+using Npgsql;
 using Dapper;
 using Xunit.Abstractions;
 
@@ -8,6 +11,32 @@ namespace CP6.Tests.DatabaseCompatibility;
 [Collection(Wp5ReportsRelationalCollection.Name)]
 public sealed class MesReportsRelationalTests(Wp5ReportsRelationalFixture fixture, ITestOutputHelper output)
 {
+    [Fact]
+    public async Task Reports_reject_an_unsupported_connection_before_querying()
+    {
+        await using var connection = new SqliteConnection();
+        var service = new MesDashboardDapperService(connection);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetSummaryAsync());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetDailyTrendAsync());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetProcessProgressAsync());
+        Assert.Equal(System.Data.ConnectionState.Closed, connection.State);
+    }
+
+    [Fact]
+    public async Task Reports_require_authority_even_with_a_PostgreSql_connection()
+    {
+        await using var connection = new NpgsqlConnection();
+        var service = new MesDashboardDapperService(connection);
+        foreach (var read in new Func<Task>[]
+            { () => service.GetSummaryAsync(), () => service.GetDailyTrendAsync(), () => service.GetProcessProgressAsync() })
+        {
+            var error = await Assert.ThrowsAsync<OrderPriceCorrectionException>(read);
+            Assert.Equal("AUTHORITY_FENCE_UNAVAILABLE", error.Message);
+            Assert.Equal(503, error.Status);
+        }
+        Assert.Equal(System.Data.ConnectionState.Closed, connection.State);
+    }
+
     [Wp5ReportsFact]
     public async Task Summary_empty_returns_zero()
     {
@@ -30,8 +59,7 @@ public sealed class MesReportsRelationalTests(Wp5ReportsRelationalFixture fixtur
         output.WriteLine(fixture.SetupSummary);
         await fixture.RequireEmptyReportTablesAsync();
         await using var connection = fixture.CreateConnection();
-        var todaySql = fixture.Database.Provider == DatabaseProvider.PostgreSql
-            ? "SELECT CURRENT_DATE::text" : "SELECT CONVERT(varchar(10), GETDATE(), 23)";
+        const string todaySql = "SELECT CURRENT_DATE::text";
         var before = DateOnly.ParseExact(await connection.QuerySingleAsync<string>(todaySql), "yyyy-MM-dd", CultureInfo.InvariantCulture);
         await using var report = await MesReportTestScope.OpenAsync(fixture, connection);
         var actual = await report.Service.GetDailyTrendAsync(3);

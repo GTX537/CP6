@@ -1,6 +1,5 @@
 using System.Security.Cryptography;
 using System.Text;
-using CP6.Core.Persistence;
 using CP6.Core.Services.Common;
 using CP6.Core.Services.CrmIdentity;
 using CP6.Core.Services.Platform;
@@ -106,9 +105,7 @@ public sealed partial class GdprRelationalTests(Wp5ReportsRelationalFixture fixt
         Assert.Equal(1, await CountGrantAsync(otherGrant.Id));
         Assert.Equal(1, await CountLogoutAsync(otherGrant.Id));
         await using var connection = fixture.CreateConnection();
-        var revokedSql = fixture.Database.Provider == DatabaseProvider.PostgreSql
-            ? "SELECT \"Revoked\" FROM public.\"CrmOidcGrant\" WHERE \"Id\"=@id"
-            : "SELECT Revoked FROM dbo.CrmOidcGrant WHERE Id=@id";
+        const string revokedSql = "SELECT \"Revoked\" FROM public.\"CrmOidcGrant\" WHERE \"Id\"=@id";
         Assert.False(await connection.QuerySingleAsync<bool>(revokedSql, new { id = otherGrant.Id }));
     }
 
@@ -166,17 +163,15 @@ public sealed partial class GdprRelationalTests(Wp5ReportsRelationalFixture fixt
     private async Task<int> CountGrantAsync(Guid id)
     {
         await using var connection = fixture.CreateConnection();
-        return await connection.QuerySingleAsync<int>(fixture.Database.Provider == DatabaseProvider.PostgreSql
-            ? "SELECT COUNT(*) FROM public.\"CrmOidcGrant\" WHERE \"Id\"=@id"
-            : "SELECT COUNT(*) FROM dbo.CrmOidcGrant WHERE Id=@id", new { id });
+        return await connection.QuerySingleAsync<int>(
+            "SELECT COUNT(*) FROM public.\"CrmOidcGrant\" WHERE \"Id\"=@id", new { id });
     }
 
     private async Task<int> CountLogoutAsync(Guid id)
     {
         await using var connection = fixture.CreateConnection();
-        return await connection.QuerySingleAsync<int>(fixture.Database.Provider == DatabaseProvider.PostgreSql
-            ? "SELECT COUNT(*) FROM public.\"CrmOidcLogout\" WHERE \"GrantId\"=@id"
-            : "SELECT COUNT(*) FROM dbo.CrmOidcLogout WHERE GrantId=@id", new { id });
+        return await connection.QuerySingleAsync<int>(
+            "SELECT COUNT(*) FROM public.\"CrmOidcLogout\" WHERE \"GrantId\"=@id", new { id });
     }
 
     private static string[] SnapshotBytes(IEnumerable<CrmIdentitySnapshot> rows) => rows.OrderBy(x => x.AggregateId, StringComparer.Ordinal)
