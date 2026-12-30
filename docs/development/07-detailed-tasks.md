@@ -2,13 +2,13 @@
 
 台账日期：2026-12-29。由 roadmap.json 生成；S01 已交付：12/12。S02-00 多租户设计前置保留。
 
-全部已登记任务 428 项，已交付 239 项。任务大小和类型不同，这不是总工时百分比。设计任务完成不代表业务代码或运行验收通过。
+全部已登记任务 430 项，已交付 240 项。任务大小和类型不同，这不是总工时百分比。设计任务完成不代表业务代码或运行验收通过。
 
 任务卡和目标主体责任见[工作包任务索引](10-work-package-tasks.md)。Main／CRM 双线并行，每线一次一卡。仅在 CRM 线无可开工卡时，总控才可经 `bind` 将 DEV-2 借给 Main 并记日志。借位后 Main 最多 4 卡并行（等于开发席位数）。一卡只占一个开发席位，并行各卡的互斥资源（`exclusive_resources`）不得重叠。核对完整前置后选择下一卡。[两机席位决定](decisions/DECISION-20261216-two-host.md)
 
 原 375 卡及其全部出口保留；已登记 15 次拆卡。拆后原卡 DONE 仅表示已验证部分，完整前置和目标仍等待全部余卡 DONE。
 
-原号 DONE 199/375；完整 DONE 196/375。完整 DONE 要求原号及其全部余卡 DONE；余卡不重复计作原号。获批补正完整 DONE 28/38，沿用原卡池内划拨。
+原号 DONE 200/375；完整 DONE 197/375。完整 DONE 要求原号及其全部余卡 DONE；余卡不重复计作原号。获批补正完整 DONE 28/40，沿用原卡池内划拨。
 
 ## WP01 现有实现与设计对照
 
@@ -367,6 +367,7 @@
 | [WP10-64 采购检验跨周期原包续办、库存应用和有洞范围可用量](../../docs/development/task-plans/WP10.md#wp10-64) | Main | 已交付 | 共16项，详见任务卡 | CODE / M | CP6-EXEC |
 | [WP10-65 采购部分作废后普通移动的逐叶证明、联合预锁与使用复核](../../docs/development/task-plans/WP10.md#wp10-65) | Main | 待安排 | 共17项，详见任务卡 | CODE / M | 未领取 |
 | [WP10-66 重评合格段的预留接入和单根拣配、发运及消耗质量参加](../../docs/development/task-plans/WP10.md#wp10-66) | Main | 待安排 | 共17项，详见任务卡 | CODE / M | 未领取 |
+| [WP10-67 仓库确认未收证明与原交付同内容重发](../../docs/development/task-plans/WP10.md#wp10-67) | Main | 待安排 | WP10-50, WP13-09 | CODE / M | 未领取 |
 
 ## WP11 财务核算与结算
 
@@ -482,7 +483,7 @@
 | [WP13-06 CAD/Excel来源解析、映射与完整预览](../../docs/development/task-plans/WP13.md#wp13-06) | Main | 已交付 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP02-14, WP02-21, WP13-01 | CODE / M | CP6-EXEC |
 | [WP13-07 导入队列到实际提交的原子应用](../../docs/development/task-plans/WP13.md#wp13-07) | Main | 待安排 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP02-21, WP13-02, WP13-06 | CODE / L | 未领取 |
 | [WP13-08 空间Publication完整封存与独立源授权](../../docs/development/task-plans/WP13.md#wp13-08) | Main | 已交付 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP10-49, WP13-01, WP13-02, WP13-04 | CODE / L | CP6-EXEC |
-| [WP13-09 固定空间交付、WMS采用回执与原键恢复](../../docs/development/task-plans/WP13.md#wp13-09) | Main | 待安排 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP10-50, WP13-08 | CODE / L | 未领取 |
+| [WP13-09 固定空间交付、WMS采用回执与原键恢复](../../docs/development/task-plans/WP13.md#wp13-09) | Main | 已交付 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP10-50, WP13-08 | CODE / L | CP6-EXEC |
 | [WP13-10 Runtime真实观察与唯一current晋升](../../docs/development/task-plans/WP13.md#wp13-10) | Main | 待安排 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP10-50, WP13-04, WP13-09 | CODE / L | 未领取 |
 | [WP13-11 源停止后继与完整Target未选项KEEP](../../docs/development/task-plans/WP13.md#wp13-11) | Main | 待安排 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP10-51, WP13-08, WP13-09 | CODE / L | 未领取 |
 | [WP13-12 冻结后继草稿、模板底图与旧编辑兼容](../../docs/development/task-plans/WP13.md#wp13-12) | Main | 待安排 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP02-14, WP13-02, WP13-08 | CODE / L | 未领取 |
@@ -491,6 +492,7 @@
 | [WP13-15 运营建议审核与真实Owner执行回执](../../docs/development/task-plans/WP13.md#wp13-15) | Main | 待安排 | 共13项，详见任务卡 | CODE / L | 未领取 |
 | [WP13-16 AI真实生成能力、预算与提案来源](../../docs/development/task-plans/WP13.md#wp13-16) | Main | 待安排 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP02-14, WP02-15, WP02-21, WP13-02, WP13-04 | CODE / L | 未领取 |
 | [WP13-17 AI逐项审阅到设计原子应用](../../docs/development/task-plans/WP13.md#wp13-17) | Main | 待安排 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP13-02, WP13-12, WP13-16 | CODE / L | 未领取 |
+| [WP13-18 空间交付生产独立签发、撤销、执行保护与发送宿主](../../docs/development/task-plans/WP13.md#wp13-18) | Main | 受阻 | WP13-08, WP13-09 | CODE / M | 未领取 |
 
 ## WP14 全链集成与交付验证
 
@@ -502,8 +504,8 @@
 | [WP14-04 采购来料、检验入库与供给更新闭环](../../docs/development/task-plans/WP14.md#wp14-04) | Main | 待安排 | 共96项，详见任务卡 | VALIDATION / M | 未领取 |
 | [WP14-05 制造追加料、报工质量入库与领料闭环](../../docs/development/task-plans/WP14.md#wp14-05) | Main | 待安排 | 共97项，详见任务卡 | VALIDATION / M | 未领取 |
 | [WP14-06 财务原义务、退货纠正与关账闭环](../../docs/development/task-plans/WP14.md#wp14-06) | Main | 待安排 | 共170项，详见任务卡 | VALIDATION / M | 未领取 |
-| [WP14-07 工程许可、OA决定与SPACE实际采用闭环](../../docs/development/task-plans/WP14.md#wp14-07) | Main | 待安排 | 共134项，详见任务卡 | VALIDATION / M | 未领取 |
-| [WP14-08 跨域撤权、Unknown、迟到及恢复专项](../../docs/development/task-plans/WP14.md#wp14-08) | Main | 待安排 | 共349项，详见任务卡 | VALIDATION / M | 未领取 |
+| [WP14-07 工程许可、OA决定与SPACE实际采用闭环](../../docs/development/task-plans/WP14.md#wp14-07) | Main | 待安排 | 共135项，详见任务卡 | VALIDATION / M | 未领取 |
+| [WP14-08 跨域撤权、Unknown、迟到及恢复专项](../../docs/development/task-plans/WP14.md#wp14-08) | Main | 待安排 | 共350项，详见任务卡 | VALIDATION / M | 未领取 |
 | [WP14-09 PostgreSQL旧写者兼容与迁移回退演练](../../docs/development/task-plans/WP14.md#wp14-09) | Main | 待安排 | 共349项，详见任务卡 | VALIDATION / M | 未领取 |
 | [WP14-10 125目标完成门与发布候选交接](../../docs/development/task-plans/WP14.md#wp14-10) | Main | 待安排 | S01-12, WP01-01, WP01-02, WP14-02, WP14-03, WP14-04, WP14-05, WP14-06, WP14-07, WP14-08, WP14-09 | VALIDATION / M | 未领取 |
 | [WP14-11 夜间测试环境前置核实与十一例定向复验](../../docs/development/task-plans/WP14.md#wp14-11) | Main | 已交付 | 共20项，详见任务卡 | VALIDATION / M | CP6-EXEC |

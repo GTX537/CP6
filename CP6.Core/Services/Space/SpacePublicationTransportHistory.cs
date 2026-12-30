@@ -20,7 +20,7 @@ public sealed partial class SpacePublicationParticipant
     private static OrderPriceCorrectionException StaleTransport() => new("RECOVERY_VERSION_STALE", 412);
 
     // 只恢复已提交的观察。双向核原日志，不能因归档缺尾行而退回可发送状态。
-    private async Task<Progress> ProgressAsync(PublicationDeliveryResult queued, CancellationToken ct)
+    private async Task<Progress> ProgressAsync(PublicationDeliveryResult queued, CancellationToken ct, long? through = null)
     {
         if (queued.TransportState != "QUEUED") throw StaleTransport();
         var delivery = queued.DeliveryId;
@@ -58,6 +58,7 @@ public sealed partial class SpacePublicationParticipant
         foreach (var row in events)
         {
             if (!row.Complete) throw Unavailable();
+            if (row.Revision > through) break;
             var change = Decode<TransportEvent>(row.Body);
             if (row.Revision != change.Revision || row.Kind != change.Kind || row.Handler != change.HandlerId ||
                 !Encode(change).AsSpan().SequenceEqual(row.Body)) throw Unavailable();
@@ -96,6 +97,7 @@ public sealed partial class SpacePublicationParticipant
             _ => throw Unavailable()
         };
         return new(r with { AttemptRevision = e.Revision, TransportState = state, WmsResult = e.Result ?? r.WmsResult,
+            ObserverId = e.Result == null ? r.ObserverId : e.HandlerId,
             CommandRef = e.CommandRef ?? r.CommandRef, ErrorCode = e.ErrorCode }, e.Authorization ?? prior.Grant);
     }
 
@@ -164,6 +166,9 @@ public sealed partial class SpacePublicationParticipant
             await reader.Definition(view.Plan.Definition, ct);
             if (view.Receipt != null) await reader.Locations(view.Plan.Members.Select(m => m.LocationId).ToArray(), ct);
             await owner.ValidateFinalAuthorityAsync(access, access.ActorId, ct);
+            // 历史事件的本人说明只适用于当时的核验人，后来的读者不能继承。
+            if (view.CommandDisclosure != null && access.ActorId != current.ObserverId)
+                current = current with { WmsResult = view with { CommandDisclosure = "非本人，不披露" } };
         }
         return current;
     }
