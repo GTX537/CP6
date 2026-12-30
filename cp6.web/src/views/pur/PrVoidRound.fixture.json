@@ -1,0 +1,90 @@
+{
+  "ctx": {
+    "prId": "9453b575-2c28-43f1-b949-d25183dd0a95",
+    "businessRevision": "1",
+    "rowVersion": "HvCUKh0214c=",
+    "contentDigest": {
+      "algorithm": "sha256",
+      "canonicalizationVersion": "PUR-PR-JCS-1",
+      "value": "b66f4bbf2a5806102d769be60d0a3b5f4405914350385599b3c779f944fac6ce"
+    },
+    "policyLocator": "9760c262-49bd-4cac-8a38-969efdb79f36",
+    "policyRef": {
+      "owner": "Main Procurement Policy",
+      "id": "9760c262-49bd-4cac-8a38-969efdb79f36",
+      "version": "rev-1"
+    },
+    "policyDigest": {
+      "algorithm": "sha256",
+      "canonicalizationVersion": "PUR-PR-JCS-1",
+      "value": "a7d35f6449023d8d8dde09b140c4046e82af62befcecc2807e9b7ef7a370a08d"
+    },
+    "round": "1",
+    "oaSubjectQuery": {
+      "businessOwner": "MainProcurement",
+      "bizType": "PUR_PR",
+      "subjectKind": "PURCHASE_REQUEST_APPROVAL",
+      "subjectId": "9453b575-2c28-43f1-b949-d25183dd0a95"
+    },
+    "actions": [],
+    "asOf": "2026-12-30T11:22:24.820Z"
+  },
+  "view": {
+    "prId": "9453b575-2c28-43f1-b949-d25183dd0a95",
+    "businessRevision": "1",
+    "contentDigest": {
+      "algorithm": "sha256",
+      "canonicalizationVersion": "PUR-PR-JCS-1",
+      "value": "b66f4bbf2a5806102d769be60d0a3b5f4405914350385599b3c779f944fac6ce"
+    },
+    "rowVersion": "HvCUKh0214c=",
+    "submissionId": "f3a467b6-7c61-4c90-ab56-d64feddf0936",
+    "round": "1",
+    "instanceId": "0980cde8-1e2b-4bbb-b48a-db42a160fe30",
+    "decision": "APPROVED",
+    "decisionRef": {
+      "owner": "Main Workflow",
+      "id": "4882b6a3-f544-4ccf-a814-ce34c30d7fed",
+      "version": "1"
+    },
+    "received": true,
+    "application": "BLOCKED",
+    "applicationReceiptRef": {
+      "owner": "MainProcurement",
+      "id": "fd66b77b-351a-4080-beee-110dd7f8a42a",
+      "version": "1"
+    },
+    "outcomeCode": "POLICY_CHANGED",
+    "withdrawing": false,
+    "actions": [
+      "VOID_ROUND"
+    ],
+    "asOf": "2026-12-30T11:22:24.791Z"
+  },
+  "result": {
+    "commandId": "b7ff1a7c-14de-412e-9174-881724fb0c48",
+    "prId": "9453b575-2c28-43f1-b949-d25183dd0a95",
+    "outcome": "SUCCEEDED",
+    "replayed": false,
+    "effect": "PR_ROUND_VOIDED",
+    "submissionId": "f3a467b6-7c61-4c90-ab56-d64feddf0936",
+    "instanceId": "0980cde8-1e2b-4bbb-b48a-db42a160fe30",
+    "round": "1",
+    "outboxId": "d964ef5b-6a35-45ba-9e44-c9974c9e0f79",
+    "ifMatch": "\"HvCUKh0214c=\"",
+    "resource": {
+      "kind": "REQUEST",
+      "id": "9453b575-2c28-43f1-b949-d25183dd0a95",
+      "businessRevision": "1",
+      "rowVersion": "EUmqxyGvPpQ="
+    },
+    "request": {
+      "commandId": "b7ff1a7c-14de-412e-9174-881724fb0c48",
+      "reason": "重新核实申请",
+      "blockedReceiptId": "fd66b77b-351a-4080-beee-110dd7f8a42a"
+    },
+    "errorCode": null,
+    "recordedAt": "2026-12-30T11:22:24.835Z",
+    "queryRef": "/api/pur/pr/v1/commands/b7ff1a7c-14de-412e-9174-881724fb0c48?prId=9453b575-2c28-43f1-b949-d25183dd0a95"
+  }
+}

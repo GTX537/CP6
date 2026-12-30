@@ -25,6 +25,11 @@ public sealed partial class PurchaseRequestSourceOwner
         (target is { } pr ? "?prId=" + pr.ToString("D") : "");
 
     private sealed record ChangeRow(Guid Actor,Guid Pr,string Kind,byte[] Body);
+    private Task LockChange(Guid command,CancellationToken ct) =>
+        db.Database.ExecuteSqlInterpolatedAsync($"""
+            SELECT pg_advisory_xact_lock(hashtextextended({Tenant.ToString("D")+"/pur.pr/change/"+command.ToString("D")},0))
+            """,ct);
+
     private Task<ChangeRow?> FindChange(Guid command,CancellationToken ct) => db.Database.SqlQuery<ChangeRow>($"""
         SELECT subject AS "Actor",pr_id AS "Pr",kind AS "Kind",request_bytes AS "Body"
         FROM cp6_main_owner_v1.pr_changes WHERE tenant_id={Tenant} AND command_id={command}
@@ -33,7 +38,7 @@ public sealed partial class PurchaseRequestSourceOwner
     private async Task<JsonElement> ChangeResult(Access a,Frame f,Guid command,ChangeRow change,CancellationToken ct)
     {
         Need(change.Pr==f.Pr && change.Actor==a.Actor.UserId,"NOT_FOUND",404);
-        var original=await new MainOwnerOperationJournalV1(db).Read(Journal(a.Environment,change.Actor,change.Kind),command,ct);
+        var original=await new MainOwnerOperationJournalV1(db).ReadCommitted(Journal(a.Environment,change.Actor,change.Kind),command,ct);
         Need(original?.Actor==change.Actor && original.Objects.SequenceEqual([f.Pr]) &&
             MainOwnerOperationJournalV1.Matches(original,Canonical(JsonSerializer.Deserialize<JsonElement>(change.Body))),
             "ORIGINAL_UNAVAILABLE",503);
@@ -74,10 +79,7 @@ public sealed partial class PurchaseRequestSourceOwner
         {
             var f=await FrameFor(a,pr,t);
             var h=f.Head;
-            if (!inspect)
-                await db.Database.ExecuteSqlInterpolatedAsync($"""
-                    SELECT pg_advisory_xact_lock(hashtextextended({Tenant.ToString("D")+"/pur.pr/change/"+command.ToString("D")},0))
-                    """,t);
+            if (!inspect) await LockChange(command,t);
             if (await FindChange(command,t) is { } prior)
             {
                 var original=await ChangeResult(a,f,command,prior,t);
@@ -192,16 +194,31 @@ public sealed partial class PurchaseRequestSourceOwner
     internal Task<byte[]> Submission(Guid pr,Guid submission,CancellationToken ct) => Run(null,false,async (a,t)=>
     {
         await FrameFor(a,pr,t,"approval.read");
+        return ApprovalCanonicalV2.Bytes(await FrozenSubmission(a.Environment,pr,submission,t));
+    },ct);
+
+    private async Task<ApprovalSubmitCommandV2> FrozenSubmission(string environment,Guid pr,Guid submission,CancellationToken t) =>
+        (await FrozenRound(environment,pr,submission,t)).Command;
+
+    private async Task<(ApprovalSubmitCommandV2 Command,byte[] Eligibility)> FrozenRound(
+        string environment,Guid pr,Guid submission,CancellationToken t)
+    {
         var stored=await db.Database.SqlQuery<SubmissionRow>($"""
             SELECT s.original AS "Original",s.eligibility AS "Eligibility" FROM cp6_main_owner_v1.pr_submissions s JOIN cp6_main_owner_v1.pr_outbox o
                 USING(tenant_id,pr_id,event_id) JOIN cp6_main_owner_v1.pr_revisions r USING(tenant_id,pr_id,revision)
             WHERE s.tenant_id={Tenant} AND s.pr_id={pr} AND s.submission_id={submission} AND o.body=s.original
+              AND s.revision::text=convert_from(s.original,'UTF8')::jsonb->'subject'->>'businessRevision'
+              AND s.round_no::text=convert_from(s.original,'UTF8')::jsonb->>'roundId'
+              AND s.application_unit='pr-approval:'||s.pr_id::text||':'||s.revision::text AND s.action='AUTHORIZE_PR_REVISION'
+              AND s.event_id::text=convert_from(s.original,'UTF8')::jsonb->>'ownerOutboxId'
+              AND s.command_id::text=convert_from(s.original,'UTF8')::jsonb->>'commandId'
+              AND s.replaces::text IS NOT DISTINCT FROM (convert_from(s.original,'UTF8')::jsonb->>'replacesSubmissionId')
               AND r.body=decode(convert_from(s.original,'UTF8')::jsonb->'snapshot'->>'canonicalBytesBase64','base64')
             """).SingleOrDefaultAsync(t) ?? throw Error("NOT_FOUND",404);
         var original=ApprovalSubmissionWireV2.Parse(stored.Original).Value;
         var subject=original.Subject;
         var references=original.Snapshot.ImmutableEvidenceRefs;
-        Need(original.SubmissionId==submission && original.Scope==new ApprovalScopeV2(a.Environment,Tenant)
+        Need(original.SubmissionId==submission && original.Scope==new ApprovalScopeV2(environment,Tenant)
             && long.TryParse(subject.BusinessRevision,out var n) && subject==Binding(pr,n,Convert.FromBase64String(original.Snapshot.CanonicalBytesBase64)).Subject
             && original.Snapshot.Digest==subject.ContentDigest && references.Length is 1 or 2
             && references[0]==new ApprovalRefV2(subject.BusinessOwner,subject.SubjectId,subject.BusinessRevision),"ORIGINAL_UNAVAILABLE",503);
@@ -212,6 +229,6 @@ public sealed partial class PurchaseRequestSourceOwner
                 && policy!=Guid.Empty && eligibility.RootElement.GetProperty("request").TryGetProperty("reviewedPolicy",out var reviewed)
                 && JsonElement.DeepEquals(reviewed,Element(references[1])),"ORIGINAL_UNAVAILABLE",503);
         }
-        return stored.Original;
-    },ct);
+        return (original,stored.Eligibility);
+    }
 }

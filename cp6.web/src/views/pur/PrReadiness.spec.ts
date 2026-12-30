@@ -55,6 +55,18 @@ beforeEach(() => {
 })
 
 describe('登记采购申请只读核对', () => {
+  it('乙二 只有审批读权才能展开审批双轴，先读当前申请上下文', async () => {
+    const { page, perm } = open()
+    await flushPromises()
+    expect(page.find('[data-test="pr-approval"]').exists()).toBe(false)
+    perm.applyCurrent(['pur-pr:query','pur-pr:approval.read'])
+    await flushPromises()
+    api.get.mockClear()
+    await page.get('[data-test="pr-approval"]').trigger('click')
+    await flushPromises()
+    expect(api.get.mock.calls[0]?.[0]).toBe('/pur/pr/v1/requests/' + a + '/approval-context')
+    expect(page.text()).toContain('无法核实')
+  })
   it('乙一返工 展示授权、审批人与估价的具体原因和下一步', async () => {
     const report = sample()
     report.blockers = ['TECHNICAL_BASIS_UNRESOLVED','NOT_AUTHORIZED','REQUESTER_ID_UNRESOLVED',

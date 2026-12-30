@@ -19,7 +19,10 @@ public sealed class QuoteAcceptanceMigrationPostgreSqlTests(TenantManagementPost
     [CurrentPermissionPostgresFact]
     public Task WP0411C2_Correction_migration_preserves_history_cuts_and_ACL() => VerifyMigration(true, true);
 
-    private async Task VerifyMigration(bool stop, bool correction = false)
+    [CurrentPermissionPostgresFact]
+    public Task WP0412B1_Migration_preserves_originals_and_intersects_direct_grants() => VerifyMigration(true, true, true);
+
+    private async Task VerifyMigration(bool stop, bool correction = false, bool allocation = false)
     {
         const string target = "20270106110000_QuoteAcceptanceFactV1";
         var tenant = new TenantContext { CurrentTenantId = Guid.NewGuid() };
@@ -75,12 +78,14 @@ public sealed class QuoteAcceptanceMigrationPostgreSqlTests(TenantManagementPost
                 FROM cp6_quote_v1.issued_documents;
             """);
         var includeAcceptance = false;
+        var includeCorrection = false;
         async Task<string[]> Originals()
         {
             var hashes = new List<string>();
             foreach (var name in new[] { "bindings", "claims", "selections", "seals", "controls", "outbox",
                 "deliveries", "document_plans", "issued_documents", "operations" }.Concat(includeAcceptance
-                    ? new[] { "acceptance_plans", "customer_decisions", "acceptance_facts", "active_acceptances" } : []))
+                    ? new[] { "acceptance_plans", "customer_decisions", "acceptance_facts", "active_acceptances" } : [])
+                    .Concat(includeCorrection ? new[] { "correction_plans" } : []))
             {
                 var schema = name == "operations" ? "cp6_main_owner_v1" : "cp6_quote_v1";
                 var values = (string[])(await Query($"""
@@ -145,6 +150,50 @@ public sealed class QuoteAcceptanceMigrationPostgreSqlTests(TenantManagementPost
                 """));
             Assert.Equal("23514", error.SqlState);
         }
+        if (allocation)
+        {
+            includeCorrection = true;
+            const string ledger = "20270117100000_QuoteAllocationLedgerV1";
+            var migrations = installed.Database.GetMigrations().ToArray();
+            Assert.Contains(ledger, migrations);
+            await db.GetService<IMigrator>().MigrateAsync(migrations.TakeWhile(id => id != ledger).Last());
+            await Query($"""
+                GRANT SELECT,INSERT ON cp6_quote_v1.seals,cp6_quote_v1.acceptance_plans TO {writer};
+                GRANT SELECT ON cp6_quote_v1.seals TO {reader},{partial};
+                ALTER DEFAULT PRIVILEGES IN SCHEMA cp6_quote_v1 GRANT ALL ON TABLES TO PUBLIC,{partial};
+                """);
+            before = await Originals();
+            await db.GetService<IMigrator>().MigrateAsync(ledger);
+            Assert.Equal(before, await Originals());
+            var ledgerTables = new[] { "order_intents", "order_intent_revisions", "order_previews",
+                "allocation_sets", "allocations", "allocation_ranges", "allocation_releases" };
+            foreach (var name in ledgerTables)
+            {
+                var table = "cp6_quote_v1." + name;
+                Assert.Equal(0L, await Query($"SELECT count(*) FROM {table}"));
+                Assert.Equal(0L, await Query($"""
+                    SELECT count(*) FROM pg_attribute c CROSS JOIN LATERAL aclexplode(c.attacl) a
+                    WHERE c.attrelid='{table}'::regclass
+                    """));
+                if (name != "allocation_releases") tables.Add(name);
+                else
+                {
+                    Assert.True((bool)(await Query($"""
+                        SELECT has_table_privilege('{reader}','{table}','SELECT')
+                           AND NOT has_table_privilege('{member}','{table}','INSERT,UPDATE,DELETE,TRUNCATE')
+                           AND NOT EXISTS(SELECT FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
+                              WHERE c.oid='{table}'::regclass AND a.grantee IN (0,'{member}'::regrole,'{partial}'::regrole))
+                        """))!);
+                }
+            }
+            var broken = await Assert.ThrowsAsync<PostgresException>(() => Query("""
+                INSERT INTO cp6_quote_v1.order_intents
+                  (tenant_id,quote_id,environment_id,version_no,decision_id,intent_id,client_ref,document_id)
+                SELECT gen_random_uuid(),quote_id,environment_id,version_no,decision_id,gen_random_uuid(),repeat('a',64),document_id
+                FROM cp6_quote_v1.customer_decisions JOIN cp6_quote_v1.issued_documents USING(tenant_id,quote_id,version_no)
+                """));
+            Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, broken.SqlState);
+        }
         foreach (var name in tables)
         {
             var table = "cp6_quote_v1." + name;
@@ -162,6 +211,9 @@ public sealed class QuoteAcceptanceMigrationPostgreSqlTests(TenantManagementPost
                 """))!);
         }
         await Query($"REVOKE {writer} FROM {member}");
+        if (allocation)
+            foreach (var table in tables)
+                Assert.False((bool)(await Query($"SELECT has_table_privilege('{member}','cp6_quote_v1.{table}','SELECT,INSERT')"))!);
         Assert.False((bool)(await Query($"SELECT has_table_privilege('{member}','cp6_quote_v1.active_acceptances','DELETE')"))!);
         Assert.False((bool)(await Query($"SELECT has_table_privilege('{member}','cp6_quote_v1.customer_decisions','SELECT,INSERT')"))!);
     }

@@ -206,6 +206,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(colleague,second.GetProperty("createdBy").GetGuid());
         Assert.Equal(JsonValueKind.Null,second.GetProperty("requesterRef").ValueKind);
         Assert.Equal(JsonValueKind.Null,second.GetProperty("departmentRef").ValueKind);
+        // 另一人再改一版，上一版同事仍不能批准其中保留的修改。
+        await ReviseFrom(f.Owner,pr,second,"后续修订");
         var source = new IsolatedPrApproval(h.Tenant,pr,h.User,f.Manual.Lines[0]) { Reviewer=colleague };
         var owner = PrOwner(h,h.Db,f.Participant,approval:source);
         var id = Guid.NewGuid();

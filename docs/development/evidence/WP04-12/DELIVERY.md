@@ -70,3 +70,54 @@
 | WP04-12 → WP14-06 | 联验财务原义务、退货纠正与关账的来源和金额。 |
 | WP04-12 → WP14-08 | 跨域撤权、未知结果、迟到和恢复联验。 |
 | WP04-12 → WP14-09 | 隔离副本验证旧写者兼容、前滚迁移及应用回退。 |
+
+## 乙一｜分配建账与内部存取
+
+本段基于 `04ddb6c5ff01d2ca6057ae5de8390ff886f41036`。增加 Core 前滚迁移 `20270117100000_QuoteAllocationLedgerV1`、[封闭合同](../../../../CP6.Core/Services/Erp/QuoteAllocationContractV1.cs)、[存取](../../../../CP6.Core/Services/Erp/QuoteAllocationStoreV1.cs)及[逐表核对](../../../../CP6.Core/Services/Erp/QuoteAllocationStoreV1.Projection.cs)。上文甲段的计算和 29 项验证沿用。本段没有 HTTP、销售建单、BP 新用途、释放动作或旧报价回填。
+
+### 存取和完整性
+
+- 调用方传入已验证的租户上下文、环境、证据模式及保护提供方，持有同一 PostgreSQL 连接和外层事务。首次准备时创建集合修订 1。相同租户、报价、显式业务引用按原文摘要唯一，原文只进受保护原件。业务引用和命令号各有用途，重复引用在存取层拒绝追加。同义查回及异义处置留给乙二。
+- 每条意图、预览、分配写入共同原件账，绑定租户、环境、根、操作人、序号、前项摘要和本次标识。只读重放逐条核验保护封套、输入输出摘要、序号和前项。每一版用原封版、控制、接受计划、客户决定、原命令及事实链复验。用历史时点的完整集合调用甲段计算，核对整份计划、所有版本戳、单价、净税、含税、尾差及每段端点。集合跨报价版累积，首次准备以外只有占用变化推进集合修订。
+- 共同账按事件顺序重建预期行，七表实存行与预期行双向做 `EXCEPT ALL`。无共同原件且无任何投影时 `Read` 返回 null。已有意图但未占用时返回带正修订的空集合。缺行、多行、断档、金额或坐标不符、无法验证的释放均拒绝。区间以不预舍入的 numeric 存储，逐行限定 1–200 段。最终核写再读本次暂写和全部投影，任何错误都须由外层整笔回滚。
+- 当前只存储预览所需的向量，来源、IAM、政策和观察值由后续共同门提供。此处不签发可执行计划。分配写入只登记由外层提供的关联标识和来源摘要，没有创建或证明真实销售订单。历史释放只接受与整份原分配一致且有独立已提交证明的记录，没有生产证明提供方、写方法或普通角色释放写权。
+
+### 入口、锁与权限清单
+
+| 入口 | 依赖与权限 |
+| --- | --- |
+| 宿主 | 没有新增或修改请求入口。恢复准入中间件及恢复标记、登录和会话、Space 强制审计、只读 GET 清单均不涉及本段。没有授予恢复权限。 |
+| 共同读路径 | 外层先取适用 IAM、命令和来源门。复用 `FormalQuoteStoreV1.Hold("root")` 和 `OwnerAdmissionLocksV1` 的事务登记，再核已提交切点、封版、控制、接受、Fact、意图及分配。保存点回滚撤销其后取得的锁和登记。需要 pg_catalog 内置咨询锁、会话本地设置、快照、当前事务标识、JSON 函数及 pg_locks、pg_stat_xact_all_tables 等目录读权。已提交切点核查要解析 `cp6_platform_admin_guard_v1.root` 的关系名，所以每次读账（包括只为判断无账）都需要该模式的 USAGE，只读角色也须单独授予。PUBLIC 的模式权限已撤销。读账不需要 root 的 SELECT、UPDATE，也不需要该模式函数的 EXECUTE，这些只在下面写入触发时需要。没有额外表锁或行锁。只读角色实际执行读账尚未单独实测。 |
+| 原件直接授权 | 逐表取 cp6_quote_v1 与 cp6_main_owner_v1 的模式 USAGE 和 operations、seals、controls、acceptance_plans、customer_decisions、acceptance_facts、active_acceptances 七张原件表直接 SELECT 的交集。写入再核七表直接 INSERT。清 PUBLIC 和默认溢授权，没有成员直授和列授权。只读角色没有写权。 |
+| Prepare | 共同读路径，INSERT operations、order_intents、order_intent_revisions，首次再 INSERT allocation_sets。 |
+| SavePreview | 共同读路径，INSERT operations、order_previews。准备和预览都不占量。 |
+| AppendAllocation | 共同读路径，重验计划和集合，再 INSERT operations、order_intent_revisions、allocation_sets、allocations、allocation_ranges。每次读及最终核写都需新七表 SELECT，allocation_releases 只读。 |
+| 触发器和内层函数 | operations 的 authority_gate 经 cp6_authentication_v1.acquire、cp6_platform_admin_guard_v1.acquire 更新保护根。普通写组已有两模式 USAGE、函数 EXECUTE、root 的 SELECT 和 revision UPDATE。新七表沿用 cp6_main_owner_v1.immutable 拒绝更新、删除和截断，不新增函数授权。身份目录登记七项触发器与一个迁移。 |
+
+### 状态与后续动作
+
+| 状态 | 谁能做什么 |
+| --- | --- |
+| 无账 | 报价 Owner 可在持根后首次准备。不能由此断定 Sales 无订单。 |
+| PREPARED | 可保存多份预览。乙二接取消和原编号查回，同引用终态不复活。 |
+| 已预览 | 乙三取得全部实际门，丙在采用前重核。另一笔先占、换证、政策升版、跨日、撤权、精度变化等情形重新获取依据，旧计划不换段。 |
+| COMMITTED | 仍占用。后续确认复用。断线或未知先由原人按原号查回，Sales 未能证明整单安全取消时继续保占并对账。 |
+| 证据不全 | 拒绝使用该集合，由对应 Owner 补证或修复后重读，不按空集重建，不局部返还。 |
+
+### 验证与剩余出口
+
+证据根 `D:/CP6-test-artifacts/WP04-12/b1-20261230T115117Z/`。十项目 Release、/m:2，PostgreSQL 18 隔离库，端口 55471–55475。每次构建和每组测试分别经 heavy-guard，测试复用同一候选产物，--no-build、--jobs 1。步骤、过滤条件与退出码见 steps.log。首次构建的非必需节点复用参数被 PowerShell 拆开，未进入编译。移除后 red2-build 和 green-build 均为 316 条警告、0 个错误。仅新增的迁移用例在 red-pg 明确报告缺迁移，见 logs/p001.test.log 第 6–8 行。
+
+| 编号 | 隔离 PostgreSQL 实测和结果 | 用例及证据 |
+| --- | --- | --- |
+| A1 | 迁移红转绿。迁移前后比较 15 张表的全部历史记录，每表至少 3 条，其中控制历史 9 条（三份报价各有草稿、已签发、已接受），七表不回填，直接权限、默认溢授清除、列权限、撤组和跨租户外键通过。 | WP0412B1_Migration_preserves_originals_and_intersects_direct_grants，group-a/results/p001.trx |
+| A2 | 普通成员取锁前切换，准备、保存预览、登记分配、提交读回和撤组失权通过。 | WP0412B1_Ordinary_member_writes_under_root_then_loses_access，group-a/results/p002.trx |
+| A3 | 装完迁移的旧入口实写，通过并发接受只生成一份事实。 | WP0411A2_Concurrent_acceptance_returns_one_fact，同上 |
+| B1 | 两种次序同根只锁一次，回滚到保存点重新取锁。保存点释放前后拒认自写，第二连接不可见，外层回滚后无孤儿。 | WP0412B1_Root_is_shared_and_savepoints_never_publish_staged_rows，group-b/results/p001.trx |
+| B2 | 双连接用 pg_blocking_pids 确认等待。同引用不双生，两份预览可以指向同一空档，先占后旧计划失效。改金额、意图、事实或集合向量拒绝。 | WP0412B1_Two_connections_share_reference_and_cannot_reuse_an_occupied_plan，同上 |
+| B3 | 错版、错决定、错环境、跨租户、漏写、坏区间、修订断档、篡改摘要、无证释放、不可变和范围约束通过。隔离库故障注入仅在持表锁的测试事务内暂停不可变触发器，提交之前恢复。 | WP0412B1_Broken_journal_ranges_revisions_and_unproved_release_are_never_empty，同上 |
+| C1、C2 | 身份目录和身份依赖两项通过。 | IdentityDirectoryCoreCatalogPostgresTests 的 Reviewed_catalog_matches_packaged_migrations 与 Identity_dependencies_match_the_reviewed_definitions，catalog/results/p001.trx |
+
+以上 8 项无失败、无跳过。来源与客户答复使用既有隔离夹具。新计划的来源、审批头、IAM、策略和观察水位为样本，销售订单、回执标识和来源摘要为模拟输入。未实测生产来源、有效释放、跨版本释放后再分配、真实销售建单、确认和取消、未知提交恢复或页面。未跑全量、远端 Actions、真实迁移或部署。
+
+直接依赖边沿用上表。WP02-10 和 WP02-13（含 WP02-13b）的共同事务原件已用于本段，业务审计、持久消息和原号恢复仍须随真实写门核对。WP04-11 的接受原件已接入，WP04-14 的真实草稿留丙。原乙段还剩乙二 Q33–35 与 Q25、乙三 Q23。丙负责 Q24/I10 同事务建单和多单不重占，丁负责确认不二扣、I11 未知保占与整单取消、页面。WP04-16 和 WP14-02、03、06、08、09 的出口均保留，未将模拟的分配写入计为整卡验收。
