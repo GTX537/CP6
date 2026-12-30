@@ -23,7 +23,8 @@ internal sealed record QuoteOrderVectorV1(long RootRevision, long DraftRevision,
     long ObservationRevision, string ObservationDigest);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-internal sealed record QuoteOrderPreviewV1(Guid PlanId, Guid IntentId, QuoteOrderVectorV1 Expected, QuoteAllocationPlanV1 Plan);
+internal sealed record QuoteOrderPreviewV1(Guid PlanId, Guid IntentId, QuoteOrderVectorV1 Expected, QuoteAllocationPlanV1 Plan,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] QuoteSalesProofV1? Sales = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record QuoteOrderClaimV1(Guid AllocationId, Guid PlanId, Guid OrderId, Guid ReceiptId, string SourceDigest);
