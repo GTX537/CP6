@@ -32,9 +32,10 @@ public sealed partial class SalesOrderDraftOwnerV1
                 object? value = field switch
                 {
                     "sourceType" => source.SourceKind,
-                    "sourceOwner" => Owner,
-                    "sourceObject" => source.ReferenceOrder,
-                    "sourceObjectVersion" => source.ReferenceOrder?.EvidenceVersion,
+                    "sourceOwner" => source.SourceKind == QuoteKind ? "Main.QTN" : Owner,
+                    "sourceObject" => source.SourceKind == QuoteKind ? source.SourceEvidence.Single() : source.ReferenceOrder,
+                    "sourceObjectVersion" => source.SourceKind == QuoteKind ? source.SourceEvidence.Single().EvidenceVersion
+                        : source.ReferenceOrder?.EvidenceVersion,
                     "sourceIntentKey" => source.SourceIntentKey,
                     "sourceEvidenceRefs" => source.SourceEvidence.Concat(snapshot.Content.SupplementalSourceEvidence ?? []).ToArray(),
                     "orderNumber" => number,

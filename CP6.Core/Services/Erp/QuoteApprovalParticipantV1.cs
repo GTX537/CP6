@@ -146,12 +146,25 @@ public sealed class QuoteApprovalParticipantV1(CP6Context db, ScopeAuthorization
             throw Invalid("QUOTE_REVIEW_SEPARATION");
     }
 
-    private async Task<string> Eligible(QuoteStateV1 state, Guid actor, string action, CancellationToken ct)
+    private async Task<string> Eligible(QuoteStateV1 state, Guid actor, string action, CancellationToken ct,
+        bool orderPreview = false)
     {
         if (commercial == null || !authority.Owns(db) || !scope.Owns(db) || state.EvidenceMode != runtime.EvidenceMode ||
             state.EnvironmentId != scope.EnvironmentId || state.TenantId != db.CurrentTenantId) throw Missing();
-        var read = await authority.QuoteEvidenceAccess(actor, "query", ct);
-        var grant = await authority.QuoteEvidenceAccess(actor, action, ct);
+        OperationsAccessV1 read, grant;
+        try
+        {
+            read = await authority.QuoteEvidenceAccess(actor, "query", ct);
+            grant = await authority.QuoteEvidenceAccess(actor, action, ct);
+        }
+        catch (OrderPriceCorrectionException e) when (orderPreview && e.Status == 503 &&
+            e.Message == "OWNER_SCOPE_MAPPING_UNAVAILABLE")
+        {
+            var voter = await PostgreSqlPermissionReader.ReadAsync(db, actor, ct);
+            if (voter.DeptId != null || voter.DataScopes.GetValueOrDefault(FormalQuoteOwnerV1.Resource) is not (2 or 3))
+                throw;
+            throw Invalid("QUOTE_APPROVER_INELIGIBLE", 409);
+        }
         if (!await read.CanAccessEstimateDraft(state.Creator, state.Department, ct) ||
             !await grant.CanAccessEstimateDraft(state.Creator, state.Department, ct) ||
             !await commercial.HoldScopeAsync(db, Native, state.EnvironmentId, actor, state.Body.LegalEntityKey,
@@ -292,7 +305,7 @@ public sealed class QuoteApprovalParticipantV1(CP6Context db, ScopeAuthorization
                 u.Id == actor && u.Enable, ct))
                 throw orderPreview ? Invalid("QUOTE_APPROVER_DISABLED", 409) : Missing();
             // 只转换原审批人本人的资格检查。经办人的可见性和动作检查仍按原协议隐藏。
-            try { grants.Add(await Eligible(state, actor, "confirm", ct)); }
+            try { grants.Add(await Eligible(state, actor, "confirm", ct, orderPreview)); }
             catch (OrderPriceCorrectionException error) when (orderPreview && error.Status is 401 or 403 or 404)
             {
                 throw Invalid("QUOTE_APPROVER_INELIGIBLE", 409);
