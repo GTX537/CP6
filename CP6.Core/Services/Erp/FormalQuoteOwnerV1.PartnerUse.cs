@@ -171,7 +171,15 @@ public sealed partial class FormalQuoteOwnerV1
         // 每次外层尝试独有。保存点回退后，终检仍须看到旧证明失效，直至同根重取成功。
         internal CommercialIntakeService.QuoteSource? Intake { get; set; }
         internal BusinessPartnerWorkspaceV1.QuoteMapping? Mapping { get; set; }
+        internal BpUseSourceRef[]? SalesDependencies { get; set; }
         internal OrderPreviewTerms? Preview { get; set; }
+        internal DateTimeOffset? SalesUntil { get; private set; }
+        internal QuoteEvidenceObservationV1? CustomerObservation { get; set; }
+
+        internal void LimitSales(DateTimeOffset at)
+        {
+            if (Preview != null && (SalesUntil == null || at < SalesUntil)) SalesUntil = at.ToUniversalTime();
+        }
 
         internal async Task<DateTimeOffset> DatabaseTime(CancellationToken ct)
         {
@@ -205,6 +213,7 @@ public sealed partial class FormalQuoteOwnerV1
             if (Mapping?.CheckRenewal is { } checkRenewal) await checkRenewal(ct);
             var at = await DatabaseTime(ct);
             if (expiries.Any(end => end <= at)) throw Missing();
+            foreach (var expiry in expiries) LimitSales(expiry);
             SourceTerms?.Invoke(at);
             CheckTerms?.Invoke(at);
             ValidatedAt = at;
@@ -395,6 +404,12 @@ public sealed partial class FormalQuoteOwnerV1
             if (state.Body.Lines.Any(l => l.Estimate != null) || version.Corrections.Length != 0)
                 await (estimates ?? throw Unavailable()).RecheckQuoteUse(write, seal, token);
             else if (version.Usages.Length != 0 || version.Content.Disclosures.Length != 0) throw OriginalUnavailable();
+            validation.LimitSales(origin.ValidUntil);
+            validation.LimitSales(trusted.ValidUntil);
+            validation.LimitSales(observed.Observation.Sources.ValidUntil);
+            validation.LimitSales(current.Basis!.ValidUntil);
+            foreach (var line in observed.Observation.Sources.Lines)
+                if (line.Price?.ValidUntil is { } end) validation.LimitSales(end);
             validation.CheckTerms = at =>
             {
                 if (origin.ValidUntil <= at) throw Unavailable();
