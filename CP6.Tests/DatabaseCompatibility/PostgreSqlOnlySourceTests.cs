@@ -39,6 +39,8 @@ public sealed class PostgreSqlOnlySourceTests
         "CP6.Space.Infrastructure/EfSpaceAiCapacityLedger.cs",
         "CP6.Space.Infrastructure/SpaceAiRunRecoveryService.cs",
         "CP6.Space.Infrastructure/SpaceAiWorkSlotQueries.cs",
+        "CP6.Space.Infrastructure/EfSpaceFileSafety.cs",
+        "CP6.Space.Infrastructure/EfSpaceVersionClone.cs",
     ];
 
     [Fact]

@@ -5,7 +5,6 @@ using CP6.Core.Persistence;
 using CP6.Space.Application;
 using CP6.Space.Contracts;
 using CP6.Space.Domain;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
 namespace CP6.Space.Infrastructure;
@@ -458,6 +457,8 @@ public sealed class EfSpaceVersionCloneStore : ISpaceVersionCloneStore
             throw new SpaceTenantScopeException(
                 "A verified current Space tenant and actor are required.");
         }
+        if (_context.Database.IsRelational() && !_context.Database.IsNpgsql())
+            throw new InvalidOperationException("空间版本预留需要 PostgreSQL。");
     }
 
     private Guid CorrelationId(Guid fallback) =>
@@ -489,18 +490,11 @@ public sealed class EfSpaceVersionCloneStore : ISpaceVersionCloneStore
     // Both StartOnce methods roll back and await-dispose their owned transaction
     // before these outer catches can retry or reread the operation's reservation.
     private bool IsRetryableStartTransactionFailure(Exception exception) =>
-        ContainsSqlError(exception, 1205) ||
         _context.Database.IsNpgsql() &&
         DatabaseFailureClassifier.Classify(exception).SqlState is "40001" or "40P01";
 
     private bool IsReservationUniqueViolation(Exception exception)
     {
-        if (exception is DbUpdateException &&
-            (ContainsSqlError(exception, 2601) || ContainsSqlError(exception, 2627)))
-        {
-            return true;
-        }
-
         if (!_context.Database.IsNpgsql())
             return false;
 
@@ -509,20 +503,6 @@ public sealed class EfSpaceVersionCloneStore : ISpaceVersionCloneStore
             failure.SqlState == "23505" &&
             (failure.MatchesConstraint("UX_Space_ModelVersion_Tenant_Model_VersionNo") ||
              failure.MatchesConstraint("UX_Space_ModelVersion_Tenant_Model_CloneOperation"));
-    }
-
-    private static bool ContainsSqlError(Exception? exception, int number)
-    {
-        while (exception is not null)
-        {
-            if (exception is SqlException sqlException &&
-                sqlException.Number == number)
-            {
-                return true;
-            }
-            exception = exception.InnerException;
-        }
-        return false;
     }
 }
 
@@ -555,6 +535,7 @@ public sealed class EfSpaceVersionCloneProcessor :
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+        RequireSnapshotProvider();
         if (_context.CurrentTenantId == Guid.Empty)
         {
             throw new SpaceTenantScopeException(
@@ -631,6 +612,7 @@ public sealed class EfSpaceVersionCloneProcessor :
         SpaceJobLease lease,
         CancellationToken cancellationToken = default)
     {
+        RequireSnapshotProvider();
         try
         {
             return await ProcessOnceAsync(lease, cancellationToken);
@@ -1045,306 +1027,13 @@ public sealed class EfSpaceVersionCloneProcessor :
                 row => row.ModelVersionId == targetVersionId,
                 cancellationToken));
 
-    private Task<int> CloneSnapshotSqlAsync(
-        Guid sourceVersionId,
-        Guid targetVersionId,
-        Guid tenantId,
-        Guid actorId,
-        DateTime nowUtc,
-        CancellationToken cancellationToken)
+    private void RequireSnapshotProvider()
     {
-        if (_context.Database.IsNpgsql())
-        {
-            return CloneSnapshotPostgreSqlAsync(
-                sourceVersionId,
-                targetVersionId,
-                tenantId,
-                actorId,
-                nowUtc,
-                cancellationToken);
-        }
-
-        return _context.Database.ExecuteSqlInterpolatedAsync(
-            $"""
-             SET NOCOUNT ON;
-
-             DECLARE @SourceMap TABLE
-             (
-                 [OldId] uniqueidentifier NOT NULL PRIMARY KEY,
-                 [NewId] uniqueidentifier NOT NULL UNIQUE
-             );
-             INSERT INTO @SourceMap ([OldId], [NewId])
-             SELECT [Id], NEWID()
-             FROM [Space_ModelSource]
-             WHERE [TenantId] = {tenantId}
-               AND [ModelVersionId] = {sourceVersionId};
-
-             INSERT INTO [Space_ModelSource]
-                 ([Id], [ModelVersionId], [SourceType], [FileId], [DisplayName],
-                  [Sha256], [ParserVersion], [MappingProfileId],
-                  [MappingProfileVersion], [Unit], [ScaleToMillimeters],
-                  [TransformJson], [State], [ImportedCommandBatchId],
-                  [TenantId], [CreatedAtUtc], [CreatedBy], [ModifiedAtUtc],
-                  [ModifiedBy], [IsDeleted])
-             SELECT m.[NewId], {targetVersionId}, s.[SourceType], s.[FileId],
-                    s.[DisplayName], s.[Sha256], s.[ParserVersion],
-                    s.[MappingProfileId], s.[MappingProfileVersion], s.[Unit],
-                    s.[ScaleToMillimeters], s.[TransformJson], s.[State],
-                    s.[ImportedCommandBatchId], {tenantId}, {nowUtc}, {actorId},
-                    NULL, NULL, s.[IsDeleted]
-             FROM [Space_ModelSource] s
-             INNER JOIN @SourceMap m ON m.[OldId] = s.[Id]
-             WHERE s.[TenantId] = {tenantId}
-               AND s.[ModelVersionId] = {sourceVersionId};
-
-             DECLARE @CalibrationMap TABLE
-             (
-                 [OldId] uniqueidentifier NOT NULL PRIMARY KEY,
-                 [NewId] uniqueidentifier NOT NULL UNIQUE
-             );
-             INSERT INTO @CalibrationMap ([OldId], [NewId])
-             SELECT [Id], NEWID()
-             FROM [Space_UnderlayCalibration]
-             WHERE [TenantId] = {tenantId}
-               AND [ModelVersionId] = {sourceVersionId}
-               AND [IsDeleted] = 0;
-
-             INSERT INTO [Space_UnderlayCalibration]
-                 ([Id], [ModelVersionId], [FloorLogicalId], [SourceId],
-                  [PageNumber], [PixelWidth], [PixelHeight],
-                  [Point1PixelX], [Point1PixelY], [Point1WorldX],
-                  [Point1WorldY], [Point2PixelX], [Point2PixelY],
-                  [Point2WorldX], [Point2WorldY], [ValidationPixelX],
-                  [ValidationPixelY], [ValidationWorldX], [ValidationWorldY],
-                  [MillimetersPerPixel], [OffsetX], [OffsetY], [RotationZ],
-                  [ValidationErrorMillimeters], [ErrorThresholdMillimeters],
-                  [TenantId], [CreatedAtUtc], [CreatedBy], [ModifiedAtUtc],
-                  [ModifiedBy], [IsDeleted])
-             SELECT cm.[NewId], {targetVersionId}, c.[FloorLogicalId],
-                    sm.[NewId], c.[PageNumber], c.[PixelWidth],
-                    c.[PixelHeight], c.[Point1PixelX], c.[Point1PixelY],
-                    c.[Point1WorldX], c.[Point1WorldY], c.[Point2PixelX],
-                    c.[Point2PixelY], c.[Point2WorldX], c.[Point2WorldY],
-                    c.[ValidationPixelX], c.[ValidationPixelY],
-                    c.[ValidationWorldX], c.[ValidationWorldY],
-                    c.[MillimetersPerPixel], c.[OffsetX], c.[OffsetY],
-                    c.[RotationZ], c.[ValidationErrorMillimeters],
-                    c.[ErrorThresholdMillimeters], {tenantId}, {nowUtc},
-                    {actorId}, NULL, NULL, 0
-             FROM [Space_UnderlayCalibration] c
-             INNER JOIN @CalibrationMap cm ON cm.[OldId] = c.[Id]
-             INNER JOIN @SourceMap sm ON sm.[OldId] = c.[SourceId]
-             WHERE c.[TenantId] = {tenantId}
-               AND c.[ModelVersionId] = {sourceVersionId}
-               AND c.[IsDeleted] = 0;
-
-             INSERT INTO [Space_FloorRevision]
-                 ([Id], [ModelVersionId], [LogicalId], [SourceId], [SourceRef],
-                  [LifecycleState], [SiteLogicalId], [Level], [FloorCode], [Name],
-                  [Elevation], [Height], [BoundaryJson], [CoordinateSystem],
-                  [UnderlaySourceId], [UnderlayCalibrationId],
-                  [UnderlayScale], [UnderlayOffsetX],
-                  [UnderlayOffsetY], [UnderlayRotationZ], [Revision],
-                  [TenantId], [CreatedAtUtc], [CreatedBy], [ModifiedAtUtc],
-                  [ModifiedBy], [IsDeleted])
-             SELECT NEWID(), {targetVersionId}, r.[LogicalId], sm.[NewId],
-                    r.[SourceRef], r.[LifecycleState], r.[SiteLogicalId], r.[Level],
-                    r.[FloorCode], r.[Name], r.[Elevation], r.[Height],
-                    r.[BoundaryJson], r.[CoordinateSystem], um.[NewId],
-                    cm.[NewId],
-                    r.[UnderlayScale], r.[UnderlayOffsetX], r.[UnderlayOffsetY],
-                    r.[UnderlayRotationZ], r.[Revision], {tenantId}, {nowUtc},
-                    {actorId}, NULL, NULL, 0
-             FROM [Space_FloorRevision] r
-             LEFT JOIN @SourceMap sm ON sm.[OldId] = r.[SourceId]
-             LEFT JOIN @SourceMap um ON um.[OldId] = r.[UnderlaySourceId]
-             LEFT JOIN @CalibrationMap cm
-                ON cm.[OldId] = r.[UnderlayCalibrationId]
-             WHERE r.[TenantId] = {tenantId}
-               AND r.[ModelVersionId] = {sourceVersionId}
-               AND r.[IsDeleted] = 0;
-
-             INSERT INTO [Space_ZoneRevision]
-                 ([Id], [ModelVersionId], [LogicalId], [SourceId], [SourceRef],
-                  [LifecycleState], [FloorLogicalId], [ZoneCode], [Name],
-                  [ZoneType], [PolygonJson], [Color], [CapabilityFlags], [TenantId],
-                  [CreatedAtUtc], [CreatedBy], [ModifiedAtUtc], [ModifiedBy],
-                  [IsDeleted])
-             SELECT NEWID(), {targetVersionId}, r.[LogicalId], sm.[NewId],
-                    r.[SourceRef], r.[LifecycleState], r.[FloorLogicalId],
-                    r.[ZoneCode], r.[Name], r.[ZoneType], r.[PolygonJson], r.[Color],
-                    r.[CapabilityFlags], {tenantId}, {nowUtc}, {actorId},
-                    NULL, NULL, 0
-             FROM [Space_ZoneRevision] r
-             LEFT JOIN @SourceMap sm ON sm.[OldId] = r.[SourceId]
-             WHERE r.[TenantId] = {tenantId}
-               AND r.[ModelVersionId] = {sourceVersionId}
-               AND r.[IsDeleted] = 0;
-
-             INSERT INTO [Space_AisleRevision]
-                 ([Id], [ModelVersionId], [LogicalId], [SourceId], [SourceRef],
-                  [LifecycleState], [ZoneLogicalId], [AisleCode], [Name],
-                  [PolygonJson], [CenterlineJson], [Direction], [TenantId], [CreatedAtUtc],
-                  [CreatedBy], [ModifiedAtUtc], [ModifiedBy], [IsDeleted])
-             SELECT NEWID(), {targetVersionId}, r.[LogicalId], sm.[NewId],
-                    r.[SourceRef], r.[LifecycleState], r.[ZoneLogicalId],
-                    r.[AisleCode], r.[Name], r.[PolygonJson], r.[CenterlineJson],
-                    r.[Direction], {tenantId}, {nowUtc}, {actorId}, NULL, NULL, 0
-             FROM [Space_AisleRevision] r
-             LEFT JOIN @SourceMap sm ON sm.[OldId] = r.[SourceId]
-             WHERE r.[TenantId] = {tenantId}
-               AND r.[ModelVersionId] = {sourceVersionId}
-               AND r.[IsDeleted] = 0;
-
-             INSERT INTO [Space_RackRevision]
-                 ([Id], [ModelVersionId], [LogicalId], [SourceId], [SourceRef],
-                  [LifecycleState], [FloorLogicalId], [ZoneLogicalId],
-                  [AisleLogicalId], [RackCode], [Name], [RackType],
-                  [TemplateVersionId], [X], [Y], [Z], [RotationZ], [Width],
-                  [Depth], [Height], [TenantId],
-                  [CreatedAtUtc], [CreatedBy], [ModifiedAtUtc], [ModifiedBy],
-                  [IsDeleted])
-             SELECT NEWID(), {targetVersionId}, r.[LogicalId], sm.[NewId],
-                    r.[SourceRef], r.[LifecycleState], r.[FloorLogicalId],
-                    r.[ZoneLogicalId], r.[AisleLogicalId], r.[RackCode],
-                    r.[Name], r.[RackType], r.[TemplateVersionId], r.[X], r.[Y],
-                    r.[Z], r.[RotationZ],
-                    r.[Width], r.[Depth], r.[Height], {tenantId}, {nowUtc},
-                    {actorId}, NULL, NULL, 0
-             FROM [Space_RackRevision] r
-             LEFT JOIN @SourceMap sm ON sm.[OldId] = r.[SourceId]
-             WHERE r.[TenantId] = {tenantId}
-               AND r.[ModelVersionId] = {sourceVersionId}
-               AND r.[IsDeleted] = 0;
-
-             INSERT INTO [Space_RackLevelRevision]
-                 ([Id], [ModelVersionId], [LogicalId], [SourceId], [SourceRef],
-                  [LifecycleState], [RackLogicalId], [LevelNo], [BottomZ],
-                  [ClearHeight], [BinCount], [DepthCount], [CellWidth],
-                  [CellDepth], [BeamHeight], [MaxLoad], [TenantId], [CreatedAtUtc],
-                  [CreatedBy], [ModifiedAtUtc], [ModifiedBy], [IsDeleted])
-             SELECT NEWID(), {targetVersionId}, r.[LogicalId], sm.[NewId],
-                    r.[SourceRef], r.[LifecycleState], r.[RackLogicalId],
-                    r.[LevelNo], r.[BottomZ], r.[ClearHeight], r.[BinCount],
-                    r.[DepthCount], r.[CellWidth], r.[CellDepth], r.[BeamHeight],
-                    r.[MaxLoad],
-                    {tenantId}, {nowUtc}, {actorId}, NULL, NULL, 0
-             FROM [Space_RackLevelRevision] r
-             LEFT JOIN @SourceMap sm ON sm.[OldId] = r.[SourceId]
-             WHERE r.[TenantId] = {tenantId}
-               AND r.[ModelVersionId] = {sourceVersionId}
-               AND r.[IsDeleted] = 0;
-
-             INSERT INTO [Space_LocationRevision]
-                 ([Id], [ModelVersionId], [LogicalId], [SourceId], [SourceRef],
-                  [LifecycleState], [FloorLogicalId], [RackLogicalId],
-                  [LocationCode], [ColumnNo], [LevelNo], [DepthNo], [Width],
-                  [Height], [Depth], [MaxLoad], [LocationType], [CodeOrigin],
-                  [ExternalBindingState], [TenantId], [CreatedAtUtc],
-                  [CreatedBy], [ModifiedAtUtc], [ModifiedBy], [IsDeleted])
-             SELECT NEWID(), {targetVersionId}, r.[LogicalId], sm.[NewId],
-                    r.[SourceRef], r.[LifecycleState], r.[FloorLogicalId],
-                    r.[RackLogicalId], r.[LocationCode], r.[ColumnNo],
-                    r.[LevelNo], r.[DepthNo], r.[Width], r.[Height], r.[Depth],
-                    r.[MaxLoad], r.[LocationType], r.[CodeOrigin],
-                    r.[ExternalBindingState],
-                    {tenantId}, {nowUtc}, {actorId}, NULL, NULL, 0
-             FROM [Space_LocationRevision] r
-             LEFT JOIN @SourceMap sm ON sm.[OldId] = r.[SourceId]
-             WHERE r.[TenantId] = {tenantId}
-               AND r.[ModelVersionId] = {sourceVersionId}
-               AND r.[IsDeleted] = 0;
-
-             INSERT INTO [Space_LocationExternalBinding]
-                 ([Id], [ModelVersionId], [LocationLogicalId], [AdapterId],
-                  [WarehouseCode], [ExternalLocationId], [BindingMode],
-                  [SourceId], [SourceRef], [TenantId], [CreatedAtUtc],
-                  [CreatedBy], [ModifiedAtUtc], [ModifiedBy], [IsDeleted])
-             SELECT NEWID(), {targetVersionId}, b.[LocationLogicalId],
-                    b.[AdapterId], b.[WarehouseCode], b.[ExternalLocationId],
-                    b.[BindingMode], sm.[NewId], b.[SourceRef], {tenantId},
-                    {nowUtc}, {actorId}, NULL, NULL, 0
-             FROM [Space_LocationExternalBinding] b
-             INNER JOIN @SourceMap sm ON sm.[OldId] = b.[SourceId]
-             WHERE b.[TenantId] = {tenantId}
-               AND b.[ModelVersionId] = {sourceVersionId}
-               AND b.[IsDeleted] = 0;
-
-             INSERT INTO [Space_DesignAttribute]
-                 ([Id], [ModelVersionId], [ObjectType], [ObjectLogicalId],
-                  [Namespace], [Key], [Value], [Unit], [SourceId], [SourceRef],
-                  [TenantId], [CreatedAtUtc], [CreatedBy], [ModifiedAtUtc],
-                  [ModifiedBy], [IsDeleted])
-             SELECT NEWID(), {targetVersionId}, a.[ObjectType],
-                    a.[ObjectLogicalId], a.[Namespace], a.[Key], a.[Value],
-                    a.[Unit], sm.[NewId], a.[SourceRef], {tenantId}, {nowUtc},
-                    {actorId}, NULL, NULL, 0
-             FROM [Space_DesignAttribute] a
-             INNER JOIN @SourceMap sm ON sm.[OldId] = a.[SourceId]
-             WHERE a.[TenantId] = {tenantId}
-               AND a.[ModelVersionId] = {sourceVersionId}
-               AND a.[IsDeleted] = 0;
-
-             DECLARE @ElementMap TABLE
-             (
-                 [OldId] uniqueidentifier NOT NULL PRIMARY KEY,
-                 [NewId] uniqueidentifier NOT NULL UNIQUE
-             );
-             INSERT INTO @ElementMap ([OldId], [NewId])
-             SELECT [Id], NEWID()
-             FROM [Space_ElementRevision]
-             WHERE [TenantId] = {tenantId}
-               AND [ModelVersionId] = {sourceVersionId}
-               AND [IsDeleted] = 0;
-
-               INSERT INTO [Space_ElementRevision]
-                   ([Id], [ModelVersionId], [LogicalId], [SourceId], [SourceRef],
-                    [LifecycleState], [FloorLogicalId], [ParentLogicalId],
-                    [ElementType], [GeometryJson], [ModelAssetId], [ModelAssetScope],
-                    [ModelAssetOwnerTenantId], [X], [Y], [Z],
-                    [RotationZ], [Width], [Height], [Depth], [BusinessCode],
-                  [LinkedEntityType], [LinkedLogicalId],
-                  [IsManualCorrectionLocked], [UserCorrectionVersion],
-                  [ManualCorrectionUpdatedBy], [ManualCorrectionUpdatedAtUtc],
-                  [TenantId],
-                  [CreatedAtUtc], [CreatedBy], [ModifiedAtUtc], [ModifiedBy],
-                  [IsDeleted])
-             SELECT em.[NewId], {targetVersionId}, r.[LogicalId], sm.[NewId],
-                      r.[SourceRef], r.[LifecycleState], r.[FloorLogicalId],
-                      r.[ParentLogicalId], r.[ElementType], r.[GeometryJson],
-                      r.[ModelAssetId], r.[ModelAssetScope],
-                      r.[ModelAssetOwnerTenantId], r.[X], r.[Y], r.[Z], r.[RotationZ],
-                    r.[Width], r.[Height], r.[Depth], r.[BusinessCode],
-                    r.[LinkedEntityType], r.[LinkedLogicalId],
-                    r.[IsManualCorrectionLocked], r.[UserCorrectionVersion],
-                    r.[ManualCorrectionUpdatedBy],
-                    r.[ManualCorrectionUpdatedAtUtc], {tenantId},
-                    {nowUtc}, {actorId}, NULL, NULL, 0
-             FROM [Space_ElementRevision] r
-             INNER JOIN @ElementMap em ON em.[OldId] = r.[Id]
-             LEFT JOIN @SourceMap sm ON sm.[OldId] = r.[SourceId]
-             WHERE r.[TenantId] = {tenantId}
-               AND r.[ModelVersionId] = {sourceVersionId}
-               AND r.[IsDeleted] = 0;
-
-             INSERT INTO [Space_ElementAttribute]
-                 ([Id], [ModelVersionId], [ElementRevisionId], [Namespace],
-                  [Key], [ValueType], [Value], [Unit], [TenantId],
-                  [CreatedAtUtc], [CreatedBy], [ModifiedAtUtc], [ModifiedBy],
-                  [IsDeleted])
-             SELECT NEWID(), {targetVersionId}, em.[NewId], a.[Namespace],
-                    a.[Key], a.[ValueType], a.[Value], a.[Unit], {tenantId},
-                    {nowUtc}, {actorId}, NULL, NULL, 0
-             FROM [Space_ElementAttribute] a
-             INNER JOIN @ElementMap em ON em.[OldId] = a.[ElementRevisionId]
-             WHERE a.[TenantId] = {tenantId}
-               AND a.[ModelVersionId] = {sourceVersionId}
-               AND a.[IsDeleted] = 0;
-             """,
-            cancellationToken);
+        if (!_context.Database.IsNpgsql())
+            throw new InvalidOperationException("空间版本快照克隆需要 PostgreSQL。");
     }
 
-    private Task<int> CloneSnapshotPostgreSqlAsync(
+    private Task<int> CloneSnapshotSqlAsync(
         Guid sourceVersionId,
         Guid targetVersionId,
         Guid tenantId,
