@@ -174,6 +174,7 @@ const csvTemplate = 'data:text/csv;charset=utf-8,' + encodeURIComponent(
   'rowKey,lineKind,item,quantity,priceTerms,scheduleQuantity,requiredDate,supplyTarget,sourceLine\r\n',
 )
 let request = 0
+let checking: { current: number; record: Pending } | undefined
 
 function clearEvidenceInput() {
   evidenceId.value = evidenceVersion.value = evidenceDigest.value = ''
@@ -213,7 +214,16 @@ function storageChanged(event: StorageEvent) {
     store.reload(target)
     if (target) lookupId.value = target
     notice.value = t('otherWindow')
-  } else if (event.key === salesScopeIndex || store.scopes.some(scope => event.key?.startsWith(salesPrefix(scope)))) store.reload()
+  } else if (event.key === salesScopeIndex || store.scopes.some(scope => event.key?.startsWith(salesPrefix(scope)))) {
+    store.reload()
+    // 另一窗口已结束正在查询的原号，立即解除等待，不清空当前编辑的其他订单。
+    const query = checking?.current === request ? checking.record : undefined
+    if (query && !store.records.some(c => c.commandKey === query.commandKey && c.owner === query.owner &&
+        c.operation === query.operation && !c.retryConfirmed)) {
+      request++
+      busy.value = false
+    }
+  }
 }
 window.addEventListener(AUTH_EVENT, identityChanged)
 window.addEventListener('storage', storageChanged)
@@ -258,7 +268,9 @@ function clear() {
   file.value = undefined
 }
 function openDraft() {
-  if (isSalesDraftId(lookupId.value)) void load(lookupId.value)
+  if (!isSalesDraftId(lookupId.value)) return
+  notice.value = ''
+  void load(lookupId.value)
 }
 function reloadQuote(orderId: string) {
   if (busy.value || !eqId(orderId, props.quoteOrder?.orderId)) return
@@ -454,8 +466,10 @@ async function run(input: SalesDraftCommand | Pending, mode: 'new' | 'retry' | '
   const execute = async () => {
     if (!active()) return
     let command: Pending
-    if ('sent' in input) command = input
-    else {
+    if ('sent' in input) {
+      command = input
+      checking = { current, record: command }
+    } else {
       if (!writable(input.operation) || !sameEditor()) return
       if (input.targetId) {
         const fresh = await salesOrderDraft.read(input.targetId)
@@ -473,7 +487,13 @@ async function run(input: SalesDraftCommand | Pending, mode: 'new' | 'retry' | '
         command = next
       } else command = store.stage(input, props.quoteHead?.quoteId)
     }
-    const matches = () => active() && store.stored(command)
+    const matches = () => {
+      if (!active()) return false
+      if (store.stored(command)) return true
+      // 旧请求可能比存储事件先返回。只刷新列表，不让迟到答复改变当前编辑器。
+      store.reload()
+      return false
+    }
     if (!matches()) return
     try {
       const reply = await ('sent' in input ? salesOrderDraft.original(command) : salesOrderDraft.send(input))
@@ -524,8 +544,12 @@ async function run(input: SalesDraftCommand | Pending, mode: 'new' | 'retry' | '
   } catch (error) {
     if (!active()) return
     if (lostRead(error)) withdraw()
-    else notice.value = error instanceof DOMException || store.storageFailed ? t('storageError') : t('queryError')
-  } finally { if (current === request) busy.value = false }
+    else if (error instanceof DOMException || store.storageFailed) notice.value = t('storageError')
+    else notice.value = t(mode === 'new' && store.pending ? 'otherWindow' : 'queryError')
+  } finally {
+    if (checking?.current === current) checking = undefined
+    if (current === request) busy.value = false
+  }
 }
 function lostRead(error: unknown) {
   const status = (error as { response?: { status?: number } })?.response?.status

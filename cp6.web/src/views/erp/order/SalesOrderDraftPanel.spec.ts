@@ -408,6 +408,39 @@ it.each(['页签', '本机'])('旧%s确证回滚迁入只准改办，不自动�
   expect(api.send).not.toHaveBeenCalled()
 })
 
+it.each(['页签', '本机'])('旧%s未明迁入后跨入口仍只查，换周期不继承也不迁入正文', async origin => {
+  const stamp = identityStamp()
+  const prior = { ...command, targetId: sample.draft.orderId, etag: sample.draft.etag, stamp, quoted: true,
+    body: JSON.stringify({ notes: '旧稿不进入新存档' }), sent: true, status: 'UNKNOWN', retryConfirmed: false }
+  const storage = origin === '页签' ? sessionStorage : localStorage
+  const slot = origin === '页签' ? 'cp6-sales-order-draft-operation-v1'
+    : 'cp6.sales.original.v2/' + encodeURIComponent(stamp) + '/' + prior.targetId + '/' + prior.operation
+  storage.setItem(slot, JSON.stringify(prior))
+  api.read.mockResolvedValue(sample.draft)
+  api.original.mockRejectedValue(refusal(404, 'ORDER_DRAFT_NOT_FOUND'))
+  const quote = fromQuote(true)
+  await flushPromises()
+  expect(storage.getItem(slot)).toBeNull()
+  expect(quote.text()).toContain(commandKey)
+  expect(JSON.stringify(localStorage)).not.toContain('旧稿不进入新存档')
+  pinia = createPinia()
+  const sales = panel()
+  await flushPromises()
+  await sales.get('form input').setValue(prior.targetId)
+  await sales.get('form').trigger('submit')
+  await flushPromises()
+  expect(sales.text()).toContain(commandKey)
+  expect(sales.get('textarea').element.matches(':disabled')).toBe(true)
+  expect(api.original).toHaveBeenCalledTimes(2)
+  expect(api.original.mock.calls.every(([c]) => c.commandKey === commandKey)).toBe(true)
+  localStorage.setItem(AUTH_EPOCH, '另一周期')
+  window.dispatchEvent(new Event(AUTH_EVENT))
+  await flushPromises()
+  expect(sales.text()).not.toContain(commandKey)
+  expect(quote.text()).not.toContain(commandKey)
+  expect(api.send).not.toHaveBeenCalled()
+})
+
 it.each([403, 404])('写前整单重读 %s 撤下旧内容，恢复后重新核单', async status => {
   const { page, store } = opened()
   await page.get('textarea').setValue('旧内容')
@@ -485,6 +518,66 @@ it('报价页在途保存与另一窗口独立销售页共用原号，同名新�
   expect(next.text()).not.toContain(sent.commandKey)
   expect(api.original).toHaveBeenCalledTimes(1)
   expect(api.send).toHaveBeenCalledTimes(1)
+})
+
+it('同一销售页收起期间另一窗口已查清，沿用原 Pinia 展开不再显示或查询旧号', async () => {
+  const first = pinia
+  const { page, store } = opened()
+  api.send.mockRejectedValueOnce(Error('断线'))
+  await press(page, '保存编辑稿')
+  const sent = api.send.mock.calls[0]![0]
+  page.unmount()
+  pinia = createPinia()
+  api.original.mockResolvedValueOnce(finish(sent))
+  const other = panel()
+  await flushPromises()
+  expect(other.text()).not.toContain(sent.commandKey)
+  expect(JSON.stringify(localStorage)).not.toContain(sent.commandKey)
+  pinia = first
+  const reopened = panel()
+  await flushPromises()
+  expect(reopened.text()).not.toContain(sent.commandKey)
+  expect(store.records).toHaveLength(0)
+  expect(api.original).toHaveBeenCalledTimes(1)
+  expect(api.send).toHaveBeenCalledTimes(1)
+})
+
+it.each(['通知先到', '旧查询先返回'])('另一窗口核清 A，%s，编辑 B 不等待过时的查询也不采用旧答复', async timing => {
+  const { page, store } = opened()
+  api.send.mockRejectedValueOnce(Error('断线'))
+  await press(page, '保存编辑稿')
+  const sent = api.send.mock.calls[0]![0]
+  const slot = Object.keys(localStorage).find(k => localStorage.getItem(k)?.includes(sent.commandKey))!
+  api.read.mockResolvedValueOnce(sample.draft)
+  await page.get('form input').setValue(sample.draft.orderId)
+  await page.get('form').trigger('submit')
+  await flushPromises()
+  await page.get('textarea').setValue('保留 B 的编辑稿')
+  const generation = store.generation
+  let late!: () => void
+  api.original.mockImplementationOnce(() => new Promise((_, reject) => {
+    late = () => reject(refusal(404, 'ORDER_DRAFT_NOT_FOUND'))
+  })).mockResolvedValueOnce(finish(sent))
+  await press(page, '查询原结果')
+  pinia = createPinia()
+  panel()
+  await flushPromises()
+  expect(localStorage.getItem(slot)).toBeNull()
+  if (timing === '通知先到') window.dispatchEvent(new StorageEvent('storage', { key: slot }))
+  else late()
+  await flushPromises()
+  expect(page.text()).not.toContain(sent.commandKey)
+  expect(page.get('textarea').element.matches(':disabled')).toBe(false)
+  if (timing === '通知先到') late()
+  await flushPromises()
+  expect(page.text()).not.toContain('当前无法读取此单')
+  expect(store.generation).toBe(generation)
+  expect(store.draft?.notes).toBe('保留 B 的编辑稿')
+  api.read.mockResolvedValue(sample.draft)
+  api.send.mockImplementationOnce(async c => finish(c))
+  await press(page, '保存编辑稿')
+  expect(api.send).toHaveBeenCalledTimes(2)
+  expect(api.send.mock.calls[1]![0].targetId).toBe(sample.draft.orderId)
 })
 
 it.each(['保存', '作废', '迟到成功', '迟到失败', '跨页签'])('编辑 B 查询 A 不改正文、交期、标签和编辑状态：%s', async mode => {

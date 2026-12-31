@@ -4,6 +4,10 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import QuoteOrderPanel from './QuoteOrderPanel.vue'
+import SalesOrderDraftPanel from '../order/SalesOrderDraftPanel.vue'
+import { salesScopeIndex } from '@/stores/salesOrderDraft'
+import { AUTH_EPOCH, AUTH_EVENT } from '@/auth/identity'
+import type { SalesDraftCommand } from '@/api/erp/salesOrderDraft'
 import type { QuoteReceipt } from './formalQuoteContract'
 import sample from './quoteOrderSample.json'
 
@@ -32,6 +36,44 @@ function open(receipt = head) {
   })
   pages.push(page)
   return page
+}
+function salesPage() {
+  const page = mount(SalesOrderDraftPanel, {
+    props: { canCreate: true, canEdit: true, canDiscard: true },
+    global: { plugins: [createPinia(), createI18n({ legacy: false, locale: 'zh-CN', missingWarn: false, fallbackWarn: false })],
+      stubs: { 'el-card': { template: '<div><slot /></div>' } } },
+  })
+  pages.push(page)
+  return page
+}
+async function openOrder(page: ReturnType<typeof salesPage>) {
+  await flushPromises()
+  await page.get('form input').setValue(draft.orderId.toUpperCase())
+  await page.get('form').trigger('submit')
+  await flushPromises()
+  expect(page.text()).toContain(draft.orderNumber)
+}
+async function saveOrder(page: ReturnType<typeof mount>) {
+  await page.findAll('button').find(b => b.text() === '保存编辑稿')!.trigger('click')
+  await flushPromises()
+}
+async function previousSave() {
+  localStorage.setItem(AUTH_EPOCH, '原周期')
+  const page = await preview()
+  await page.get('[data-confirm-plan]').setValue(true)
+  await click(page, 'create-order')
+  await click(page, 'open-sales')
+  await page.get('textarea').setValue('仅留在编辑器内的备注')
+  await saveOrder(page)
+  expect(api.send).toHaveBeenCalledTimes(1)
+  const sent: SalesDraftCommand = api.send.mock.calls[0]![0]
+  api.stamp = '经办人甲重登'
+  localStorage.setItem(AUTH_EPOCH, '新周期')
+  window.dispatchEvent(new Event(AUTH_EVENT))
+  await flushPromises()
+  expect(page.text()).not.toContain(sent.commandKey)
+  api.original.mockRejectedValue(failure(404, 'ORDER_DRAFT_NOT_FOUND'))
+  return sent
 }
 type Page = ReturnType<typeof open>
 async function click(page: Page, target: string) {
@@ -397,6 +439,158 @@ describe('正式报价到销售草稿', () => {
     expect(api.get.mock.calls.some(([url]) => url.startsWith('/quotations/formal/'))).toBe(true)
     expect(page.find('[data-confirm-plan]').exists()).toBe(false)
     expect(page.find('[data-prepare-order]').exists()).toBe(true)
+  })
+
+  it.each(['先核实', '先开销售页', '写前重读期间核实'])('重登跨窗同单只查原号，原查 404 而草稿可读，%s', async timing => {
+    api.send.mockRejectedValueOnce(Error('断线'))
+    const sent = await previousSave()
+    const early = timing === '先核实' ? undefined : salesPage()
+    const previous = localStorage.getItem(salesScopeIndex)
+    let completeRead: (() => void) | undefined
+    if (early) {
+      await openOrder(early)
+      expect(early.text()).not.toContain(sent.commandKey)
+      if (timing === '写前重读期间核实') {
+        api.read.mockImplementationOnce(() => new Promise(resolve => { completeRead = () => resolve(draft) }))
+        await saveOrder(early)
+        expect(completeRead).toBeDefined()
+      }
+    }
+    const quote = open()
+    await flushPromises()
+    expect(quote.text()).toContain(sent.commandKey)
+    expect(api.original).toHaveBeenCalledWith(expect.objectContaining({ commandKey: sent.commandKey }))
+    const sales = early ?? salesPage()
+    if (!early) await openOrder(sales)
+    else if (completeRead) completeRead() // 读单先返回，浏览器尚未投递存储事件。
+    else if (localStorage.getItem(salesScopeIndex) !== previous)
+      window.dispatchEvent(new StorageEvent('storage', { key: salesScopeIndex }))
+    await flushPromises()
+    if (!completeRead) await saveOrder(sales)
+    expect(api.send).toHaveBeenCalledTimes(1)
+    expect(sales.text()).toContain(sent.commandKey)
+    expect(sales.get('textarea').element.matches(':disabled')).toBe(true)
+    expect(sales.text()).not.toContain('当前无法读取此单')
+    expect(sales.text()).toContain('结果待确认')
+    expect(sales.text()).not.toContain('按原键重试')
+    expect(JSON.stringify(localStorage)).not.toContain('仅留在编辑器内的备注')
+    expect(api.original.mock.calls.every(([c]) => c.commandKey === sent.commandKey)).toBe(true)
+  })
+
+  it.each(['成功', '回滚'])('原保存迟到%s，重登核实后两个页面仍只按本周期的查询结束原号', async outcome => {
+    let late!: (command: SalesDraftCommand) => void
+    api.send.mockImplementationOnce(() => new Promise((resolve, reject) => {
+      late = c => outcome === '成功'
+        ? resolve({ ...sample.save, locator: { operation: c.operation, commandKey: c.commandKey } })
+        : reject({ response: { status: 503, data: { message: 'TECHNICAL_RETRY' }, headers: { 'cache-control': 'no-store' } } })
+    }))
+    const sent = await previousSave()
+    const quote = open()
+    await flushPromises()
+    const sales = salesPage()
+    await openOrder(sales)
+    late(sent)
+    await flushPromises()
+    for (const page of [quote, sales]) {
+      expect(page.text()).toContain(sent.commandKey)
+      expect(page.text()).not.toContain('继续修改')
+      expect(page.text()).not.toContain('按原键重试')
+    }
+    await sales.setProps({ canEdit: false })
+    expect(sales.find('textarea').exists()).toBe(false)
+    api.original.mockResolvedValueOnce({ ...sample.save, locator: { operation: sent.operation, commandKey: sent.commandKey } })
+    await sales.findAll('button').find(b => b.text() === '查询原结果')!.trigger('click')
+    await flushPromises()
+    expect(sales.text()).not.toContain(sent.commandKey)
+    expect(localStorage.getItem(salesScopeIndex)).toBeNull()
+    expect(api.send).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['收到通知', '等待重读', '回滚迟到'])('独立页已证回滚与重登找回的同单未明并存，不得绕过原查：%s', async timing => {
+    api.send.mockRejectedValueOnce(Error('断线'))
+    const sent = await previousSave()
+    const sales = salesPage()
+    await openOrder(sales)
+    const rollback = { response: { status: 503, data: { message: 'TECHNICAL_RETRY' }, headers: { 'cache-control': 'no-store' } } }
+    let finish: (() => void) | undefined
+    if (timing === '回滚迟到')
+      api.send.mockImplementationOnce(() => new Promise((_, reject) => { finish = () => reject(rollback) }))
+    else api.send.mockRejectedValueOnce(rollback)
+    await saveOrder(sales)
+    expect(api.send).toHaveBeenCalledTimes(2)
+    if (timing === '等待重读') {
+      api.read.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(draft) }))
+      await sales.findAll('button').find(b => b.text() === '按原键重试')!.trigger('click')
+      await flushPromises()
+      expect(finish).toBeDefined()
+    }
+    const quote = open()
+    await flushPromises()
+    expect(quote.text()).toContain(sent.commandKey)
+    if (timing !== '等待重读') window.dispatchEvent(new StorageEvent('storage', { key: salesScopeIndex }))
+    finish?.()
+    await flushPromises()
+    expect(api.send).toHaveBeenCalledTimes(2)
+    expect(sales.text()).toContain(sent.commandKey)
+    expect(sales.text()).not.toContain('按原键重试')
+    await sales.findAll('button').find(b => b.text() === '继续修改')!.trigger('click')
+    await flushPromises()
+    expect(sales.get('textarea').element.matches(':disabled')).toBe(true)
+    expect(sales.text()).toContain(sent.commandKey)
+    expect(api.send).toHaveBeenCalledTimes(2)
+  })
+
+  it('新周期已证回滚只可改办，独立页不继承旧页的原文发送资格', async () => {
+    api.send.mockRejectedValueOnce({ response: { status: 503, data: { message: 'TECHNICAL_RETRY' }, headers: { 'cache-control': 'no-store' } } })
+    const sent = await previousSave()
+    const quote = open()
+    await flushPromises()
+    const sales = salesPage()
+    await openOrder(sales)
+    expect(quote.text()).toContain(sent.commandKey)
+    expect(sales.text()).toContain(sent.commandKey)
+    expect(sales.text()).not.toContain('按原键重试')
+    expect(api.original).not.toHaveBeenCalled()
+    expect(api.send).toHaveBeenCalledTimes(1)
+    await sales.findAll('button').find(b => b.text() === '继续修改')!.trigger('click')
+    await flushPromises()
+    await sales.get('textarea').setValue('新周期修改')
+    await saveOrder(sales)
+    expect(api.send).toHaveBeenCalledTimes(2)
+    expect(api.send.mock.calls[1]![0].commandKey).not.toBe(sent.commandKey)
+  })
+
+  it('身份变化通知尚未送达时，旧报价页不得把原经办人关联到下一周期', async () => {
+    api.send.mockRejectedValueOnce(Error('断线'))
+    const sent = await previousSave()
+    api.denied.add('erp-order:query')
+    const quote = open()
+    await flushPromises()
+    expect(quote.text()).not.toContain(sent.commandKey)
+    api.stamp = '另一经办人'
+    localStorage.setItem(AUTH_EPOCH, '另一周期')
+    api.denied.delete('erp-order:query')
+    await flushPromises()
+    const sales = salesPage()
+    await flushPromises()
+    expect(api.original).not.toHaveBeenCalled()
+    expect(quote.text()).not.toContain(sent.commandKey)
+    expect(sales.text()).not.toContain(sent.commandKey)
+  })
+
+  it.each(['tenantId', 'environmentId', 'actorId', 'impersonatorId'])('重登同名但 %s 不同，报价和独立销售页均不接手原号', async field => {
+    api.send.mockRejectedValueOnce(Error('断线'))
+    const sent = await previousSave()
+    const quote = open({ ...head, recoveryScope: { ...head.recoveryScope!, [field]: crypto.randomUUID() } })
+    await flushPromises()
+    const sales = salesPage()
+    await openOrder(sales)
+    expect(quote.text()).not.toContain(sent.commandKey)
+    expect(sales.text()).not.toContain(sent.commandKey)
+    expect(sales.get('textarea').element.matches(':disabled')).toBe(false)
+    expect(api.original).not.toHaveBeenCalled()
+    expect(JSON.stringify(localStorage)).toContain(sent.commandKey)
+    expect(api.send).toHaveBeenCalledTimes(1)
   })
 
   it('销售作废未回包，按原租户、环境、经办和委托找回，撤权再恢复不自动重发', async () => {

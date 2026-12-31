@@ -80,8 +80,7 @@ function sessionOwner() {
   const epoch = localStorage.getItem(AUTH_EPOCH)
   return epoch ? 'session/' + epoch : ''
 }
-// 报价窗口发出销售命令时，让同一浏览器周期的独立销售页也能看到未决约束。
-// 这里只关联界面周期与已核实的主体。新周期必须再由服务端返回主体，不能复用这个索引。
+// 只关联当前界面周期与正式报价已核实的主体，独立销售页不能据此恢复旧正文或重试资格。
 export const salesScopeIndex = 'cp6.sales.active.v3'
 function readableScopes(owner: string) {
   const session = sessionOwner()
@@ -141,19 +140,29 @@ export const useSalesOrderDraftStore = defineStore('sales-order-draft', () => {
   const records = shallowRef<Pending[]>([])
   const storageFailed = ref(false)
 
+  function shareOwner(scope: string) {
+    const session = sessionOwner()
+    if (!session || scope === session) return
+    if (!stamp.value || stamp.value !== identityStamp() || scope !== owner.value) throw Error('STORAGE_UNAVAILABLE')
+    const link = JSON.stringify({ session, owner: scope })
+    if (localStorage.getItem(salesScopeIndex) !== link) localStorage.setItem(salesScopeIndex, link)
+  }
   function reload(target = view.value?.orderId) {
     try {
       if (!owner.value || !stamp.value || stamp.value !== identityStamp()) throw Error('STORAGE_UNAVAILABLE')
       scopes.value = readableScopes(owner.value)
       records.value = readAll(stamp.value, owner.value, scopes.value)
-      pending.value = records.value.find(r => r.targetId?.toLowerCase() === target?.toLowerCase())
+      // 独立页的已证回滚与报价页找回的同单未明可能并存，不能按存储枚举顺序决定可否重试。
+      const sameOrder = records.value.filter(r => r.targetId?.toLowerCase() === target?.toLowerCase())
+      pending.value = sameOrder.find(r => !r.retryConfirmed) ?? sameOrder[0]
+      if (!pending.value?.retryConfirmed || pending.value.commandKey !== retryKey.value) retryCommand.value = undefined
       storageFailed.value = false
     } catch {
       storageFailed.value = true
     }
   }
   function stored(c: Pending) {
-    return scopes.value.includes(c.owner) && stamp.value === identityStamp() &&
+    return stamp.value === identityStamp() && readableScopes(owner.value).includes(c.owner) &&
       localStorage.getItem(address(c)) === JSON.stringify(c)
   }
   function clearPending(c: Pending) {
@@ -161,9 +170,10 @@ export const useSalesOrderDraftStore = defineStore('sales-order-draft', () => {
     localStorage.removeItem(address(c))
     if (retryKey.value === c.commandKey) retryCommand.value = undefined
     reload()
-    if (!storageFailed.value && !records.value.some(r => r.owner === c.owner) &&
-        JSON.parse(localStorage.getItem(salesScopeIndex) ?? 'null')?.owner === c.owner)
-      localStorage.removeItem(salesScopeIndex)
+    if (!storageFailed.value && !records.value.some(r => r.owner === c.owner)) {
+      const link = JSON.parse(localStorage.getItem(salesScopeIndex) ?? 'null')
+      if (link?.session === sessionOwner() && link.owner === c.owner) localStorage.removeItem(salesScopeIndex)
+    }
     return true
   }
   function invalidateEditing() {
@@ -188,18 +198,26 @@ export const useSalesOrderDraftStore = defineStore('sales-order-draft', () => {
       // 独立入口没有服务器主体时，仅在同一登录周期内自动查回，绝不由显示名推测身份。
       scope = verifiedOwner ?? (next === stamp.value && owner.value || sessionOwner())
     } catch { storageFailed.value = true }
-    if (stamp.value === next && owner.value === scope && next && scope) return
-    stamp.value = next
-    owner.value = scope
-    scopes.value = []
-    records.value = []
-    pending.value = undefined
-    replace()
+    if (stamp.value === next && owner.value === scope && next && scope) {
+      // 同一 Pinia 重挂时，面板关闭期间可能已由另一窗口查清或新增原号。
+      reload()
+    } else {
+      stamp.value = next
+      owner.value = scope
+      scopes.value = []
+      records.value = []
+      pending.value = undefined
+      replace()
+    }
+    // 重登后原查可能一直未明。先让其他窗口看到同单约束，不能等下一次写入。
+    if (verifiedOwner && !storageFailed.value && records.value.some(c => c.owner === verifiedOwner)) {
+      try { shareOwner(verifiedOwner) }
+      catch { storageFailed.value = true }
+    }
   }
   syncIdentity()
   function persist(item: Pending) {
-    const session = sessionOwner()
-    if (session && item.owner !== session) localStorage.setItem(salesScopeIndex, JSON.stringify({ session, owner: item.owner }))
+    shareOwner(item.owner)
     localStorage.setItem(address(item), JSON.stringify(item))
     if (!stored(item)) throw Error('STORAGE_UNAVAILABLE')
     records.value = [...records.value.filter(c => address(c) !== address(item)), item]
@@ -213,7 +231,8 @@ export const useSalesOrderDraftStore = defineStore('sales-order-draft', () => {
     return persist(record(command, owner.value, quoteId))
   }
   function beginRetry(c: Pending) {
-    if (!stored(c) || !c.retryConfirmed || retryKey.value !== c.commandKey || !retryCommand.value ||
+    reload(c.targetId ?? undefined)
+    if (storageFailed.value || !stored(c) || !c.retryConfirmed || retryKey.value !== c.commandKey || !retryCommand.value ||
         JSON.stringify(record(retryCommand.value, owner.value, c.quoteId, true)) !== JSON.stringify(c)) return
     retryCommand.value = undefined
     return persist({ ...c, retryConfirmed: false })
@@ -221,7 +240,9 @@ export const useSalesOrderDraftStore = defineStore('sales-order-draft', () => {
   function confirmRetry(c: Pending, sent: SalesDraftCommand) {
     if (!stored(c) || JSON.stringify(record(sent, owner.value, c.quoteId)) !== JSON.stringify(c)) return
     persist({ ...c, retryConfirmed: true })
-    retryCommand.value = sent
+    reload(c.targetId ?? undefined)
+    if (!storageFailed.value && pending.value?.retryConfirmed && pending.value.commandKey === c.commandKey)
+      retryCommand.value = sent
   }
   return { stamp, owner, scopes, generation, view, draft, preview, pending, records, storageFailed, retryKey, retryCommand,
     reload, stored, replace, revise, invalidateEditing, syncIdentity, stage, beginRetry, confirmRetry, clearPending }

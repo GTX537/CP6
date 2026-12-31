@@ -1,6 +1,6 @@
 <template>
   <p v-if="blocked" role="alert">{{ t('本机存储不可用，请恢复存储后重新打开') }}</p>
-  <section v-else-if="canRead" data-order-workflow class="orders" :aria-label="t('报价建单')">
+  <section v-else-if="canRead && openedAs && openedAs === identityStamp()" data-order-workflow class="orders" :aria-label="t('报价建单')">
     <header>
       <h4>{{ t('销售订单') }} · {{ t('报价版本') }} {{ head.versionNo }}</h4>
       <button type="button" data-reload-order @click="reopen">{{ t(needsRead ? '重新读取报价' : '另办一单') }}</button>
@@ -115,10 +115,14 @@ import { useQuoteOrders } from '@/stores/quoteOrders'
 import SalesOrderDraftPanel from '../order/SalesOrderDraftPanel.vue'
 import QuoteMappingRenewal from './QuoteMappingRenewal.vue'
 import { id } from './formalQuoteChecks'
+import { useQuoteIdentity } from './quoteDocument'
 import type { QuoteReceipt } from './formalQuoteContract'
 import { eqId, quantity, text } from './quoteOrderChecks'
 const props = defineProps<{ head: QuoteReceipt }>()
 const { t } = useI18n()
+// 跨窗换人通知可能晚于子面板挂载，不能用上一周期的报价头确认当前经办人。
+const { identityStamp } = useQuoteIdentity()
+const openedAs = identityStamp()
 const { rights, blocked, busy, message, reference, organization, renewal, reason, lookup, quantities, lines,
   intent, preview, order, confirmed, showSales, retryKey, pending, history, canRead, canPrepare, canPreview, canRenew,
   prepare, plan, create, cancel, refresh, recover, readHistory, repeat, modify, reset, needsRead, reopen } = useQuoteOrders(() => props.head)
