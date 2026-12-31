@@ -151,3 +151,109 @@ R1 从 2026-12-31T01:03:14.776704Z 续做，起始提交 2edfd45457ba211615bea99
 |60f306d75|身份登录、服务令牌、授权和关系夹具|
 |3fbb87741|对齐 PostgreSQL 既有审计策略与通知领取语义，仅调整失败测试|
 |2edfd4545|首轮逐例对照、验证偏差和剩余出口。R1 提交见本机续做回执|
+
+## PG-ONLY-02C 空间运行代码、Core 审计及回填
+
+本机 DEV-2 以主总控指定的 02A 候选 ec2b93f8eaeeedab4740019a52412935ced73c05 为基线，已含本地核实的 origin/main b1956ab7。本段只记录 02C 差异。证据根为 D:/CP6-test-artifacts/PG-ONLY-02/c-20261231T014424Z/。下文短名对应同名 .filter、.log 和 .trx，steps.txt 按步记录开始、退出码、等锁秒和结束。PRECHECK.md 和 pg-compare.txt 可分别核对改前清单和逐文件比较。
+
+### 边界及旧测试对照
+
+沿用 PostgreSqlOnlySourceTests.Migrated_runtime_sources_do_not_use_legacy_database，在 02A 清单上精确加入本卡 16 个运行文件和 3 个直测文件。结构红态见 red-source.log 第 6–49 行，开工源码 19 个文件共 44 处命中，1 失败、0 跳过。首次 red 的执行脚本换行有误，未启动测试，修正脚本后复用 red-build。没有改动其他批夹具、公共数据库实现、包、已合迁移、离线基线或发布配置。
+
+|原类和方法|保留的判据|替代、筛选及新增覆盖|
+|---|---|---|
+|SpaceAuditLedgerTests.Audit_and_integration_event_model_matches_storage_contract|表名、列长和可空性、四条业务约束、UTC 转换和租户领先索引|同名，audit-model。改验 bpchar、character(64)、两种时间类型、生成容量约束和八字节并发列|
+|SpaceAuditQueryServiceTests.Sql_server_projection_gates_evidence_with_datalength_case|服务端 CASE、长度门、租户、关联、排序和两种时间线各取 1001 条|同类 PostgreSql_projection_gates_evidence_with_utf16_length_case，audit-model。旧 16384 字节对应 8192 个 UTF-16 代码单元。audit-native 的 Projection_and_page_preserve_utf16_boundary_and_hide_other_tenants 另验真实投影、中文和补充平面字符、尾空格、超限、空值、分页和跨租户同体|
+|SpaceIntegrationEventOccurredAtUtcSqlServerTests.Two_connections_serialize_all_batches_under_session_app_lock|独立连接、501 条跨批、等待、业务时间不变、ERP 行不改、锁释放|SpaceIntegrationEventOccurredAtUtcPostgreSqlTests 同名，backfill。用第一批已提交后的屏障替代触发器延时。此时无未提交的更新行锁，另会话零等待取同资源失败，第二实例不能处理剩下的一行，首实例提交两批|
+|SpaceIntegrationEventOccurredAtUtcSqlServerTests.Invalid_time_zone_after_lock_releases_for_next_context|错误时区的原错误码、释放、另一实例完成、无剩余、再取锁|同一 PostgreSQL 类同名，backfill。另加 Disconnected_session_releases_lock_and_rerun_finishes_only_pending_batch，定点终止本用例在隔离库中的首实例连接，复核剩一条、重取锁和无时区空跑|
+|新增 SpaceAuditLedgerPostgreSqlTests.Seed_reentry_keeps_one_admin_grant_and_preserves_regular_role|独立上下文两次初始化，管理员一份菜单和读权，普通角色原有动作保留且未获审计读权|audit-native。原 SpaceAuditPermissionSeedTests 由 audit-seed 单独复验|
+
+独立类型检查只用显式 PostgreSQL 模型，不打开连接。真实关系测试通过 CoreBusinessRelationalFixture 或 SpaceRelationalFixture 验证回环、专用库所有权和迁移链。测试入口沿用原有显式选择，所列关系组均以实际执行数为准。旧回填测试文件随主类改名，旧类与旧投影方法在活动代码及筛选中无其他引用。Space 集成测试中的旧名称和分部归 02D，本卡只调用已有 PostgreSQL 路径。
+
+### PostgreSQL 锁、时间和恢复对照
+
+数字为本仓源文件行号。两个版本的 SQL 文本、取时、等待上限和重试常量按开工头与工作树逐项比对，未对旧表变量脚本作全文替换。
+
+|路径|改前|改后|
+|---|---|---|
+|审计和 UTC 回填|审计先按发生时间和 Id 双降序分页，再以原 PostgreSQL 长度投影。回填 12–67、219–243 先固定连接，再等会话锁 30000 ms，锁内查缺，按 Id 每 500 条开 ReadCommitted 事务，复核后释放|SpaceAuditQueryService.cs 195–228、301–319 仍在 SQL 过滤并在反序列化前复核原长和深度。SpaceIntegrationEventOccurredAtUtcBackfill.cs 12–60、191–208、215–237 仍为原资源、30000 ms、每批 500 条且会话锁跨提交，自开自关。失败后仅补空值|
+|种子|SpaceAuditPermissionSeed.cs 134–147、197–208，执行策略、Serializable、事务锁 15000 ms、写入并验不变量、提交|132–148、473、713 起保持同序及 15000 ms，删除旧死锁转换。SQLite 和内存的进程门保留，未知提供程序拒绝|
+|并发槽|EfSpaceAiCapacityLedger.cs 47–127、SpaceAiWorkSlotQueries.cs 18–122，ReadCommitted 最多 3 次，租户锁 15000 ms，建槽、查已有、计数、按槽号领取，命令最多 30 秒|账本 47–119、查询 18–89 仍依次执行 ON CONFLICT、FOR UPDATE、活跃计数、LIMIT 1 FOR UPDATE SKIP LOCKED，原超时在 finally 恢复。未改变拒绝上限、租户和调用方事务门|
+|预算和恢复|账本 199–275、364–383、446–467、726 起，15000 ms 预算资源锁，先请求行再期间持有行，按 Id 写回，过期批量跳过锁行。恢复 138–151、346–361、577–609 按写准入锁运行后重查重放|账本 190–241、331–340、403–413、674 起，原 ReadCommitted、最多 3 次、四段行锁 SQL 不变。SpaceAiRunRecoveryService.cs 142、350、577–606 仍按租户和运行定位，再查原键，不给其他关系库无锁路径|
+|文件|EfSpaceFileSafety.cs 166–258、446、544、586–616，业务准入、作业行、尝试、准确文件行，再核数据库时间，提交前再核|166–261、449、547、589–613 同序。引用查询沿用调用方事务，缺失返回空，不补写不自行提交。保留原未知提交读回|
+|克隆|EfSpaceVersionClone.cs 45、101、489–526、717–859、1347 起，启动最多 3 次，写准入、作业、尝试、三张独立临时映射、重核和提交|14、492–505、538、615、840、1030 起，40001/40P01 和 23505 两个精确索引不变，映射主体逐字一致。只在当前事务中运行，失败回滚，保留原作业和尝试恢复|
+|CAD、设计、租约、Excel、底图|SpaceCadParseService.cs 1431，SpaceDesignV1Service.cs 6508，SpaceEditLeaseService.cs 119、350–378、452，SpaceExcelCadApplyService.cs 606，SpaceExcelCadApplyJobStepExecutor.cs 1867，SpaceUnderlayHistory.cs 306。各自解析源、楼层或初始化资源等待 15000 ms。设计准入、租约自有命令、Excel 确认和执行各最多 3 次|同一调用点（租约时钟现为 451）经 SpaceResourceLocks.cs 17–24 选择原 DatabaseUtcClock，依旧读 clock_timestamp()。独立测试才走注入时钟。租约有外层或待保存更改时不接管重试。Excel 执行仍先锁楼层、文件、元数据，租约 FOR SHARE 后以库时钟复核|
+|生成和公共资源|SpaceGenerationApplyStepExecutor.cs 302–324、1610–1682，运行、写权限复核、版本、模型。SpaceResourceLocks.cs 11–20 转交原资源及毫秒值|313–324、1610–1668 三处 FOR UPDATE 次序相同，保留非关系测试。SpaceResourceLocks.cs 11–14 仍转交原事务、原键和原等待，未加重试|
+
+### 权限、拒绝与后续办理
+
+本次没有新增端点、状态、数据库角色或授权。下表是本批调用所依赖的原权限和判断顺序，未给普通角色增加迁移或恢复权限。
+
+|身份与入口|原有权限和访问边界|拒绝、撤权和恢复|
+|---|---|---|
+|HTTP 公共链，Program.cs 3908–3943|认证前 PrivacyRestoreAdmissionMiddlewareV1，普通库需 pg_catalog 的 USAGE、pg_database 的 SELECT、current_database() 和 shobj_description(oid,text) 的 EXECUTE。带恢复标记时另查 restore_admission、源库身份、认证根、environment 和 restore_outcomes，源库权限只归恢复通道。登录或会话校验按路径读取 Sys_Users、Sys_Tenants、Sys_TenantSsoConfigs、Sys_RefreshTokens，带浏览器会话族时查 Sys_BrowserSessions，认证模式 access_sessions、session_evidence、interactions。沿用根锁 acquire 的 EXECUTE、cp6_platform_admin_guard_v1 的 USAGE，范围 environment 普通 SELECT、fences 行锁需 SELECT 和 UPDATE|恢复准入不可证返回 503。租户解析、Space 身份、CSRF、换密和授权各按原位置执行，失效后不得靠历史结果放行|
+|审计 GET，SpaceAuditController.cs 29–77、LocationPublishController.cs 103–105|events、timeline 和 publish/events 均需 space-audit:read，按菜单、角色和动作查当前权限。public 的 USAGE，Space_AuditEvent、T_IntegrationEvent 的 SELECT。读审计按原逻辑另需 INSERT 和 cp6_cp936_length_v1 的 EXECUTE|功能关闭时前两项返回稳定 404，不查数据。授权后的无匹配返回空列表，当前租户外的相同关联键与未命中同体。读审计记录失败不阻止已授权的安全投影。无新增 GET|
+|前台设计、CAD、租约、Excel、底图、生成恢复|各原入口的模型编辑、来源上传、接管等权限和站点范围不变。强制审计的 POST、PUT、DELETE 需要 public 的 USAGE、Space_AuditEvent 的 INSERT 和 cp6_cp936_length_v1 的 EXECUTE。授权和会话在原事务准入和提交点复核。模型、版本、来源、文件、租约和运行按入口读取，FOR UPDATE 和 FOR SHARE 同需对应行的 SELECT、UPDATE。写入使用既有作业、命令、幂等记录、历史和业务表权限|冻结时披露另过模型读权、对象与站点、会话复核。读权失效不返回原结果。锁忙或租约过期先刷新租约和版本，原键重试沿用原内容。强制审计开始失败不办理，结果记录失败按原操作查回并核业务状态，不因未知结果重新生成键|
+|后台生成、文件、克隆、Excel|后台不走浏览器登录。复核作业、租户、尝试和输入，原设计门读取 cp6_space_gate_v1.job_inputs 并读写 heads，涉及行锁的作业、尝试、来源、文件、版本和模型需 SELECT、UPDATE。克隆需要数据库 TEMP、源快照 SELECT、目标 INSERT，含原有触发器、约束和按调用者权限执行的函数所需权利。AI 容量另需事务咨询锁、槽与预算表读写、用量表读写|SpaceFrozenWriteGate.cs 72–93 拒冻结或过时输入。争用按原策略重试，提交确认未知查回原作业和尝试，已完成不重复办理。文件不存在不写。额度不足不发放，过期可由清理任务再次领取|
+|宿主启动，Program.cs 1934–1943、2049|无 HTTP 身份。回填需要 T_IntegrationEvent 的 SELECT、UPDATE 及会话咨询锁、解锁函数执行权。种子需事务咨询锁，查 Sys_Tenants，读写 Sys_Menus、Sys_MenuActions、Sys_RoleMenus、Sys_RoleActions，只补管理员角色|回填锁忙、时区缺失或无效时按原错误中止，配置正确后重启续跑。种子未获锁或不变量不成立整笔不提交，后续重入修复。无管理员之外的新增读权|
+
+### 模型、白名单和规模
+
+- 本批结构检查写集内不豁免任何旧库语句。按派工排除 CP6.Entity/DomainModels/Space 下 Space_AbcSnapshot.cs 40、Space_Aisle.cs 21 和 25、Space_CodeRule.cs 24、Space_Template.cs 25、Space_Zone.cs 28 的无界列提示。分别为 ResultJson、Polygon 和 Centerline、Segments、Params、Polygon。SpaceContext.cs 185、270–272、608、6188–6190 等由 SpacePostgreSqlModelConfiguration.cs 9–160 统一转换，保留长度、UTC 分类和 IsDeleted 默认值。SpaceContextDesignFactory.cs 12–18 及 SpaceInfrastructureRegistration.cs 41–57 只核装配，沿用 Space 迁移配置。测试隔离例外仅限原 SQLite 和 InMemory 分支。
+- Core 基线 20261002161715_PostgreSqlCoreBaselineV1.cs 2889–2995、5504 起和 Space 基线 20261002161945_PostgreSqlSpaceBaselineV1 按已有链装入隔离库。SpaceContext.cs 445–583、2720–2739、2988–3047、3658–3738、4267–4387 的租户键、版本号和克隆操作唯一索引、租约唯一性、文件、运行、槽位和预算索引不变。无新迁移或隐式建表，克隆只使用原事务内三张临时映射表。
+- 审计页最大 100、时间线最多返回 1000、查询区间最长 31 天。回填每批 500，锁跨批，断开后从未填行续跑。租户平台槽上限 3。预算清理沿用当前租户满足条件且未锁定的全部过期行，无新批量限制。未做生产规模压力测试。
+
+### 真实库对照与补充探针
+
+十项目见 target.slnx，按 Release /m:2 复用已还原的依赖。green-build.log 第 696–697 行记录 341 个警告、0 错误，未静默忽略失败。所有构建和测试按步骤经 heavy-guard。测试只用本席位回环端口，--no-build、--jobs 1，底层 VSTest MaxCpuCount=1。每组真实库用例最多四条。纯模型、内存、反射及语言检查不作 PostgreSQL 通过数。未运行全量或远端工作流。
+
+- probes.log 第 3–7 行核验 Core 403 个迁移、Space 9 个、待应用 0。空库首次检查历史表时两条 42P01 已记录，随后两条迁移链完整。设计期和运行期关系模型差异为空、建表脚本逐字相同、迁移程序集及清单一致。catalog.log 第 2–92 行为真实列，第 93–172 行为索引，第 173–183 行为触发器。六个保留列均为 bpchar，审计摘要为 character(64)，事件时间为带时区时间戳，原 CreateDate 为无时区时间戳。Space 版本 Purpose 和 CreationSource 默认 0，租户实体 IsDeleted 默认 false，未把 Core 存量列推断为同一默认值。槽位、预算、租约、文件、运行、模型、版本、集成事件均保留 bytea 及 cp6_rowversion_v1。按迁移 SQL 核对租户领先索引、非空 RunId 和 CloneOperationId 的唯一条件及预算请求唯一性。
+- Probes.cs 及 probes.log 验证无预建槽时五个并发请求恰得三个不同槽，锁住一个过期预留仍释放另一条，解锁后先释放一个再为零。文件缺失为 NotFound 且无新行。外层事务在保存点后建槽，回滚至保存点后无行，再建槽、释放保存点、其他连接仍不可见，外层回滚后无残留。
+- Extra.cs 及 extra.log 验证同键并发恢复只生成一个当前替代运行。克隆用两个独立事务制造真实 40P01，回滚后第二次成功，再次重放返回同一作业。生成执行器在提交前由第二个连接对运行、版本、模型依次 FOR UPDATE NOWAIT，均得到 55P03，提交只增加一个内容修订和一个命令批次。仅该探针以限制租户、申请人和作业类型的测试授权替身进入业务路径，行锁和事务使用真实 PostgreSQL，不能据此声明宿主授权通过。
+- Clone.cs 及 clone-probe.log 复用原完整快照数据及映射断言，调用当前事务内的 CloneSnapshotAsync。用目标最后一表的临时测试约束取得原生 23514，回滚到保存点后 12 张表无残留，原快照逐项摘要相同。重试验证原行和新行、逻辑身份、来源、校准、货架、库位、外部绑定及属性。外层回滚后再次核空。测试约束随保存点回滚，未改迁移。Scan.cs 及 scan-probe.log 仅在隔离库准备启用的租户并使用当前时钟，重放扫描成功和故障隔离两条原业务断言，使用测试扫描器，实际文件状态、作业、尝试和重试在 PostgreSQL 验证。
+- 上述独立探针放在证据目录，未编入交付程序集。其结果单列，不抵消原测试失败。分别以 Probes、Extra、Clone 和 Scan 源文件定位。未测生产库、完整反病毒引擎或部署环境。
+
+### 原直测失败与复现
+
+以下对照只替换 Space 基础设施的本批 13 个源文件，取自开工头，同一测试程序集、同一组其余依赖和所有权已核实的隔离 PostgreSQL 模式。第一次隔离构建因独立中间目录缺少 5 个引用程序集退出，补入本轮已编译引用后 opening-fix-build.log 为 0 错误。未对整仓开工头另建工作树或全量重编。failed-primary.txt 与 failed-opening.txt 的 12 个方法集合相等。原始预期和实际值逐条相符，单列为基线失败。
+
+|候选分组|开工头 Space 对照|原方法与现象|现有证据和剩余出口|
+|---|---|---|---|
+|apply1|opening-apply1|Commit_fault_rolls_back_then_reuses_plan_on_retry、Apply_is_idempotent_and_commits_one_atomic_revision，预期 Queued 或 Succeeded，实际 Failed|SpaceAiAtomicApplySqlServerTests.cs 1153–1167 构造执行器未传 Main 授权。SpaceArtifactWriteTransaction.cs 54–59 明确拒绝。保留该拒绝|
+|apply3、apply4|opening-set1|Reconcile_repairs_run_from_authoritative_committed_batch、Apply_materializes_hierarchy_rack_derivation_and_element、Apply_updates_existing_baseline_and_reconciles_rack_derivation，两条未成功，一条仍为 OLD-ZONE|同一执行入口。extra 另证三锁和同键并发恢复，仍需 02D 复验整个原提交、补偿与修复流程|
+|files1|opening-set1、opening-set2|Scanner_outage_returns_file_to_quarantine_and_schedules_retry、Clean_scan_commits_file_job_and_attempt_atomically，租户不可用|SpaceFileSafetySqlServerTests.cs 1111–1116 创建随机租户上下文，未准备有效租户，15–16 固定历史时钟。EfSpaceFileSafety.cs 174–184 如实拒绝。scan-probe 另验有效租户及当前租约|
+|clone1、clone4|opening-set2、opening-set3|Native_last_table_failure_rolls_back_snapshot_and_scheduled_retry_succeeds、Clone_remaps_row_ids_and_preserves_logical_identity、Planning_scenario_clones_pinned_history_without_taking_production_pointers、Empty_published_warehouse_clones_to_an_empty_draft，均在 Main 授权缺失处中止|SpaceVersionCloneRelationalEdgeTests.cs 39–54、SpaceVersionCloneSqlServerTests.cs 1186–1192 没有向处理器提供当前授权。clone-probe 另证映射、末表故障及回滚，不替代原后台调度和规划分支|
+|design2|opening-set3|Create_element_accepts_null_content_hash_and_stale_fence_is_zero_write 第 1452 行原键重放期望 ParseChangesetStale，实际未抛异常|SpaceDesignV1Service.cs 758–767 先返回已登记结果，未到楼层租约时钟及新命令版本检查。需主控与 02D 核对重放合同，不在本卡改动业务判断|
+
+### 验收结果与复用
+
+交付状态为 BLOCKED。候选运行代码以 1f5b133a4 为准。下表仅计最终有效筛选，每条用例计一次。四段本地提交只是拆分同一份已构建输入，未修改已测逻辑。失败对照、结构红态、单独探针及启动修正前的运行不并入候选计数。各组原始计数见 results.json。
+
+|验收和筛选|发现|通过|失败|跳过|
+|---|---:|---:|---:|---:|
+|共用结构 source、审计模型 audit-model、原账本 audit-ledger、查询 audit-query、审计权限 audit-access、种子 audit-seed、时区 utc、端点反射 access-reflection|105|105|0|0|
+|审计与种子 audit-native、双会话与断开 backfill|5|5|0|0|
+|AI 容量 capacity1、恢复与生成 apply1–4|17|12|5|0|
+|文件与底图 files1–3|10|8|2|0|
+|克隆和楼层恢复 clone1–6|23|19|4|0|
+|CAD cad1、设计 design1–4、租约 edit1–2、补偿 excel1、幂等 model1|21|20|1|0|
+|capacity-plain1、apply-plain1、clone-plain1、gen、principal、parse、prepare、lease、match|54|54|0|0|
+|SQL 生成 sqlgen、上下文装配 wiring、独立迁移 migration、ddl-space、ddl-core、ddl-generated|18|18|0|0|
+|同根锁 erp-root、设计 erp-design、租约 erp-lease 和 erp-takeover、底图 erp-underlay、克隆 erp-clone|18|18|0|0|
+|Excel 前台 erp-confirm 和 erp-compensate、后台 erp-worker-host、冻结门 erp-freeze|11|9|2|0|
+|合计 58 组|282|268|14|0|
+
+- A 组审计、时区、回填和权限门均有通过原件。B 组容量、首次建槽、过期跳锁、并发恢复、文件不存在及删除竞争由 capacity1、files2、probes、extra 验证。C 组 clone5–6 验证真实 40001 后恢复、调用方改动与事务、未知错误不重试和取消。Cad.cs、cad-probe.log 让应用时钟落后一年，先确认租约有效，再由另一连接持楼层锁跨过到期，释放后原 CAD 租约判断按库时钟拒绝并保留调用方事务。此探针直接调用 CAD 的取锁和校验方法。克隆及文件的原夹具失败详见上表。
+- D 组 extra 的三锁探针、match、excel1、erp-confirm、erp-compensate、erp-worker-host、erp-underlay、wiring、ddl 各组及实际模型对照见同名原件。erp-root 按两种顺序在保存点内确认同根只锁一次，回滚后重取。首次 erp-worker 三例因脚本未传 DOTNET_ROOT，在宿主启动前失败。依照仓库运行器指定 .NET 安装目录后，原三例均通过。保留原件，不计重复次数。
+- erp-freeze 两例为 SpaceFrozen_queued_apply_rechecks_frozen_or_revoked_at_the_worker 的两种入参。SpaceFrozenWriteGateWorkerPostgreSqlTests.cs 28–36 未像 SpaceExcelCadApplyWorkerWriteAuthorityPostgreSqlTests.cs 45 那样选择导入资格夹具，后者第 245 行要求 CanConfirm。两个预览的 CadReadyForConfirmation 和 CanConfirm 均为 false，早于冻结与撤权断言。opening-freeze 在相同测试宿主和开工头 Space 代码下同样失败。单独选择 SpaceImportPreviewPostgreSqlTests.cs 25–36 的模拟导入资格后 freeze-qualified 两例通过，仅证明该前提下的冻结和撤权分支，未替代未模拟的原两例。
+- 本批未运行 02D 全部 Space 集成矩阵、02E 公共兼容清单、无关模块、全量回归及真实部署。无测试用例被当作已授权的生产资格、真实外部服务或上线证据。
+
+### 本卡交接与剩余出口
+
+|范围|本次结果和待办|重估|
+|---|---|---|
+|P26–28|c2932f870 完成审计、回填和权限种子直测，独立交接点。主控仍需按最新主线和 02A 采用状态复核|复核约 0.5 小时|
+|P29、P31–32、P34/36/39/41/51|9355d0743、b659d0673、1f5b133a4 分段保存在本地。原集成门未全绿，不据此采用。待主控核准夹具与合同归属后按受影响输入复验|复验约 0.5–1 小时，不含等锁|
+|02D|按派工承接 P30、其他 Space 集成测试及共用夹具。上述 5 个生成、2 个文件、4 个克隆原用例需准备真实授权、租户和有效租约。另 1 个旧键重放预期由主控核合同，2 个冻结试验需决定导入准入前提。未代改任何一项|约 2–4 小时，依主控裁定|
+|02E|公共配置、迁移归属与最终模型核对。上述列提示继续保留，不能按字面删列|约 0.5–1 小时|
+|02A 与原 AC|主控负责 02A 接合和后续采用。WP13-07 已按派工解除等待，WP13-10 未开工。专项未单列在 task-definitions.json，本段只按 CARD.md 标出口，不改正式依赖、预算或状态|由主控排期|
