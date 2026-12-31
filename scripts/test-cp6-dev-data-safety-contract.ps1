@@ -31,9 +31,11 @@ Assert-Order $pipeline @('lockBehavior: sequential','Revalidate automatic freshn
 $pg = Read-Contract 'scripts/Cp6.DevPostgres.psm1'
 Assert-Order $pipeline @('resumeFirstDevDatabase','default: false','CP6_RESUME_FIRST_DEV_DATABASE:',
     '$first -and $resume', '$env:CP6_TRIGGER_MODE -ne ''manual''', '-ResumeFirstDevDatabase:$resume',
-    'role-success.json','roleManifest = $roleManifest')
+    'Get-Cp6DevRoleHistory', "Last.Kind -cne 'Success'", '$roleManifest.Run', '$roleManifest.Attempt',
+    '$roleManifest.SuccessDigest', '$roleManifest.GitSha', 'roleManifest = $roleManifest')
+if ($pipeline.Contains('role-success.json')) { throw 'Azure 复验不得把独立副本当作成功登记。' }
 Assert-Order $lab @('Get-Cp6DevRoleHistory','Initialize-Cp6DevRoles','Assert-Cp6DevRoleManifest',
-    'Backup-Cp6DevDatabase.ps1','Start-Cp6DevMigration','"--rm", "db-init"','Save-Cp6DevPendingManifest',
+    'Copy-Cp6DevRoleHistory','Backup-Cp6DevDatabase.ps1','Start-Cp6DevMigration','"--rm", "db-init"','Save-Cp6DevPendingManifest',
     '/health/live','/release.json','Save-Cp6DevRoleManifest')
 Assert-Order $pg @('function Invoke-Cp6PgTool','Assert-Cp6DevContainer','New-Cp6PgProcess $ContainerId','CopyToAsync','GetAwaiter().GetResult()', '$process.WaitForExit()', 'Assert-Cp6DevEngine', 'return $output.Result.Trim()')
 Assert-Order $backup @('Assert-Cp6DevEvidence','Assert-Cp6DevResources','Assert-Cp6DevRoles','CreateDirectory','Get-Cp6DevFingerprint cp6_dev_pg','Write-Cp6DevEvidence')
@@ -49,6 +51,12 @@ foreach ($term in 'Build.BuildId','System.StageAttempt','firstDevDatabase','-Fir
 if ($pipeline.Contains('$(Pipeline.Workspace)\cp6-dev-evidence''') -or
     !$pipeline.Contains('cp6-dev-evidence\run-$(Build.BuildId)\attempt-$(System.StageAttempt)')) { throw '本地证据未按运行和轮次隔离。' }
 $guide = Read-Contract 'docs/devops/DEV-AUTOMATIC-DEPLOYMENT.md'
+$recovery = [regex]::Match($guide,'(?ms)^## 失败以后怎么办\s*(.*?)(?=^## )').Groups[1].Value
+if ([regex]::Matches($recovery,'(?m)^\|').Count -ne 7) { throw '恢复表应包含表头、分隔行和五种状态。' }
+Assert-Order $recovery @('还没停旧应用','停了还没迁移','迁移了没有待验收清单','有待验收清单','已登记成功')
+foreach ($term in 'role-history.json','补写','本机记录','role-pending.json','role-success.json') {
+    if (!$guide.Contains($term)) { throw "缺少独立副本处置说明 $term" }
+}
 Assert-Order $guide @('unless-stopped','启动 Docker Desktop','docker --host $endpoint info','docker --host $endpoint ps -a','RestartPolicy','StartedAt','RestartCount','Compare-Object')
 foreach ($source in $guide,$pipeline,$pg,$lab,(Read-Contract 'azure-pipelines-deploy-agent-readiness.yml')) {
     if ($source -cmatch '\bdocker\s+(?!(?:--host |@dockerEndpoint ))(?:info|compose|ps|exec|version|inspect|image|volume|stop|context|@\w+BuildArguments)\b') {

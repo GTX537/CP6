@@ -99,7 +99,7 @@ function Assert-Cp6DevDirectory([string]$Path) {
     }
 }
 
-$script:EvidenceNames = 'backup-readiness.json','database-backup.json','deployment-skipped.json','deployment.json','role-pending.json','role-success.json'
+$script:EvidenceNames = 'backup-readiness.json','database-backup.json','deployment-skipped.json','deployment.json','role-pending.json','role-success.json','role-history.json'
 function Assert-Cp6DevEvidence {
     [CmdletBinding()]
     param(
@@ -349,6 +349,12 @@ WITH roles AS (
     ORDER BY priv COLLATE "C"
   ))::text AS entry
   FROM roles r CROSS JOIN objects o
+  UNION ALL
+  -- 默认授权也是权限，不能随首次数据核对一起停止。用角色名和模式名保持顺序稳定。
+  SELECT json_build_array(d.defaclrole::regrole::text,'default',n.nspname,d.defaclobjtype,
+                          a.grantor::regrole::text,a.grantee::regrole::text,a.privilege_type,a.is_grantable)::text
+    FROM pg_default_acl d LEFT JOIN pg_namespace n ON n.oid=d.defaclnamespace
+    CROSS JOIN LATERAL aclexplode(d.defaclacl) a
 )
 SELECT entry FROM entries ORDER BY entry COLLATE "C";
 COMMIT;
@@ -363,7 +369,7 @@ function Get-Cp6DevDigest([string]$Text) {
     [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($Text)))
 }
 
-function Get-Cp6DevDatabaseState([string]$ContainerId, [switch]$Empty, [switch]$Seeds, [switch]$Complete) {
+function Get-Cp6DevDatabaseState([string]$ContainerId, [switch]$Empty, [switch]$Complete) {
     # 只用已核准制品的完整提交，不用当前工作树，也不取数据库声称的最新版本作为预期。
     $folders = 'Core','ErpIntegration','IdentityPriority','Space'
     $expected = @{}
@@ -400,27 +406,9 @@ SELECT json_build_array('$folder',"MigrationId","ProductVersion") FROM public."$
 "@
         }
     }
-    if ($Seeds) {
-        # 首次只信从空库经 db-init 到启动 API 之前的快照。按行摘要排序，区分重复、替换和空表。
-        $sql += @'
-
-SELECT 'seed-v1';
-SELECT format($query$
-  SELECT json_build_array(%L, count(*), encode(sha256(convert_to(coalesce(string_agg(h, '' ORDER BY h COLLATE "C"), ''),'UTF8')),'hex'))
-    FROM (SELECT encode(sha256(convert_to(row_to_json(t)::text,'UTF8')),'hex') AS h FROM ONLY %I.%I t) s
-$query$,format('%I.%I',n.nspname,c.relname),n.nspname,c.relname)
-FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-WHERE c.relkind IN ('r','m') AND n.nspname NOT LIKE 'pg\_%' AND n.nspname <> 'information_schema'
-ORDER BY n.nspname COLLATE "C", c.relname COLLATE "C"
-\gexec
-SELECT coalesce(json_agg(row_to_json(d) ORDER BY d.oid)::text,'[]') FROM pg_default_acl d;
-SELECT count(*) FROM pg_largeobject_metadata;
-'@
-    }
     $rows = (Invoke-Cp6PgTool -ContainerId $ContainerId -Account cp6_dev_backup -Sql ($sql + "`nCOMMIT;")).Replace("`r`n","`n")
-    $parts = $rows -csplit "`nseed-v1`n"
-    $lines = $parts[0].Split("`n")
-    if ($lines[0] -cne 'cp6-dev-state-v1' -or $parts.Count -ne (1 + [int]$Seeds.IsPresent)) { throw 'DEV 迁移历史或种子核对缺失。' }
+    $lines = $rows.Split("`n")
+    if ($lines[0] -cne 'cp6-dev-state-v1') { throw 'DEV 迁移历史核对缺失。' }
     if ($Empty) {
         if ($lines.Count -ne 2 -or $lines[1] -cne 't') { throw '首次目标不是空库。' }
     } else {
@@ -441,10 +429,29 @@ SELECT count(*) FROM pg_largeobject_metadata;
             }
         }
     }
-    [pscustomobject]@{
-        MigrationDigest = Get-Cp6DevDigest $parts[0]
-        SeedDigest = if ($Seeds) { Get-Cp6DevDigest $parts[1] } else { '' }
-    }
+    [pscustomobject]@{ MigrationDigest = Get-Cp6DevDigest $rows }
+}
+
+function Get-Cp6DevInitialDataDigest([string]$ContainerId) {
+    # 只在首次从空库完成 db-init 后、写待验收清单前比较。摘要不进入部署记录。
+    $sql = @'
+BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SET LOCAL search_path = pg_catalog;
+SET LOCAL timezone = 'UTC';
+SELECT format($query$
+  SELECT json_build_array(%L, count(*), encode(sha256(convert_to(coalesce(string_agg(h, '' ORDER BY h COLLATE "C"), ''),'UTF8')),'hex'))
+    FROM (SELECT encode(sha256(convert_to(row_to_json(t)::text,'UTF8')),'hex') AS h FROM ONLY %I.%I t) s
+$query$,format('%I.%I',n.nspname,c.relname),n.nspname,c.relname)
+FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+WHERE c.relkind IN ('r','m') AND n.nspname NOT LIKE 'pg\_%' AND n.nspname <> 'information_schema'
+ORDER BY n.nspname COLLATE "C", c.relname COLLATE "C"
+\gexec
+SELECT count(*) FROM pg_largeobject_metadata;
+COMMIT;
+'@
+    $rows = Invoke-Cp6PgTool -ContainerId $ContainerId -Account cp6_dev_backup -Sql $sql
+    if (!$rows.StartsWith('[')) { throw 'DEV 首次初始化内容核对缺失。' }
+    Get-Cp6DevDigest $rows
 }
 
 function Assert-Cp6DevHistoryDirectory([IO.DirectoryInfo]$Directory, [switch]$Create) {
@@ -477,6 +484,7 @@ function Read-Cp6DevHistory([string]$BackupRoot) {
         Directory=[IO.DirectoryInfo]::new([IO.Path]::Combine($BackupRoot,'role-manifests'))
         Records=[IO.DirectoryInfo]::new([IO.Path]::Combine($BackupRoot,'deployment-records'))
         Count=0; Digest=''; Approved=$null; Success=$null; Last=$null; Number=0; Head=''
+        Summaries=[Collections.Generic.List[object]]::new()
     }
     Assert-Cp6DevHistoryDirectory $history.Directory
     Assert-Cp6DevHistoryDirectory $history.Records
@@ -504,7 +512,6 @@ function Read-Cp6DevHistory([string]$BackupRoot) {
             if ($record.Number -ne $history.Number -or $record.Previous -cne $history.Head -or
                 $record.SuccessNumber -ne $history.Count -or $record.SuccessDigest -cne $history.Digest -or
                 $record.RoleDigest -cnotmatch '^[A-F0-9]{64}$' -or $record.MigrationDigest -cnotmatch '^[A-F0-9]{64}$' -or
-                (!$history.Count -and $record.SeedDigest -cnotmatch '^[A-F0-9]{64}$') -or
                 $record.Run -cnotmatch '^[1-9][0-9]*$' -or $record.Attempt -cnotmatch '^[1-9][0-9]*$' -or
                 $record.GitSha -cnotmatch '^[a-f0-9]{40}$' -or $record.ContainerId -cnotmatch '^[a-f0-9]{64}$' -or
                 $record.ApiImage -cnotmatch '^sha256:[a-f0-9]{64}$' -or $record.WebImage -cnotmatch '^sha256:[a-f0-9]{64}$') {
@@ -532,7 +539,7 @@ function Read-Cp6DevHistory([string]$BackupRoot) {
                 }
                 'Success' {
                     if ($prior.Kind -cne 'Pending' -or $record.RoleDigest -cne $prior.RoleDigest -or
-                        $record.MigrationDigest -cne $prior.MigrationDigest -or $record.SeedDigest -cne $prior.SeedDigest) {
+                        $record.MigrationDigest -cne $prior.MigrationDigest) {
                         throw 'DEV 成功清单与待验收清单之间跳接。'
                     }
                     $history.Count++
@@ -544,6 +551,13 @@ function Read-Cp6DevHistory([string]$BackupRoot) {
                     $null = $files.Remove($name)
                 }
                 default { throw 'DEV 部署记录类型异常。' }
+            }
+            if ($record.Kind -cin 'Pending','Success') {
+                $history.Summaries.Add([ordered]@{
+                    Kind=$record.Kind; Run=$record.Run; Attempt=$record.Attempt; GitSha=$record.GitSha
+                    ApiImage=$record.ApiImage; WebImage=$record.WebImage
+                    Number=$record.Number; Digest=$hash; SuccessNumber=$history.Count; SuccessDigest=$history.Digest
+                })
             }
             $history.Last = $record
             $history.Head = $hash
@@ -571,6 +585,23 @@ function Get-Cp6DevRoleHistory([string]$BackupRoot, [switch]$First, [switch]$Res
     return $history
 }
 
+function Write-Cp6DevRoleCopy([string]$EvidenceDirectory, [string]$Name, $Value) {
+    # 只容忍已核实的本机记录复制失败。目录越界、重定向、覆盖及本机写入错误照常阻断。
+    try {
+        Write-Cp6DevEvidence -Path (Join-Path $EvidenceDirectory $Name) -Name $Name -Value $Value
+    } catch [IO.IOException], [UnauthorizedAccessException] {
+        Write-Warning "DEV 独立副本 $Name 未写完整，按本机记录判断，下一轮补写。"
+    }
+}
+
+function Copy-Cp6DevRoleHistory($History, [string]$EvidenceDirectory) {
+    if (!$History.Summaries.Count) { return }
+    # 不依赖旧工作区是否仍在。每轮在新目录补写，保留原记录身份，连续多轮写失败也可恢复。
+    Write-Cp6DevRoleCopy $EvidenceDirectory 'role-history.json' ([ordered]@{
+        Run=$env:BUILD_BUILDID; Attempt=$env:SYSTEM_STAGEATTEMPT; Records=$History.Summaries
+    })
+}
+
 function Write-Cp6DevRecord($History, [string]$Kind, [string]$ContainerId, $Manifest, $State, [string]$EvidenceDirectory) {
     # 迁移开始和完成分别落盘。没有完成记录时，不能从当前库推断出一次成功的授权。
     $current = Read-Cp6DevHistory $History.Root
@@ -585,7 +616,7 @@ function Write-Cp6DevRecord($History, [string]$Kind, [string]$ContainerId, $Mani
         Run=$env:BUILD_BUILDID; Attempt=$env:SYSTEM_STAGEATTEMPT
         GitSha=$env:CP6_GIT_SHA; ApiImage=$env:CP6_API_IMAGE; WebImage=$env:CP6_WEB_IMAGE
         ContainerId=$ContainerId; RoleDigest=$Manifest.Digest
-        MigrationDigest=$State.MigrationDigest; SeedDigest=$State.SeedDigest
+        MigrationDigest=$State.MigrationDigest
     }
     $bytes = [Text.Encoding]::UTF8.GetBytes(($record | ConvertTo-Json -Compress))
     $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
@@ -605,11 +636,7 @@ function Write-Cp6DevRecord($History, [string]$Kind, [string]$ContainerId, $Mani
     if ($saved.Head -cne $hash -or $saved.Number -ne $number) { throw 'DEV 部署清单回读失败。' }
     if ($EvidenceDirectory) {
         $name = "role-$($Kind.ToLowerInvariant()).json"
-        Write-Cp6DevEvidence -Path (Join-Path $EvidenceDirectory $name) -Name $name -Value ([ordered]@{
-            Run=$record.Run; Attempt=$record.Attempt; GitSha=$record.GitSha
-            ApiImage=$record.ApiImage; WebImage=$record.WebImage
-            Number=$saved.Number; Digest=$saved.Head; SuccessNumber=$saved.Count; SuccessDigest=$saved.Digest
-        })
+        Write-Cp6DevRoleCopy $EvidenceDirectory $name $saved.Summaries[-1]
     }
     return $saved
 }
@@ -620,7 +647,7 @@ function Write-Cp6DevNewFile([IO.DirectoryInfo]$Directory, [string]$Name, [byte[
 }
 
 function Initialize-Cp6DevFirstRecord([string]$ContainerId, $History) {
-    $state = Get-Cp6DevDatabaseState $ContainerId -Empty -Seeds
+    $state = Get-Cp6DevDatabaseState $ContainerId -Empty
     $manifest = Get-Cp6DevRoleManifest $ContainerId
     Write-Cp6DevRecord $History Empty $ContainerId $manifest $state
 }
@@ -628,20 +655,18 @@ function Initialize-Cp6DevFirstRecord([string]$ContainerId, $History) {
 function Assert-Cp6DevRoleManifest([string]$ContainerId, $History) {
     $current = Read-Cp6DevHistory $History.Root
     if (!$current.Last -or $current.Head -cne $History.Head) { throw 'DEV 部署记录漂移。' }
-    $first = !$current.Count
-    if ($first -and $current.Last.ContainerId -cne $ContainerId) { throw '续做首次的容器与原记录不符。' }
+    if (!$current.Count -and $current.Last.ContainerId -cne $ContainerId) { throw '续做首次的容器与原记录不符。' }
     $manifest = Get-Cp6DevRoleManifest $ContainerId
-    $state = Get-Cp6DevDatabaseState $ContainerId -Empty:($current.Last.Kind -ceq 'Empty') -Seeds:$first
+    $state = Get-Cp6DevDatabaseState $ContainerId -Empty:($current.Last.Kind -ceq 'Empty')
     # 权限和历史必须来自同一份记录，不能分别命中不同轮次。第一次命中后固定到迁移前。
     $choices = if ($History.Approved) { $History.Approved } else { $current.Last; $current.Success }
     foreach ($choice in $choices) {
-        if ($choice -and $choice.RoleDigest -ceq $manifest.Digest -and $choice.MigrationDigest -ceq $state.MigrationDigest -and
-            (!$first -or $choice.SeedDigest -ceq $state.SeedDigest)) {
+        if ($choice -and $choice.RoleDigest -ceq $manifest.Digest -and $choice.MigrationDigest -ceq $state.MigrationDigest) {
             $History.Approved = $choice
             return
         }
     }
-    throw 'DEV 有效权限清单、迁移历史或首次种子漂移，禁止停机、迁移或补授，请管理员核查。'
+    throw 'DEV 有效权限清单或迁移历史漂移，禁止停机、迁移或补授，请管理员核查。'
 }
 
 function Start-Cp6DevMigration([string]$ContainerId, $History) {
@@ -651,7 +676,7 @@ function Start-Cp6DevMigration([string]$ContainerId, $History) {
 
 function Save-Cp6DevPendingManifest([string]$ContainerId, $History, $Manifest, [string]$EvidenceDirectory) {
     if ($History.Last.Kind -cne 'Migrating') { throw 'DEV 缺少本轮迁移开始记录。' }
-    $state = Get-Cp6DevDatabaseState $ContainerId -Complete -Seeds:(!$History.Count)
+    $state = Get-Cp6DevDatabaseState $ContainerId -Complete
     Write-Cp6DevRecord $History Pending $ContainerId $Manifest $state $EvidenceDirectory
 }
 
@@ -747,6 +772,15 @@ GRANT USAGE ON SCHEMA cp6_authentication_v1, cp6_platform_admin_guard_v1 TO cp6_
 GRANT EXECUTE ON FUNCTION cp6_authentication_v1.acquire(), cp6_platform_admin_guard_v1.acquire() TO cp6_dev_runtime;
 GRANT SELECT, UPDATE(revision) ON cp6_platform_admin_guard_v1.root TO cp6_dev_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA cp6_authentication_v1 TO cp6_dev_runtime;
+-- OEE 写日记录时由触发器取行版本，同一事务追加计算凭据。
+GRANT USAGE ON SCHEMA cp6_storage_core, cp6_oee_legacy_v1 TO cp6_dev_runtime;
+GRANT USAGE ON SEQUENCE cp6_storage_core.rowversion_v1 TO cp6_dev_runtime;
+GRANT INSERT ON cp6_oee_legacy_v1.calculations TO cp6_dev_runtime;
+-- 空库启动时审计清理只查询已启用的策略和未完成的计划，不需要候选明细或处置写权。
+GRANT USAGE ON SCHEMA cp6_audit_v1 TO cp6_dev_runtime;
+GRANT SELECT (tenant_id, retention_class, enabled, worker_enabled, sequence) ON cp6_audit_v1.policies TO cp6_dev_runtime;
+GRANT SELECT (tenant_id, retention_class, mode, id) ON cp6_audit_v1.plans TO cp6_dev_runtime;
+GRANT SELECT (tenant_id, plan_id) ON cp6_audit_v1.receipts TO cp6_dev_runtime;
 COMMIT;
 '@
     Invoke-Cp6PgTool -ContainerId $ContainerId -Account cp6_dev_migrator -Sql $sql | Out-Null
@@ -758,6 +792,11 @@ SELECT current_user = 'cp6_dev_runtime'
    AND has_function_privilege('cp6_authentication_v1.acquire()','EXECUTE')
    AND has_function_privilege('cp6_platform_admin_guard_v1.acquire()','EXECUTE')
    AND has_column_privilege('cp6_platform_admin_guard_v1.root','revision','UPDATE')
+   AND has_sequence_privilege('cp6_storage_core.rowversion_v1','USAGE')
+   AND has_table_privilege('cp6_oee_legacy_v1.calculations','INSERT')
+   AND has_column_privilege('cp6_audit_v1.policies','worker_enabled','SELECT')
+   AND has_column_privilege('cp6_audit_v1.plans','mode','SELECT')
+   AND has_column_privilege('cp6_audit_v1.receipts','plan_id','SELECT')
    AND has_table_privilege('cp6_space_gate_v1.job_inputs','SELECT')
    AND NOT has_table_privilege('public."__EFMigrationsHistory"','INSERT,UPDATE,DELETE');
 '@
@@ -767,7 +806,7 @@ SELECT current_user = 'cp6_dev_runtime'
 }
 
 Export-ModuleMember -Function Assert-Cp6DevEngine,New-Cp6DevConnection,Get-Cp6DevTarget,New-Cp6DevVolume,Assert-Cp6DevContainer,
-    Get-Cp6DevRoleHistory,Get-Cp6DevRoleManifest,Assert-Cp6DevRoleManifest,Save-Cp6DevRoleManifest,
-    Initialize-Cp6DevFirstRecord,Start-Cp6DevMigration,Save-Cp6DevPendingManifest,
+    Get-Cp6DevRoleHistory,Get-Cp6DevRoleManifest,Assert-Cp6DevRoleManifest,Save-Cp6DevRoleManifest,Copy-Cp6DevRoleHistory,
+    Initialize-Cp6DevFirstRecord,Start-Cp6DevMigration,Save-Cp6DevPendingManifest,Get-Cp6DevInitialDataDigest,
     Assert-Cp6DevDirectory,Assert-Cp6DevEvidence,Write-Cp6DevEvidence,Assert-Cp6DevResources,
     Invoke-Cp6PgTool,Assert-Cp6DevRoles,Initialize-Cp6DevRoles,Grant-Cp6DevRuntime

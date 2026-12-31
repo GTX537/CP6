@@ -749,6 +749,7 @@ try {
                     $roleHistory = Initialize-Cp6DevFirstRecord -ContainerId $containerId -History $roleHistory
                 }
                 Assert-Cp6DevRoleManifest -ContainerId $containerId -History $roleHistory
+                Copy-Cp6DevRoleHistory -History $roleHistory -EvidenceDirectory $EvidenceDirectory
                 $readiness = & (Join-Path $PSScriptRoot 'Wait-Cp6DevBackupReadiness.ps1') `
                     -ContainerId $containerId -MinimumFreeMemoryMiB 2048 -RequiredConsecutiveSuccesses 3 `
                     -MaxWaitSeconds 600 -PollIntervalSeconds 10 `
@@ -772,13 +773,18 @@ try {
                 Assert-Cp6DevContainer -ContainerId $containerId
                 Assert-Cp6DevRoles -ContainerId $containerId
                 Assert-Cp6DevRoleManifest -ContainerId $containerId -History $roleHistory
+                $fromEmpty = $roleHistory.Last.Kind -ceq 'Empty'
                 $roleHistory = Start-Cp6DevMigration -ContainerId $containerId -History $roleHistory
             }
             Invoke-Compose -Arguments @("--profile", "migration", "run", "--rm", "db-init")
             if ($isDev) {
+                if ($fromEmpty) { $initialData = Get-Cp6DevInitialDataDigest $containerId }
                 Grant-Cp6DevRuntime -ContainerId $containerId
                 Assert-Cp6DevRoles -ContainerId $containerId
                 $manifest = Get-Cp6DevRoleManifest -ContainerId $containerId
+                if ($fromEmpty -and $initialData -cne (Get-Cp6DevInitialDataDigest $containerId)) {
+                    throw 'DEV 首次初始化后、待验收清单写入前数据已变化，保持停机并交用户决定。'
+                }
                 $roleHistory = Save-Cp6DevPendingManifest -ContainerId $containerId -History $roleHistory `
                     -Manifest $manifest -EvidenceDirectory $EvidenceDirectory
             }

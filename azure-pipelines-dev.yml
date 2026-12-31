@@ -456,7 +456,10 @@ stages:
                 $backupReadiness = Get-Content `
                     -LiteralPath (Join-Path $env:CP6_EVIDENCE_DIRECTORY 'backup-readiness.json') `
                     -Raw | ConvertFrom-Json
-                $roleManifest = Get-Content -LiteralPath (Join-Path $env:CP6_EVIDENCE_DIRECTORY 'role-success.json') -Raw | ConvertFrom-Json
+                # 只从交叉核实的本机末份成功记录取证，不依赖独立副本是否写成。
+                $history = Get-Cp6DevRoleHistory -BackupRoot 'C:\CP6Backups\cp6-dev-pg'
+                if ($history.Last.Kind -cne 'Success') { throw '本机末份记录尚未登记成功。' }
+                $roleManifest = $history.Summaries[-1]
                 if ($roleManifest.Run -cne $env:BUILD_BUILDID -or $roleManifest.Attempt -cne $env:SYSTEM_STAGEATTEMPT -or
                     $roleManifest.SuccessNumber -lt 1 -or $roleManifest.SuccessDigest -cnotmatch '^[A-F0-9]{64}$' -or
                     $roleManifest.GitSha -ne $env:CP6_CI_SOURCE_COMMIT -or $roleManifest.ApiImage -cne $apiImageId -or
