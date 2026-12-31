@@ -2,15 +2,16 @@ using CP6.Core.EFDbContext;
 using CP6.Core.Services.Common;
 using CP6.Entity.DomainModels.Wms;
 using CP6.Space.Application;
+using CP6.Space.Domain;
+using System.Reflection;
 using CP6.Space.Infrastructure;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Xunit.Abstractions;
 
 namespace CP6.Space.IntegrationTests;
 
 [Collection(SpaceSqlServerCollection.Name)]
-public sealed class Cp6SpaceWmsAdapterSqlServerTests(SpaceRelationalFixture database, ITestOutputHelper output)
+public sealed class Cp6SpaceWmsAdapterPostgreSqlTests(SpaceRelationalFixture database, ITestOutputHelper output)
 {
     private readonly Guid TenantId = Guid.NewGuid();
     private readonly Guid SiteId = Guid.NewGuid();
@@ -19,17 +20,26 @@ public sealed class Cp6SpaceWmsAdapterSqlServerTests(SpaceRelationalFixture data
     private readonly Dictionary<int, Guid> locationIds = new();
     private static readonly string PlanHash = new('1', 64);
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Migration_adapter_and_transaction_contracts_close()
     {
-        await WithDatabaseAsync(async connectionString =>
+        await WithPublishLeaseAsync(async (connectionString, space, lease) =>
         {
             var firstBatch = Batch(1, Mutation(1, "A-01"));
             await using (var writer = CreateContext(connectionString))
             {
                 var adapter = new Cp6SpaceWmsAdapter(writer);
 
-                var applied = await adapter.ApplyBatchAsync(firstBatch);
+                var denied = await Assert.ThrowsAsync<InvalidOperationException>(() => adapter.ApplyBatchAsync(firstBatch));
+                Assert.Equal("SPACE_WMS_PUBLISH_LEASE_REQUIRED", denied.Message);
+                await Assert.ThrowsAsync<SpaceJobLeaseLostException>(() =>
+                    PublishBatch(adapter, firstBatch, space, lease with { SubjectId = Guid.NewGuid() }, CancellationToken.None));
+                await Assert.ThrowsAsync<SpaceJobLeaseLostException>(() =>
+                    PublishBatch(adapter, firstBatch, space, lease with { AttemptId = Guid.NewGuid() }, CancellationToken.None));
+                Assert.Empty(await writer.WmsBins.AsNoTracking().ToArrayAsync());
+                Assert.Empty(await writer.SpaceWmsOperations.AsNoTracking().ToArrayAsync());
+
+                var applied = await PublishBatch(adapter, firstBatch, space, lease, CancellationToken.None);
 
                 Assert.Equal(
                     SpaceWmsBatchAssessmentKind.Succeeded,
@@ -95,7 +105,7 @@ public sealed class Cp6SpaceWmsAdapterSqlServerTests(SpaceRelationalFixture data
                     Mutation(2, "A-02"));
 
                 var result =
-                    await adapter.ApplyBatchAsync(partialBatch);
+                    await PublishBatch(adapter, partialBatch, space, lease, CancellationToken.None);
 
                 Assert.Equal(
                     SpaceWmsBatchAssessmentKind.Partial,
@@ -134,15 +144,15 @@ public sealed class Cp6SpaceWmsAdapterSqlServerTests(SpaceRelationalFixture data
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Inventory_spatial_filter_joins_container_to_its_unique_stock_owner()
     {
-        await WithDatabaseAsync(async connectionString =>
+        await WithPublishLeaseAsync(async (connectionString, space, lease) =>
         {
             await using var context = CreateContext(connectionString);
             var adapter = new Cp6SpaceWmsAdapter(context);
             var batch = Batch(1, Mutation(1, "A-01"));
-            var applied = await adapter.ApplyBatchAsync(batch);
+            var applied = await PublishBatch(adapter, batch, space, lease, CancellationToken.None);
             Assert.Equal(
                 SpaceWmsBatchAssessmentKind.Succeeded,
                 SpaceWmsContract.AssessBatchResult(batch, applied).Kind);
@@ -197,7 +207,7 @@ public sealed class Cp6SpaceWmsAdapterSqlServerTests(SpaceRelationalFixture data
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Abc_query_translates_and_enforces_warehouse_and_half_open_window()
     {
         await WithDatabaseAsync(async connectionString =>
@@ -241,51 +251,54 @@ public sealed class Cp6SpaceWmsAdapterSqlServerTests(SpaceRelationalFixture data
     private async Task WithDatabaseAsync(
         Func<string, Task> action)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            database.WriteSetupEvidence(output);
-            await action(database.ConnectionString);
-            return;
-        }
-
-        var baseConnection = Environment.GetEnvironmentVariable(
-            SqlServerFactAttribute.EnvVar)!;
-        var connectionString = new SqlConnectionStringBuilder(baseConnection)
-        {
-            InitialCatalog = $"CP6SpaceE07_{Guid.NewGuid():N}",
-            TrustServerCertificate = true,
-        }.ConnectionString;
-        await using var context = CreateContext(connectionString);
-        try
-        {
-            await context.Database.MigrateAsync();
-            await action(connectionString);
-        }
-        finally
-        {
-            await context.Database.EnsureDeletedAsync();
-        }
+        database.WriteSetupEvidence(output);
+        await action(database.ConnectionString);
     }
 
     private CP6Context CreateContext(string connectionString)
     {
-        if (SpaceRelationalFixture.IsSelected)
+        Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
+            "Selected Core contexts must use the fixture-owned connection.");
+        return database.CreateCoreContext(TenantId,
+            new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "wms-adapter"));
+    }
+
+    private sealed record PublishExecution(Guid TenantId, Guid ActorId, Guid CorrelationId)
+        : ISpaceExecutionContext, ISpaceCorrelationContext;
+
+    private async Task WithPublishLeaseAsync(Func<string, SpaceContext, SpaceJobLease, Task> action)
+    {
+        database.WriteSetupEvidence(output);
+        await using (var core = database.CreateCoreContext(TenantId))
         {
-            Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
-                "Selected Core contexts must use the fixture-owned connection.");
-            return database.CreateCoreContext(TenantId,
-                new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "wms-adapter"));
+            core.Sys_Tenants.Add(SpaceWorkerWriteAuthority.Tenant(TenantId));
+            await core.SaveChangesAsync();
         }
 
-        var tenant = new TenantContext
-        {
-            CurrentTenantId = TenantId,
-        };
-        var options = new DbContextOptionsBuilder<CP6Context>()
-            .UseSqlServer(connectionString)
-            .Options;
-        return new CP6Context(options, tenant);
+        var execution = new PublishExecution(TenantId, Guid.NewGuid(), CorrelationId);
+        var clock = new SystemSpaceClock();
+        await using var space = database.CreateSpaceContext(execution, clock);
+        var queue = new SpaceJobCoordinator(execution, clock, new EfSpaceJobQueue(space));
+        var queued = await queue.EnqueueAsync(new SpaceJobEnqueueRequest(
+            SpaceJobType.Publish, SpaceJobSubjectType.PublishAttempt, AttemptId,
+            PlanHash, SpacePublishJobProcessor.Version, Priority: 50));
+        await using var store = new EfSpaceJobLeaseStore(space, clock);
+        var lease = Assert.IsType<SpaceJobLease>(await store.TryClaimNextAsync(
+            "wms-adapter", SpacePublishJobProcessor.Version, TimeSpan.FromMinutes(2), [SpaceJobType.Publish]));
+        Assert.Equal(queued.Job.Id, lease.JobId);
+        Assert.Equal(AttemptId, lease.SubjectId);
+        await action(database.ConnectionString, space, lease);
+        await store.CompleteJobAsync(lease);
     }
+
+    // 直测绑定编排器使用的内部发布入口。原公开入口仍须拒绝无租约的新写入，已提交结果仍由它重放。
+    private delegate Task<SpaceWmsBatchResult> ApplyWithLease(Cp6SpaceWmsAdapter adapter, SpaceWmsBatch batch,
+        SpaceContext space, SpaceJobLease lease, CancellationToken ct);
+
+    private static readonly ApplyWithLease PublishBatch =
+        (typeof(Cp6SpaceWmsAdapter).GetMethod("ApplyPublishBatchAsync", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new MissingMethodException(nameof(Cp6SpaceWmsAdapter), "ApplyPublishBatchAsync"))
+        .CreateDelegate<ApplyWithLease>();
 
     private SpaceWmsContext Context() =>
         new(TenantId, SiteId, "WH-01", CorrelationId);

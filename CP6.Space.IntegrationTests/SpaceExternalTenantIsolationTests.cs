@@ -1,7 +1,6 @@
 using CP6.Space.Application;
 using CP6.Space.Domain;
 using CP6.Space.Infrastructure;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Xunit.Abstractions;
@@ -28,36 +27,11 @@ public sealed class SpaceExternalTenantIsolationTests(SpaceRelationalFixture dat
             new FixedClock()));
     }
 
-    [SqlServerFact]
-    public async Task Collaboration_graph_filters_same_business_ids_in_sql_server()
+    [SpacePostgreSqlFact]
+    public async Task Collaboration_graph_filters_same_business_ids_in_postgresql()
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            database.WriteSetupEvidence(output);
-            await AssertIsolationAsync(tenantId => CreateSqlContext(database.ConnectionString, tenantId));
-            return;
-        }
-
-        var baseConnection = Environment.GetEnvironmentVariable(
-            SqlServerFactAttribute.EnvVar)!;
-        var connectionString = new SqlConnectionStringBuilder(baseConnection)
-        {
-            InitialCatalog = $"CP6_Space_E09S04_{Guid.NewGuid():N}",
-        }.ConnectionString;
-
-        await using var setup = CreateSqlContext(
-            connectionString,
-            Guid.NewGuid());
-        try
-        {
-            await setup.Database.MigrateAsync();
-            await AssertIsolationAsync(tenantId =>
-                CreateSqlContext(connectionString, tenantId));
-        }
-        finally
-        {
-            await setup.Database.EnsureDeletedAsync();
-        }
+        database.WriteSetupEvidence(output);
+        await AssertIsolationAsync(tenantId => CreateSqlContext(database.ConnectionString, tenantId));
     }
 
     private static async Task AssertIsolationAsync(
@@ -257,22 +231,10 @@ public sealed class SpaceExternalTenantIsolationTests(SpaceRelationalFixture dat
         string connectionString,
         Guid tenantId)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
-                "Selected Space contexts must use the fixture-owned connection.");
-            return database.CreateSpaceContext(new TestExecutionContext(tenantId, Guid.NewGuid()), new FixedClock(),
-                new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "external-tenant-isolation"));
-        }
-        return new(
-            new DbContextOptionsBuilder<SpaceContext>()
-                .UseSqlServer(
-                    connectionString,
-                    sql => sql.MigrationsHistoryTable(
-                        SpaceContext.MigrationsHistoryTable))
-                .Options,
-            new TestExecutionContext(tenantId, Guid.NewGuid()),
-            new FixedClock());
+        Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
+            "Selected Space contexts must use the fixture-owned connection.");
+        return database.CreateSpaceContext(new TestExecutionContext(tenantId, Guid.NewGuid()), new FixedClock(),
+            new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "external-tenant-isolation"));
     }
 
     private sealed record GraphIds(

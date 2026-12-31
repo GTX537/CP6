@@ -4,7 +4,6 @@ using CP6.Space.Application;
 using CP6.Space.Contracts;
 using CP6.Space.Domain;
 using CP6.Space.Infrastructure;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Xunit.Abstractions;
 
@@ -355,8 +354,8 @@ public sealed class SpaceWmsAdoptionServiceTests(SpaceRelationalFixture database
         Assert.Empty(await fixture.Context.Issues.ToListAsync());
     }
 
-    [SqlServerFact]
-    public async Task SqlServer_refresh_and_bind_persist_rowversion_and_identity()
+    [SpacePostgreSqlFact]
+    public async Task PostgreSql_refresh_and_bind_persist_rowversion_and_identity()
     {
         await using var fixture = await Fixture.CreateSqlAsync(database, output, locationCount: 1);
         var wmsLogicalId = Guid.NewGuid();
@@ -388,8 +387,8 @@ public sealed class SpaceWmsAdoptionServiceTests(SpaceRelationalFixture database
         Assert.Equal(0, response.OpenBlockingCount);
     }
 
-    [SqlServerFact]
-    public async Task SqlServer_place_uses_wms_identity_and_level_dimensions()
+    [SpacePostgreSqlFact]
+    public async Task PostgreSql_place_uses_wms_identity_and_level_dimensions()
     {
         await using var fixture = await Fixture.CreateSqlAsync(database, output, locationCount: 0);
         var wmsLogicalId = Guid.NewGuid();
@@ -425,8 +424,8 @@ public sealed class SpaceWmsAdoptionServiceTests(SpaceRelationalFixture database
         Assert.Equal(900m, location.MaxLoad);
     }
 
-    [SqlServerFact]
-    public async Task SqlServer_batch_conflict_is_atomic()
+    [SpacePostgreSqlFact]
+    public async Task PostgreSql_batch_conflict_is_atomic()
     {
         await using var fixture = await Fixture.CreateSqlAsync(database, output, locationCount: 2);
         await fixture.SeedWmsAsync(
@@ -485,8 +484,7 @@ public sealed class SpaceWmsAdoptionServiceTests(SpaceRelationalFixture database
             Guid versionId,
             Guid floorLogicalId,
             Guid rackLogicalId,
-            Guid[] locationIds,
-            bool deleteDatabase)
+            Guid[] locationIds)
         {
             Context = context;
             Simulator = simulator;
@@ -497,7 +495,6 @@ public sealed class SpaceWmsAdoptionServiceTests(SpaceRelationalFixture database
             FloorLogicalId = floorLogicalId;
             RackLogicalId = rackLogicalId;
             LocationIds = locationIds;
-            DeleteDatabase = deleteDatabase;
         }
 
         public SpaceContext Context { get; }
@@ -509,7 +506,6 @@ public sealed class SpaceWmsAdoptionServiceTests(SpaceRelationalFixture database
         public Guid FloorLogicalId { get; }
         public Guid RackLogicalId { get; }
         public Guid[] LocationIds { get; }
-        private bool DeleteDatabase { get; }
 
         public static async Task<Fixture> CreateAsync(int locationCount)
         {
@@ -524,62 +520,28 @@ public sealed class SpaceWmsAdoptionServiceTests(SpaceRelationalFixture database
                 new SpaceContext(options, execution, clock),
                 execution,
                 clock,
-                locationCount,
-                deleteDatabase: false);
+                locationCount);
         }
 
         public static async Task<Fixture> CreateSqlAsync(SpaceRelationalFixture database, ITestOutputHelper output, int locationCount)
         {
-            if (SpaceRelationalFixture.IsSelected)
-            {
-                database.WriteSetupEvidence(output);
-                var selectedExecution = new TestExecutionContext(Guid.NewGuid(), Guid.NewGuid());
-                var selectedClock = new TestClock();
-                return await CreateCoreAsync(
-                    database.CreateSpaceContext(selectedExecution, selectedClock,
-                        new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "wms-adoption")),
-                    selectedExecution, selectedClock, locationCount, deleteDatabase: false, migrate: false);
-            }
-
-            var baseConnection = Environment.GetEnvironmentVariable(
-                SqlServerFactAttribute.EnvVar)!;
-            var connectionString = new SqlConnectionStringBuilder(
-                baseConnection)
-            {
-                InitialCatalog =
-                    $"CP6SpaceWmsAdoption_{Guid.NewGuid():N}",
-                TrustServerCertificate = true,
-            }.ConnectionString;
-            var execution = new TestExecutionContext(
-                Guid.NewGuid(),
-                Guid.NewGuid());
-            var clock = new TestClock();
-            var options = new DbContextOptionsBuilder<SpaceContext>()
-                .UseSqlServer(
-                    connectionString,
-                    sql => sql.MigrationsHistoryTable(
-                        SpaceContext.MigrationsHistoryTable))
-                .Options;
+            database.WriteSetupEvidence(output);
+            var selectedExecution = new TestExecutionContext(Guid.NewGuid(), Guid.NewGuid());
+            var selectedClock = new TestClock();
             return await CreateCoreAsync(
-                new SpaceContext(options, execution, clock),
-                execution,
-                clock,
-                locationCount,
-                deleteDatabase: true);
+                database.CreateSpaceContext(selectedExecution, selectedClock,
+                    new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "wms-adoption")),
+                selectedExecution, selectedClock, locationCount);
         }
 
         private static async Task<Fixture> CreateCoreAsync(
             SpaceContext context,
             TestExecutionContext execution,
             TestClock clock,
-            int locationCount,
-            bool deleteDatabase,
-            bool migrate = true)
+            int locationCount)
         {
             try
             {
-                if (migrate && context.Database.IsRelational())
-                    await context.Database.MigrateAsync();
                 var seeded = await SeedDesignAsync(context, locationCount);
                 var simulator = new StandardSpaceWmsSimulator();
                 var service = new SpaceWmsAdoptionService(
@@ -599,13 +561,10 @@ public sealed class SpaceWmsAdoptionServiceTests(SpaceRelationalFixture database
                     seeded.VersionId,
                     seeded.FloorLogicalId,
                     seeded.RackLogicalId,
-                    seeded.LocationIds,
-                    deleteDatabase);
+                    seeded.LocationIds);
             }
             catch
             {
-                if (deleteDatabase)
-                    await context.Database.EnsureDeletedAsync();
                 await context.DisposeAsync();
                 throw;
             }
@@ -704,12 +663,7 @@ public sealed class SpaceWmsAdoptionServiceTests(SpaceRelationalFixture database
                 "WH1",
                 Execution.CorrelationId);
 
-        public async ValueTask DisposeAsync()
-        {
-            if (DeleteDatabase)
-                await Context.Database.EnsureDeletedAsync();
-            await Context.DisposeAsync();
-        }
+        public ValueTask DisposeAsync() => Context.DisposeAsync();
     }
 
     private static async Task<SeededDesign> SeedDesignAsync(

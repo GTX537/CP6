@@ -8,11 +8,11 @@ using Npgsql;
 
 namespace CP6.Space.IntegrationTests;
 
-public sealed partial class SpaceJobSqlServerTests
+public sealed partial class SpaceJobPostgreSqlTests
 {
     private const string AttemptNumberConstraint = "UX_Space_JobAttempt_Tenant_Job_AttemptNo";
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Claim_waiter_recovers_native_attempt_number_conflict()
     {
         var tenantId = Guid.NewGuid();
@@ -41,8 +41,7 @@ public sealed partial class SpaceJobSqlServerTests
                 waiterGate.Release();
                 Assert.Null(await second.WaitAsync(budget.Token));
                 Assert.Equal(1, lease.AttemptNo);
-                if (waiter.Database.IsNpgsql())
-                    Assert.True(observer.AttemptNumberFailures > 0, "Observe a real PostgreSQL 23505 before recovery.");
+                Assert.True(observer.AttemptNumberFailures > 0, "Observe a real PostgreSQL 23505 before recovery.");
                 Assert.Null(waiter.Database.CurrentTransaction);
                 Assert.False(waiter.ChangeTracker.HasChanges());
             }
@@ -69,19 +68,19 @@ public sealed partial class SpaceJobSqlServerTests
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public Task Claim_unknown_unique_constraint_is_not_retried() => ClaimControlledRecoveryAsync("unknown", 1);
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public Task Claim_attempt_number_recovery_is_bounded_and_rolls_back() => ClaimControlledRecoveryAsync("exhaust", 5);
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public Task Claim_attempt_number_recovery_honors_cancellation() => ClaimControlledRecoveryAsync("cancel", 1);
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public Task Claim_serialization_failure_retries_the_whole_transaction() => ClaimControlledRecoveryAsync("serialization", 2);
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public Task Claim_deadlock_retries_the_whole_transaction() => ClaimControlledRecoveryAsync("deadlock", 2);
 
     private async Task ClaimControlledRecoveryAsync(string mode, int expectedSaves)
@@ -169,7 +168,7 @@ public sealed partial class SpaceJobSqlServerTests
             TransactionIds.Add(eventData.Context!.Database.CurrentTransaction!.TransactionId);
             if (mode == "unknown") throw UnknownFailure;
             if (mode == "cancel") cancellation.Cancel();
-            if (mode == "deadlock" && Saves == 1) throw new DatabaseResourceLockDeadlockException(DatabaseProvider.SqlServer);
+            if (mode == "deadlock" && Saves == 1) throw new Npgsql.PostgresException("受控死锁", "ERROR", "ERROR", Npgsql.PostgresErrorCodes.DeadlockDetected);
             if (mode == "serialization" && Saves == 1)
                 throw new PostgresException("Controlled serialization failure", "ERROR", "ERROR", "40001");
             if (mode is "exhaust" or "cancel") throw UniqueFailure(AttemptNumberConstraint);

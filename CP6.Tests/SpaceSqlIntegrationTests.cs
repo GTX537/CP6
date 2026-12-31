@@ -6,7 +6,6 @@ using CP6.Core.Services.Wf;
 using CP6.Entity.DomainModels.Space;
 using CP6.Tests.Infra;
 using CP6.Tests.DatabaseCompatibility;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit.Abstractions;
@@ -14,60 +13,32 @@ using Xunit.Abstractions;
 namespace CP6.Tests;
 
 /// <summary>
-/// Space runtime 真库集成测试（ch04 D-9）：WP5 显式选择 SQL Server/PostgreSQL 时使用真实 Core 迁移。
+/// Space 运行时集成测试（ch04 D-9）使用受管 PostgreSQL Core 迁移。
 ///
 /// 验证原生数据库语义；已选择 WP5 provider 时配置、迁移或连接失败均使测试失败：
-///   · 过滤唯一索引：Space_Location 的 (TenantId, LocationCode) UNIQUE WHERE [LocationCode] IS NOT NULL
+///   · 部分唯一索引保证同租户非空库位码唯一。
 ///     ——非空码租户内唯一，草稿期多行 NULL 码不互撞（CP6Context OnModelCreating HasFilter）。
 ///   · 两阶段换码：草稿→发布重排时经 NULL 中转规避唯一冲突（ch00 §4.6 / ch03 §7）。
 ///   · RowVersion 乐观锁：数据库生成的版本令牌使陈旧第二写抛 DbUpdateConcurrencyException。
 ///
 /// WP5 使用 runner 自有库、每 case 独立租户，不建删数据库。
-/// 原 CP6_TEST_SQLSERVER 入口仍保留每 case EnsureCreated/EnsureDeleted 的历史夹具。
 /// </summary>
 [Collection(Wp5ReportsRelationalCollection.Name)]
-public sealed class SpaceSqlIntegrationTests : IDisposable
+public sealed class SpaceSqlIntegrationTests
 {
-    private readonly string? _connString;
     private readonly Wp5ReportsRelationalFixture _database;
     private readonly Guid _tenant = Guid.NewGuid();
 
     public SpaceSqlIntegrationTests(Wp5ReportsRelationalFixture database, ITestOutputHelper output)
     {
         _database = database;
-        if (Wp5ReportsFactAttribute.IsSelected)
-        {
-            output.WriteLine(database.SetupSummary);
-            return;
-        }
-
-        var baseConn = Environment.GetEnvironmentVariable(SqlServerFactAttribute.EnvVar);
-        if (string.IsNullOrEmpty(baseConn))
-            return;   // 未选择任何原生数据库：属性会跳过这些测试，不建库。
-
-        // 从传入连接串派生唯一名临时库（Database 段被覆盖）
-        _connString = new SqlConnectionStringBuilder(baseConn)
-        {
-            InitialCatalog = $"CP6Test_{Guid.NewGuid():N}"
-        }.ConnectionString;
-
-        using var ctx = NewContext();
-        ctx.Database.EnsureCreated();   // 建全模型 schema（含 Space_Location 过滤唯一索引 + rowversion）
+        output.WriteLine(database.SetupSummary);
     }
 
-    private CP6Context NewContext()
-    {
-        if (Wp5ReportsFactAttribute.IsSelected)
-            return _database.CreateContext(_tenant);
-
-        var options = new DbContextOptionsBuilder<CP6Context>()
-            .UseSqlServer(_connString!)
-            .Options;
-        return new CP6Context(options);
-    }
+    private CP6Context NewContext() => _database.CreateContext(_tenant);
 
     [SpaceCoreRelationalFact]
-    public async Task AnalyticsControlTower_TranslatesNullableFloorFilter_OnSqlServer()
+    public async Task AnalyticsControlTower_TranslatesNullableFloorFilter_OnPostgreSql()
     {
         using var ctx = NewContext();
         var siteId = Guid.NewGuid();
@@ -112,21 +83,6 @@ public sealed class SpaceSqlIntegrationTests : IDisposable
         Assert.Equal(floorId, Assert.Single(tower.Floors).FloorId);
     }
 
-    public void Dispose()
-    {
-        if (Wp5ReportsFactAttribute.IsSelected) return;
-        if (_connString == null) return;
-        try
-        {
-            using var ctx = NewContext();
-            ctx.Database.EnsureDeleted();   // 删临时库
-        }
-        catch
-        {
-            // 兜底：清理失败不掩盖测试结果（临时库名含 Guid，不复用）
-        }
-    }
-
     private sealed class UtcTenantClock : ITenantClock
     {
         public TimeZoneInfo GetTenantTimeZone() => TimeZoneInfo.Utc;
@@ -150,10 +106,7 @@ public sealed class SpaceSqlIntegrationTests : IDisposable
         var ex = Assert.Throws<DbUpdateException>(() => ctx2.SaveChanges());
         var failure = DatabaseFailureClassifier.Classify(ex);
         Assert.Equal(DatabaseFailureKind.UniqueConstraint, failure.Kind);
-        if (ctx2.Database.IsNpgsql())
-            Assert.Equal("23505", failure.SqlState);
-        else
-            Assert.Contains(failure.DatabaseErrorCode, new int?[] { 2601, 2627 });
+        Assert.Equal("23505", failure.SqlState);
     }
 
     /// <summary>过滤索引 HasFilter([LocationCode] IS NOT NULL)：多行 NULL 码不互撞，可共存。</summary>
@@ -242,8 +195,9 @@ public sealed class SpaceCoreRelationalFactAttribute : FactAttribute
 {
     public SpaceCoreRelationalFactAttribute()
     {
-        if (!Wp5ReportsFactAttribute.IsSelected
-            && string.IsNullOrEmpty(Environment.GetEnvironmentVariable(SqlServerFactAttribute.EnvVar)))
-            Skip = "Select the WP5 Core provider/connection or the legacy SQL Server fixture.";
+        if (!Wp5ReportsFactAttribute.IsSelected)
+            Skip = "请指定受管 PostgreSQL Core 报表测试库。";
+        else if (Environment.GetEnvironmentVariable(Wp5ReportsFactAttribute.ProviderVariable) != "PostgreSql")
+            throw new InvalidOperationException("空间运行时测试必须显式选择 PostgreSql。");
     }
 }

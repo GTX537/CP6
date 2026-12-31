@@ -4,19 +4,18 @@ using System.Data.Common;
 using CP6.Space.Contracts;
 using CP6.Space.Domain;
 using CP6.Space.Infrastructure;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Xunit.Abstractions;
 
 namespace CP6.Space.IntegrationTests;
 
 [Collection(SpaceSqlServerCollection.Name)]
-public sealed class SpaceExternalGrantSqlServerTests(SpaceRelationalFixture database, ITestOutputHelper output)
+public sealed class SpaceExternalGrantPostgreSqlTests(SpaceRelationalFixture database, ITestOutputHelper output)
 {
     private static readonly DateTime Now =
         new(2026, 8, 1, 12, 0, 0, DateTimeKind.Utc);
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Sql_constraints_enforce_grant_scope_uniqueness_validity_and_tenant_fk()
     {
         await WithDatabaseAsync(async connectionString =>
@@ -83,36 +82,17 @@ public sealed class SpaceExternalGrantSqlServerTests(SpaceRelationalFixture data
 
             await using (var invalid = CreateContext(connectionString, tenantA))
             {
-                FormattableString invalidGrantSql;
-                if (invalid.Database.IsNpgsql())
-                {
-                    invalidGrantSql = $$"""
-                        INSERT INTO public."Space_ExternalGrant"
-                            ("Id", "OrganizationId", "SiteId", "FieldPolicyId",
-                             "CanExport", "ValidFromUtc", "ValidToUtc", "Status",
-                             "GrantVersion", "TenantId", "CreatedAtUtc",
-                             "CreatedBy", "ModifiedAtUtc", "ModifiedBy", "IsDeleted")
-                        VALUES
-                            ({{Guid.NewGuid()}}, {{organization.Id}},
-                             {{Guid.NewGuid()}}, NULL, FALSE, {{Now}}, {{Now}}, 0,
-                             1, {{tenantA}}, {{Now}}, NULL, NULL, NULL, FALSE);
-                        """;
-                }
-                else
-                {
-                    invalidGrantSql = $$"""
-                        INSERT INTO [Space_ExternalGrant]
-                            ([Id], [OrganizationId], [SiteId], [FieldPolicyId],
-                             [CanExport], [ValidFromUtc], [ValidToUtc], [Status],
-                             [GrantVersion], [TenantId], [CreatedAtUtc],
-                             [CreatedBy], [ModifiedAtUtc], [ModifiedBy],
-                             [IsDeleted])
-                        VALUES
-                            ({{Guid.NewGuid()}}, {{organization.Id}},
-                             {{Guid.NewGuid()}}, NULL, 0, {{Now}}, {{Now}}, 0,
-                             1, {{tenantA}}, {{Now}}, NULL, NULL, NULL, 0);
-                        """;
-                }
+                FormattableString invalidGrantSql = $$"""
+                    INSERT INTO public."Space_ExternalGrant"
+                        ("Id", "OrganizationId", "SiteId", "FieldPolicyId",
+                         "CanExport", "ValidFromUtc", "ValidToUtc", "Status",
+                         "GrantVersion", "TenantId", "CreatedAtUtc",
+                         "CreatedBy", "ModifiedAtUtc", "ModifiedBy", "IsDeleted")
+                    VALUES
+                        ({{Guid.NewGuid()}}, {{organization.Id}},
+                         {{Guid.NewGuid()}}, NULL, FALSE, {{Now}}, {{Now}}, 0,
+                         1, {{tenantA}}, {{Now}}, NULL, NULL, NULL, FALSE);
+                    """;
                 var error = await Assert.ThrowsAnyAsync<DbException>(() =>
                     invalid.Database.ExecuteSqlInterpolatedAsync(invalidGrantSql));
                 var failure = DatabaseFailureClassifier.Classify(error);
@@ -122,7 +102,7 @@ public sealed class SpaceExternalGrantSqlServerTests(SpaceRelationalFixture data
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Grant_update_can_replace_the_same_scopes_atomically()
     {
         await WithDatabaseAsync(async connectionString =>
@@ -204,7 +184,7 @@ public sealed class SpaceExternalGrantSqlServerTests(SpaceRelationalFixture data
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Sql_access_scope_revalidates_expiry_and_policy_on_every_request()
     {
         await WithDatabaseAsync(async connectionString =>
@@ -333,31 +313,8 @@ public sealed class SpaceExternalGrantSqlServerTests(SpaceRelationalFixture data
 
     private async Task WithDatabaseAsync(Func<string, Task> action)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            database.WriteSetupEvidence(output);
-            await action(database.ConnectionString);
-            return;
-        }
-
-        var baseConnection = Environment.GetEnvironmentVariable(
-            SqlServerFactAttribute.EnvVar)!;
-        var connectionString = new SqlConnectionStringBuilder(baseConnection)
-        {
-            InitialCatalog = $"CP6_Space_E09S02_{Guid.NewGuid():N}",
-        }.ConnectionString;
-        await using var context = CreateContext(
-            connectionString,
-            Guid.NewGuid());
-        try
-        {
-            await context.Database.MigrateAsync();
-            await action(connectionString);
-        }
-        finally
-        {
-            await context.Database.EnsureDeletedAsync();
-        }
+        database.WriteSetupEvidence(output);
+        await action(database.ConnectionString);
     }
 
     private SpaceContext CreateContext(
@@ -377,22 +334,10 @@ public sealed class SpaceExternalGrantSqlServerTests(SpaceRelationalFixture data
         ISpaceExecutionContext execution,
         ISpaceClock clock)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
-                "Selected Space contexts must use the fixture-owned connection.");
-            return database.CreateSpaceContext(execution, clock,
-                new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "external-grant"));
-        }
-        return new(
-            new DbContextOptionsBuilder<SpaceContext>()
-                .UseSqlServer(
-                    connectionString,
-                    sql => sql.MigrationsHistoryTable(
-                        SpaceContext.MigrationsHistoryTable))
-                .Options,
-            execution,
-            clock);
+        Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
+            "Selected Space contexts must use the fixture-owned connection.");
+        return database.CreateSpaceContext(execution, clock,
+            new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "external-grant"));
     }
 
     private sealed record TestExecutionContext(Guid TenantId, Guid ActorId) :

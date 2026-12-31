@@ -2,7 +2,6 @@ using CP6.Space.Application;
 using CP6.Core.Persistence;
 using CP6.Space.Domain;
 using CP6.Space.Infrastructure;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Xunit.Abstractions;
@@ -10,7 +9,7 @@ using Xunit.Abstractions;
 namespace CP6.Space.IntegrationTests;
 
 [Collection(SpaceSqlServerCollection.Name)]
-public sealed partial class SpaceJobSqlServerTests(SpaceRelationalFixture fixture, ITestOutputHelper output)
+public sealed partial class SpaceJobPostgreSqlTests(SpaceRelationalFixture fixture, ITestOutputHelper output)
 {
     private static readonly DateTime Now =
         new(2026, 7, 26, 14, 0, 0, DateTimeKind.Utc);
@@ -18,7 +17,7 @@ public sealed partial class SpaceJobSqlServerTests(SpaceRelationalFixture fixtur
     private const string InputHash =
         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Two_workers_competing_for_one_job_create_one_attempt()
     {
         var tenantId = Guid.NewGuid();
@@ -66,7 +65,7 @@ public sealed partial class SpaceJobSqlServerTests(SpaceRelationalFixture fixtur
             });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Expired_lease_takeover_abandons_old_attempt_and_fences_old_worker()
     {
         var tenantId = Guid.NewGuid();
@@ -129,7 +128,7 @@ public sealed partial class SpaceJobSqlServerTests(SpaceRelationalFixture fixtur
             });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Successful_checkpoint_is_reused_only_for_matching_input_and_processor()
     {
         var tenantId = Guid.NewGuid();
@@ -180,7 +179,7 @@ public sealed partial class SpaceJobSqlServerTests(SpaceRelationalFixture fixtur
             });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Cancellation_is_observed_at_safe_checkpoint_without_losing_lease()
     {
         var tenantId = Guid.NewGuid();
@@ -229,7 +228,7 @@ public sealed partial class SpaceJobSqlServerTests(SpaceRelationalFixture fixtur
             });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Final_expired_attempt_is_deadlettered_instead_of_claimed_again()
     {
         var tenantId = Guid.NewGuid();
@@ -268,7 +267,7 @@ public sealed partial class SpaceJobSqlServerTests(SpaceRelationalFixture fixtur
             });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Active_business_key_is_unique_and_tenant_scoped()
     {
         var tenantA = Guid.NewGuid();
@@ -304,7 +303,7 @@ public sealed partial class SpaceJobSqlServerTests(SpaceRelationalFixture fixtur
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Concurrent_duplicate_delivery_returns_one_active_job()
     {
         var tenantId = Guid.NewGuid();
@@ -351,7 +350,7 @@ public sealed partial class SpaceJobSqlServerTests(SpaceRelationalFixture fixtur
             });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Attempt_foreign_key_and_query_filter_reject_cross_tenant_job_access()
     {
         var tenantA = Guid.NewGuid();
@@ -369,8 +368,7 @@ public sealed partial class SpaceJobSqlServerTests(SpaceRelationalFixture fixtur
 
                 Assert.Empty(await contextB.Jobs.ToListAsync());
                 var attemptId = Guid.NewGuid();
-                FormattableString sql = contextB.Database.IsNpgsql()
-                    ? (FormattableString)$"""
+                FormattableString sql = $"""
                     INSERT INTO "Space_JobAttempt"
                         ("Id", "JobId", "AttemptNo", "WorkerId", "StartedAtUtc",
                          "Outcome", "InputHash", "ProcessorVersion", "TenantId",
@@ -379,28 +377,17 @@ public sealed partial class SpaceJobSqlServerTests(SpaceRelationalFixture fixtur
                         ({attemptId}, {job.Id}, 1, 'forbidden-worker', clock_timestamp(),
                          0, {InputHash}, 'parser-v1', {tenantB},
                          clock_timestamp(), FALSE)
-                    """
-                    : $"""
-                    INSERT INTO [Space_JobAttempt]
-                        ([Id], [JobId], [AttemptNo], [WorkerId], [StartedAtUtc],
-                         [Outcome], [InputHash], [ProcessorVersion], [TenantId],
-                         [CreatedAtUtc], [IsDeleted])
-                    VALUES
-                        ({attemptId}, {job.Id}, 1, 'forbidden-worker', SYSUTCDATETIME(),
-                         0, {InputHash}, 'parser-v1', {tenantB},
-                         SYSUTCDATETIME(), 0)
                     """;
 
                 var error = await Assert.ThrowsAnyAsync<System.Data.Common.DbException>(
                     () => contextB.Database.ExecuteSqlInterpolatedAsync(sql));
                 var failure = DatabaseFailureClassifier.Classify(error);
                 Assert.Equal(DatabaseFailureKind.ForeignKey, failure.Kind);
-                if (contextB.Database.IsNpgsql()) Assert.Equal("23503", failure.SqlState);
-                else Assert.Equal(547, failure.DatabaseErrorCode);
+                Assert.Equal("23503", failure.SqlState);
             });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Progress_query_returns_attempts_and_open_issue_counts()
     {
         var tenantId = Guid.NewGuid();
@@ -488,35 +475,9 @@ public sealed partial class SpaceJobSqlServerTests(SpaceRelationalFixture fixtur
     private async Task WithDatabaseAsync(
         Func<SpaceContext, string, Task> action)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            fixture.WriteSetupEvidence(output);
-            await using var selected = CreateContext(fixture.ConnectionString, Guid.NewGuid(), new MutableClock(Now));
-            await action(selected, fixture.ConnectionString);
-            return;
-        }
-
-        var baseConnection = Environment.GetEnvironmentVariable(
-            SqlServerFactAttribute.EnvVar)!;
-        var connectionString = new SqlConnectionStringBuilder(baseConnection)
-        {
-            InitialCatalog = $"CP6SpaceJob_{Guid.NewGuid():N}",
-            TrustServerCertificate = true,
-        }.ConnectionString;
-
-        await using var context = CreateContext(
-            connectionString,
-            Guid.NewGuid(),
-            new MutableClock(Now));
-        try
-        {
-            await context.Database.MigrateAsync();
-            await action(context, connectionString);
-        }
-        finally
-        {
-            await context.Database.EnsureDeletedAsync();
-        }
+        fixture.WriteSetupEvidence(output);
+        await using var selected = CreateContext(fixture.ConnectionString, Guid.NewGuid(), new MutableClock(Now));
+        await action(selected, fixture.ConnectionString);
     }
 
     private SpaceContext CreateContext(
@@ -525,20 +486,10 @@ public sealed partial class SpaceJobSqlServerTests(SpaceRelationalFixture fixtur
         ISpaceClock clock,
         params IInterceptor[] interceptors)
     {
-        if (SpaceRelationalFixture.IsSelected)
-            return fixture.CreateSpaceContext(new TestExecutionContext(tenantId, Guid.NewGuid()), clock,
-                interceptors.Prepend(new SpaceNativeFailureObserver(fixture.Database.Provider, message => output.WriteLine(message), "job-business")).ToArray());
-
-        var options = new DbContextOptionsBuilder<SpaceContext>()
-            .UseSqlServer(
-                connectionString,
-                sql => sql.MigrationsHistoryTable(SpaceContext.MigrationsHistoryTable))
-            .AddInterceptors(interceptors)
-            .Options;
-        return new SpaceContext(
-            options,
-            new TestExecutionContext(tenantId, Guid.NewGuid()),
-            clock);
+        Assert.True(string.Equals(fixture.ConnectionString, connectionString, StringComparison.Ordinal),
+            "作业上下文必须使用受管连接。");
+        return fixture.CreateSpaceContext(new TestExecutionContext(tenantId, Guid.NewGuid()), clock,
+            interceptors.Prepend(new SpaceNativeFailureObserver(fixture.Database.Provider, message => output.WriteLine(message), "job-business")).ToArray());
     }
 
     private sealed record TestExecutionContext(Guid TenantId, Guid ActorId)

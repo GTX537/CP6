@@ -3,19 +3,18 @@ using CP6.Core.Persistence;
 using CP6.Space.Contracts;
 using CP6.Space.Domain;
 using CP6.Space.Infrastructure;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Xunit.Abstractions;
 
 namespace CP6.Space.IntegrationTests;
 
 [Collection(SpaceSqlServerCollection.Name)]
-public sealed class SpaceFieldPolicySqlServerTests(SpaceRelationalFixture database, ITestOutputHelper output)
+public sealed class SpaceFieldPolicyPostgreSqlTests(SpaceRelationalFixture database, ITestOutputHelper output)
 {
     private static readonly DateTime Now =
         new(2026, 8, 1, 19, 0, 0, DateTimeKind.Utc);
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Policy_update_can_replace_the_same_field_under_filtered_index()
     {
         await WithDatabaseAsync(async connectionString =>
@@ -50,7 +49,7 @@ public sealed class SpaceFieldPolicySqlServerTests(SpaceRelationalFixture databa
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Policy_constraints_enforce_current_uniqueness_and_tenant_fk()
     {
         await WithDatabaseAsync(async connectionString =>
@@ -109,29 +108,8 @@ public sealed class SpaceFieldPolicySqlServerTests(SpaceRelationalFixture databa
 
     private async Task WithDatabaseAsync(Func<string, Task> action)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            database.WriteSetupEvidence(output);
-            await action(database.ConnectionString);
-            return;
-        }
-
-        var baseConnection = Environment.GetEnvironmentVariable(
-            SqlServerFactAttribute.EnvVar)!;
-        var connectionString = new SqlConnectionStringBuilder(baseConnection)
-        {
-            InitialCatalog = $"CP6_Space_E09S03_{Guid.NewGuid():N}",
-        }.ConnectionString;
-        await using var context = CreateContext(connectionString, Guid.NewGuid());
-        try
-        {
-            await context.Database.MigrateAsync();
-            await action(connectionString);
-        }
-        finally
-        {
-            await context.Database.EnsureDeletedAsync();
-        }
+        database.WriteSetupEvidence(output);
+        await action(database.ConnectionString);
     }
 
     private SpaceContext CreateContext(
@@ -145,22 +123,10 @@ public sealed class SpaceFieldPolicySqlServerTests(SpaceRelationalFixture databa
         string connectionString,
         TestExecutionContext execution)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
-                "Selected Space contexts must use the fixture-owned connection.");
-            return database.CreateSpaceContext(execution, new FixedClock(),
-                new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "field-policy"));
-        }
-        return new(
-            new DbContextOptionsBuilder<SpaceContext>()
-                .UseSqlServer(
-                    connectionString,
-                    sql => sql.MigrationsHistoryTable(
-                        SpaceContext.MigrationsHistoryTable))
-                .Options,
-            execution,
-            new FixedClock());
+        Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
+            "Selected Space contexts must use the fixture-owned connection.");
+        return database.CreateSpaceContext(execution, new FixedClock(),
+            new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "field-policy"));
     }
 
     private sealed record TestExecutionContext(Guid TenantId, Guid ActorId) :

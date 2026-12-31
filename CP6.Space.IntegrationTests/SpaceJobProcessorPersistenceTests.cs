@@ -5,7 +5,6 @@ using CP6.Space.Application;
 using CP6.Space.Contracts;
 using CP6.Space.Domain;
 using CP6.Space.Infrastructure;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit.Abstractions;
@@ -101,7 +100,7 @@ public sealed class SpaceJobProcessorPersistenceTests(SpaceRelationalFixture fix
                 ISpaceJobProcessorRunner>());
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Filtered_runner_persists_only_import_and_build_scene_steps()
     {
         var tenantId = Guid.NewGuid();
@@ -112,16 +111,23 @@ public sealed class SpaceJobProcessorPersistenceTests(SpaceRelationalFixture fix
             clock,
             async context =>
             {
+                // 入队触发器需要真实的设计版本。导入从来源解析版本，场景作业直接绑定该版本。
+                var model = SpaceModel.Create(tenantId, Guid.NewGuid());
+                var version = SpaceModelVersion.CreateDraft(tenantId, model.Id, 1, "场景作业草稿");
+                var source = SpaceModelSource.CreateInlineSource(
+                    tenantId, version.Id, SpaceSourceType.Editor, "场景输入", new string('f', 64));
+                context.AddRange(model, version, source);
+                await context.SaveChangesAsync();
                 var import = NewJob(
                     tenantId,
                     SpaceJobType.Import,
                     SpaceJobSubjectType.ModelSource,
-                    'a');
+                    'a', source.Id);
                 var buildScene = NewJob(
                     tenantId,
                     SpaceJobType.BuildScene,
                     SpaceJobSubjectType.ModelVersion,
-                    'b');
+                    'b', version.Id);
                 var fileScan = NewJob(
                     tenantId,
                     SpaceJobType.FileScan,
@@ -129,6 +135,13 @@ public sealed class SpaceJobProcessorPersistenceTests(SpaceRelationalFixture fix
                     'c');
                 context.Jobs.AddRange(import, buildScene, fileScan);
                 await context.SaveChangesAsync();
+                var bound = await context.Database.SqlQuery<Guid>($"""
+                    SELECT job_id AS "Value" FROM cp6_space_gate_v1.job_inputs
+                    WHERE tenant_id={tenantId} AND version_id={version.Id}
+                    """).ToArrayAsync();
+                Assert.Equal(2, bound.Length);
+                Assert.Contains(import.Id, bound);
+                Assert.Contains(buildScene.Id, bound);
 
                 var executor = new RecordingExecutor();
                 var runner = Runner(context, clock, executor);
@@ -199,7 +212,7 @@ public sealed class SpaceJobProcessorPersistenceTests(SpaceRelationalFixture fix
             });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Retry_reuses_only_matching_successful_checkpoints()
     {
         var tenantId = Guid.NewGuid();
@@ -307,7 +320,7 @@ public sealed class SpaceJobProcessorPersistenceTests(SpaceRelationalFixture fix
             });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Explicit_retry_reuses_matching_checkpoints_from_retry_lineage()
     {
         var tenantId = Guid.NewGuid();
@@ -394,12 +407,13 @@ public sealed class SpaceJobProcessorPersistenceTests(SpaceRelationalFixture fix
         Guid tenantId,
         SpaceJobType jobType,
         SpaceJobSubjectType subjectType,
-        char hashCharacter) =>
+        char hashCharacter,
+        Guid? subjectId = null) =>
         SpaceJob.CreateQueued(
             tenantId,
             jobType,
             subjectType,
-            Guid.NewGuid(),
+            subjectId ?? Guid.NewGuid(),
             new string(hashCharacter, 64),
             new string('f', 64),
             50,
@@ -420,42 +434,11 @@ public sealed class SpaceJobProcessorPersistenceTests(SpaceRelationalFixture fix
         ISpaceClock clock,
         Func<SpaceContext, Task> action)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            fixture.WriteSetupEvidence(output);
-            await using var selected = fixture.CreateSpaceContext(
-                new TestExecutionContext(tenantId, Guid.NewGuid()), clock,
-                new SpaceNativeFailureObserver(fixture.Database.Provider, message => output.WriteLine(message), "job-processor-business"));
-            await action(selected);
-            return;
-        }
-
-        var baseConnection = Environment.GetEnvironmentVariable(
-            SqlServerFactAttribute.EnvVar)!;
-        var connectionString = new SqlConnectionStringBuilder(baseConnection)
-        {
-            InitialCatalog = $"CP6SpaceE13S03_{Guid.NewGuid():N}",
-            TrustServerCertificate = true,
-        }.ConnectionString;
-        await using var context = new SpaceContext(
-            new DbContextOptionsBuilder<SpaceContext>()
-                .UseSqlServer(
-                    connectionString,
-                    sql => sql.MigrationsHistoryTable(
-                        SpaceContext.MigrationsHistoryTable))
-                .Options,
-            new TestExecutionContext(tenantId, Guid.NewGuid()),
-            clock);
-
-        try
-        {
-            await context.Database.MigrateAsync();
-            await action(context);
-        }
-        finally
-        {
-            await context.Database.EnsureDeletedAsync();
-        }
+        fixture.WriteSetupEvidence(output);
+        await using var selected = fixture.CreateSpaceContext(
+            new TestExecutionContext(tenantId, Guid.NewGuid()), clock,
+            new SpaceNativeFailureObserver(fixture.Database.Provider, message => output.WriteLine(message), "job-processor-business"));
+        await action(selected);
     }
 
     private sealed class RecordingExecutor

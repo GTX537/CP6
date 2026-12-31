@@ -9,22 +9,21 @@ using CP6.Space.Application;
 using CP6.Space.Contracts;
 using CP6.Space.Domain;
 using CP6.Space.Infrastructure;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Xunit.Abstractions;
 
 namespace CP6.Space.IntegrationTests;
 
 [Collection(SpaceSqlServerCollection.Name)]
-public sealed class SpacePublishOrchestratorSqlServerTests(
+public sealed class SpacePublishOrchestratorPostgreSqlTests(
     SpaceRelationalFixture database,
     ITestOutputHelper output)
 {
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public Task Wms_timeout_keeps_production_and_automatic_retry_completes() =>
         AssertPersistedBatchRecoveryAsync(tamperRequest: false);
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public Task Wms_retry_rejects_tampered_persisted_mutation_before_applying() =>
         AssertPersistedBatchRecoveryAsync(tamperRequest: true);
 
@@ -71,8 +70,7 @@ public sealed class SpacePublishOrchestratorSqlServerTests(
                     connectionString,
                     execution.TenantId);
                 var realAdapter = new Cp6SpaceWmsAdapter(cp6Context);
-                var adapter = new TimeoutOnceAdapter(realAdapter);
-                var orchestrator = new SpacePublishOrchestrator(
+                SpacePublishOrchestrator CreateOrchestrator(ISpaceWmsAdapter adapter) => new(
                     space,
                     execution,
                     clock,
@@ -83,8 +81,10 @@ public sealed class SpacePublishOrchestratorSqlServerTests(
                         space,
                         execution,
                         clock),
-                    new SpacePublishPlanEngine());
-                // Production metrics intentionally aggregate all tenants; other owned cases retain recovery evidence.
+                    new SpacePublishPlanEngine(),
+                    historicalWriteAuthority: new SpaceWorkerWriteAuthority(execution));
+                var orchestrator = CreateOrchestrator(new TimeoutAdapter(realAdapter));
+                // 生产指标按全部租户汇总，先记录其他用例留下的恢复基数。
                 var recoveryBaseline = (await new SpacePublishRecoveryMetricsSnapshotProvider(space, clock)
                     .GetSnapshotAsync()).ByState[SpacePublishRecoveryMetricStates.WaitingRetry];
                 var queued = await orchestrator.StartAsync(
@@ -160,8 +160,10 @@ public sealed class SpacePublishOrchestratorSqlServerTests(
                     space.ChangeTracker.Clear();
                 }
 
-                adapter.Recovered = true;
-                executor.ClearFailure();
+                // 重试直接用正式适配器，让编排器传递本次重新领取的租约和空间上下文。
+                orchestrator = CreateOrchestrator(realAdapter);
+                executor = new CapturingPublishExecutor(orchestrator);
+                runner = PublishRunner(ledger, clock, executor);
                 clock.Advance(automaticRecoveryDelay + TimeSpan.FromSeconds(1));
                 Assert.True(await runner.RunNextAsync(
                     SpaceJobType.Publish,
@@ -211,7 +213,7 @@ public sealed class SpacePublishOrchestratorSqlServerTests(
             });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Success_activates_runtime_and_partial_requires_reconciliation()
     {
         await WithDatabaseAsync(
@@ -264,7 +266,8 @@ public sealed class SpacePublishOrchestratorSqlServerTests(
                             space,
                             execution,
                             clock),
-                        new SpacePublishPlanEngine());
+                        new SpacePublishPlanEngine(),
+                        historicalWriteAuthority: new SpaceWorkerWriteAuthority(execution));
                     var request = new CreateSpacePublishAttemptRequest(
                         seeded.BaseVersionId,
                         firstEvidence.ValidationRunId,
@@ -359,7 +362,8 @@ public sealed class SpacePublishOrchestratorSqlServerTests(
                         new Cp6SpaceWarehouseResolver(cp6),
                         new PartialAdapter(realAdapter),
                         noActivation,
-                        new SpacePublishPlanEngine());
+                        new SpacePublishPlanEngine(),
+                        historicalWriteAuthority: new SpaceWorkerWriteAuthority(execution));
 
                     var queued = await orchestrator.StartAsync(
                         thirdVersionId,
@@ -439,7 +443,7 @@ public sealed class SpacePublishOrchestratorSqlServerTests(
             });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Historical_version_is_republished_as_new_attempt_without_rewriting_history()
     {
         await WithDatabaseAsync(
@@ -598,6 +602,7 @@ public sealed class SpacePublishOrchestratorSqlServerTests(
                     validationEngine,
                     planEngine,
                     new TestCursorCodec());
+                var authority = new SpaceWorkerWriteAuthority(workerExecution);
                 var orchestrator = new SpacePublishOrchestrator(
                     worker,
                     workerExecution,
@@ -609,18 +614,21 @@ public sealed class SpacePublishOrchestratorSqlServerTests(
                         worker,
                         workerExecution,
                         clock),
-                    planEngine);
+                    planEngine,
+                    historicalWriteAuthority: authority);
                 var historicalExecutor = new SpaceHistoricalRepublishJobExecutor(
                     worker,
                     clock,
                     new EfSpaceVersionCloneProcessor(
                         worker,
                         clock,
-                        new EfSpaceJobLeaseStore(cloneLedger, clock)),
+                        new EfSpaceJobLeaseStore(cloneLedger, clock),
+                        authority),
                     profile,
                     validationEngine,
                     preview,
-                    orchestrator);
+                    orchestrator,
+                    authority);
                 var capturingHistoricalExecutor =
                     new CapturingHistoricalRepublishExecutor(
                         historicalExecutor);
@@ -772,7 +780,8 @@ public sealed class SpacePublishOrchestratorSqlServerTests(
             new Cp6SpaceWarehouseResolver(cp6),
             adapter,
             new Cp6SpaceRuntimeMaterializer(space, execution, clock),
-            new SpacePublishPlanEngine());
+            new SpacePublishPlanEngine(),
+            historicalWriteAuthority: new SpaceWorkerWriteAuthority(execution));
         var queued = await orchestrator.StartAsync(
             targetVersionId,
             new CreateSpacePublishAttemptRequest(
@@ -794,8 +803,6 @@ public sealed class SpacePublishOrchestratorSqlServerTests(
         ISpacePublishJobExecutor inner) : ISpacePublishJobExecutor
     {
         public Exception? Failure { get; private set; }
-
-        public void ClearFailure() => Failure = null;
 
         public async Task<SpaceJobStepOutput> ExecuteAsync(
             SpaceJobStepExecution execution,
@@ -1156,7 +1163,8 @@ public sealed class SpacePublishOrchestratorSqlServerTests(
                         worker,
                         clock,
                         profile,
-                        new SpaceValidationEngine()),
+                        new SpaceValidationEngine(),
+                        new SpaceWorkerWriteAuthority(execution)),
                 ],
                 new SpaceJobProcessorOptions
                 {
@@ -1445,66 +1453,20 @@ public sealed class SpacePublishOrchestratorSqlServerTests(
     private async Task WithDatabaseAsync(
         Func<string, TestExecutionContext, TestClock, Task> action)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            database.WriteSetupEvidence(output);
-            await action(database.ConnectionString,
-                new TestExecutionContext(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()), new TestClock());
-            return;
-        }
-
-        var baseConnection = Environment.GetEnvironmentVariable(
-            SqlServerFactAttribute.EnvVar)!;
-        var connectionString = new SqlConnectionStringBuilder(baseConnection)
-        {
-            InitialCatalog =
-                $"CP6SpacePublishSaga_{Guid.NewGuid():N}",
-            TrustServerCertificate = true,
-        }.ConnectionString;
-        var execution = new TestExecutionContext(
-            Guid.NewGuid(),
-            Guid.NewGuid(),
-            Guid.NewGuid());
-        var clock = new TestClock();
-        await using var cp6 = CreateCp6Context(
-            connectionString,
-            execution.TenantId);
-        await using var space = CreateSpaceContext(
-            connectionString,
-            execution,
-            clock);
-        try
-        {
-            await cp6.Database.MigrateAsync();
-            await space.Database.MigrateAsync();
-            await action(connectionString, execution, clock);
-        }
-        finally
-        {
-            await cp6.Database.EnsureDeletedAsync();
-        }
+        database.WriteSetupEvidence(output);
+        var execution = new TestExecutionContext(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        await SpaceWorkerWriteAuthority.GrantAsync(database, execution, SpaceJobType.Validate);
+        await action(database.ConnectionString, execution, new TestClock());
     }
 
     private CP6Context CreateCp6Context(
         string connectionString,
         Guid tenantId)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
-                "Selected Core contexts must use the fixture-owned connection.");
-            return database.CreateCoreContext(tenantId,
-                new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "publish-core"));
-        }
-
-        var tenant = new TenantContext
-        {
-            CurrentTenantId = tenantId,
-        };
-        var options = new DbContextOptionsBuilder<CP6Context>()
-            .UseSqlServer(connectionString)
-            .Options;
-        return new CP6Context(options, tenant);
+        Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
+            "Selected Core contexts must use the fixture-owned connection.");
+        return database.CreateCoreContext(tenantId,
+            new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "publish-core"));
     }
 
     private SpaceContext CreateSpaceContext(
@@ -1512,21 +1474,10 @@ public sealed class SpacePublishOrchestratorSqlServerTests(
         TestExecutionContext execution,
         TestClock clock)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
-                "Selected Space contexts must use the fixture-owned connection.");
-            return database.CreateSpaceContext(execution, clock,
-                new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "publish-space"));
-        }
-
-        var options = new DbContextOptionsBuilder<SpaceContext>()
-            .UseSqlServer(
-                connectionString,
-                sql => sql.MigrationsHistoryTable(
-                    SpaceContext.MigrationsHistoryTable))
-            .Options;
-        return new SpaceContext(options, execution, clock);
+        Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
+            "Selected Space contexts must use the fixture-owned connection.");
+        return database.CreateSpaceContext(execution, clock,
+            new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "publish-space"));
     }
 
     private sealed class PartialAdapter(ISpaceWmsAdapter inner) :
@@ -1621,10 +1572,9 @@ public sealed class SpacePublishOrchestratorSqlServerTests(
             inner.QueryAbcAsync(request, ct);
     }
 
-    private sealed class TimeoutOnceAdapter(ISpaceWmsAdapter inner) :
+    private sealed class TimeoutAdapter(ISpaceWmsAdapter inner) :
         ISpaceWmsAdapter
     {
-        public bool Recovered { get; set; }
         public string RuntimeAdapterId => inner.RuntimeAdapterId;
         public string RuntimeDataSourceId => inner.RuntimeDataSourceId;
         public SpaceWmsDataSourceKind RuntimeDataSourceKind =>
@@ -1648,9 +1598,7 @@ public sealed class SpacePublishOrchestratorSqlServerTests(
         public Task<SpaceWmsBatchResult> ApplyBatchAsync(
             SpaceWmsBatch batch,
             CancellationToken ct = default) =>
-            Recovered
-                ? inner.ApplyBatchAsync(batch, ct)
-                : throw new TimeoutException("Injected WMS batch timeout.");
+            throw new TimeoutException("模拟 WMS 批次超时。");
 
         public Task<SpaceWmsOperationStatus> GetOperationStatusAsync(
             SpaceWmsOperationQuery request,

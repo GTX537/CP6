@@ -3,7 +3,6 @@ using CP6.Space.Application;
 using CP6.Space.Contracts;
 using CP6.Space.Domain;
 using CP6.Space.Infrastructure;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Xunit.Abstractions;
 using Npgsql;
@@ -11,7 +10,7 @@ using Npgsql;
 namespace CP6.Space.IntegrationTests;
 
 [Collection(SpaceSqlServerCollection.Name)]
-public sealed class SpaceAssetLibrarySqlServerTests(
+public sealed class SpaceAssetLibraryPostgreSqlTests(
     SpaceRelationalFixture database,
     ITestOutputHelper output)
 {
@@ -21,13 +20,12 @@ public sealed class SpaceAssetLibrarySqlServerTests(
     private const string WmsHash =
         "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Library_is_scope_aware_idempotent_and_cross_tenant_safe()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
         {
-            var libraryCategory = SpaceRelationalFixture.IsSelected ? $"Rack-{execution.TenantId:N}" : null;
-            var category = libraryCategory ?? "Rack";
+            var category = $"Rack-{execution.TenantId:N}";
             SpaceAssetVersion systemVersion;
             await using (var seed = CreateContext(
                              connectionString,
@@ -35,7 +33,7 @@ public sealed class SpaceAssetLibrarySqlServerTests(
                              clock))
             {
                 var systemAsset = SpaceAsset.CreateSystem(
-                    SpaceRelationalFixture.IsSelected ? $"SYS-RACK-{execution.TenantId:N}" : "SYS-RACK",
+                    $"SYS-RACK-{execution.TenantId:N}",
                     "System Rack",
                     category,
                     "Platform public",
@@ -76,7 +74,7 @@ public sealed class SpaceAssetLibrarySqlServerTests(
 
                 var assets = await service.GetAssetsAsync(
                     null,
-                    libraryCategory,
+                    category,
                     50,
                     null);
                 Assert.Equal(2, assets.Items.Count);
@@ -93,14 +91,14 @@ public sealed class SpaceAssetLibrarySqlServerTests(
 
                 var firstPage = await service.GetAssetsAsync(
                     null,
-                    libraryCategory,
+                    category,
                     1,
                     null);
                 Assert.Single(firstPage.Items);
                 Assert.NotNull(firstPage.NextCursor);
                 var secondPage = await service.GetAssetsAsync(
                     null,
-                    libraryCategory,
+                    category,
                     1,
                     firstPage.NextCursor);
                 Assert.Single(secondPage.Items);
@@ -180,7 +178,7 @@ public sealed class SpaceAssetLibrarySqlServerTests(
                     clock);
                 var visible = await otherService.GetAssetsAsync(
                     null,
-                    libraryCategory,
+                    category,
                     50,
                     null);
                 Assert.Equal(2, visible.Items.Count);
@@ -258,36 +256,19 @@ public sealed class SpaceAssetLibrarySqlServerTests(
                 () => tenantVerify.SaveChangesAsync());
             tenantVerify.ChangeTracker.Clear();
 
-            var error = await Assert.ThrowsAnyAsync<Exception>(
+            var error = await Assert.ThrowsAsync<PostgresException>(
                 () => tenantVerify.Database.ExecuteSqlInterpolatedAsync(
-                    tenantVerify.Database.IsNpgsql() ?
-                    (FormattableString)$"""
+                    $"""
                     UPDATE "Space_ElementRevision"
                     SET "ModelAssetScope" = {(short)SpaceAssetScope.Tenant},
                         "ModelAssetOwnerTenantId" = {otherExecution.TenantId},
                         "ModelAssetId" = {foreignVersion.Id}
                     WHERE "TenantId" = {execution.TenantId} AND "Id" = {element.Id};
-                    """ :
-                    $"""
-                    UPDATE [Space_ElementRevision]
-                    SET [ModelAssetScope] = {(short)SpaceAssetScope.Tenant},
-                        [ModelAssetOwnerTenantId] = {otherExecution.TenantId},
-                        [ModelAssetId] = {foreignVersion.Id}
-                    WHERE [Id] = {element.Id};
                     """));
             var failure = DatabaseFailureClassifier.Classify(error);
             Assert.Equal(DatabaseFailureKind.CheckConstraint, failure.Kind);
             Assert.True(failure.MatchesConstraint("CK_Space_ElementRevision_ModelAssetScope"));
-            if (tenantVerify.Database.IsNpgsql())
-            {
-                Assert.IsType<PostgresException>(error);
-                Assert.Equal("23514", failure.SqlState);
-            }
-            else
-            {
-                Assert.IsType<SqlException>(error);
-                Assert.Equal(547, failure.DatabaseErrorCode);
-            }
+            Assert.Equal("23514", failure.SqlState);
         });
     }
 
@@ -379,38 +360,9 @@ public sealed class SpaceAssetLibrarySqlServerTests(
     private async Task WithDatabaseAsync(
         Func<string, TestExecutionContext, TestClock, Task> action)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            database.WriteSetupEvidence(output);
-            await action(database.ConnectionString,
-                new TestExecutionContext(Guid.NewGuid(), Guid.NewGuid()), new TestClock());
-            return;
-        }
-
-        var baseConnection = Environment.GetEnvironmentVariable(
-            SqlServerFactAttribute.EnvVar)!;
-        var connectionString = new SqlConnectionStringBuilder(baseConnection)
-        {
-            InitialCatalog = $"CP6SpaceAssets_{Guid.NewGuid():N}",
-            TrustServerCertificate = true,
-        }.ConnectionString;
-        var execution = new TestExecutionContext(
-            Guid.NewGuid(),
-            Guid.NewGuid());
-        var clock = new TestClock();
-        await using var setup = CreateContext(
-            connectionString,
-            execution,
-            clock);
-        try
-        {
-            await setup.Database.MigrateAsync();
-            await action(connectionString, execution, clock);
-        }
-        finally
-        {
-            await setup.Database.EnsureDeletedAsync();
-        }
+        database.WriteSetupEvidence(output);
+        await action(database.ConnectionString,
+            new TestExecutionContext(Guid.NewGuid(), Guid.NewGuid()), new TestClock());
     }
 
     private SpaceContext CreateContext(
@@ -418,31 +370,11 @@ public sealed class SpaceAssetLibrarySqlServerTests(
         TestExecutionContext execution,
         TestClock clock)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
-                "Selected asset library contexts must use the fixture-owned connection.");
-            return database.CreateSpaceContext(execution, clock,
-                new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "asset-library-business"));
-        }
-
-        return CreateLegacySqlContext(connectionString, execution, clock);
+        Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
+            "Selected asset library contexts must use the fixture-owned connection.");
+        return database.CreateSpaceContext(execution, clock,
+            new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "asset-library-business"));
     }
-
-    private static SpaceContext CreateLegacySqlContext(
-        string connectionString,
-        TestExecutionContext execution,
-        TestClock clock)
-    {
-        var options = new DbContextOptionsBuilder<SpaceContext>()
-            .UseSqlServer(
-                connectionString,
-                sql => sql.MigrationsHistoryTable(
-                    SpaceContext.MigrationsHistoryTable))
-            .Options;
-        return new SpaceContext(options, execution, clock);
-    }
-
     private sealed record TestExecutionContext(
         Guid TenantId,
         Guid ActorId) : ISpaceExecutionContext;

@@ -4,16 +4,15 @@ using CP6.Space.Application;
 using CP6.Space.Contracts;
 using CP6.Space.Domain;
 using CP6.Space.Infrastructure;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Xunit.Abstractions;
 
 namespace CP6.Space.IntegrationTests;
 
 [Collection(SpaceSqlServerCollection.Name)]
-public sealed class SpacePublishPreviewSqlServerTests(SpaceRelationalFixture database, ITestOutputHelper output)
+public sealed class SpacePublishPreviewPostgreSqlTests(SpaceRelationalFixture database, ITestOutputHelper output)
 {
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Preview_is_deterministic_filterable_and_tenant_scoped()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
@@ -209,7 +208,7 @@ public sealed class SpacePublishPreviewSqlServerTests(SpaceRelationalFixture dat
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Adopted_location_create_is_wms_noop_in_publish_preview()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
@@ -283,7 +282,7 @@ public sealed class SpacePublishPreviewSqlServerTests(SpaceRelationalFixture dat
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Blocked_rename_preview_exposes_wms_impact()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
@@ -376,7 +375,8 @@ public sealed class SpacePublishPreviewSqlServerTests(SpaceRelationalFixture dat
                     worker,
                     clock,
                     new TestProfileProvider(),
-                    new SpaceValidationEngine()),
+                    new SpaceValidationEngine(),
+                    await SpaceWorkerWriteAuthority.GrantAsync(database, execution, SpaceJobType.Validate)),
             ],
             new SpaceJobProcessorOptions
             {
@@ -682,39 +682,9 @@ public sealed class SpacePublishPreviewSqlServerTests(SpaceRelationalFixture dat
     private async Task WithDatabaseAsync(
         Func<string, TestExecutionContext, TestClock, Task> action)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            database.WriteSetupEvidence(output);
-            await action(database.ConnectionString,
-                new TestExecutionContext(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()), new TestClock());
-            return;
-        }
-
-        var baseConnection = Environment.GetEnvironmentVariable(
-            SqlServerFactAttribute.EnvVar)!;
-        var connectionString = new SqlConnectionStringBuilder(baseConnection)
-        {
-            InitialCatalog = $"CP6SpacePublishPreview_{Guid.NewGuid():N}",
-            TrustServerCertificate = true,
-        }.ConnectionString;
-        var execution = new TestExecutionContext(
-            Guid.NewGuid(),
-            Guid.NewGuid(),
-            Guid.NewGuid());
-        var clock = new TestClock();
-        await using var setup = CreateContext(
-            connectionString,
-            execution,
-            clock);
-        try
-        {
-            await setup.Database.MigrateAsync();
-            await action(connectionString, execution, clock);
-        }
-        finally
-        {
-            await setup.Database.EnsureDeletedAsync();
-        }
+        database.WriteSetupEvidence(output);
+        await action(database.ConnectionString,
+            new TestExecutionContext(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()), new TestClock());
     }
 
     private SpaceContext CreateContext(
@@ -722,21 +692,10 @@ public sealed class SpacePublishPreviewSqlServerTests(SpaceRelationalFixture dat
         TestExecutionContext execution,
         TestClock clock)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
-                "Selected Space contexts must use the fixture-owned connection.");
-            return database.CreateSpaceContext(execution, clock,
-                new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "publish-preview"));
-        }
-
-        var options = new DbContextOptionsBuilder<SpaceContext>()
-            .UseSqlServer(
-                connectionString,
-                sql => sql.MigrationsHistoryTable(
-                    SpaceContext.MigrationsHistoryTable))
-            .Options;
-        return new SpaceContext(options, execution, clock);
+        Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
+            "Selected Space contexts must use the fixture-owned connection.");
+        return database.CreateSpaceContext(execution, clock,
+            new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "publish-preview"));
     }
 
     private sealed record SeededVersions(
