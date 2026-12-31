@@ -43,7 +43,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 actor.ActorId == h.User && db.CurrentTenantId == h.Tenant && db.Database.CurrentTransaction != null;
             public Task<bool> CanUseAsync(CP6Context db, OperationsAccessV1 actor, StockRequestedUseV1 use, Guid[] pools,
                 CancellationToken ct) => Task.FromResult(Owns(db, actor) && pools.All(sales.Rows.Contains) &&
-                    use.Action is "RESERVE" or "ALLOCATE" && use.PurposeRef == sales.Source.Dimensions.OriginPurposeRef &&
+                    use.Action is "RESERVE" or "ALLOCATE" or "PICK" && use.PurposeRef == sales.Source.Dimensions.OriginPurposeRef &&
                     use.DemandRef == sales.Source.DemandRef && use.TechnicalRequirementRef == sales.Source.Dimensions.TechnicalIdentity.RevisionRef);
 
             public Task<bool> CanDiscloseAsync(CP6Context db, OperationsAccessV1 actor, StockNativeSourceHeadV1 source,
@@ -166,7 +166,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             return new(ReservationHost(f, inputs, withControls), sales, inputs);
         }
 
-        private static ServiceProvider ReservationHost(DecisionFixture f, ReservationInputs inputs, bool withControls)
+        private static ServiceProvider ReservationHost(DecisionFixture f, ReservationInputs inputs, bool withControls,
+            IReservationProfessionalV1? professional = null)
         {
             var h = f.Purchase.H;
             var services = new ServiceCollection().AddSingleton(h.Db).AddSingleton(f.Authority)
@@ -175,7 +176,451 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             IqcInspectionOwnerV1.Register(services);
             services.AddSingleton(f.Author);
             if (withControls) services.AddSingleton<IStockNonQualityRestrictionsV1>(inputs);
+            if (professional != null) services.AddSingleton(professional).AddReservationRosterV1();
             return services.BuildServiceProvider();
+        }
+
+        // 外部 OUT 只冻结动作并检查原件读权。名册、预留使用、采购检验和库存控制都走正式参加口。
+        private sealed class PickSource(IStockControlSourceV1 frozen, ReservationAuthorityV1 authority)
+            : IStockControlSourceV1, IReservationUseParticipantV1
+        {
+            public IReservationDispositionAuthorityV1 ReservationAuthority => authority;
+            internal bool Visible = true;
+            internal Func<Task>? Final;
+            public Task<StockControlAdmissionV1?> ReadAsync(CP6Context db, OperationsAccessV1 actor,
+                StockSourceCanonicalV1 locator, bool update, CancellationToken ct) =>
+                frozen.ReadAsync(db, actor, locator, update, ct);
+            public async Task<bool> CanReadAsync(CP6Context db, OperationsAccessV1 actor, StockControlReceiptV1 receipt,
+                CancellationToken ct) => Visible && await frozen.CanReadAsync(db, actor, receipt, ct);
+            public async Task RequireFinalAsync(CP6Context db, OperationsAccessV1 actor, StockControlAdmissionV1 plan,
+                StockControlReceiptV1 receipt, CancellationToken ct)
+            {
+                await frozen.RequireFinalAsync(db, actor, plan, receipt, ct);
+                if (Final != null) await Final();
+            }
+        }
+
+        private sealed record PickCase(DecisionFixture Leaf, ReservationApi Api, RosterCase Roster, ReleaseCase Live,
+            ServiceProvider Services, StockReservationRowV1 Row, RsvUseInput Use, Guid UseId, Guid Command) : IAsyncDisposable
+        {
+            public ValueTask DisposeAsync() => Services.DisposeAsync();
+            internal StockMovementService Stock => Services.GetRequiredService<StockMovementService>();
+            internal (PickSource Source, StockActionInputV1 Request, StockSourceCanonicalV1 Locator) FreezePick(
+                RsvUseInput? alternative = null, FulfilmentRefV1? grant = null, string? revision = null)
+            {
+                var input = alternative ?? Use;
+                var leg = input.Legs.Single();
+                var locator = new StockSourceCanonicalV1(input.Producer, input.ExecutionIdentity.Id);
+                var body = RsvRules.Element(new { expectedPools = new[] { new ReturnStockPoolVersionV1(Row.RowId, revision ?? Row.Revision) },
+                    reason = "按已分配的原段拣货", input.ExpectedClaimRevision, sourceActionRef = input.SourceDecisionRef,
+                    leg.Quantity, leg.Spans, leg.AllocationId, pickExecutionRef = input.ExecutionIdentity });
+                var request = new StockActionInputV1("CLAIM_PICK", input.ClaimId, body);
+                var core = StockQuantityActionV1.Project(request, true);
+                var definition = new StockActionDefinitionV1("STK-SOURCE-ACTION-1", locator, request.WriteKind,
+                    input.SourceDecisionRef, new("CLAIM", input.ClaimId.ToString("D").ToUpperInvariant()), core,
+                    StockPostingBusinessV1.Digest(core), Api.Sales.Scope, "AUTHORIZED");
+                var frozen = new SimulatedControl(definition, input.ClaimId, leg.BindingId, grant ?? Api.Sales.Source.SourceGrantRef,
+                    Api.Sales.Ceiling, Row.Dimensions, Row.RowId, Command, mode: "REAL");
+                return (new(frozen, Services.GetRequiredService<ReservationAuthorityV1>()), request, locator);
+            }
+
+            internal Task<StockControlReceiptV1> Pick(RsvUseInput? alternative = null, Guid? alias = null,
+                FulfilmentRefV1? grant = null, string? revision = null, Func<Task>? final = null, bool checkPending = false)
+            {
+                var (source, request, locator) = FreezePick(alternative, grant, revision);
+                source.Final = final;
+                return Leaf.Authority.ExecuteAsync(OperationsOwnerV1.Stock, "query", true, async (actor, t) =>
+                {
+                    var result = await Stock.ApplySourceActionWithinOwnerAsync(actor, source, locator, request, alias ?? Command, t);
+                    if (checkPending)
+                    {
+                        Assert.Equal(result.Operation, (await StockPostingSourceLedgerV1.Command(Live.F.H.Db, Command, t))!.Id);
+                        await RsvError("STOCK_ORIGINAL_NOT_FOUND", () => Stock.ReadSourceActionWithinOwnerAsync(actor, source, Command, t));
+                    }
+                    return result;
+                }, default);
+            }
+
+            internal Task<StockControlReceiptV1> Read(Guid? command = null, bool visible = true)
+            {
+                var source = FreezePick().Source;
+                source.Visible = visible;
+                return Leaf.Authority.ExecuteAsync(OperationsOwnerV1.Stock, "query", false, (actor, t) =>
+                    Stock.ReadSourceActionWithinOwnerAsync(actor, source, command ?? Command, t), default);
+            }
+
+            internal async Task Balance(decimal picked, int uses = 3, decimal open = 30)
+            {
+                var view = await Api.Call("read", new { }, Live.Reservation);
+                var amounts = view.GetProperty("amounts");
+                Assert.Equal(RsvRules.Text(open), amounts.GetProperty("openBacked").GetString());
+                Assert.Equal(RsvRules.Text(open - picked), amounts.GetProperty("allocatedUnpicked").GetString());
+                Assert.Equal(RsvRules.Text(picked), amounts.GetProperty("pickedNotIssued").GetString());
+                Assert.Equal(uses, (await Leaf.Author.DispositionAsync(Leaf.Task.Id, default)).Uses);
+                Assert.Equal(open, await Live.F.H.Db.Stocks.AsNoTracking().Where(x => x.Id == Row.RowId)
+                    .Select(x => x.AllocatedQty).SingleAsync());
+            }
+        }
+
+        private static async Task<PickCase> RegisterPick(DecisionFixture f, ReservationApi api, decimal from = 0,
+            decimal to = 10, bool register = true, ReturnStockSpanV1[]? selection = null, string allocationQuantity = "30")
+        {
+            var h = f.Purchase.H;
+            foreach (var code in RosterCodes.Concat(new[] { "rsv-release-plan", "rsv-release-commit", "rsv-use-register",
+                         "rsv-use-close", "rsv-demand-control" }))
+                await EngineeringAction(h, "wms-stock", code);
+            var action = await api.Create();
+            var created = await api.Commit(action, await api.Prepare(action, await api.Plan(action)));
+            var id = created.GetProperty("reservationId").GetGuid();
+            var allocate = await api.Draft(id, "ALLOCATE_CLAIM", allocationQuantity);
+            var allocated = await api.Commit(allocate, await api.Prepare(allocate, await api.Plan(allocate, "1")));
+            var view = await api.Call("read", new { }, id);
+            var claim = view.GetProperty("claimId").GetGuid();
+            var provider = new SimulatedDisposition(api.Sales, id, claim);
+            var fixture = new Wp1007Fixture(h, ReservationOwnerV1.ForRequest(h.Db, f.Authority,
+                api.Services.GetRequiredService<StockMovementService>(), api.Services), api.Sales, api.Sales.Rows, api.Sales.Spans);
+            var release = new ReleaseCase(fixture, provider, view.GetProperty("requestId").GetGuid(), id, claim);
+            var roster = new RosterCase(release, new RosterSource(release, null, null));
+            await roster.Sign();
+            var services = ReservationHost(f, api.Controls, true, roster.Professional);
+            var live = release with { F = fixture with { Owner = ReservationOwnerV1.ForRequest(h.Db, f.Authority,
+                services.GetRequiredService<StockMovementService>(), services) } };
+            var binding = view.GetProperty("bindings").EnumerateArray().First(b => b.GetProperty("state").GetString() == "ALLOCATED");
+            var spans = selection ?? [new(f.Task.StockRoot, RsvRules.Text(from), RsvRules.Text(to))];
+            var leg = new RsvUseLeg(binding.GetProperty("bindingId").GetGuid(), binding.GetProperty("allocationId").GetGuid(),
+                spans, RsvRules.Text(spans.Sum(RsvRules.Size)), api.Sales.Source.DemandRef);
+            var use = provider.Sign(new(Guid.NewGuid().ToString("D"), "OUT", id, claim, "PICK",
+                SimulatedDisposition.Reference("OUT", Guid.NewGuid().ToString("D")), "2",
+                SimulatedDisposition.Reference("OUT", "approval"), [leg]));
+            var useId = register ? (await live.F.Call("use", use)).GetProperty("useId").GetGuid() : Guid.Empty;
+            Assert.Equal("SUCCEEDED", allocated.GetProperty("status").GetString());
+            return new(f, api, roster, live, services, await FirstRow(live), use, useId, Guid.NewGuid());
+        }
+
+        private static async Task<DecisionFixture> AppliedPickCycle(DecisionFixture first)
+        {
+            await ApplyIssued(first);
+            await ApplyLeafVoid(first, 1, [new("0","20"), new("40","100")], [new("20","40")]);
+            var cycle = await SignStockCycle(first, P80);
+            await ApplyIssued(cycle);
+            return cycle;
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp1066_G_expired_allocation_rejects_only_new_pick()
+        {
+            var clock = new AbortSecondLeg();
+            await using var first = await StockBeforeCorrection(clock);
+            var f = await AppliedPickCycle(first);
+            await using var api = await PurchaseApi(f);
+            await using var c = await RegisterPick(f, api);
+            clock.ExpireAt = 1;
+            await RsvError("IQC_CYCLE_EXPIRED", () => c.Pick());
+            Assert.Equal(0, clock.ExpireAt);
+            await c.Balance(0);
+            var registered = await c.Live.F.Call("use", c.Use);
+            Assert.Equal(c.UseId, registered.GetProperty("useId").GetGuid());
+            Assert.Equal("REGISTERED_NOT_EXECUTED", registered.GetProperty("state").GetString());
+            Assert.Equal("EXECUTION_UNKNOWN", (await c.Live.F.Call("useRead", id: c.UseId)).GetProperty("state").GetString());
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp1066_G_missing_restrictions_and_second_span_rollback()
+        {
+            await using var first = await StockBeforeCorrection();
+            var f = await AppliedPickCycle(first);
+            await using var api = await PurchaseApi(f);
+            await using var c = await RegisterPick(f, api, selection:
+                [new(f.Task.StockRoot, "15", "20"), new(f.Task.StockRoot, "40", "45")]);
+            foreach (var kind in Enum.GetValues<StockRestrictionKindV1>().Where(x => x != StockRestrictionKindV1.Quality))
+            {
+                api.Controls.Missing = kind;
+                await RsvError("STOCK_RESTRICTION_COVERAGE_UNKNOWN", () => c.Pick());
+            }
+            api.Controls.Missing = null;
+            api.Controls.Recall = [new(f.Task.StockRoot, "44", "45")];
+            await RsvError("STOCK_RANGE_RESTRICTED", () => c.Pick());
+            await c.Balance(0);
+            api.Controls.Recall = [];
+            var result = await c.Pick();
+            await CheckBoxUse(f, result.Operation, "PICK", new("15","20"), new("40","45"));
+            await c.Balance(10, 4);
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp1066_G_wrong_grant_and_execution_never_pick()
+        {
+            await using var f = await InspectedBoxes();
+            await using var api = await PurchaseApi(f);
+            await using var c = await RegisterPick(f, api);
+            var grant = api.Sales.Source.SourceGrantRef;
+            foreach (var bad in new[] { grant with { Owner = "OTHER" }, grant with { Version = "2" },
+                         grant with { Digest = "" }, grant with { Id = null! } })
+                await RsvError("SOURCE_BINDING_MISMATCH", () => c.Pick(grant: bad));
+            var identity = c.Use.ExecutionIdentity;
+            await RsvError("USE_IDENTITY_CONFLICT", () => c.Pick(c.Use with { ExecutionIdentity = identity with { Version = "2" } }));
+            await RsvError("STOCK_POOL_VERSION_CONFLICT", () => c.Pick(revision: "999"));
+            c.Roster.Professional.LoseGrant = true;
+            await RsvError("SOURCE_CURRENT_UNKNOWN", () => c.Pick());
+            c.Roster.Professional.LoseGrant = false;
+            await c.Balance(0);
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp1066_G_pick_ten_once_alias_and_reopened_original()
+        {
+            await using var first = await StockBeforeCorrection();
+            var f = await AppliedPickCycle(first);
+            await using var api = await PurchaseApi(f);
+            await using var c = await RegisterPick(f, api);
+            var db = f.Purchase.H.Db;
+            async Task<(decimal Quantity, int Legs)> Physical() =>
+                (await db.Stocks.AsNoTracking().Where(s => s.Id == c.Row.RowId).Select(s => s.PhysicalQty).SingleAsync(),
+                 await db.Database.SqlQuery<int>($"""
+                    SELECT count(*)::int AS "Value" FROM cp6_stock_posting_v1.root_legs
+                    WHERE tenant_id={db.CurrentTenantId} AND root_id={f.Task.StockRoot}
+                    """).SingleAsync());
+            var before = await Physical();
+            var result = await c.Pick();
+            Assert.Equal(before, await Physical());
+            Assert.Equal(100m, before.Quantity);
+            Assert.Empty(result.Movements);
+            Assert.Equal(3, result.Revision);
+            Assert.Equal(c.Live.Claim, result.Subject);
+            Assert.Equal(2, result.Changes.Length);
+            var minus = Assert.Single(result.Changes, x => x.Change == -1);
+            var plus = Assert.Single(result.Changes, x => x.Change == 1);
+            Assert.Equal("ALLOCATED", minus.Control.State);
+            Assert.Equal(minus.Control with { State = "PICKED" }, plus.Control);
+            Assert.Equal(minus.Span, plus.Span);
+            Assert.Equal(RsvRules.SpanDigest(c.Use.Legs[0].Spans), RsvRules.SpanDigest([plus.Span]));
+            var alias = Guid.NewGuid();
+            Assert.Equal(result.Operation, (await c.Pick()).Operation);
+            Assert.Equal(result.Operation, (await c.Pick(alias: alias)).Operation);
+            Assert.Equal(result.Operation, (await c.Read(alias)).Operation);
+            await c.Balance(10, 4);
+            var use = await CheckBoxUse(f, result.Operation, "PICK", new QualityRangeV1("0","10"));
+            await ApplyLeafVoid(f, 2, [new("0","20"),new("40","50"),new("55","100")],
+                [new("20","40"),new("50","55")]);
+            Assert.Equal(result.Operation, (await c.Read()).Operation);
+            Assert.Equal(use.UseKey, (await CheckBoxUse(f, result.Operation, "PICK", new QualityRangeV1("0","10"))).UseKey);
+            await c.Balance(10, 4);
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp1066_G_boxes_pick_tail_across_two_and_read_gate()
+        {
+            await using var f = await InspectedBoxes();
+            await using var api = await PurchaseApi(f);
+            await using var c = await RegisterPick(f, api, 8, 17);
+            var result = await c.Pick(checkPending: true);
+            await c.Balance(9, 4);
+            await CheckBoxUse(f, result.Operation, "PICK", new QualityRangeV1("0","2"));
+            var hidden = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => c.Read(visible: false));
+            var absent = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => c.Read(Guid.NewGuid()));
+            Assert.Equal((404, "STOCK_ORIGINAL_NOT_FOUND"), (hidden.Status, hidden.Message));
+            Assert.Equal((hidden.Status, hidden.Message), (absent.Status, absent.Message));
+            Assert.Equal(result.Operation, (await c.Read()).Operation);
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp1066_G_picked_expired_preserves_until_independent_disposition()
+        {
+            var clock = new CommercialWindow();
+            await using var first = await StockBeforeCorrection(clock);
+            var f = await AppliedPickCycle(first);
+            await using var api = await PurchaseApi(f);
+            await using var c = await RegisterPick(f, api);
+            var result = await c.Pick();
+            var controls = new SimulatedOtherRestrictions(f.Purchase.H, c.Row.RowId, f.Task.StockRoot);
+            var reads = new StockOperationsService(f.Purchase.H.Db, f.Authority, null, new StockIqcRestrictionsV1(f.Author, controls));
+            var cut = Guid.NewGuid();
+            var saved = await reads.CaptureSourceCutAsync(new(cut, [c.Row.RowId], controls.Use));
+            Assert.Equal("40.00000000", saved.Facts.Single(x => x.Pool != null).Pool!.Availability.FreeForNewClaim);
+            clock.Expired = true;
+            Assert.Null((await reads.AvailabilityAsync(c.Row.RowId)).FreeForNewClaim);
+            Assert.Equal(saved.Digest, (await reads.ReadSourceCutAsync(cut, c.Row.RowId)).Digest);
+            var view = await api.Call("read", new { }, c.Live.Reservation);
+            Assert.Equal("UNKNOWN", view.GetProperty("current").GetProperty("validity").GetString());
+            await c.Balance(10, 4);
+            Assert.Equal(result.Operation, (await c.Read()).Operation);
+            var live = c.Live;
+            live.Source.Close(c.Use, result.Operation, disposition: false);
+            var draft = await live.Draft(live.Ten());
+            await live.Drain(draft);
+            await RsvError("USE_OUTCOME_UNKNOWN", () => live.F.Plan(draft,"3"));
+            await c.Balance(10, 4);
+            live.Source.Close(c.Use, result.Operation);
+            var prepared = await live.F.Prepare(draft, await live.F.Plan(draft, "3"));
+            await live.F.Commit(draft, prepared);
+            await c.Balance(0, 4, 20);
+            Assert.Equal(result.Operation, (await c.Read()).Operation);
+            await CheckBoxUse(f, result.Operation, "PICK", new QualityRangeV1("0","10"));
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp1066_G_failure_second_index_retry_and_lost_commit()
+        {
+            var fault = new MissingUse();
+            await using var first = await StockBeforeCorrection(fault);
+            var f = await AppliedPickCycle(first);
+            await using var api = await PurchaseApi(f);
+            await using var c = await RegisterPick(f, api);
+            fault.Scenario = "SECOND_FAILED";
+            await RsvError("AUTHORITY_FENCE_UNAVAILABLE", () => c.Pick());
+            fault.Scenario = null;
+            await RsvError("STOCK_ORIGINAL_NOT_FOUND", () => c.Read());
+            await c.Balance(0);
+            f.Commit.Aborts.Enqueue("40001");
+            f.Commit.Armed = true;
+            await RsvError("OPERATIONS_OUTCOME_UNKNOWN", () => c.Pick());
+            Assert.Equal(1, f.Commit.Aborted);
+            var original = await c.Read();
+            await c.Balance(10, 4);
+            await CheckBoxUse(f, original.Operation, "PICK", new QualityRangeV1("0","10"));
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp1066_G_last_wait_expiry_authority_and_version_rollback()
+        {
+            var clock = new AbortSecondLeg();
+            await using var first = await StockBeforeCorrection(clock);
+            var f = await AppliedPickCycle(first);
+            await using var api = await PurchaseApi(f);
+            await using var c = await RegisterPick(f, api);
+            api.Controls.Disclose = false;
+            await RsvError("STOCK_ORIGINAL_NOT_FOUND", () => c.Pick());
+            api.Controls.Disclose = true;
+            api.Controls.NextRecall = [new(f.Task.StockRoot, "1", "2")];
+            await RsvError("STOCK_RANGE_RESTRICTED", () => c.Pick());
+            api.Controls.Recall = [];
+            // 消费者终检后才让数据库越窗。已写入的控制和两个使用索引都须回滚。
+            await RsvError("IQC_CYCLE_EXPIRED", () => c.Pick(final: () =>
+            {
+                clock.ExpireAt = 1;
+                return Task.CompletedTask;
+            }));
+            Assert.Equal(0, clock.ExpireAt);
+            await c.Balance(0);
+            f.Commit.Aborts.Enqueue("40P01");
+            await c.Pick();
+            Assert.Equal(1, f.Commit.Aborted);
+            await c.Balance(10, 4);
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp1066_G_uncommitted_registration_savepoint_and_missing_use()
+        {
+            await using var f = await InspectedBoxes();
+            await using var api = await PurchaseApi(f);
+            await using var c = await RegisterPick(f, api, register: false);
+            await RsvError("USE_REGISTRATION_REQUIRED", () => c.Pick());
+            var db = f.Purchase.H.Db;
+            foreach (var release in new[] { false, true })
+            {
+                await RsvError("USE_REGISTRATION_REQUIRED", () =>
+                    f.Authority.ExecuteAsync(OperationsOwnerV1.Stock, "query", true, async (actor, t) =>
+                    {
+                        var tx = db.Database.CurrentTransaction!;
+                        await tx.CreateSavepointAsync("pending_use", t);
+                        var command = new RsvCommand(Guid.NewGuid(), "use", Guid.Empty, RsvRules.Element(c.Use));
+                        await new ReservationSessionV1(db, actor, c.Stock, c.Services.GetRequiredService<ReservationAuthorityV1>(),
+                            command, t).Execute(true);
+                        if (release) await tx.ReleaseSavepointAsync("pending_use", t);
+                        var (source, request, locator) = c.FreezePick();
+                        return await c.Stock.ApplySourceActionWithinOwnerAsync(actor, source, locator, request, c.Command, t);
+                    }, default));
+                await c.Balance(0);
+            }
+            await c.Live.F.Call("use", c.Use);
+            await c.Pick();
+            await c.Balance(10, 4);
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp1066_G_cross_gap_allocation_and_revoked_roster()
+        {
+            await using var first = await StockBeforeCorrection();
+            var f = await AppliedPickCycle(first);
+            await using var api = await PurchaseApi(f);
+            await using var c = await RegisterPick(f, api);
+            var leg = c.Use.Legs[0];
+            await RsvError("USE_IDENTITY_CONFLICT", () => c.Pick(c.Use with
+                { Legs = [leg with { Spans = [new(f.Task.StockRoot, "15", "25")] }] }));
+            await RsvError("USE_IDENTITY_CONFLICT", () => c.Pick(c.Use with
+                { Legs = [leg with { AllocationId = Guid.NewGuid() }] }));
+            await RsvError("CROSS_ROOT_NOT_SUPPORTED", () => c.Pick(c.Use with
+                { Legs = [leg with { Spans = [new(f.Task.StockRoot, "0", "5"), new(Guid.NewGuid(), "0", "5")] }] }));
+            var registered = await c.Live.F.Call("use", c.Use);
+            Assert.Equal(c.UseId, registered.GetProperty("useId").GetGuid());
+            c.Roster.Professional.Directory = c.Roster.Professional.Directory with
+                { Extra = [new("OUT-OTHER", "OUT", "PICK")] };
+            await RsvError("SOURCE_CURRENT_UNKNOWN", () => c.Pick());
+            await c.Balance(0);
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp1066_G_expired_picked_leaf_preserves_other_root()
+        {
+            var program = new PolicyTime();
+            var database = new CommercialWindow();
+            var leaves = await SharedLotBoxes("14", "4", 12, program, database);
+            await using var old = leaves.Single(x => x.Task.BaseSlots.Length == 10);
+            var other = leaves.Single(x => x != old);
+            await ApplyLeafVoid(old, 1, [new("12","120")], [new("0","12")]);
+            var f = await SignStockCycle(old, [new("1","10","ACCEPTED")]);
+            await ApplyIssued(f);
+            await using var api = await PurchaseApi(f, second: other);
+            await using var c = await RegisterPick(f, api, 12, 22);
+            var receipt = await c.Pick();
+            database.TwoHoursLater = true;
+            await c.Balance(10, 4);
+            var view = await api.Call("read", new { }, c.Live.Reservation);
+            Assert.Equal("UNKNOWN", view.GetProperty("current").GetProperty("validity").GetString());
+            Assert.Equal(receipt.Operation, (await c.Read()).Operation);
+            api.Sales.Start = 30;
+            api.Sales.RequestNo = "R2";
+            api.Sales.Quantity = "17";
+            var action = await api.Create();
+            var plan = await api.Plan(action);
+            OnlyRoot(plan, other.Task.StockRoot, 17);
+            await api.Commit(action, await api.Prepare(action, plan));
+            Assert.Equal(47m, await f.Purchase.H.Db.Stocks.SumAsync(x => x.AllocatedQty));
+            Assert.Equal(4, (await f.Author.DispositionAsync(f.Task.Id, default)).Uses);
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp1066_G_unallocated_pending_and_withdrawn_never_use_old_grant()
+        {
+            await using var first = await StockBeforeCorrection();
+            await ApplyIssued(first);
+            await using var api = await PurchaseApi(first);
+            await using var c = await RegisterPick(first, api, allocationQuantity: "10");
+            var root = first.Task.StockRoot;
+            var reserved = (await api.Call("read", new { }, c.Live.Reservation)).GetProperty("bindings")
+                .EnumerateArray().Single(b => b.GetProperty("state").GetString() == "RESERVED");
+            var leg = c.Use.Legs[0] with { BindingId = reserved.GetProperty("bindingId").GetGuid(),
+                AllocationId = null, Spans = [new(root, "10", "20")] };
+            var invalid = c.Live.Source.Sign(c.Use with { UseRequestKey = Guid.NewGuid().ToString("D"),
+                ExecutionIdentity = SimulatedDisposition.Reference("OUT", Guid.NewGuid().ToString("D")), Legs = [leg] });
+            await RsvError("USE_BINDING_MISMATCH", () => c.Live.F.Call("use", invalid));
+            // 拣货段仍在新决定的接受范围内。仅签发、未应用以及已撤回都不能借旧应用过门。
+            await ApplyLeafVoid(first, 1, [new("0","20"), new("40","100")], [new("20","40")]);
+            var next = await SignStockCycle(first, P80);
+            var issued = await IssuedForStock(next);
+            Assert.Equal("RECEIVED", (await Consumer(next).IngestAsync(next.Task.Id, issued.StockKey, default)).State);
+            await RsvError("STOCK_RESTRICTION_COVERAGE_UNKNOWN", () => c.Pick());
+            await Decide(next, await Approve(next, await Freeze(next, "WITHDRAW",
+                [new("0","20","PENDING"), new("40","100","PENDING")])));
+            await RsvError("STOCK_QUALITY_NOT_RELEASED", () => c.Pick());
+            await RsvError("STOCK_ORIGINAL_NOT_FOUND", () => c.Read());
+            var amounts = (await api.Call("read", new { }, c.Live.Reservation)).GetProperty("amounts");
+            Assert.Equal(RsvRules.Text(30), amounts.GetProperty("openBacked").GetString());
+            Assert.Equal(RsvRules.Text(10), amounts.GetProperty("allocatedUnpicked").GetString());
+            Assert.Equal(RsvRules.Text(20), amounts.GetProperty("reservedUnallocated").GetString());
+            Assert.Equal(RsvRules.Zero, amounts.GetProperty("pickedNotIssued").GetString());
+            Assert.Equal(3, (await first.Author.DispositionAsync(first.Task.Id, default)).Uses);
+            Assert.Equal(0, (await next.Author.DispositionAsync(next.Task.Id, default)).Uses);
         }
 
         // 免检与采购共用物料和批号。库存行质量状态不同，按实际入库规则放在两个库位。

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using CP6.Core.Services.Integration;
+using CP6.Core.Services.Wms.Reservations;
 using CP6.Core.Services.Wms.StockKernel;
 using CP6.Entity.DomainModels.Wms;
 using Microsoft.EntityFrameworkCore;
@@ -16,7 +17,20 @@ public partial class StockMovementService
         RequireParentTransaction();
         var reader=await StockPostingDisclosureV1.StockReader(parent,ct);
         var original=await StockPostingSourceLedgerV1.Command(_db,command,ct) ?? throw StockBirthDisclosureV1.Hidden();
-        return await StockQuantityControlV1.Read(_db,reader,provider,original,ct) ?? throw StockBirthDisclosureV1.Hidden();
+        var receipt=await StockQuantityControlV1.Read(_db,reader,provider,original,ct) ?? throw StockBirthDisclosureV1.Hidden();
+        // 拣货参加者可反查本次暂存结果，按原号恢复只承认已提交的受管采购拣货。
+        if (receipt.Kind=="CLAIM_PICK" && await ReservationUseGateV1.Registered(_db,receipt.Subject,ct) &&
+            await _db.Database.SqlQuery<bool>($"""
+                SELECT EXISTS(SELECT FROM cp6_stock_posting_v1.executions WHERE tenant_id={_db.CurrentTenantId}
+                  AND terminal_owner={original.Owner} AND terminal_id={original.Id}
+                  AND writer_xid=pg_current_xact_id_if_assigned()) AS "Value"
+                """).SingleAsync(ct))
+        {
+            var roots=receipt.Changes.Where(c=>c.Change>0).Select(c=>c.Span.RootId).Distinct().ToArray();
+            if (await StockQuantityControlV1.PendingPurchaseRoots(_db,await StockCommittedCutV1.Capture(_db,ct))
+                .AnyAsync(root=>roots.Contains(root),ct)) throw StockBirthDisclosureV1.Hidden();
+        }
+        return receipt;
     }
 
     internal async Task<StockClaimStateV1> ReadClaimStateWithinOwnerAsync(OperationsAccessV1 parent,
@@ -62,6 +76,21 @@ public partial class StockMovementService
         var cut=StockQuantityControlV1.Cut(_db,access,admitted,request,locator);
         if (cut.BusinessDigest!=frozen.BusinessDigest || cut.Authority!=frozen.Authority || cut.ScopeDigest!=frozen.ScopeDigest ||
             plan.Subject!=admitted.Subject) throw Error("ACTION_DEFINITION_MISMATCH",409);
+        var registeredPick = request.WriteKind=="CLAIM_PICK" && await ReservationUseGateV1.Registered(_db,admitted.Subject,ct);
+        var purchasePick = registeredPick && cut.RootIds is { Length: > 0 } roots &&
+            await StockQuantityControlV1.PendingPurchaseRoots(_db,await StockCommittedCutV1.Capture(_db,ct))
+                .AnyAsync(root=>roots.Contains(root),ct);
+        if (purchasePick)
+        {
+            OperationsOwnerV1.RequireStockRoot(_db,parent);
+            if (plan.Grant != admitted.Grant || plan.Ceiling != admitted.Ceiling || plan.Unit != admitted.Unit ||
+                plan.Binding != admitted.Binding || plan.OriginalCommand != admitted.OriginalCommand ||
+                !plan.Pools.OrderBy(p=>p.Key).SequenceEqual(admitted.Pools.OrderBy(p=>p.Key)))
+                throw Error("ACTION_DEFINITION_MISMATCH",409);
+            await ReservationSessionV1.HoldWrites(_db,ct);
+            (purchaseQuality,reservation)=await ReservationSessionV1.HoldPick(_db,parent,reader,access,provider,
+                admitted,request,cut,command,ct);
+        }
         var quality = purchaseQuality == null ? null : await purchaseQuality.ForControl(reader, admitted, request, cut, command, ct, reservation);
         var participant=(await StockPostingSourceLedgerV1.Hold(_db,[cut],Visible,ct)).Single();
         if (participant.Original is {} observed)
@@ -93,7 +122,7 @@ public partial class StockMovementService
         if(request.WriteKind is "CLAIM_BACKING" or "CLAIM_ALLOCATE" or "CLAIM_RELEASE" or "CLAIM_REBIND" &&
             admitted.ReservationPool==null && await Reservations.ReservationUseGateV1.Registered(_db,admitted.Subject,ct))
             throw Error("STOCK_POOL_VERSION_CONFLICT",409);
-        if(request.WriteKind=="CLAIM_PICK" && await Reservations.ReservationUseGateV1.Registered(_db,admitted.Subject,ct))
+        if(registeredPick && !purchasePick)
         {
             var input=request.Input;
             await Reservations.ReservationUseGateV1.Posting(_db,access,provider,locator,"PICK",cut.Authority,

@@ -1,4 +1,4 @@
-# WP10-66 甲段交付核对
+# WP10-66 预留、分配和单根拣货交付核对
 
 Main 甲段初版由 DEV-4 在 `codex/wp10-66a` 交付。DEV-3 在 `codex/wp10-66b` 从已接合主线的 `081784c7216af16444ab67e0cfefb8b399984337` 执行 R1。DEV-2 在 `codex/wp10-66c` 从 `e8988432c17d3222242cb2346e53e07c15e7ddf1` 执行 R2。DEV-3 在 `codex/wp10-66d` 从 `bdc90a73a8fcd7c56fd9b0f3089ddafb0ee1d051` 执行 R3。DEV-4 在 `codex/wp10-66e` 从 `c3ce3e28a166f15668cc80aefa3f9338d3f293cb` 执行 R4，前一位执行者中断后由 Claude 代理接手。DEV-4 在 `codex/wp10-66f` 从 `1bde940d0dbae379bb43780240dd2ba2672cbf26` 执行 R5。文中 R1 至 R3 各段的测试行号属于各自提交，R4 段和代码依据的行号属于 R4 提交。范围见 [WP10-66 定义](../../task-definitions.json)。无迁移、无新授权动作、无新 HTTP 路由，未改页面。
 
@@ -231,3 +231,62 @@ R4 新例 4 条、三条调整过的旧用例和回归 36 条均通过。其中 
 - 没有实测真实网络丢包、自然死锁、所有部门与字段撤权组合、所有多订单财税组合、真实浏览器多标签切换、逐种拒绝与每种浏览器清号动作的逐一组合。旧入口的 PostgreSQL 用例与既有合同核对，未另起主线服务做 HTTP 差异重放。
 - 本段不完成整卡。STK-TC-019、AC-IQC-073、AC-QAP-047 的 PICK 与已拣后过期、既有 REBIND 参加口和失败保护归乙段，SHIP、CONSUME 的准确实物出腿、结果、权限和索引归丙段。两段分别继续覆盖 AC-IQC-071/072、AC-QAP-054/097 的相应动作。涉及采购的多根普通使用仍拒绝。同单多个采购根可共用库存行。免检货与待检货的库存行质量状态不同，实际收货拒绝合入同一行，混合来源按同料同批号、同一预留池的两个库位验证。对真实无法出具完整证据的库存行，池级合同仍答 UNKNOWN，不给该行编造部分可用总数。完整发运业务由 WP10-19 采用，领退料、实耗和反冲由 WP08-06 采用，完整重绑由 WP10-54 采用，暂存移动归 WP10-65。
 - task-definitions.json:16654–16675、16730 仅有 WP08-13 直接依赖 WP10-66，承接重新预留。上述业务采用者不作为新增直接依赖。未改台账，不提前关闭原验收或后续卡。
+
+## 乙段补核拆合采购申请的条件读权
+
+三条路径只要回查的 PR 是拆合生成的新申请，就都可能缺权。依据是 PurchaseRequestSourceOwner.Queries.cs:265–286、343–369。ReadHead 联查 pr_heads、pr_revisions、pr_slots。无原槽或来源为 RESTRUCTURE 时，还要在调用者身份下查 cp6_main_owner_v1.pr_movement_heads，证明首版没有前驱且有目标键。读已提交事实还要执行 cp6_pur_gr_v1.committed_tuple(xid)。普通申请不走这次附加查询。
+
+|调用身份及入口|到达条件读的路径|只具原入口读权时|
+|---|---|---|
+|仓储预留、分配及采购拣货|StockIqcOrdinaryAdmissionV1.HoldReservationAsync → GoodsReceiptProviderV1.MoveAdmission.cs:21–32 → PurchaseOrderCommercialOwner.MoveAdmission.cs:8–29，随后按直采包或 RFQ 回查 PR 份额|缺 movement 表读权时不能证明拆合来源，不得改按免检处理|
+|仓储普通移动|IqcInspectionOwnerV1.MoveAdmission.cs:28 进入同一 HoldMoveReceiptsAsync，核原收货与订单披露|相同条件下会失败。没有采购叶的移动不因此增权|
+|收货及到货依据复核人员|GoodsReceiptProviderV1.Scope.cs:230–247 → PurchaseOrderCommercialOwner.Receipt.cs:115–139。直采按授权包，RFQ 按 RfqRevisionOwner.Store.cs:251 取 PR 头、站点和份额锁。披露走 PurchaseOrderCommercialOwner.Authorized.cs:125–126 或 RfqRevisionOwner.Store.cs:82–83，进入 RfqLeafForAdmissionAsync 或 RfqLeafForDiscoveryAsync|只拿到锁函数执行权仍不足，查询在函数外。没有引用 PR 的订单不增加这项要求|
+
+迁移 20270119100000_PurchaseRequestMovementsV1.cs:82–106 只向在 pr_changes、pr_shares、pr_assignments、pr_outbox、operations 五表直接拥有同类权限的非超级角色复制该权限。旧 PR 八表读者可能只获 committed_tuple 执行权。继承自不同角色的读权不能保证同一组满足五表条件。建议仅给获准处理相应原件的业务读组补 cp6_main_owner_v1 的 USAGE 和 pr_movement_heads 的 SELECT，并核 cp6_pur_gr_v1 的 USAGE 与 committed_tuple 执行权。无需为此给仓储角色拆合写权限或另外四张业务表的整组权限。本轮按代码和迁移核对，未读取生产角色，未做授权变更。
+
+## 乙段 WP10-66g 的办理边界
+
+仓库已分配 30 件，拣出 10 件后，预留详情仍显示保护 30 件。其中 20 件已分配未拣，10 件已拣未发。原位置的实物量、流水和实物腿保持不变。按原 Claim、allocationId、原始用途、真实使用登记和执行引用定位。拣货只处理这一根本次选中的段，不对同料整池重新选货。申请期限、名册期限和重检期限各自有效。末次授权等待后，用数据库时钟再核期限，截止时点不含在内。
+
+|状态|仓库、来源方及质检的下一步|原编号和保护|
+|---|---|---|
+|已分配且有效，尚未登记|由 OUT 冻结准确选择，按当前 Claim 修订和分配号向预留登记使用。缺少生产专业来源时先由来源负责人接入并取得有效签发|登记前明确拒绝可核实无登记后改稿。登记未明只查原号|
+|已登记，未执行或暂时缺证|先查使用及库存原号。由专业方恢复名册、补齐召回、盘点、技术或位置依据，再核准同一执行。没有接入来源的，须接入并重新核实|暂时拒绝保留原登记。若依据已永久变更，由 OUT 核清所有别名、签发未执行结论并关闭旧使用，按现有分配重新登记|
+|其他人已办、同效果别名、权限变化|按当前读门核对原控制和登记。失权由权限管理员处理，恢复后再查。已办不得重拣|读不到不能认定未办。别名查回同一效果，旧使用保留|
+|错段、跨洞、多根、错执行或错分配|仓库按原分配重新核对。确知旧执行无效果后由来源方关闭该使用，必要时分根重做计划|不改原段。不能让新的使用覆盖未明旧执行|
+|已分配或已拣后重检过期、撤回或重开|暂停该批新用，仓库可以另选有证批次。过期由质检负责人按 WP09-15 跟进重新签发，库存负责人应用新决定。尚无单纯到期的重新签发入口，未完成前只能查回或受控处置|重检过窗答 IQC_CYCLE_EXPIRED。缺证答 STOCK_RESTRICTION_COVERAGE_UNKNOWN。实时依据不全时可新占数量为 null，历史切点和使用不变|
+|预留自身到期、需要退拣或调整|需求方处理到期、停止或重新签发。OUT 核原拣货与实物处置，独立释放决定、完整名册、排空围栏、退拣或移动依据和 NoFurtherUse 齐备后，预留人员才能按准确段安全释放|到期不自动释放。处置不明仍保留原占用，由来源和库存负责人对账|
+|单位不整、版本推进、故障或失答|按库存精确段换算所触及的检验单位，不能准确证明时由计量和质检人员核实。版本推进时先查已办效果。技术故障由库存负责人按执行号对账|确认整笔回滚才同号同体重试。已发送而结果不明时保留原号及原文，恢复或重试收到 404、冲突或拒绝也不得换号|
+
+### 入口、权限和锁序
+
+1. **预留经办人和使用登记人。** HTTP 公共路径沿用上文「授权、模式和锁」逐项清单，含恢复标记分支、浏览器会话族、认证根、IAM 和字段权。原有控制器登记、计划、准备、提交、查回及当前详情的权限不变。使用登记、查使用另需 rsv-read 和 rsv-use-register，结案需 rsv-use-close。写路径在 OperationsOwnerV1 库存 RC 外层取得认证和库存写图、主数据读图，再由 ReservationSessionV1.HoldWrites 锁预留四表。原号、申请、Grant、需求映射、位置、当前名册、UseFence 和停止记录在锁内检查。读原件先核主体及对象可见性，写入命令和出站与原动作同事务。
+2. **渠道登记人和名册签发人。** 分别使用 rsv-channel-in、rsv-channel-mat、rsv-channel-out、rsv-channel-transfer 和 rsv-roster-issue。按 WP10-62 在同一预留写门内读写 cp6_main_owner_v1.operations，按签发主体复验权限、成员和各自有效期。ReservationWriterCoverageV1.Hold、Gates、Capture 读 public 的 T_OutboundOrder、T_OutboundOrderDetail、T_Stock 和库存出生及已提交分录，核 pg_catalog 的 pg_locks、pg_trigger、pg_class、pg_proc，查旧拣货入口。cp6_stock_move_v1.writer_bindings、cp6_wms_ctrl_v3.gates、cp6_scope_authorization_v1.environment 在此分支另有 SHARE 表锁，不能只授普通 SELECT。环境普通读取路径不因这项条件锁增加写权。
+3. **拣货执行方。** 既有内部 ApplySourceActionWithinOwnerAsync 由库存根事务调用，无新 HTTP 路由。先以 wms-stock/query 和来源原件读权查原号、别名、库存行和位置，命中保留原使用。未命中须 edit 和已授权的冻结动作。已登记采购 Claim 再共用预留四表写门及正式名册，按登记的提交事实检查准确申请、需求、执行身份、版本与屏障。源方只提交动作依据，质量服务由同请求的 ReservationAuthorityV1 解析。未接入 IReservationProfessionalV1 或四类非质量限制来源不能靠自报名册放行。
+4. **采购和检验参加者。** 以同一主体、租户、环境、CP6Context 和 RC 事务按 Scope、PO、RFQ 或直接包、PR、到货、收货、原入库及本动作库存地址排序并集、IN 来源及请求、工程、专业、目录 36、政策 40、Part 41 的顺序预锁。库存控制复用原地址，核已提交实物、分配段、位置及四限制，按原申请用途签发 PICK。实际 ALLOCATED 负变化与 PICKED 正变化须同段同绑定。按正变化反查应用决定、根、接受范围和检验坐标。控制、执行、命令与别名、出站、QAP 和 IQC 使用只随外层提交。无数量变化，不为本动作新增 T_StockTransaction 或根腿。
+5. **处置人及只读查询人。** 释放计划与提交分别走 rsv-release-plan、rsv-release-commit，停止及期限操作按 rsv-demand-control。原使用结案需来源原件和已提交库存执行。拣货原号查回经库存 query、来源 CanRead 和位置读门，不重新签发使用。实时与固定切点、应用与反查的读权沿用上文。WMS 不经 Space 写审计，无新增 GET、表、触发器或函数。各模式需 USAGE，行锁 FOR SHARE、FOR UPDATE 需相应 SELECT 和 UPDATE，表锁按上文区分 SHARE、SHARE ROW EXCLUSIVE 与 ROW EXCLUSIVE。调用者权限函数的内表及定义者锁见甲段清单和 WP10-64、WP09-14。
+
+### 乙段实测和剩余出口
+
+隔离 PostgreSQL 18 原件在 `D:/CP6-test-artifacts/WP10-66/g-20261231T091718Z/`。每组见组名下的 results/p001.trx 和 logs/p001.test.log。verified-results.json 含逐项结果和 TRX 摘要。以甲段合入后的 0217889d 为基线。red-pick 三条分别在过期、缺限制和错 Grant 处只答 STOCK_QUALITY_NOT_RELEASED。首次绿态编译因 Json 同名失败，限定为 RmaFormalStoreV1.Json 后 build-green2 通过，0 错误、322 个警告。另核对了使用的两种视图，登记回放能确认 REGISTERED_NOT_EXECUTED，来源未结案时只读执行状态仍为 EXECUTION_UNKNOWN。
+
+下表用例均在 ReservationIqcCyclePostgreSqlTests.cs，方法名共同前缀为 Wp1066_G_。采购、IQC、应用、预留、名册四渠道登记与签发、使用登记、库存控制及结果反查均走实际服务及数据库。外部订单、OUT 动作及执行状态、处置证据、专业观察、路由和四限制来自隔离适配器。拣货经内部控制口，未增加 OUT 的正式 HTTP 办理入口。没有完整生产来源时不放行。
+
+|验收|组和用例|已核实结果|
+|---|---|---|
+|STK-TC-019、AC-IQC-073、AC-QAP-047、AC-QAP-054|green-a 的 pick_ten_once_alias_and_reopened_original、boxes_pick_tail_across_two_and_read_gate|原 100 件重评后接受 70，预留并分配 30，拣出 10。负段和正段同根、同绑定，实物和腿数不变。原号、命令别名及重开后查回同一次使用。10 箱对应 100 件，拣 [8,17) 共 9 件，两索引按 [0,2) 箱核对。不可见与无此原号同为 404 和同一错误码。|
+|AC-IQC-071/072、RSV-TC-032|green-a 的 expired_allocation_rejects_only_new_pick、missing_restrictions_and_second_span_rollback|精确过窗为 IQC_CYCLE_EXPIRED。四项依次缺证均为 STOCK_RESTRICTION_COVERAGE_UNKNOWN。第二段召回无效果，恢复后准确使用 [15,20)、[40,45)，只占原 30。|
+|已拣后过期和独立处置|green-b 的 picked_expired_preserves_until_independent_disposition、expired_picked_leaf_preserves_other_root|数据库越窗，实时可新占为空，旧切点摘要不变，原号和已拣仍在。无退拣处置依据拒绝，补齐独立决定、排空及处置后释放 10，保护余 20。同行另一根可新留 17，实占合计 47。|
+|AC-QAP-054/097、AC-IQC-072|green-b 的 failure_second_index_retry_and_lost_commit、last_wait_expiry_authority_and_version_rollback|第二索引故障回滚，无原控制，恢复后原号办成。40001、40P01 各确认中止并整笔重试，模拟成功丢回复后从原号查回。撤销限制披露、锁后召回变化和最后等待后越窗均无新增效果。|
+|AC-IQC-071、RSV-TC-032、AC-QAP-097|green-c 的 wrong_grant_and_execution_never_pick、cross_gap_allocation_and_revoked_roster、uncommitted_registration_savepoint_and_missing_use|错 Grant 的 Owner、版本、空摘要、空 id，错执行版本、错池修订、错分配、跨洞、多根和名册目录变更均被拒。登记缺失、同事务保存点未释放或已释放仍看不到已提交的使用。外层回滚后另行正式登记，同号办成。|
+|未分配、待应用、撤回|green-supplement 的 unallocated_pending_and_withdrawn_never_use_old_grant|预留 30 只分配 10，未分配的段不能登记拣货。重评仅收件未应用时答缺证，随后撤回也不使用旧资格。仍有已分配 10、未分配 20、已拣 0，没有新增控制或使用。|
+
+直接回归分两组。regression-a 的 Wp1066_http_two_segments、Wp1066_http_plain_member、Wp1066_R1_exempt_and_purchase、Wp1066_R1_spent_leaf 四条通过。regression-b 的 WP1008_real_pick、WP1008_pick_recorded、WP1007_same_root_locks 三条通过，覆盖独立处置、原件保持、两种取锁顺序及保存点后重取。以上与 green-a、green-b、green-c 使用 build-green2。补例 build-supplement 只调整测试，0 错误、245 个警告，与 build-green2 的 CP6.Core.dll 摘要相同。其余甲段结果沿用已采用的 #1605，未重跑全量。
+
+静态复查后，将同事务暂存拣货对原号恢复的隐藏条件限于已登记的采购 Claim。最终 build-readgate 为十项目 Release，0 错误、322 个警告。此增量只影响库存控制原号读门和对应测试。未改正常写入、使用登记、检验准入、释放或锁登记。回归复用上述未受影响的输入和原件。
+
+green-readgate 两个分区均通过。p001 加强 boxes_pick_tail_across_two_and_read_gate，核事务内已写的原件可供参加者核对、此时按原号恢复仍为 404，提交后可查。p002 的 StockPosting_control_source_exact_claim_hold_transitions_and_cas 核旧控制与原号。共 20 个不同用例通过，新增 12 个，回归 8 个，0 跳过。含加强后复验共 21 条通过记录。见 trx-check.json。派工基线以后本地跟踪的 origin/main 已到 10614f81，新增 26 个文件变化，与本段无同文件，未接合或验证该组合。
+
+**重绑缺口。** 基线产品中唯一调用 ApplySourceActionWithinOwnerAsync 的 ReservationOwnerV1.Commit 经 ReservationStockV1.cs:20–21 只产生 CREATE、BACKING、ALLOCATE、RELEASE。StockReservationPoolV1.cs:385–397 的逻辑池不接受 CLAIM_REBIND，SourceControl 也禁止已登记 Claim 省掉该池。StockQuantityActionV1.cs:120–123 保留等量检查，StockQuantityControlV1.cs:221–240、272–296 保留独立保护、本人 RESERVED 及同动作原位替换，StockIqcUseV1.ForControl 仅从 newSpans 取 RESERVE。没有可从真实预留到达的重绑写者，未人为签发放行或把未登记的控制测试算作已登记重绑。重绑成功只记新段、第二段失败保留旧段这两项仍缺真实调用证据，须在 WP10-54 提供合法业务入口后联验。
+
+本段不核销 WP10-66。丙段还须核 SHIP、CONSUME 实物出腿、异单位发运、原号和双索引，逐动作补原正反验收。直接后继仍仅 WP08-13。WP10-19、WP08-06、WP10-54、WP10-65 与 WP09-15 的分工见上文。未测试真实网络丢包、自然死锁、完整生产外部源、生产最小权限和大池压力。原生限制不扩容，准确使用最多 500 腿，单项控制最多 2000 段。仅对选中根和涉及位置核对新增使用，逐段控制查询及位置切分的开销仍随段数增长。

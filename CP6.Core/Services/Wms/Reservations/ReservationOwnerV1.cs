@@ -161,15 +161,20 @@ internal sealed partial class ReservationSessionV1
         access.AtCommit(t=>StockQuantityControlV1.RequireReadablePools(access,ids,t));
     }
 
-    internal async Task<JsonElement> Execute(bool write)
+    internal static async Task HoldWrites(CP6Context db,CancellationToken ct)
     {
-        if(!write)return await Read();
         StockProfileExecutorV1.TrackReservation(db);
         // OperationsOwnerV1 已取得认证、库存及主数据围栏。原登记行和缺行也必须在同一个锁内重读。
         await db.Database.ExecuteSqlRawAsync("""
             LOCK TABLE cp6_reservation_v1.entries,cp6_reservation_v1.commands,
               cp6_reservation_v1.demand_map,cp6_reservation_v1.outbox IN SHARE ROW EXCLUSIVE MODE
             """,ct);
+    }
+
+    internal async Task<JsonElement> Execute(bool write)
+    {
+        if(!write)return await Read();
+        await HoldWrites(db,ct);
         var clientName=cmd.Step switch {"register"=>"clientRegistrationKey","draft"=>"clientActionKey","plan"=>"clientPlanKey",_=>null};
         Guid? client=clientName==null?null:Id(Body,clientName);
         if(await store.Find(cmd.Key,ct,client,cmd.Step) is {} hit)return await Replay(hit);

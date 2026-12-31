@@ -27,8 +27,9 @@ internal sealed class StockIqcUseV1(CP6Context db, ScopeAuthorizationFenceV1 sco
         scope.EnvironmentId == environment && restrictions != null ? new(iqc, restrictions) : null;
 
     internal Task<IqcInspectionOwnerV1.ReservationBatch> HoldReservation(OperationsAccessV1 reader, Guid[] roots,
-        ReturnStockUseV1 use, StockPostingSourceCutV1? address, Guid? command, ReturnStockSpanV1[] spans, CancellationToken ct) =>
-        iqc.HoldReservationAsync(db, reader, roots, use, address, command, spans, ct);
+        ReturnStockUseV1 use, StockPostingSourceCutV1? address, Guid? command, ReturnStockSpanV1[] spans, CancellationToken ct,
+        Action<DateTimeOffset>? checkUseWindow = null) =>
+        iqc.HoldReservationAsync(db, reader, roots, use, address, command, spans, ct, checkUseWindow);
 
     internal async Task<Held?> ForControl(OperationsAccessV1 reader, StockControlAdmissionV1 plan, StockActionInputV1 request,
         StockPostingSourceCutV1 address, Guid command, CancellationToken ct, IqcInspectionOwnerV1.ReservationBatch? reservation = null)
@@ -52,13 +53,17 @@ internal sealed class StockIqcUseV1(CP6Context db, ScopeAuthorizationFenceV1 sco
                   AND e.write_kind='CLAIM_CREATE' AND e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
                 """).SingleOrDefaultAsync(ct) ?? throw Blocked();
             input = JsonSerializer.Deserialize<JsonElement>(bytes).GetProperty("request").GetProperty("input");
+            if (request.WriteKind == "CLAIM_PICK" && reservation != null &&
+                (input.GetProperty("sourceGrantRef").Deserialize<FulfilmentRefV1>(RmaFormalStoreV1.Json) != plan.Grant ||
+                 input.GetProperty("baseUomRef").Deserialize<ReturnStockCodeV1>(RmaFormalStoreV1.Json) != plan.Unit))
+                throw RmaFormalStoreV1.Error("SOURCE_BINDING_MISMATCH", 409);
         }
         var use = input.GetProperty("requestedUse").Deserialize<ReturnStockUseV1>(RmaFormalStoreV1.Json) ?? throw Blocked();
         if (use.Action != "RESERVE" || plan.Environment != scope.EnvironmentId || plan.Mode != "REAL") throw Blocked();
-        if (plan.ReservationPool != null)
+        if (plan.ReservationPool != null || reservation != null && request.WriteKind == "CLAIM_PICK")
         {
             if (reservation == null || restrictions == null || plan.OriginalCommand != command ||
-                request.WriteKind is not ("CLAIM_CREATE" or "CLAIM_BACKING" or "CLAIM_ALLOCATE")) throw Blocked();
+                request.WriteKind is not ("CLAIM_CREATE" or "CLAIM_BACKING" or "CLAIM_ALLOCATE" or "CLAIM_PICK")) throw Blocked();
             reservation.RequireEffect(spans);
             var guard = await reservation.Begin(reader, address, command, use, ct);
             return new(this, spans[0].RootId, guard);

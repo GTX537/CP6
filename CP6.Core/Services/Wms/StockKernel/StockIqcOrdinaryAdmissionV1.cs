@@ -53,7 +53,7 @@ public sealed partial class IqcInspectionOwnerV1
 
     internal async Task<ReservationBatch> HoldReservationAsync(CP6Context context, OperationsAccessV1 reader,
         Guid[] roots, ReturnStockUseV1 requested, StockPostingSourceCutV1? address, Guid? command,
-        ReturnStockSpanV1[] spans, CancellationToken ct)
+        ReturnStockSpanV1[] spans, CancellationToken ct, Action<DateTimeOffset>? checkUseWindow = null)
     {
         var tx = db.Database.CurrentTransaction;
         if (!ReferenceEquals(db, context) || !reader.OwnsContext(db) || !scope.Owns(db) || !owner.Owns(db) ||
@@ -218,7 +218,12 @@ public sealed partial class IqcInspectionOwnerV1
                 if (address != null && selected.Contains(task.StockRoot))
                 {
                     var notice = proofs[task.StockRoot].Chain!.Head!;
-                    var action = address.WriteKind == "CLAIM_ALLOCATE" ? "ALLOCATE" : "RESERVE";
+                    var action = address.WriteKind switch
+                    {
+                        "CLAIM_ALLOCATE" => "ALLOCATE", "CLAIM_PICK" => "PICK",
+                        "CLAIM_CREATE" or "CLAIM_BACKING" or "CLAIM_REBIND" => "RESERVE",
+                        _ => throw StockIqcChainV1.Conflict()
+                    };
                     var effect = StockIqcUseV1.Ordinary(task, decision, command!.Value, action);
                     var physical = StockIqcUseV1.Local(spans);
                     var accepted = proofs[task.StockRoot].Application!.AcceptedOnHand();
@@ -343,6 +348,7 @@ public sealed partial class IqcInspectionOwnerV1
             if (now < window.From || now >= window.Until)
                 throw Invalid(proofs[root].Chain!.Latest.Cycle is { } cycle && (now < cycle.From || now >= cycle.Until)
                     ? "IQC_CYCLE_EXPIRED" : "STOCK_RESTRICTION_COVERAGE_UNKNOWN", 409);
+            checkUseWindow?.Invoke(now);
         }
 
         async Task<StockIqcResolutionV1> Observe(IqcFrozenTaskV1 anchor, StockCommittedCutV1 snapshot, CancellationToken token)

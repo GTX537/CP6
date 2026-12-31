@@ -30,9 +30,14 @@ namespace CP6.Core.Services.Wms.Reservations
             services.AddScoped<ReservationAuthorityV1>().AddScoped<ReservationRosterV1>();
     }
 
-    internal sealed class ReservationAuthorityV1(IEnumerable<IReservationProfessionalV1> sources):IReservationDispositionAuthorityV1
+    internal sealed class ReservationAuthorityV1(IEnumerable<IReservationProfessionalV1> sources,
+        IServiceProvider? services = null):IReservationDispositionAuthorityV1
     {
         private readonly IReservationProfessionalV1? source=sources.ToArray() is [var selected]?selected:null;
+        // 仅在命中采购拣货时解析。旧宿主和调用方自带的名册不能给采购货签发使用。
+        internal StockIqcUseV1? PickQuality(CP6Context context) =>
+            source != null && services != null && ReferenceEquals(services.GetService<ReservationAuthorityV1>(), this) &&
+            ReferenceEquals(services.GetService<CP6Context>(), context) ? services.GetService<StockIqcUseV1>() : null;
         internal static IReservationAuthorityV1? ForRequest(IServiceProvider services)
         {
             var authority=services.GetService<ReservationAuthorityV1>();
