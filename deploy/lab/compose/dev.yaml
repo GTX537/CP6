@@ -1,0 +1,41 @@
+# 仅与 compose.yaml 一同用于 cp6-dev。工具在数据库容器内运行，无宿主端口。
+services:
+  postgres:
+    image: postgres:18.7
+    environment:
+      POSTGRES_DB: cp6_dev_pg
+      POSTGRES_USER: postgres
+      # 仅供首次 initdb，随后禁用 postgres 的口令登录。日常管理用容器内 peer。
+      POSTGRES_PASSWORD_FILE: /proc/sys/kernel/random/uuid
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+      POSTGRES_INITDB_ARGS: --auth-local=peer --auth-host=scram-sha-256
+    volumes:
+      - pg-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "cp6_dev_pg"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+    restart: unless-stopped
+
+  db-init:
+    extra_hosts: !reset []
+    environment:
+      Database__Provider: PostgreSql
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    extra_hosts: !reset []
+    environment:
+      Database__Provider: PostgreSql
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pg-data:
+    # 仅在宿主锁内确认首次空库后创建，重发时 Compose 不得补建缺失的卷。
+    name: cp6-dev_pg-data
+    external: true

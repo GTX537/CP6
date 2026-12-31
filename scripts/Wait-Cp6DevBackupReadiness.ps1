@@ -1,124 +1,47 @@
+#requires -Version 7.2
 [CmdletBinding()]
 param(
-    [ValidateRange(1, 1048576)]
-    [int]$MinimumFreeMemoryMiB = 2048,
-
-    [ValidateRange(1, 20)]
-    [int]$RequiredConsecutiveSuccesses = 3,
-
-    [ValidateRange(0, 86400)]
-    [int]$MaxWaitSeconds = 600,
-
-    [ValidateRange(1, 3600)]
-    [int]$PollIntervalSeconds = 10,
-
-    [ValidateSet('CP6_DEV')]
-    [string]$Database = 'CP6_DEV',
-
-    [string]$ServerInstance = 'localhost\KOUSQLSERVER',
-
-    [ValidateSet('cp6_dev_backup')]
-    [string]$BackupAccount = 'cp6_dev_backup',
-
-    [string]$PasswordEnvironmentVariable = 'CP6_DEV_DB_BACKUP_PASSWORD',
-
-    [string]$EvidencePath = '',
-
-    [string]$SqlcmdPath = '',
-
+    [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{64}$')][string]$ContainerId,
+    [ValidateRange(1,1048576)][int]$MinimumFreeMemoryMiB = 2048,
+    [ValidateRange(1,20)][int]$RequiredConsecutiveSuccesses = 3,
+    [ValidateRange(0,86400)][int]$MaxWaitSeconds = 600,
+    [ValidateRange(1,3600)][int]$PollIntervalSeconds = 10,
+    [string]$EvidencePath,
+    [string]$BackupRoot = 'C:\CP6Backups\cp6-dev-pg',
     [scriptblock]$MemoryProbe = {
-        $operatingSystem = Get-CimInstance Win32_OperatingSystem
+        $os = Get-CimInstance Win32_OperatingSystem -Property FreePhysicalMemory,TotalVisibleMemorySize
         [pscustomobject]@{
-            FreeMemoryMiB = [math]::Floor($operatingSystem.FreePhysicalMemory / 1024)
-            TotalMemoryMiB = [math]::Floor($operatingSystem.TotalVisibleMemorySize / 1024)
+            FreeMemoryMiB = [math]::Floor($os.FreePhysicalMemory / 1024)
+            TotalMemoryMiB = [math]::Floor($os.TotalVisibleMemorySize / 1024)
         }
     },
-
     [scriptblock]$SqlProbe = {
-        param(
-            [string]$Executable,
-            [string]$Instance,
-            [string]$Account,
-            [string]$DatabaseName
-        )
-
-        $query = @"
-SET NOCOUNT ON;
-IF DB_ID(N'$DatabaseName') IS NULL THROW 51000, '$DatabaseName does not exist.', 1;
-IF EXISTS (SELECT 1 FROM sys.databases WHERE name = N'$DatabaseName' AND state_desc <> N'ONLINE')
-    THROW 51001, '$DatabaseName is not ONLINE.', 1;
-SELECT 1;
-"@
-        $output = @(& $Executable `
-            -S $Instance `
-            -U $Account `
-            -C `
-            -b `
-            -V 16 `
-            -l 5 `
-            -t 5 `
-            -h -1 `
-            -W `
-            -Q $query 2>&1)
-        $exitCode = $LASTEXITCODE
-        foreach ($line in $output) {
-            Write-Host $line
-        }
-        [pscustomobject]@{
-            Succeeded = $exitCode -eq 0
-            ExitCode = $exitCode
-        }
+        # 每次单独启动 psql，拒绝只读、恢复中或错误目标。
+        $query = "SELECT current_database()='cp6_dev_pg' AND current_user='cp6_dev_backup' AND NOT pg_is_in_recovery() AND current_setting('transaction_read_only')='off' AND pg_has_role(current_user,'pg_read_all_data','USAGE')"
+        (Invoke-Cp6PgTool -ContainerId $ContainerId -Account cp6_dev_backup -Probe -Sql $query) -ceq 't'
     },
-
-    [scriptblock]$SleepAction = {
-        param([int]$Seconds)
-        Start-Sleep -Seconds $Seconds
-    }
+    [scriptblock]$SleepAction = { param([int]$Seconds) Start-Sleep -Seconds $Seconds }
 )
-
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-
-$sqlcmdModulePath = Join-Path $PSScriptRoot 'Cp6.Sqlcmd.psm1'
-Import-Module $sqlcmdModulePath -Force
-$SqlcmdPath = Resolve-Cp6SqlcmdPath -SqlcmdPath $SqlcmdPath
-
-$password = [Environment]::GetEnvironmentVariable($PasswordEnvironmentVariable, 'Process')
-if ([string]::IsNullOrWhiteSpace($password)) {
-    throw "Required backup Secret '$PasswordEnvironmentVariable' is missing."
-}
-
-$resolvedEvidencePath = ''
-if (-not [string]::IsNullOrWhiteSpace($EvidencePath)) {
-    $resolvedEvidencePath = [IO.Path]::GetFullPath($EvidencePath)
-    [IO.Directory]::CreateDirectory((Split-Path -Parent $resolvedEvidencePath)) | Out-Null
-}
-
-$startedAtUtc = [DateTime]::UtcNow
-$maximumPolls = [math]::Ceiling($MaxWaitSeconds / [double]$PollIntervalSeconds)
+Import-Module (Join-Path $PSScriptRoot 'Cp6.DevPostgres.psm1')
+if ($EvidencePath) { Assert-Cp6DevEvidence -Path $EvidencePath -Name 'backup-readiness.json' }
+Assert-Cp6DevContainer -ContainerId $ContainerId
+if ([string]::IsNullOrWhiteSpace($env:CP6_DEV_DB_BACKUP_PASSWORD)) { throw '缺少 DEV 备份配置。' }
+$started = [DateTime]::UtcNow
+$timer = [Diagnostics.Stopwatch]::StartNew()
 $samples = [Collections.Generic.List[object]]::new()
-$consecutiveSuccesses = 0
-$lastSqlError = ''
-
-function Write-ReadinessEvidence {
-    param(
-        [Parameter(Mandatory = $true)]
-        [ValidateSet('passed', 'failed')]
-        [string]$Status,
-
-        [Parameter(Mandatory = $true)]
-        [string]$Reason
-    )
-
-    $evidence = [ordered]@{
-        schemaVersion = 1
+$consecutive = 0
+function Write-ReadinessEvidence([string]$Status, [string]$Reason) {
+    $result = [pscustomobject]@{
+        schemaVersion = 2
         environment = 'cp6-dev'
-        database = $Database
+        database = 'cp6_dev_pg'
         status = $Status
         reason = $Reason
-        startedAtUtc = $startedAtUtc.ToString('o')
+        startedAtUtc = $started.ToString('o')
         completedAtUtc = [DateTime]::UtcNow.ToString('o')
-        policy = [ordered]@{
+        policy = @{
             minimumFreeMemoryMiB = $MinimumFreeMemoryMiB
             requiredConsecutiveSuccesses = $RequiredConsecutiveSuccesses
             maxWaitSeconds = $MaxWaitSeconds
@@ -126,123 +49,54 @@ function Write-ReadinessEvidence {
             sqlLoginTimeoutSeconds = 5
             sqlQueryTimeoutSeconds = 5
         }
-        samples = @($samples)
+        samples = $samples.ToArray()
     }
-
-    if (-not [string]::IsNullOrWhiteSpace($resolvedEvidencePath)) {
-        $evidence | ConvertTo-Json -Depth 8 |
-            Set-Content -LiteralPath $resolvedEvidencePath -Encoding utf8
+    if ($EvidencePath) {
+        Write-Cp6DevEvidence -Path $EvidencePath -Name 'backup-readiness.json' -Value $result
     }
-
-    return [pscustomobject]$evidence
+    return $result
 }
-
-$previousSqlCmdPassword = [Environment]::GetEnvironmentVariable('SQLCMDPASSWORD', 'Process')
-try {
-    [Environment]::SetEnvironmentVariable('SQLCMDPASSWORD', $password, 'Process')
-
-    for ($poll = 0; $poll -le $maximumPolls; $poll++) {
-        $snapshot = & $MemoryProbe
-        if ($null -eq $snapshot -or
-            $null -eq $snapshot.PSObject.Properties['FreeMemoryMiB'] -or
-            $null -eq $snapshot.PSObject.Properties['TotalMemoryMiB']) {
-            throw 'The DEV backup readiness memory probe must return FreeMemoryMiB and TotalMemoryMiB.'
-        }
-
-        $freeMemoryMiB = [long]$snapshot.FreeMemoryMiB
-        $totalMemoryMiB = [long]$snapshot.TotalMemoryMiB
-        if ($freeMemoryMiB -lt 0 -or
-            $totalMemoryMiB -le 0 -or
-            $freeMemoryMiB -gt $totalMemoryMiB) {
-            throw 'The DEV backup readiness memory probe returned invalid memory values.'
-        }
-
-        $freeMemoryPercent = [math]::Round(
-            ($freeMemoryMiB / [double]$totalMemoryMiB) * 100,
-            2)
-        $memoryReady = $freeMemoryMiB -ge $MinimumFreeMemoryMiB
-        $sqlReady = $false
-        $sqlExitCode = $null
-        $sqlError = ''
-
-        if ($memoryReady) {
-            try {
-                $sqlResult = & $SqlProbe $SqlcmdPath $ServerInstance $BackupAccount $Database
-                if ($sqlResult -is [bool]) {
-                    $sqlReady = $sqlResult
-                }
-                elseif ($null -ne $sqlResult -and
-                    $null -ne $sqlResult.PSObject.Properties['Succeeded']) {
-                    $sqlReady = [bool]$sqlResult.Succeeded
-                    if ($null -ne $sqlResult.PSObject.Properties['ExitCode'] -and
-                        $null -ne $sqlResult.ExitCode) {
-                        $sqlExitCode = [int]$sqlResult.ExitCode
-                    }
-                }
-                else {
-                    throw 'The SQL readiness probe did not return a success result.'
-                }
-            }
-            catch {
-                $sqlError = $_.Exception.Message
-                $lastSqlError = $sqlError
-            }
-        }
-
-        if ($memoryReady -and $sqlReady) {
-            $consecutiveSuccesses++
-        }
-        else {
-            $consecutiveSuccesses = 0
-        }
-
-        $samples.Add([pscustomobject]@{
-            sampledAtUtc = [DateTime]::UtcNow.ToString('o')
-            freeMemoryMiB = $freeMemoryMiB
-            totalMemoryMiB = $totalMemoryMiB
-            freeMemoryPercent = $freeMemoryPercent
-            memoryReady = $memoryReady
-            sqlReady = $sqlReady
-            sqlExitCode = $sqlExitCode
-            sqlError = $sqlError
-            consecutiveSuccesses = $consecutiveSuccesses
-        })
-
-        Write-Host (
-            'DEV backup readiness sample {0}/{1}: free={2} MiB ({3}%), required={4} MiB, SQL={5}, consecutive={6}/{7}.' -f
-            ($poll + 1),
-            ($maximumPolls + 1),
-            $freeMemoryMiB,
-            $freeMemoryPercent,
-            $MinimumFreeMemoryMiB,
-            $sqlReady,
-            $consecutiveSuccesses,
-            $RequiredConsecutiveSuccesses)
-
-        if ($consecutiveSuccesses -ge $RequiredConsecutiveSuccesses) {
-            $result = Write-ReadinessEvidence `
-                -Status passed `
-                -Reason 'Memory and independent SQL login readiness requirements were satisfied.'
-            Write-Host 'DEV backup readiness gate passed.'
-            return $result
-        }
-
-        if ($poll -eq $maximumPolls) {
-            $failureReason = (
-                'Readiness did not reach {0} consecutive successes with at least {1} MiB free memory before the {2}-second timeout.' -f
-                $RequiredConsecutiveSuccesses,
-                $MinimumFreeMemoryMiB,
-                $MaxWaitSeconds)
-            if (-not [string]::IsNullOrWhiteSpace($lastSqlError)) {
-                $failureReason += " Last SQL probe error: $lastSqlError"
-            }
-            Write-ReadinessEvidence -Status failed -Reason $failureReason | Out-Null
-            throw "DEV backup readiness gate failed: $failureReason"
-        }
-
-        & $SleepAction $PollIntervalSeconds
+$limit = [math]::Ceiling($MaxWaitSeconds / [double]$PollIntervalSeconds)
+for ($poll = 0; $poll -le $limit; $poll++) {
+    $snapshot = & $MemoryProbe
+    if (!$snapshot -or !$snapshot.PSObject.Properties['FreeMemoryMiB'] -or !$snapshot.PSObject.Properties['TotalMemoryMiB'] -or
+        $null -eq $snapshot.FreeMemoryMiB -or $snapshot.FreeMemoryMiB -lt 0 -or $snapshot.TotalMemoryMiB -le 0 -or
+        $snapshot.FreeMemoryMiB -gt $snapshot.TotalMemoryMiB) {
+        Write-ReadinessEvidence failed '内存探针数据无效。' | Out-Null
+        throw '内存探针须返回有效的 FreeMemoryMiB 和 TotalMemoryMiB。'
     }
+    $safe = [long]$snapshot.FreeMemoryMiB -ge $MinimumFreeMemoryMiB
+    $ok = $false
+    if ($safe) {
+        # 目标、空间或权限不明必须立即停止，只有实际登录探针可重试。
+        Assert-Cp6DevContainer -ContainerId $ContainerId
+        Assert-Cp6DevResources -BackupRoot $BackupRoot
+        Assert-Cp6DevRoles -ContainerId $ContainerId
+        try {
+            $answer = & $SqlProbe
+            $ok = $answer -is [bool] -and $answer
+        } catch [IO.InvalidDataException] {
+            # 登录子进程前后发现端点或引擎不符时，不能按瞬时登录失败继续轮询。
+            throw
+        } catch { $ok = $false }
+    }
+    if ($ok) { $consecutive++ } else { $consecutive = 0 }
+    $samples.Add([pscustomobject]@{
+        sampledAtUtc = [DateTime]::UtcNow.ToString('o')
+        freeMemoryMiB = $snapshot.FreeMemoryMiB
+        totalMemoryMiB = $snapshot.TotalMemoryMiB
+        freeMemoryPercent = [math]::Round(100 * $snapshot.FreeMemoryMiB / $snapshot.TotalMemoryMiB,2)
+        memoryReady = $safe
+        sqlReady = $ok
+        consecutiveSuccesses = $consecutive
+    })
+    Write-Host "DEV 可用内存 $($snapshot.FreeMemoryMiB) MiB，PostgreSQL 连续登录 $consecutive/$RequiredConsecutiveSuccesses。"
+    if ($consecutive -ge $RequiredConsecutiveSuccesses -and ($MaxWaitSeconds -eq 0 -or $timer.Elapsed.TotalSeconds -le $MaxWaitSeconds)) {
+        return Write-ReadinessEvidence passed '内存和连续独立登录均达标。'
+    }
+    $remaining = $MaxWaitSeconds - $timer.Elapsed.TotalSeconds
+    if ($poll -eq $limit -or $remaining -le 0) { break }
+    & $SleepAction ([math]::Min($PollIntervalSeconds,[math]::Ceiling($remaining)))
 }
-finally {
-    [Environment]::SetEnvironmentVariable('SQLCMDPASSWORD', $previousSqlCmdPassword, 'Process')
-}
+Write-ReadinessEvidence failed '超时前未满足内存和连续登录要求。' | Out-Null
+throw 'DEV 备份就绪检查失败，禁止迁移。'
