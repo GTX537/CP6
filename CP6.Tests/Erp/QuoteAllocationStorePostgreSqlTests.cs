@@ -280,9 +280,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await Damage(
             $"UPDATE cp6_main_owner_v1.operations SET result_bytes=decode('00','hex') || result_bytes WHERE tenant_id={h.Tenant} AND owner='Main.Erp.QuoteAllocation.v1' AND audit_json->>'Sequence'='2'",
             $"UPDATE cp6_main_owner_v1.operations SET result_bytes=substring(result_bytes from 2) WHERE tenant_id={h.Tenant} AND owner='Main.Erp.QuoteAllocation.v1' AND audit_json->>'Sequence'='2'");
-        await Damage(
-            $"INSERT INTO cp6_quote_v1.allocation_releases(tenant_id,quote_id,allocation_id,revision,set_revision,proof_id) VALUES({h.Tenant},{f.Root},{claim.AllocationId},2,2,{Guid.NewGuid()})",
-            $"DELETE FROM cp6_quote_v1.allocation_releases WHERE tenant_id={h.Tenant}");
+        // I11 的反向外键在提交时直接拒绝缺少销售证明的释放，原账须完整可读。
+        var orphan = await Assert.ThrowsAsync<PostgresException>(() => h.Db.Database.ExecuteSqlInterpolatedAsync(
+            $"INSERT INTO cp6_quote_v1.allocation_releases(tenant_id,quote_id,allocation_id,revision,set_revision,proof_id) VALUES({h.Tenant},{f.Root},{claim.AllocationId},2,2,{Guid.NewGuid()})"));
+        Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, orphan.SqlState);
+        Assert.Equal(Digest(saved), Digest(await Read()));
         var immutable = await Assert.ThrowsAsync<PostgresException>(() => h.Db.Database.ExecuteSqlInterpolatedAsync(
             $"UPDATE cp6_quote_v1.allocation_ranges SET lower_bound=lower_bound WHERE tenant_id={h.Tenant}"));
         Assert.Equal("MAIN_ORIGINAL_OPERATION_IMMUTABLE", immutable.MessageText);

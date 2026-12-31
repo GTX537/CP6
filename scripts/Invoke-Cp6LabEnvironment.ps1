@@ -17,6 +17,11 @@ param(
     [string]$ApiImageIdFile = "",
     [string]$WebImageIdFile = "",
     [switch]$AllowPromotedGitSha,
+    [string]$DatabaseProvider = "PostgreSql",
+    [string]$EvidenceDirectory = "",
+    [string]$DevBackupRoot = "C:\CP6Backups\cp6-dev-pg",
+    [switch]$FirstDevDatabase,
+    [switch]$ResumeFirstDevDatabase,
     [int]$SqlPort = 0,
     [string]$SqlHost = "host.docker.internal",
     [string]$DbVaultPath = (Join-Path `
@@ -36,11 +41,35 @@ else {
     [IO.Path]::GetFullPath($SourceRoot)
 }
 $composePath = Join-Path $repoRoot "deploy\lab\compose\compose.yaml"
+$composeFiles = @("-f", $composePath)
+$isDev = $Environment -eq "dev"
+$dockerEndpoint = @()
+if ($FirstDevDatabase -and $ResumeFirstDevDatabase) { throw '首次与续做首次互斥。' }
+if ($FirstDevDatabase -or $ResumeFirstDevDatabase) {
+    if (!$isDev -or $Action -ne 'Deploy' -or $env:CP6_TRIGGER_MODE -ne 'manual') {
+        throw '首次和续做首次仅适用于手动 DEV 部署。'
+    }
+}
+if ($isDev) {
+    if ($DatabaseProvider -cne 'PostgreSql' -or
+        ($null -ne $env:Database__Provider -and $env:Database__Provider -cne 'PostgreSql') -or
+        $PSBoundParameters.ContainsKey('SqlHost') -or $PSBoundParameters.ContainsKey('SqlPort') -or
+        $null -ne $env:ConnectionStrings__DefaultConnection) {
+        throw 'DEV 只允许项目内 PostgreSQL，不接受其他数据库类型、旧 SQL Server 地址或外部连接。'
+    }
+    $composeFiles += @("-f", (Join-Path $repoRoot "deploy\lab\compose\dev.yaml"))
+    Import-Module (Join-Path $PSScriptRoot 'Cp6.DevPostgres.psm1')
+    $dockerEndpoint = @('--host','npipe:////./pipe/dockerDesktopLinuxEngine')
+    if ($Action -eq 'Deploy' -and ($ApiImage -cnotmatch '^sha256:[a-f0-9]{64}$' -or
+        $WebImage -cnotmatch '^sha256:[a-f0-9]{64}$' -or ![IO.Path]::IsPathFullyQualified($EvidenceDirectory))) {
+        throw 'DEV PostgreSQL 部署必须指定固定 API/Web 镜像 ID 和独立证据目录的绝对路径。'
+    }
+}
 
 $environmentSettings = @{
     "dev" = [ordered]@{
         ProjectName = "cp6-dev"
-        Database = "CP6_DEV"
+        Database = "cp6_dev_pg"
         MigratorAccount = "cp6_dev_migrator"
         RuntimeAccount = "cp6_dev_runtime"
         RabbitMqUser = "cp6_dev"
@@ -177,7 +206,7 @@ function Get-RequiredPipelineSecret {
     param([Parameter(Mandatory = $true)][string]$Name)
 
     $value = [Environment]::GetEnvironmentVariable($Name, "Process")
-    if ([string]::IsNullOrWhiteSpace($value)) {
+    if ([string]::IsNullOrWhiteSpace($value) -or ($isDev -and $value -match '^\$\([^)]+\)$')) {
         throw "Required deployment Secret '$Name' is missing."
     }
     return $value
@@ -263,6 +292,12 @@ function Get-ReleaseGitSha {
 }
 
 $usePipelineSecrets = Test-PipelineSecretSource
+if ($isDev -and $Action -ne 'Build') {
+    if (!$usePipelineSecrets) { throw 'DEV PostgreSQL 需要完整的部署变量，禁止回退到旧库记录。' }
+    if ($Action -in 'Initialize','Deploy') {
+        Get-RequiredPipelineSecret -Name 'CP6_DEV_DB_BACKUP_PASSWORD' | Out-Null
+    }
+}
 
 function Get-DbRecord {
     param(
@@ -288,13 +323,16 @@ function Get-DbRecord {
     return $record
 }
 
-function New-SqlConnectionString {
+function New-LabConnectionString {
     param(
         [Parameter(Mandatory = $true)][string]$Database,
         [Parameter(Mandatory = $true)]$Record,
         [Parameter(Mandatory = $true)][int]$Port
     )
 
+    if ($isDev) {
+        return New-Cp6DevConnection -Account $Record.Account -Value $Record.Credential.GetNetworkCredential().Password
+    }
     $builder = [Data.SqlClient.SqlConnectionStringBuilder]::new()
     # Windows PowerShell 5.1 exposes the strongly typed properties but routes
     # several setters through unsupported keyword names. Canonical SQL keys
@@ -328,8 +366,10 @@ function Write-RawEnvFile {
 function Get-ImageDigestOrPlaceholder {
     param([Parameter(Mandatory = $true)][string]$Image)
 
+    if ($Action -eq 'Config') { return 'sha256:' + ('0' * 64) }
+    if ($isDev -and $Action -eq 'Deploy') { return $Image }
     $ErrorActionPreference = "Continue"
-    $output = & docker image inspect --format "{{.Id}}" $Image 2>&1
+    $output = & docker @dockerEndpoint image inspect --format "{{.Id}}" $Image 2>&1
     if ($LASTEXITCODE -eq 0 -and $output -match "^sha256:[0-9a-f]{64}$") {
         return $output.Trim()
     }
@@ -357,11 +397,11 @@ function Set-ComposeEnvironment {
     $rabbitPassword = Get-PlainSecret -SecureString $labRecord.RabbitMqPassword
 
     Write-RawEnvFile -Path $migrationPath -Values @{
-        ConnectionStrings__DefaultConnection = New-SqlConnectionString `
+        ConnectionStrings__DefaultConnection = New-LabConnectionString `
             -Database $Settings.Database -Record $dbMigrator -Port $Port
     }
     Write-RawEnvFile -Path $runtimePath -Values @{
-        ConnectionStrings__DefaultConnection = New-SqlConnectionString `
+        ConnectionStrings__DefaultConnection = New-LabConnectionString `
             -Database $Settings.Database -Record $dbRuntime -Port $Port
         RabbitMQ__UserName = $labRecord.RabbitMqUser
         RabbitMQ__Password = $rabbitPassword
@@ -399,10 +439,12 @@ function Set-ComposeEnvironment {
 function Invoke-Compose {
     param([Parameter(Mandatory = $true)][string[]]$Arguments)
 
-    & docker compose -f $composePath -p $settings.ProjectName @Arguments
+    if ($isDev -and $Action -ne 'Config') { Assert-Cp6DevEngine }
+    & docker @dockerEndpoint compose @composeFiles -p $settings.ProjectName @Arguments
     if ($LASTEXITCODE -ne 0) {
-        throw "docker compose failed with exit code $LASTEXITCODE."
+        throw "Compose 执行失败，退出码 $LASTEXITCODE。"
     }
+    if ($isDev -and $Action -ne 'Config') { Assert-Cp6DevEngine }
 }
 
 function Assert-ComposeServiceImage {
@@ -411,21 +453,21 @@ function Assert-ComposeServiceImage {
         [Parameter(Mandatory = $true)][string]$ExpectedImage
     )
 
-    $expectedImageId = @(& docker image inspect --format "{{.Id}}" $ExpectedImage 2>$null) |
+    $expectedImageId = @(& docker @dockerEndpoint image inspect --format "{{.Id}}" $ExpectedImage 2>$null) |
         Select-Object -First 1
     if ($LASTEXITCODE -ne 0 -or $expectedImageId -notmatch '^sha256:[0-9a-f]{64}$') {
         throw "Unable to resolve the immutable image ID for '$ExpectedImage'."
     }
 
-    $containerId = @(& docker compose `
-        -f $composePath `
+    $containerId = @(& docker @dockerEndpoint compose `
+        @composeFiles `
         -p $settings.ProjectName `
         ps -q $Service 2>$null) | Select-Object -First 1
     if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($containerId)) {
         throw "Compose service '$Service' does not have a running container."
     }
 
-    $runningImageId = @(& docker inspect --format "{{.Image}}" $containerId 2>$null) |
+    $runningImageId = @(& docker @dockerEndpoint inspect --format "{{.Image}}" $containerId 2>$null) |
         Select-Object -First 1
     if ($LASTEXITCODE -ne 0 -or
         -not ([string]$runningImageId).Equals(
@@ -436,7 +478,12 @@ function Assert-ComposeServiceImage {
 }
 
 function Assert-DockerDaemon {
-    & docker info --format "{{.ServerVersion}}" 1>$null 2>$null
+    if ($isDev) {
+        Assert-Cp6DevEngine
+        Write-Host "DEV 部署引擎 $env:CP6_DEV_DOCKER_ENGINE_ID"
+        return
+    }
+    & docker @dockerEndpoint info --format "{{.ServerVersion}}" 1>$null 2>$null
     if ($LASTEXITCODE -ne 0) {
         throw "Docker Desktop Linux engine is not running. Start Docker Desktop and retry."
     }
@@ -448,7 +495,7 @@ if ($Action -eq "Initialize") {
     if (-not $usePipelineSecrets) {
         Initialize-LabVault
     }
-    $resolvedPort = Get-SqlPort
+    $resolvedPort = if ($isDev) { 5432 } else { Get-SqlPort }
     Get-DbRecord `
         -Account $settings.MigratorAccount `
         -PasswordEnvironmentVariable "CP6_DB_MIGRATOR_PASSWORD" |
@@ -461,7 +508,7 @@ if ($Action -eq "Initialize") {
         Environment = $Environment
         ProjectName = $settings.ProjectName
         Database = $settings.Database
-        SqlEndpoint = "$SqlHost,$resolvedPort"
+        SqlEndpoint = if ($isDev) { 'postgres:5432' } else { "$SqlHost,$resolvedPort" }
         ApiUrl = "http://127.0.0.1:$($settings.ApiPort)"
         WebUrl = "http://127.0.0.1:$($settings.WebPort)"
         Secrets = if ($usePipelineSecrets) { "Process environment" } else { "DPAPI encrypted" }
@@ -601,7 +648,8 @@ if ($Action -eq "Build") {
         $apiRuntimeTag = if ($apiTargetFramework -ceq "net10.0") { "10.0.15" } else { "8.0" }
         $apiBuildArguments += @("--build-arg", "ASPNET_RUNTIME_TAG=$apiRuntimeTag")
         $apiBuildArguments += $apiRuntimeContext
-        & docker @apiBuildArguments
+        if ($isDev) { Assert-Cp6DevEngine }
+        & docker @dockerEndpoint @apiBuildArguments
         if ($LASTEXITCODE -ne 0) { throw "API runtime image packaging failed." }
 
         $webBuildArguments = @(
@@ -613,8 +661,10 @@ if ($Action -eq "Build") {
             $webBuildArguments += @("--iidfile", [IO.Path]::GetFullPath($WebImageIdFile))
         }
         $webBuildArguments += $webRuntimeContext
-        & docker @webBuildArguments
+        if ($isDev) { Assert-Cp6DevEngine }
+        & docker @dockerEndpoint @webBuildArguments
         if ($LASTEXITCODE -ne 0) { throw "Web runtime image packaging failed." }
+        if ($isDev) { Assert-Cp6DevEngine }
         Write-Host "Built '$ApiImage' and '$WebImage' from $releaseGitSha."
         exit 0
     }
@@ -666,8 +716,15 @@ try {
         }
     }
 
-    [IO.Directory]::CreateDirectory($temporaryRoot) | Out-Null
-    $resolvedPort = Get-SqlPort
+    if ($isDev -and $Action -ne 'Config') { Assert-DockerDaemon }
+    if ($isDev -and $Action -eq 'Deploy') {
+        $before = Get-Cp6DevTarget -First:$FirstDevDatabase -AllowStopped
+        Assert-Cp6DevResources -BackupRoot $DevBackupRoot
+        Assert-Cp6DevEvidence -Directory $EvidenceDirectory -NewAttempt
+        $roleHistory = Get-Cp6DevRoleHistory -BackupRoot $DevBackupRoot -First:$FirstDevDatabase -ResumeFirst:$ResumeFirstDevDatabase
+    }
+    Protect-SecretDirectory -Path $temporaryRoot
+    $resolvedPort = if ($isDev) { 5432 } else { Get-SqlPort }
     Set-ComposeEnvironment -Settings $settings -TemporaryRoot $temporaryRoot -Port $resolvedPort
 
     switch ($Action) {
@@ -676,12 +733,61 @@ try {
             Write-Host "Compose contract is valid for '$Environment'."
         }
         "Deploy" {
-            Assert-DockerDaemon
+            if (!$isDev) { Assert-DockerDaemon }
+            if ($isDev) {
+                if ($FirstDevDatabase) { New-Cp6DevVolume -First -BackupRoot $DevBackupRoot }
+                Invoke-Compose -Arguments @("up", "-d", "--no-recreate", "--pull", "never", "--wait", "--wait-timeout", "240", "postgres")
+                $containerId = Get-Cp6DevTarget
+                if (!$FirstDevDatabase -and $before -cne $containerId) { throw '重发前后数据库容器编号变化，停止部署。' }
+                foreach ($tool in 'psql','pg_dump','pg_restore') {
+                    Assert-Cp6DevEngine
+                    $version = & docker @dockerEndpoint exec --user postgres $containerId $tool --version
+                    if ($LASTEXITCODE -or $version -notmatch '\b18\.7\b') { throw "DEV 容器内 $tool 版本不符。" }
+                }
+                Initialize-Cp6DevRoles -ContainerId $containerId -BackupRoot $DevBackupRoot -First:$FirstDevDatabase
+                if ($FirstDevDatabase) {
+                    $roleHistory = Initialize-Cp6DevFirstRecord -ContainerId $containerId -History $roleHistory
+                }
+                Assert-Cp6DevRoleManifest -ContainerId $containerId -History $roleHistory
+                Copy-Cp6DevRoleHistory -History $roleHistory -EvidenceDirectory $EvidenceDirectory
+                $readiness = & (Join-Path $PSScriptRoot 'Wait-Cp6DevBackupReadiness.ps1') `
+                    -ContainerId $containerId -MinimumFreeMemoryMiB 2048 -RequiredConsecutiveSuccesses 3 `
+                    -MaxWaitSeconds 600 -PollIntervalSeconds 10 `
+                    -BackupRoot $DevBackupRoot -EvidencePath (Join-Path $EvidenceDirectory 'backup-readiness.json')
+                if ($readiness.status -cne 'passed') { throw 'DEV 备份就绪检查未通过。' }
+                $backup = & (Join-Path $PSScriptRoot 'Backup-Cp6DevDatabase.ps1') `
+                    -ContainerId $containerId -BackupRoot $DevBackupRoot `
+                    -EvidencePath (Join-Path $EvidenceDirectory 'database-backup.json')
+                if ($backup.restoreVerified -ne $true -or $backup.temporaryDatabaseRemoved -ne $true) {
+                    throw 'DEV 恢复或清理核对失败，禁止迁移。'
+                }
+            }
             Invoke-Compose -Arguments @("up", "-d", "--wait", "--wait-timeout", "240", "redis", "rabbitmq", "kafka")
-            # Keep the schema transition inside an explicit maintenance window.
-            # Never run a forward-only migration while the old API/Web are serving traffic.
+            # 备份期间也可能有授权变动，必须在停应用前复核。
+            if ($isDev) {
+                Assert-Cp6DevRoles -ContainerId $containerId
+                Assert-Cp6DevRoleManifest -ContainerId $containerId -History $roleHistory
+            }
             Invoke-Compose -Arguments @("stop", "web", "api")
+            if ($isDev) {
+                Assert-Cp6DevContainer -ContainerId $containerId
+                Assert-Cp6DevRoles -ContainerId $containerId
+                Assert-Cp6DevRoleManifest -ContainerId $containerId -History $roleHistory
+                $fromEmpty = $roleHistory.Last.Kind -ceq 'Empty'
+                $roleHistory = Start-Cp6DevMigration -ContainerId $containerId -History $roleHistory
+            }
             Invoke-Compose -Arguments @("--profile", "migration", "run", "--rm", "db-init")
+            if ($isDev) {
+                if ($fromEmpty) { $initialData = Get-Cp6DevInitialDataDigest $containerId }
+                Grant-Cp6DevRuntime -ContainerId $containerId
+                Assert-Cp6DevRoles -ContainerId $containerId
+                $manifest = Get-Cp6DevRoleManifest -ContainerId $containerId
+                if ($fromEmpty -and $initialData -cne (Get-Cp6DevInitialDataDigest $containerId)) {
+                    throw 'DEV 首次初始化后、待验收清单写入前数据已变化，保持停机并交用户决定。'
+                }
+                $roleHistory = Save-Cp6DevPendingManifest -ContainerId $containerId -History $roleHistory `
+                    -Manifest $manifest -EvidenceDirectory $EvidenceDirectory
+            }
             Invoke-Compose -Arguments @("up", "-d", "--wait", "--wait-timeout", "240", "api")
             Assert-ComposeServiceImage -Service "api" -ExpectedImage $ApiImage
 
@@ -702,6 +808,12 @@ try {
             if ($webRelease.version -ne $ReleaseVersion -or
                 $webRelease.gitSha -ne $env:CP6_GIT_SHA) {
                 throw "Web release identity does not match the promoted candidate."
+            }
+            if ($isDev) {
+                Assert-Cp6DevEngine
+                Assert-Cp6DevRoles -ContainerId $containerId
+                Save-Cp6DevRoleManifest -ContainerId $containerId -BackupRoot $DevBackupRoot -History $roleHistory `
+                    -Manifest $manifest -EvidenceDirectory $EvidenceDirectory
             }
             [pscustomobject]@{
                 Environment = $Environment

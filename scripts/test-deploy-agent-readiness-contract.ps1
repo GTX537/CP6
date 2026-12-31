@@ -20,14 +20,21 @@ $requiredPatterns = [ordered]@{
     "dedicated Windows identity" = 'LAPTOP-3QQ44FJS\\cp6_deploy_agent'
     "non-admin assertion" = 'WindowsBuiltInRole\]::Administrator'
     "explicit Docker Desktop pipe" = 'dockerDesktopLinuxEngine'
-    "Docker engine verification" = 'docker\s+version'
-    "Docker Compose verification" = 'docker\s+compose\s+version'
+    "Docker engine verification" = 'docker --host \$endpoint version'
+    "Docker Compose verification" = 'docker --host \$endpoint compose version'
+    "引擎身份" = '(?s)CP6_DEV_DOCKER_ENGINE_ID.*?Assert-DeployEngine.*?docker --host \$endpoint info.*?Assert-DeployEngine.*?docker --host \$endpoint version.*?Assert-DeployEngine'
     ".NET SDK 10 verification" = "dotnetVersion -notmatch '\^10\\\.'"
     "Node.js 22 verification" = "nodeVersion -notmatch '\^v22\\\.'"
     "npm execution verification" = 'npm\.cmd --version'
-    "SQL endpoint verification" = 'Test-NetConnection'
-    "sqlcmd standard path fallback" = 'Client SDK\\ODBC\\170\\Tools\\Binn\\SQLCMD\.EXE'
-    "sqlcmd execution and scoped exit-code verification" = '(?s)\$sqlcmdHelp\s*=\s*@\(&\s+\$sqlcmdPath\s+-\?.*?if\s*\(\$LASTEXITCODE\s+-ne\s+0\s+-or\s+\$sqlcmdHelp\.Count\s+-eq\s+0\)'
+    "PowerShell 7" = 'Get-Command pwsh.exe'
+    "PostgreSQL 18.7" = 'postgres:18\.7'
+    "固定镜像" = 'docker --host \$endpoint image inspect'
+    "容器内工具" = '(?s)psql.*pg_dump.*pg_restore'
+    "独立目录" = 'cp6-dev-pg'
+    "含停止容器" = 'docker --host \$endpoint ps -a --no-trunc'
+    "卷归属" = 'docker --host \$endpoint volume inspect'
+    "卷使用者" = 'volume=cp6-dev_pg-data'
+    "首次声明" = 'firstDevDatabase'
 }
 
 foreach ($entry in $requiredPatterns.GetEnumerator()) {
@@ -37,10 +44,12 @@ foreach ($entry in $requiredPatterns.GetEnumerator()) {
 }
 
 $forbiddenPatterns = [ordered]@{
+    "旧数据库" = 'KOUSQLSERVER|sqlcmd|Test-NetConnection'
+    "启动或拉取" = 'docker\s+(?:--host \S+\s+)?(run|pull|start)\b'
     "Azure variable group" = '(?m)^\s*-?\s*group:'
     "deployment environment" = '(?m)^\s*environment:'
-    "Docker build" = 'docker\s+build'
-    "Docker deployment" = 'docker\s+compose.+\bup\b'
+    "Docker build" = 'docker\s+(?:--host \S+\s+)?build'
+    "Docker deployment" = 'docker\s+(?:--host \S+\s+)?compose.+\bup\b'
     "lab deployment script" = 'Invoke-Cp6LabEnvironment'
     "secret-like variable" = '(?i)password|jwt__secret|connectionstrings__'
 }

@@ -18,7 +18,7 @@ public sealed partial class SalesOrderDraftOwnerV1
                 : await FindSnapshot(id, version, token);
             if (snapshot is null) throw Missing();
             if (version != root.EditingVersion && version != root.EffectiveVersion)
-                await ReviewSources(access.Actor, root.Create, snapshot.Content, null, token);
+                await ReviewSources(access.Actor, root.Create, snapshot.Content, null, token, root.Quote);
             var line = snapshot.Content.Lines.SingleOrDefault(row => row.OrderLineId == query.OrderLineId);
             if (query.OrderLineId is not null && line is null) throw Missing();
             if (query.ScheduleId is { } key && (line is null || !snapshot.Content.Schedules.Any(
@@ -32,9 +32,10 @@ public sealed partial class SalesOrderDraftOwnerV1
                 object? value = field switch
                 {
                     "sourceType" => source.SourceKind,
-                    "sourceOwner" => Owner,
-                    "sourceObject" => source.ReferenceOrder,
-                    "sourceObjectVersion" => source.ReferenceOrder?.EvidenceVersion,
+                    "sourceOwner" => source.SourceKind == QuoteKind ? "Main.QTN" : Owner,
+                    "sourceObject" => source.SourceKind == QuoteKind ? source.SourceEvidence.Single() : source.ReferenceOrder,
+                    "sourceObjectVersion" => source.SourceKind == QuoteKind ? source.SourceEvidence.Single().EvidenceVersion
+                        : source.ReferenceOrder?.EvidenceVersion,
                     "sourceIntentKey" => source.SourceIntentKey,
                     "sourceEvidenceRefs" => source.SourceEvidence.Concat(snapshot.Content.SupplementalSourceEvidence ?? []).ToArray(),
                     "orderNumber" => number,

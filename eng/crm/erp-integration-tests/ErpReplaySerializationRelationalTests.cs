@@ -26,7 +26,7 @@ public sealed class ErpReplaySerializationRelationalTests(ErpRelationalFixture d
         RequirePostgreSql();
         var s = new ErpScenario(database);
         await s.InitializeAsync(maxInboxAttempts: 1);
-        var request = await s.ReadyOrderAsync();
+        var request = await ErpReplayPostgreSqlSetup.ReadyOrderAsync(s);
         var envelope = s.Envelope(request);
         var staged = false;
         var unavailable = s.Handler((stage, _) =>
@@ -98,7 +98,7 @@ public sealed class ErpReplaySerializationRelationalTests(ErpRelationalFixture d
         RequirePostgreSql();
         var s = new ErpScenario(database);
         await s.InitializeAsync();
-        var request = await s.ReadyOrderAsync();
+        var request = await ErpReplayPostgreSqlSetup.ReadyOrderAsync(s);
         await s.ConsumeAsync(s.Envelope(request));
         ErpOrderBridgeDispatch original;
         int outboxBefore;

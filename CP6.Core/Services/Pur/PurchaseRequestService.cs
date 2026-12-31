@@ -228,8 +228,13 @@ public partial class PurchaseRequestService : IPurchaseRequestService
 
     private async Task<PurchaseRequest> LoadCallbackTargetAsync(string prNo, Guid instanceId)
     {
+        var postgres = _db.Database.IsNpgsql();
+        if (!postgres && _db.Database.ProviderName is not
+            ("Microsoft.EntityFrameworkCore.Sqlite" or "Microsoft.EntityFrameworkCore.InMemory"))
+            throw new InvalidOperationException("采购申请审批回调要求使用 PostgreSQL 连接。");
+
         // 来源申请没有旧流程的版本绑定，不能由单号回调推定已批准。
-        if (_db.Database.IsNpgsql() && (prNo.StartsWith("PR3-",StringComparison.Ordinal) || Guid.TryParse(prNo,out _))
+        if (postgres && (prNo.StartsWith("PR3-",StringComparison.Ordinal) || Guid.TryParse(prNo,out _))
             && await _db.Database.SqlQuery<Guid?>($"""
                 SELECT pr_id AS "Value" FROM cp6_main_owner_v1.pr_heads
                 WHERE tenant_id={_db.CurrentTenantId} AND (pr_no={prNo} OR pr_id={LegacySubject(prNo)})
@@ -246,21 +251,14 @@ public partial class PurchaseRequestService : IPurchaseRequestService
             .FirstOrDefault(x => x.Entity.PrNo == prNo && !x.Entity.IsDeleted);
         if (tracked != null && tracked.State != EntityState.Unchanged) return tracked.Entity;
 
-        if (_db.Database.IsSqlServer() || _db.Database.IsNpgsql())
+        if (postgres)
         {
-            // The FlowEngine owns the ambient transaction. Hold a row lock
-            // through its final SaveChanges/commit so a stale callback cannot
-            // race a reject/resubmit transition.
-            var targets = _db.Database.IsNpgsql()
-                ? _db.PurchaseRequests.FromSqlInterpolated($"""
-                    SELECT * FROM "Pur_PurchaseRequest"
-                    WHERE "TenantId" = {_db.CurrentTenantId} AND "PrNo" = CAST({prNo} AS bpchar)
-                      AND NOT "IsDeleted" FOR UPDATE
-                    """)
-                : _db.PurchaseRequests.FromSqlInterpolated($"""
-                    SELECT * FROM [Pur_PurchaseRequest] WITH (UPDLOCK, HOLDLOCK, ROWLOCK)
-                    WHERE [PrNo] = {prNo} AND [IsDeleted] = CAST(0 AS bit)
-                    """);
+            // 行锁由流程引擎的外层事务持有至提交，防止旧回调覆盖驳回后的重送。
+            var targets = _db.PurchaseRequests.FromSqlInterpolated($"""
+                SELECT * FROM "Pur_PurchaseRequest"
+                WHERE "TenantId" = {_db.CurrentTenantId} AND "PrNo" = CAST({prNo} AS bpchar)
+                  AND NOT "IsDeleted" FOR UPDATE
+                """);
             var locked = await targets.FirstOrDefaultAsync()
                 ?? throw new InvalidOperationException("E-PUR-056");
             if (tracked != null) await tracked.ReloadAsync();

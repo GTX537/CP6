@@ -70,6 +70,7 @@ public class ErpPermissionAttributeTests
     private static readonly Dictionary<(string Verb, string Template), string> QuoteAcceptance = new()
     {
         [("POST", "{id:guid}/versions/{versionNo:long}/order-source-preview")] = "order-source.preview",
+        [("POST", "{id:guid}/versions/{versionNo:long}/order-source-requests")] = "order-source.prepare",
         [("POST", "{id:guid}/versions/{versionNo:long}/order-intents")] = "order-source.prepare",
         [("GET", "{id:guid}/order-intents/{intentId:guid}")] = "order-source.read",
         [("POST", "{id:guid}/order-intents/{intentId:guid}/cancel")] = "order-source.prepare",

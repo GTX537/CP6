@@ -1,159 +1,86 @@
 [CmdletBinding()]
 param()
-
 $ErrorActionPreference = 'Stop'
-$scriptPath = Join-Path $PSScriptRoot 'Wait-Cp6DevBackupReadiness.ps1'
-if (-not (Test-Path -LiteralPath $scriptPath -PathType Leaf)) {
-    throw 'DEV backup readiness gate script was not found.'
-}
-
-function Assert-Throws {
-    param(
-        [Parameter(Mandatory = $true)]
-        [scriptblock]$Action,
-
-        [Parameter(Mandatory = $true)]
-        [string]$ExpectedMessage
-    )
-
-    try {
-        & $Action
-    }
+$gate = Join-Path $PSScriptRoot 'Wait-Cp6DevBackupReadiness.ps1'
+function Assert-Failure([scriptblock]$Action, [string]$Expected) {
+    try { & $Action | Out-Null }
     catch {
-        if ($_.Exception.Message -notmatch [regex]::Escape($ExpectedMessage)) {
-            throw "Expected '$ExpectedMessage', received '$($_.Exception.Message)'."
-        }
-        return
+        if ($_.Exception.Message.Contains($Expected)) { return }
+        throw '就绪探针未返回约定的错误。'
     }
-
-    throw "Expected '$ExpectedMessage', but the action succeeded."
+    throw '不安全的就绪探针被错误放行。'
 }
-
-$originalBackupPassword = [Environment]::GetEnvironmentVariable(
-    'CP6_DEV_DB_BACKUP_PASSWORD',
-    'Process')
-$originalSqlcmdPassword = [Environment]::GetEnvironmentVariable('SQLCMDPASSWORD', 'Process')
-$tempRoot = Join-Path ([IO.Path]::GetTempPath()) "cp6-dev-backup-readiness-$([Guid]::NewGuid().ToString('N'))"
-$resolvedTempRoot = [IO.Path]::GetFullPath($tempRoot)
-$resolvedSystemTemp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
-if (-not $resolvedTempRoot.StartsWith($resolvedSystemTemp, [StringComparison]::OrdinalIgnoreCase)) {
-    throw "Refusing unsafe test directory '$resolvedTempRoot'."
+$sample = @{ FreeMemoryMiB = 3072; TotalMemoryMiB = 16384 }
+$counter = @{ Sleep = 0; Login = 0 }
+$options = @{
+    ContainerId = 'a' * 64
+    MaxWaitSeconds = 60
+    MemoryProbe = { [pscustomobject]$sample }.GetNewClosure()
+    SqlProbe = { $counter.Login++; $true }.GetNewClosure()
+    SleepAction = { $counter.Sleep++ }.GetNewClosure()
 }
-
+$module = Import-Module "$PSScriptRoot/Cp6.DevPostgres.psm1" -PassThru
+& $module {
+    function script:Get-Cp6DevTarget { 'a' * 64 }
+    function script:Get-Cp6DevMemoryMiB { 4096 }
+    function script:Invoke-Cp6PgTool { 't' }
+}
+$priorContext = @($env:PIPELINE_WORKSPACE,$env:BUILD_BUILDID,$env:SYSTEM_STAGEATTEMPT)
+$priorStorage = @($env:CP6_DEV_DOCKER_DATA_PATH,$env:CP6_DEV_DUMP_MIB,$env:CP6_DEV_RESTORE_MIB)
+$env:CP6_DEV_DOCKER_DATA_PATH = [IO.Path]::GetTempPath()
+$env:CP6_DEV_DUMP_MIB = '1'
+$env:CP6_DEV_RESTORE_MIB = '1'
+$options.BackupRoot = Join-Path $env:CP6_DEV_DOCKER_DATA_PATH 'cp6-dev-pg'
+$env:PIPELINE_WORKSPACE = Join-Path ([IO.Path]::GetTempPath()) ("cp6-dev-readiness-" + [guid]::NewGuid().ToString('N'))
+$env:BUILD_BUILDID = '74'
+$env:SYSTEM_STAGEATTEMPT = '1'
+$path = Join-Path $env:PIPELINE_WORKSPACE 'cp6-dev-evidence/run-74/attempt-1/backup-readiness.json'
+$env:CP6_DEV_DB_BACKUP_PASSWORD = $null
 try {
-    [IO.Directory]::CreateDirectory($resolvedTempRoot) | Out-Null
-    $fakeSqlcmdPath = Join-Path $resolvedTempRoot 'sqlcmd.exe'
-    [IO.File]::WriteAllBytes($fakeSqlcmdPath, [byte[]]@(0))
-    [Environment]::SetEnvironmentVariable('CP6_DEV_DB_BACKUP_PASSWORD', $null, 'Process')
-    Assert-Throws `
-        -Action {
-            & $scriptPath `
-                -SqlcmdPath $fakeSqlcmdPath `
-                -MaxWaitSeconds 0 `
-                -MemoryProbe { [pscustomobject]@{ FreeMemoryMiB = 4096; TotalMemoryMiB = 16384 } } `
-                -SqlProbe { $true } |
-                Out-Null
-        } `
-        -ExpectedMessage "Required backup Secret 'CP6_DEV_DB_BACKUP_PASSWORD' is missing."
-
-    [Environment]::SetEnvironmentVariable(
-        'CP6_DEV_DB_BACKUP_PASSWORD',
-        'test-only-secret',
-        'Process')
-    $sqlcmdSentinel = [Guid]::NewGuid().ToString('N')
-    [Environment]::SetEnvironmentVariable('SQLCMDPASSWORD', $sqlcmdSentinel, 'Process')
-
-    $immediateSleepCount = [pscustomobject]@{ Value = 0 }
-    $immediateResult = & $scriptPath `
-        -SqlcmdPath $fakeSqlcmdPath `
-        -MinimumFreeMemoryMiB 2048 `
-        -RequiredConsecutiveSuccesses 3 `
-        -MaxWaitSeconds 30 `
-        -PollIntervalSeconds 10 `
-        -MemoryProbe { [pscustomobject]@{ FreeMemoryMiB = 3072; TotalMemoryMiB = 16384 } } `
-        -SqlProbe { [pscustomobject]@{ Succeeded = $true; ExitCode = 0 } } `
-        -SleepAction { param([int]$Seconds) $immediateSleepCount.Value++ }.GetNewClosure()
-    if ($immediateResult.status -ne 'passed' -or
-        $immediateResult.samples.Count -ne 3 -or
-        $immediateSleepCount.Value -ne 2) {
-        throw 'DEV backup readiness gate did not require three consecutive safe samples.'
+    Assert-Failure { & $gate @options } '缺少 DEV 备份配置'
+    $env:CP6_DEV_DB_BACKUP_PASSWORD = [guid]::NewGuid().ToString('N')
+    $ready = & $gate @options
+    if ($ready.status -ne 'passed' -or $ready.samples.Count -ne 3 -or $counter.Sleep -ne 2 -or $counter.Login -ne 3) {
+        throw '未取得三次连续独立登录。'
     }
-
-    $memorySamples = [Collections.Generic.Queue[object]]::new()
-    $memorySamples.Enqueue([pscustomobject]@{ FreeMemoryMiB = 768; TotalMemoryMiB = 16384 })
-    1..4 | ForEach-Object {
-        $memorySamples.Enqueue([pscustomobject]@{ FreeMemoryMiB = 2560; TotalMemoryMiB = 16384 })
+    $memory = [Collections.Generic.Queue[int]]::new([int[]]@(768,2048,2048,2048,2048,2048))
+    $logins = [Collections.Generic.Queue[bool]]::new([bool[]]@($true,$false,$true,$true,$true))
+    $options.MemoryProbe = { [pscustomobject]@{ FreeMemoryMiB = $memory.Dequeue(); TotalMemoryMiB = 16384 } }.GetNewClosure()
+    $options.SqlProbe = { $logins.Dequeue() }.GetNewClosure()
+    $ready = & $gate @options
+    if ($ready.samples.Count -ne 6 -or $ready.samples[0].sqlReady -or $ready.samples[2].consecutiveSuccesses -ne 0 -or $logins.Count -ne 0) {
+        throw '低内存和瞬时登录失败必须重置连续计数。'
     }
-    $sqlSamples = [Collections.Generic.Queue[object]]::new()
-    $sqlSamples.Enqueue([pscustomobject]@{ Succeeded = $false; ExitCode = 1 })
-    1..3 | ForEach-Object {
-        $sqlSamples.Enqueue([pscustomobject]@{ Succeeded = $true; ExitCode = 0 })
+    $options.MemoryProbe = { [pscustomobject]@{ FreeMemoryMiB = 768; TotalMemoryMiB = 16384 } }
+    $options.SqlProbe = { $counter.Login++; $true }.GetNewClosure()
+    $options.MaxWaitSeconds = 20
+    Assert-Failure { & $gate @options -EvidencePath $path } '就绪检查失败'
+    $failed = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+    if ($failed.status -ne 'failed' -or $failed.samples.Count -ne 3 -or $counter.Login -ne 3) {
+        throw '低内存期间不得访问数据库。'
     }
-    $waitingSleepCount = [pscustomobject]@{ Value = 0 }
-    $waitingResult = & $scriptPath `
-        -SqlcmdPath $fakeSqlcmdPath `
-        -MinimumFreeMemoryMiB 2048 `
-        -RequiredConsecutiveSuccesses 3 `
-        -MaxWaitSeconds 50 `
-        -PollIntervalSeconds 10 `
-        -MemoryProbe { $memorySamples.Dequeue() }.GetNewClosure() `
-        -SqlProbe { $sqlSamples.Dequeue() }.GetNewClosure() `
-        -SleepAction { param([int]$Seconds) $waitingSleepCount.Value++ }.GetNewClosure()
-    if ($waitingResult.status -ne 'passed' -or
-        $waitingResult.samples.Count -ne 5 -or
-        $waitingSleepCount.Value -ne 4 -or
-        $waitingResult.samples[0].sqlReady) {
-        throw 'DEV backup readiness gate did not recover safely from low memory and a transient SQL failure.'
-    }
-
-    $failureEvidencePath = Join-Path $resolvedTempRoot 'failed-readiness.json'
-    $sqlProbeCount = [pscustomobject]@{ Value = 0 }
-    Assert-Throws `
-        -Action {
-            & $scriptPath `
-                -SqlcmdPath $fakeSqlcmdPath `
-                -MinimumFreeMemoryMiB 2048 `
-                -RequiredConsecutiveSuccesses 3 `
-                -MaxWaitSeconds 20 `
-                -PollIntervalSeconds 10 `
-                -EvidencePath $failureEvidencePath `
-                -MemoryProbe { [pscustomobject]@{ FreeMemoryMiB = 768; TotalMemoryMiB = 16384 } } `
-                -SqlProbe { $sqlProbeCount.Value++; $true }.GetNewClosure() `
-                -SleepAction { param([int]$Seconds) }
-        } `
-        -ExpectedMessage 'DEV backup readiness gate failed'
-    $failureEvidence = Get-Content -LiteralPath $failureEvidencePath -Raw | ConvertFrom-Json
-    if ($failureEvidence.status -ne 'failed' -or
-        $failureEvidence.samples.Count -ne 3 -or
-        $sqlProbeCount.Value -ne 0) {
-        throw 'DEV backup readiness gate did not fail closed before SQL access on a low-memory host.'
-    }
-
-    Assert-Throws `
-        -Action {
-            & $scriptPath `
-                -SqlcmdPath $fakeSqlcmdPath `
-                -MaxWaitSeconds 0 `
-                -MemoryProbe { [pscustomobject]@{ FreeMemoryMiB = 4096 } } `
-                -SqlProbe { $true } |
-                Out-Null
-        } `
-        -ExpectedMessage 'must return FreeMemoryMiB and TotalMemoryMiB'
-
-    $restoredSqlcmdPassword = [Environment]::GetEnvironmentVariable('SQLCMDPASSWORD', 'Process')
-    if ($restoredSqlcmdPassword -ne $sqlcmdSentinel) {
-        throw 'DEV backup readiness gate did not restore the previous SQLCMDPASSWORD value.'
-    }
-
-    Write-Host 'CP6 DEV backup readiness behavior test passed (5 scenarios).'
+    $options.MemoryProbe = { [pscustomobject]@{ FreeMemoryMiB = 4096 } }
+    Assert-Failure { & $gate @options } 'FreeMemoryMiB'
+    $options.MemoryProbe = { [pscustomobject]$sample }.GetNewClosure()
+    $priorHost = $env:DOCKER_HOST
+    try {
+        $env:DOCKER_HOST = 'npipe:////./pipe/other'
+        $options.SqlProbe = { Assert-Cp6DevEngine }
+        $sleeps = $counter.Sleep
+        Assert-Failure { & $gate @options } 'Docker 端点'
+        if ($counter.Sleep -ne $sleeps) { throw '引擎不符禁止按登录失败重试。' }
+    } finally { $env:DOCKER_HOST = $priorHost }
+    $options.SqlProbe = { throw 'synthetic-error-detail' }
+    Assert-Failure { & $gate @options -EvidencePath $path } '证据'
+    $env:SYSTEM_STAGEATTEMPT = '2'
+    $path = Join-Path $env:PIPELINE_WORKSPACE 'cp6-dev-evidence/run-74/attempt-2/backup-readiness.json'
+    Assert-Failure { & $gate @options -EvidencePath $path } '就绪检查失败'
+    if ((Get-Content -LiteralPath $path -Raw).Contains('synthetic-error-detail')) { throw '证据泄漏了原始异常。' }
+    Write-Host 'DEV PostgreSQL 就绪门禁、拒绝覆盖和轮次隔离通过。'
 }
 finally {
-    [Environment]::SetEnvironmentVariable(
-        'CP6_DEV_DB_BACKUP_PASSWORD',
-        $originalBackupPassword,
-        'Process')
-    [Environment]::SetEnvironmentVariable('SQLCMDPASSWORD', $originalSqlcmdPassword, 'Process')
-    if (Test-Path -LiteralPath $resolvedTempRoot) {
-        Remove-Item -LiteralPath $resolvedTempRoot -Recurse -Force
-    }
+    $env:CP6_DEV_DB_BACKUP_PASSWORD = $null
+    $env:PIPELINE_WORKSPACE,$env:BUILD_BUILDID,$env:SYSTEM_STAGEATTEMPT = $priorContext
+    $env:CP6_DEV_DOCKER_DATA_PATH,$env:CP6_DEV_DUMP_MIB,$env:CP6_DEV_RESTORE_MIB = $priorStorage
+    Remove-Module -ModuleInfo $module
 }
