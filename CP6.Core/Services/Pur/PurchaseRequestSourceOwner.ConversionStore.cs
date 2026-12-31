@@ -1,6 +1,9 @@
 using System.Text.Json;
+using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using CP6.Core.Services.Sys;
 using static CP6.Core.Services.Pur.PrIntakeWire;
 
 namespace CP6.Core.Services.Pur;
@@ -22,7 +25,7 @@ public sealed partial class PurchaseRequestSourceOwner
         internal string? RequestHash=>Request==null?null:RfqCommercialWire.Hash(RfqCommercialWire.CommandInput("POST",Path!,Request));
     }
     private sealed record Progress(string State,Transport[] Steps,Guid? Preparation,Guid? Creation,JsonElement? Bound,
-        Dictionary<Guid,Guid>? Claims,JsonElement? Result,string? Error);
+        Dictionary<Guid,Guid>? Claims,JsonElement? Result,string? Error,Guid? ClaimActor=null,Guid? Sender=null,bool Recover=false);
     private sealed record UnitOfConversion(BatchRow Batch,GroupRow Group,Proposal Plan,Progress Head);
     private static DateTimeOffset Instant(DateTimeOffset at)=>DateTimeOffset.FromUnixTimeMilliseconds(at.ToUnixTimeMilliseconds());
 
@@ -51,7 +54,7 @@ public sealed partial class PurchaseRequestSourceOwner
             SELECT b.batch_id AS "Id",b.pr_id AS "Pr",b.revision AS "Revision",b.preview_id AS "Preview",
               b.subject AS "Actor",b.manifest AS "Manifest",b.created_at AS "Created"
             FROM cp6_main_owner_v1.pr_conversion_batches b
-            WHERE b.tenant_id={Tenant} AND b.environment_id={a.Environment} AND b.subject={a.Actor.UserId}
+            WHERE b.tenant_id={Tenant} AND b.environment_id={a.Environment}
               AND cp6_pur_gr_v1.committed_tuple(b.xmin) AND (b.batch_id={batch} OR EXISTS(
                 SELECT FROM cp6_main_owner_v1.pr_conversion_groups g WHERE g.tenant_id=b.tenant_id
                   AND g.batch_id=b.batch_id AND g.group_id={group} AND cp6_pur_gr_v1.committed_tuple(g.xmin)))
@@ -100,6 +103,9 @@ public sealed partial class PurchaseRequestSourceOwner
             foreach(var item in bundle.CommercialRefs.Concat(bundle.Lines.Select(l=>l.TechnicalRef)).Append(bundle.ControlUseRef))
                 yield return new(item.Owner,item.Id,item.Version);
         }
+        foreach(var u in units)
+            await PurchaseOrderCommercialOwner.CheckDirectScope(db,a.Actor,f.Head.Legal,f.Head.Site,a.Environment,
+                u.Head.Preparation,u.Head.Result?.GetProperty("poId").GetGuid(),ct);
         var refs=units.SelectMany(References)
             .Distinct().Select(r=>new {kind=r.Owner,id=r.Id,version=r.Version}).ToArray();
         var limits=await db.Database.SqlQuery<DateTimeOffset>($"""
@@ -154,13 +160,61 @@ public sealed partial class PurchaseRequestSourceOwner
             errorCode=h.Error,queryRef="/api/pur/pr/v1/conversion-groups/"+g.Id.ToString("D"),lastObservedAt=Now(g.Observed) });
     }
 
-    internal Task<JsonElement> ConversionGroup(Guid id,CancellationToken ct)=>Run(null,false,async (a,t)=>ShowGroup(await Unit(a,id,t)),ct);
-    internal Task<JsonElement> ConversionBatch(Guid id,CancellationToken ct)=>Run(null,false,async (a,t)=>
+    private async Task RequireResultRead(Access a,UnitOfConversion u,PurchaseOrderCommercialOwner? po,CancellationToken ct)
+    {
+        if(u.Head.Bound==null) return;
+        Need(po!=null && po.ParticipatesIn(db,this),"OWNER_PARTICIPANT_UNPROVEN",503);
+        a.RequireUntil(await po!.ReadDirectResult(db.Database.CurrentTransaction!.GetDbTransaction(),a.Actor.UserId,
+            u.Head.Preparation!.Value,u.Head.Creation!.Value,u.Head.Result?.GetProperty("poId").GetGuid(),
+            u.Plan.PreparationBody,ct));
+    }
+
+    // 同一快照下按申请发现。只返回当前可见的原组，不用局部结果冒充整批状态，也不返回被遮盖的组数。
+    internal Task<JsonElement> ConversionBatches(Guid pr,PurchaseOrderCommercialOwner? po,CancellationToken ct)=>Run(null,false,async(a,t)=>
+    {
+        var f=await BatchAccess(a,pr,t);
+        var batches=await db.Database.SqlQuery<BatchRow>($"""
+            SELECT batch_id AS "Id",pr_id AS "Pr",revision AS "Revision",preview_id AS "Preview",
+              subject AS "Actor",manifest AS "Manifest",created_at AS "Created"
+            FROM cp6_main_owner_v1.pr_conversion_batches
+            WHERE tenant_id={Tenant} AND environment_id={a.Environment} AND pr_id={pr}
+              AND cp6_pur_gr_v1.committed_tuple(xmin)
+            ORDER BY created_at DESC,batch_id
+            """).ToArrayAsync(t);
+        var visible=new List<JsonElement>();
+        foreach(var batch in batches)
+        {
+            var groups=new List<JsonElement>();
+            foreach(var unit in await Units(a,batch,null,t))
+            {
+                try
+                {
+                    await CheckDisclosure(a,f,[unit],t);
+                    await RequireResultRead(a,unit,po,t);
+                }
+                catch(Exception e) when(e is OrderPriceCorrectionException {Status:403 or 404}
+                    or IamAdministrationExceptionV1 {Status:403 or 404}) { continue; }
+                groups.Add(ShowGroup(unit));
+            }
+            if(groups.Count>0) visible.Add(Element(new {batchId=batch.Id,businessRevision=Sequence(batch.Revision),
+                createdAt=Now(batch.Created),groups}));
+        }
+        return Element(new {prId=pr,batches=visible});
+    },ct);
+
+    internal Task<JsonElement> ConversionGroup(Guid id,PurchaseOrderCommercialOwner? po,CancellationToken ct)=>Run(null,false,async (a,t)=>
+    {
+        var unit=await Unit(a,id,t);
+        await RequireResultRead(a,unit,po,t);
+        return ShowGroup(unit);
+    },ct);
+    internal Task<JsonElement> ConversionBatch(Guid id,PurchaseOrderCommercialOwner? po,CancellationToken ct)=>Run(null,false,async (a,t)=>
     {
         var batch=await BatchFor(a,id,null,t);
         var f=await BatchAccess(a,batch.Pr,t);
         var list=await Units(a,batch,null,t);
         await CheckDisclosure(a,f,list,t);
+        foreach(var unit in list) await RequireResultRead(a,unit,po,t);
         return Element(new { batchId=id,prId=batch.Pr,businessRevision=Sequence(batch.Revision),
             state=SummaryState(list.Select(u=>u.Head.State).ToArray()),manifestDigest=Digest(batch.Manifest),
             groups=list.Select(ShowGroup),createdAt=Now(batch.Created),updatedAt=Now(list.Max(u=>u.Group.Observed)) });

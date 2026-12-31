@@ -5,8 +5,9 @@ import {createI18n} from 'vue-i18n'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import {webcrypto} from 'node:crypto'
 import {usePermissionStore} from '@/stores/permission'
+import {AUTH_EVENT,newEpoch} from '@/auth/identity'
 import type {ConversionBatch,ConversionOriginal,ConversionPreview,ConversionStart} from '@/api/pur/prConversion'
-import {validBatch,validGroup,originalMatches} from './prConversionBatch'
+import {validBatch,validGroup,validVisible,originalMatches} from './prConversionBatch'
 import PrConversionBatch from './PrConversionBatch.vue'
 import fixture from './PrConversionBatch.fixture.json'
 import directFixture from './PrDirectOrder.fixture.json'
@@ -35,7 +36,8 @@ beforeEach(()=>{
   Object.defineProperty(navigator,'locks',{configurable:true,value:{
     request:async (_:string,__:unknown,fn:(l:object)=>Promise<void>)=>fn({})}})
   vi.spyOn(Date,'now').mockReturnValue(Date.parse(view.expiresAt)-60000)
-  http.get.mockImplementation(async(url:string)=>url.includes('/commands/')?read:url.includes('/conversion-batches/')?result:
+  http.get.mockImplementation(async(url:string)=>url.endsWith('/conversion-batches')?{prId:pr,batches:[]}:
+    url.includes('/commands/')?read:url.includes('/conversion-batches/')?result:
     url.includes('/conversion-groups/')?result.groups.find(g=>url.endsWith(g.groupId)):
     {prId:pr,rowVersion:start.expectedRowVersion,documentState:'APPROVED',approval:'APPLIED',businessRevision:view.businessRevision})
 })
@@ -103,7 +105,7 @@ it('直接执行已证回滚时按同键同体重试，重试 404 仍留原号',
   await vi.waitFor(()=>expect(p.get('[data-test="batch-retry"]').attributes('disabled')).toBeUndefined())
   await p.get('[data-test="batch-retry"]').trigger('click')
   await flushPromises()
-  expect(http.get.mock.calls.length).toBe(2)
+  expect(http.get.mock.calls.filter(c=>c[0].endsWith('/requests/'+pr))).toHaveLength(2)
   expect(p.text()).not.toContain('预览或申请已变更')
   expect(p.text()).not.toContain('本机存储不可用')
   expect(http.post.mock.calls[1]).toEqual(http.post.mock.calls[0])
@@ -153,6 +155,181 @@ it('未观察到不等于无效果，只有再次核实原预览已关闭才结�
 const direct=directFixture as unknown as {
   preview:ConversionPreview;start:ConversionStart;batch:ConversionBatch;partial:ConversionBatch;pending:ConversionBatch;complete:ConversionBatch
 }
+function listed(b:ConversionBatch){
+  return {prId:b.prId,batches:[{batchId:b.batchId,businessRevision:b.businessRevision,createdAt:b.createdAt,groups:b.groups}]}
+}
+it('R2 刷新和换设备从申请找回已建单和未明组，只续办后者',async()=>{
+  http.get.mockImplementation(async(url:string)=>url.endsWith('/conversion-batches')?listed(direct.pending):
+    direct.pending.groups.find(g=>url.endsWith(g.groupId)))
+  const p=open()
+  await p.setProps({prId:direct.preview.prId,preview:undefined,site:direct.preview.groups[0]!.siteKey})
+  await flushPromises()
+  expect(p.text()).toContain(direct.pending.batchId)
+  expect(p.text()).toContain(direct.pending.groups.find(g=>g.state==='SUCCEEDED')!.poNo)
+  expect(p.findAll('[data-test="group-resume"]')).toHaveLength(1)
+  expect(p.find('[data-test="group-end"]').exists()).toBe(false)
+  expect(http.post).not.toHaveBeenCalled()
+  usePermissionStore().applyCurrent(actions.filter(a=>a!=='pur-pr:convert.recover'))
+  await flushPromises()
+  expect(p.find('[data-test="group-resume"]').exists()).toBe(false)
+  usePermissionStore().applyCurrent(actions.filter(a=>a!=='pur-po:query'))
+  await flushPromises()
+  expect(p.text()).not.toContain(direct.pending.batchId)
+})
+it.each(['网络中断','TECHNICAL_RETRY'])('R2 续办%s后刷新只查，点击才按原组原号原文重试',async cause=>{
+  const g=result.groups[0]!
+  http.get.mockImplementation(async(url:string)=>url.endsWith('/conversion-batches')?listed(result):
+    url.includes('/commands/')?{kind:'COMMAND',result:{commandId:url.split('/').at(-1),outcome:'NOT_OBSERVED',provesNoEffect:false,
+      queryRef:'/api'+url+'?prId='+pr}}:g)
+  http.post.mockRejectedValueOnce(cause==='网络中断'?new Error(cause):{response:{status:503,data:{code:cause}}})
+    .mockResolvedValueOnce(g)
+  const p=open()
+  await flushPromises()
+  await p.get('[data-test="group-resume"]').trigger('click')
+  await flushPromises()
+  p.unmount()
+  const q=open()
+  await flushPromises()
+  expect(http.post).toHaveBeenCalledTimes(1)
+  expect(q.text()).toContain(http.post.mock.calls[0]![1].commandId)
+  await q.get('[data-test="group-retry"]').trigger('click')
+  await flushPromises()
+  expect(http.post.mock.calls[1]).toEqual(http.post.mock.calls[0])
+  expect(q.find('[data-test="batch-recover"]').exists()).toBe(false)
+})
+it('R2 未占用组通过原版本结束，另一组仍可办',async()=>{
+  const g=result.groups[0]!
+  http.get.mockImplementation(async(url:string)=>url.endsWith('/conversion-batches')?listed(result):g)
+  const p=open()
+  usePermissionStore().applyCurrent([...actions,'pur-po:command.fence'])
+  await flushPromises()
+  http.post.mockResolvedValueOnce({...g,state:'REJECTED_NO_EFFECT',errorCode:'CANCELLED_NO_EFFECT'})
+  await p.get('[data-test="group-end"]').trigger('click')
+  await flushPromises()
+  expect(http.post.mock.calls[0]![0]).toContain(g.groupId+'/end-unclaimed')
+  expect(http.post.mock.calls[0]![1]).toMatchObject({operation:'END_UNCLAIMED',expectedGroupRowVersion:g.rowVersion})
+  expect(p.findAll('[data-test="group-resume"]')).toHaveLength(1)
+  expect(p.text()).toContain('已确认本组未建单')
+})
+it('R2 同组改版后不重发旧稿，二次核对未登记才结束本机记录',async()=>{
+  const g=result.groups[0]!
+  let current=g
+  http.get.mockImplementation(async(url:string)=>url.endsWith('/conversion-batches')?listed(result):
+    url.includes('/commands/')?{kind:'COMMAND',result:{commandId:url.split('/').at(-1),outcome:'NOT_OBSERVED',
+      provesNoEffect:false,queryRef:'/api'+url+'?prId='+pr}}:current)
+  http.post.mockRejectedValueOnce(new Error('失答'))
+  const p=open()
+  await flushPromises()
+  await p.get('[data-test="group-resume"]').trigger('click')
+  await flushPromises()
+  current={...g,rowVersion:result.groups[1]!.rowVersion}
+  await p.get('[data-test="group-retry"]').trigger('click')
+  await flushPromises()
+  expect(http.post).toHaveBeenCalledTimes(1)
+  await p.get('[data-test="batch-recover"]').trigger('click')
+  await flushPromises()
+  await p.get('[data-test="batch-end"]').trigger('click')
+  await flushPromises()
+  expect(p.find('[data-test="batch-recover"]').exists()).toBe(false)
+  expect(http.post).toHaveBeenCalledTimes(1)
+})
+it('R2 续办在途重挂、同号多次、撤权与重登不能套用旧结果',async()=>{
+  const g=result.groups[0]!
+  let finish!:(group:typeof g)=>void
+  http.get.mockImplementation(async(url:string)=>url.endsWith('/conversion-batches')?listed(result):
+    url.includes('/commands/')?{kind:'COMMAND',result:{commandId:url.split('/').at(-1),outcome:'NOT_OBSERVED',
+      provesNoEffect:false,queryRef:'/api'+url+'?prId='+pr}}:g)
+  http.post.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
+    .mockRejectedValueOnce({response:{status:503,data:{code:'TECHNICAL_RETRY'}}})
+    .mockRejectedValueOnce({response:{status:404,data:{code:'NOT_FOUND'}}})
+  const p=open()
+  await flushPromises()
+  await p.get('[data-test="group-resume"]').trigger('click')
+  await flushPromises()
+  const id=http.post.mock.calls[0]![1].commandId
+  expect(p.text()).toContain(id)
+  p.unmount()
+  const q=open()
+  await flushPromises()
+  expect(http.post).toHaveBeenCalledTimes(1)
+  for(let i=0;i<2;i++){
+    await q.get('[data-test="group-retry"]').trigger('click')
+    await flushPromises()
+    expect(http.post.mock.calls[i+1]).toEqual(http.post.mock.calls[0])
+    expect(q.text()).toContain(id)
+  }
+  usePermissionStore().applyCurrent(actions.filter(a=>a!=='pur-pr:convert.recover'))
+  await flushPromises()
+  expect(q.find('[data-test="group-retry"]').exists()).toBe(false)
+  http.get.mockResolvedValue({prId:pr,batches:[]})
+  newEpoch()
+  window.dispatchEvent(new Event(AUTH_EVENT))
+  finish(g)
+  await flushPromises()
+  expect(q.text()).not.toContain(id)
+  expect(q.text()).not.toContain(g.groupId)
+  expect(http.post).toHaveBeenCalledTimes(3)
+})
+it('R2 可见组按申请逐字段核对，禁止同组重复或两侧同缺',()=>{
+  const page=listed(result)
+  expect(validVisible(page,pr.toUpperCase(),site)).toBe(true)
+  expect(validVisible(page,crypto.randomUUID(),site)).toBe(false)
+  for(const key of ['batchId','businessRevision','createdAt','groups']){
+    const changed=structuredClone(page)
+    Reflect.deleteProperty(changed.batches[0]!,key)
+    expect(validVisible(changed,pr,site)).toBe(false)
+  }
+  const changed=structuredClone(page)
+  changed.batches[0]!.groups.push(changed.batches[0]!.groups[0]!)
+  expect(validVisible(changed,pr,site)).toBe(false)
+  const both=structuredClone(result.groups[0]!)
+  Reflect.deleteProperty(both,'rowVersion')
+  expect(validGroup(both,site,both)).toBe(false)
+  expect(validGroup(both,site,result.groups[0])).toBe(false)
+})
+it('R2 份额冲突指出命中的可见批次，不把无关批次当成占用者',async()=>{
+  const p=open()
+  await flushPromises()
+  const unrelated=crypto.randomUUID()
+  const known=listed(result).batches[0]!
+  http.get.mockImplementation(async(url:string)=>url.endsWith('/conversion-batches')?
+    {prId:pr,batches:[{...known,groups:[result.groups[0]]},{...known,batchId:unrelated,groups:[result.groups[1]]}]}:
+    {prId:pr,rowVersion:start.expectedRowVersion,documentState:'APPROVED',approval:'APPLIED',businessRevision:view.businessRevision})
+  await p.setProps({preview:{...view,groups:[view.groups[0]!]}})
+  http.post.mockRejectedValueOnce({response:{status:409,data:{code:'SOURCE_BUDGET_EXCEEDED'}}})
+  await p.get('[data-test="conversion-start"]').trigger('click')
+  await flushPromises()
+  expect(p.get('[data-test="related-batches"]').text()).toContain(result.batchId)
+  expect(p.get('[data-test="related-batches"]').text()).not.toContain(unrelated)
+})
+const refusals=[
+  [400,'FIELD_INVALID',true],[404,'NOT_FOUND',false],[403,'NOT_AUTHORIZED',false],
+  [409,'INTENT_PAYLOAD_CONFLICT',false],[409,'SOURCE_VERSION_CONFLICT',true],
+  [409,'GROUP_EFFECT_NOT_EXCLUDED',true],[412,'VERSION_CHANGED',true],
+  [422,'PO_AUTHORIZATION_NOT_CURRENT',true],[503,'TECHNICAL_RETRY',false],
+  [503,'OPERATIONS_OUTCOME_UNKNOWN',false],[503,'OWNER_PARTICIPANT_UNPROVEN',false],
+] as const
+for(const afterLoss of [false,true]) it.each(refusals)('R2 原编号去留 '+(afterLoss?'曾经失答':'首次发送')+' %i %s',
+  async(status,code,definite)=>{
+    const g=result.groups[0]!
+    http.get.mockImplementation(async(url:string)=>url.endsWith('/conversion-batches')?listed(result):
+      url.includes('/commands/')?{kind:'COMMAND',result:{commandId:url.split('/').at(-1),outcome:'NOT_OBSERVED',
+        provesNoEffect:false,queryRef:'/api'+url+'?prId='+pr}}:g)
+    if(afterLoss) http.post.mockRejectedValueOnce(new Error('模拟中断'))
+    http.post.mockRejectedValueOnce({response:{status,data:{code}}})
+    const p=open()
+    await flushPromises()
+    await p.get('[data-test="group-resume"]').trigger('click')
+    await flushPromises()
+    if(afterLoss){
+      await p.get('[data-test="group-retry"]').trigger('click')
+      await flushPromises()
+      expect(http.post.mock.calls[1]).toEqual(http.post.mock.calls[0])
+    }
+    expect(http.post).toHaveBeenCalledTimes(afterLoss?2:1)
+    expect(p.find('[data-test="batch-recover"]').exists()).toBe(afterLoss || !definite)
+    expect(p.get('[role="status"]').text().length).toBeGreaterThan(0)
+  })
 it('服务端已绑定、部分成功和成功样本逐组匹配原凭据，不能缺失执行标识或换单',()=>{
   const p=direct.preview,site=p.groups[0]!.siteKey
   for(const batch of [direct.batch,direct.partial,direct.pending,direct.complete]){

@@ -61,7 +61,7 @@ public sealed partial class PurchaseRequestSourceOwner
 
     // 批准流锁在来源锁之前。只读查询使用同一份串行化快照，绝不在已持有申请头时回取流锁。
     private async Task<ConversionSource> ConversionSources(Access a,Frame f,Guid[] grants,bool hold,CancellationToken ct,
-        IReadOnlyDictionary<Guid,Guid>? protectedBy=null)
+        IReadOnlyDictionary<Guid,Guid>? protectedBy=null,bool releasing=false)
     {
         var h=f.Head;
         var pr=f.Pr;
@@ -115,7 +115,7 @@ public sealed partial class PurchaseRequestSourceOwner
             OriginalQuantity(leaf,leaf.Row.Quantity);
             leaves.Add(grant,new(leaf,lines[leaf.Row.Line!.Value]));
         }
-        await VerifyClaimSources(a,f.Grant,h,pr,grants,ct,protectedBy);
+        await VerifyClaimSources(a,f.Grant,h,pr,grants,ct,protectedBy,releasing);
         var ledger=Digest(Canonical(Element(new { pr,revision=Sequence(h.Revision),submission,receiptId,
             grants=leaves.Values.Select(x=>x.Leaf),edges=book.Edges })));
         var auth=Canonical(Element(new { tenantId=Tenant,a.Environment,a.Actor.UserId,pr,h.Legal,h.Site,

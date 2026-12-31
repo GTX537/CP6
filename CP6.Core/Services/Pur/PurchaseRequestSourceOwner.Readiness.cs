@@ -81,7 +81,8 @@ public sealed partial class PurchaseRequestSourceOwner
     private sealed record PlanOrigin(Guid Root,string Source,string RootKey,string Generation,byte[]? Body);
 
     // 只核本版仍在使用的计划根。拆合通过原根回找真实的计划建单，不以新申请号伪造计划接入。
-    private async Task<PlanReview?> CheckPlanRegistry(Access access, Grant grant, Guid pr, CancellationToken ct,Guid[]? onlyGrants=null)
+    private async Task<PlanReview?> CheckPlanRegistry(Access access, Grant grant, Guid pr, CancellationToken ct,Guid[]? onlyGrants=null,
+        bool releasing=false)
     {
         var origins=await db.Database.SqlQuery<PlanOrigin>($"""
             SELECT DISTINCT r.root_id AS "Root",r.source_ref::text AS "Source",r.root_key AS "RootKey",
@@ -105,7 +106,7 @@ public sealed partial class PurchaseRequestSourceOwner
             if (request.SourceAllocationRef!=ReadRef(row.Source) || request.SourceAllocationRootKey!=row.RootKey ||
                 request.AllocationGeneration!=row.Generation || !originals.TryAdd(request.SourceAllocationRef,request))
                 return new(originals,"SOURCE_VERSION_CHANGED");
-            try { ValidateRegistry(await Registry(access,grant,request.SourceAllocationRef,ct),request); }
+            try { ValidateRegistry(await Registry(access,grant,request.SourceAllocationRef,ct,releasing),request); }
             catch (OrderPriceCorrectionException e) when (e.Message=="OWNER_PROTOCOL_NOT_READY") { return new(originals,"SOURCE_UNREGISTERED"); }
             catch (OrderPriceCorrectionException e) when (e.Message=="OWNER_CONTEXT_CHANGED") { return new(originals,"SOURCE_VERSION_CHANGED"); }
         }

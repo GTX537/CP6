@@ -26,15 +26,17 @@ public sealed partial class PurchaseOrderCommercialOwner
         var row=await ReadPreparation(a,preparation,ct);
         await Lock("creation",creation,ct);
         if(await Headers().AnyAsync(h=>h.CreationKey==creation,ct)) return null;
-        Require(row.Creator==actor && row.State=="VALIDATED" && row.CreationKey==creation && row.SnapshotHash==manifest
+        Require(row.State=="VALIDATED" && row.CreationKey==creation && row.SnapshotHash==manifest
             && row.Generation==2 && row.Bundle!=null,"GROUP_IDENTITY_CONFLICT",409);
         var site=a.At(row.Site);
         var owners=new[]{"PR_DIRECT_REVOKE","PO_DIRECT_REVOKE"};
-        if(await db.Database.SqlQuery<int>($"""
+        var signed=await db.Database.SqlQuery<int>($"""
             SELECT count(DISTINCT kind)::int AS "Value" FROM cp6_po_v1.evidence
             WHERE tenant_id={Tenant} AND legal={site.Legal} AND site={site.SiteKey} AND mode={site.Mode}
               AND kind=ANY({owners}) AND source_key={key} AND cp6_pur_gr_v1.committed_tuple(xmin)
-            """).SingleAsync(ct)!=owners.Length) return null;
+            """).SingleAsync(ct);
+        if(signed==0) return null;
+        Require(signed==owners.Length,"PO_REVOKE_UNPROVEN",409);
         Require(a.Can("creation.revoke") && a.CanWrite("Source") && a.CanWrite("Commercial"),"PO_REVOKE_UNPROVEN",409);
         await RequireWriteCatalog(db,ct);
         var draft=Parse<PreparationInput>(row.Body);
@@ -80,7 +82,7 @@ public sealed partial class PurchaseOrderCommercialOwner
         var execution=Parse<JsonElement>(stop.Execution);
         var fence=execution.GetProperty("fence");
         var row=await ReadPreparation(a,fence.GetProperty("preparationId").GetGuid(),ct);
-        if(row.Creator!=a.Actor.UserId || row.CreationKey!=creation || row.SnapshotHash!=stop.Hash) throw Missing();
+        if(row.CreationKey!=creation || row.SnapshotHash!=stop.Hash) throw Missing();
         foreach(var reference in fence.GetProperty("evidence").Deserialize<RfqRef[]>(RfqCommercialWire.Json)!)
             await ReadEvidence(a,a.At(row.Site),reference,false,ct);
         return execution;

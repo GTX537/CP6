@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using static CP6.Core.Services.Pur.PrIntakeWire;
 
 namespace CP6.Core.Services.Pur;
@@ -11,6 +12,18 @@ public sealed partial class PurchaseRequestSourceOwner
 
     // 投递方只提供事件号和原字节。按本机已提交的出站定位组，沿当前经办人读门取回命令，和主动查回共用一笔收件。
     internal async Task<JsonElement> ReceiveDirectExecution(PurchaseOrderCommercialOwner po,Guid eventId,byte[] body,CancellationToken ct)
+    {
+        try { return await ReceiveOriginalExecution(po,eventId,body,ct); }
+        catch(CP6.Core.Services.Erp.OrderPriceCorrectionException e) when(e.Message=="TECHNICAL_RETRY" &&
+            e.InnerException is PostgresException {SqlState:"40001"})
+        {
+            // 续办登记与收件均可能推进认证根。只在数据库明确中止后重读整个原事件，未知提交仍交原键恢复。
+            ct.ThrowIfCancellationRequested();
+            return await ReceiveOriginalExecution(po,eventId,body,ct);
+        }
+    }
+
+    private async Task<JsonElement> ReceiveOriginalExecution(PurchaseOrderCommercialOwner po,Guid eventId,byte[] body,CancellationToken ct)
     {
         Need(po.ParticipatesIn(db,this),"OWNER_PARTICIPANT_UNPROVEN",503);
         var u=await Run(null,false,async(a,t)=>
@@ -72,7 +85,7 @@ public sealed partial class PurchaseRequestSourceOwner
             JOIN cp6_po_v1.portions p ON p.tenant_id=s.tenant_id AND p.po_id=s.po_id AND p.revision_id=s.revision_id AND p.schedule_id=s.id
             JOIN cp6_main_owner_v1.pr_outbox x ON x.tenant_id=p.tenant_id AND x.event_id=p.effect_id AND x.pr_id={u.Batch.Pr}
             WHERE o.tenant_id={Tenant} AND o.id={po} AND o.creation_key={h.Creation} AND o.source_kind='AUTHORIZED_PURCHASE'
-              AND c.key={command} AND c.actor={a.Actor.UserId} AND c.preparation_id={h.Preparation} AND c.response={raw}
+              AND c.key={command} AND c.actor={h.Sender??u.Batch.Actor} AND c.preparation_id={h.Preparation} AND c.response={raw}
               AND e.kind='PO_CREATED' AND e.ordinal=1 AND l.qty=p.qty AND l.uom=p.uom
               AND cp6_pur_gr_v1.committed_tuple(o.xmin) AND cp6_pur_gr_v1.committed_tuple(c.xmin)
               AND cp6_pur_gr_v1.committed_tuple(e.xmin) AND cp6_pur_gr_v1.committed_tuple(p.xmin)

@@ -30,7 +30,7 @@ public sealed partial class PurchaseRequestSourceOwner
 
     // 只按授权主体读采购单原件。先取同一原件的现行代次，再匹配精确版本，不能从旧代次兜底。
     private async Task<IssuedChoice[]> ChoicesFor(Access a,Frame f,Guid[]? ids,Guid? line,Guid? grant,CancellationToken ct,
-        string? search=null)
+        string? search=null,Guid? originalBuyer=null)
     {
         var keys=ids?.Select(x=>x.ToString("D")).ToArray();
         var filter=search?.Trim()??"";
@@ -49,7 +49,7 @@ public sealed partial class PurchaseRequestSourceOwner
                 AND cp6_pur_gr_v1.committed_tuple(e.xmin) AND cp6_pur_gr_v1.committed_tuple(r.xmin)
               ORDER BY e.source_key,e.generation DESC)
             SELECT 'PR_COMMERCIAL_SELECTION' AS "Kind",source_key AS "Id",version AS "Version",body AS "Body",valid_until AS "Until"
-            FROM latest WHERE doc->>'prId'={f.Pr.ToString("D")} AND doc->>'subject'={a.Actor.UserId.ToString("D")}
+            FROM latest WHERE doc->>'prId'={f.Pr.ToString("D")} AND doc->>'subject'={(originalBuyer??a.Actor.UserId).ToString("D")}
               AND (CAST({line} AS uuid) IS NULL OR doc->>'prLineId'=CAST({line} AS text))
               AND (CAST({grant} AS uuid) IS NULL OR doc->'grantRef'->>'id'=CAST({grant} AS text))
               AND (strpos(lower(doc->>'supplierKey'),lower({filter}))>0 OR
@@ -63,7 +63,7 @@ public sealed partial class PurchaseRequestSourceOwner
             try
             {
                 var doc=ReadCommercial<SelectionDocument>(r.Body);
-                Need(MatchesDocument(a,f,r,doc),"NOT_FOUND",404);
+                Need(MatchesDocument(a,f,r,doc,originalBuyer),"NOT_FOUND",404);
                 Key(doc.BasisRef.Id);
                 foreach(var proof in doc.Proofs) Key(proof.Id);
                 a.RequireUntil(r.Until!.Value);
@@ -81,8 +81,8 @@ public sealed partial class PurchaseRequestSourceOwner
     private static bool BadCandidate(OrderPriceCorrectionException e) =>
         e.Status==404 || e.Message is "COMMERCIAL_ORIGINAL_UNAVAILABLE" or "FIELD_INVALID";
 
-    private bool MatchesDocument(Access a,Frame f,EvidenceRecord r,SelectionDocument doc) =>
-        doc.TenantId==Tenant && doc.Subject==a.Actor.UserId && doc.EnvironmentId==a.Environment &&
+    private bool MatchesDocument(Access a,Frame f,EvidenceRecord r,SelectionDocument doc,Guid? originalBuyer=null) =>
+        doc.TenantId==Tenant && doc.Subject==(originalBuyer??a.Actor.UserId) && doc.EnvironmentId==a.Environment &&
         doc.LegalEntityKey==f.Head.Legal && doc.SiteKey==f.Head.Site && doc.PrId==f.Pr &&
         doc.SelectionRef==new PrNativeRef(SelectionOwner,r.Id,r.Version) && Id(r.Id)!=Guid.Empty &&
         doc.BasisRef.Owner is "RFQ_QUOTE" or "PRICE_VERSION" or "AUTHORIZED_EXCEPTION" &&

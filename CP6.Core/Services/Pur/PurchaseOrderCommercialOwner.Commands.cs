@@ -278,6 +278,12 @@ public sealed partial class PurchaseOrderCommercialOwner
         if (!a.Can(action)) throw Missing();
         var site = order is { } po ? (await ReadOrder(a, po, t)).SiteKey :
             preparation is { } draft ? (await ReadPreparation(a, draft, t)).Site : null;
+        return await StoreLocalFence(a,original,key,request,fence,site,order,preparation,t);
+    }, ct);
+
+    private async Task<RfqReply> StoreLocalFence(Access a,Guid original,Guid key,byte[] request,FenceInput fence,
+        string? site,Guid? order,Guid? preparation,CancellationToken t)
+    {
         var body = Canonical(new
         {
             commandId = original,
@@ -292,5 +298,5 @@ public sealed partial class PurchaseOrderCommercialOwner
         });
         await Store(a, key, request, site, null, order, 200, body, [], original, fence.OriginalRequestHash, t, preparation: preparation);
         return new RfqReply(200, body);
-    }, ct);
+    }
 }

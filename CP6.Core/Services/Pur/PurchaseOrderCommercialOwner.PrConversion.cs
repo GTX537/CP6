@@ -18,7 +18,7 @@ public sealed partial class PurchaseOrderCommercialOwner
         var a=await AccessNow(ct,true);
         if(a.Actor.UserId!=actor || !a.Can("command.read") || !a.Can("create.execute")) throw Missing();
         var row=await ReadPreparation(a,id,ct);
-        Require(row.Creator==actor && row.State=="VALIDATED" && row.Generation==2 && row.Bundle!=null &&
+        Require(row.State=="VALIDATED" && row.Generation==2 && row.Bundle!=null &&
             row.Body.AsSpan().SequenceEqual(draft) && row.CreationKey==creation && Version(row.VersionId)==expectedVersion &&
             row.SnapshotHash==snapshot,"GROUP_IDENTITY_CONFLICT",409);
         var site=a.At(row.Site);

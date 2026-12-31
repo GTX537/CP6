@@ -104,17 +104,26 @@ public sealed class PrSourceController : ControllerBase
         Reply(()=>Owner.StartConversion(prId,Request.Headers["Idempotency-Key"].ToString(),body,
             HttpContext.RequestServices.GetService<PurchaseOrderCommercialOwner>(),ct),hideUnreadable:true,batch:true);
 
+    [HttpGet("/api/pur/pr/v1/requests/{prId:guid}/conversion-batches")]
+    public Task<IActionResult> ConversionBatches(Guid prId,CancellationToken ct) =>
+        Reply(()=>Owner.ConversionBatches(prId,HttpContext.RequestServices.GetService<PurchaseOrderCommercialOwner>(),ct),hideUnreadable:true);
+
     [HttpGet("/api/pur/pr/v1/conversion-batches/{batchId:guid}")]
     public Task<IActionResult> ConversionBatch(Guid batchId,CancellationToken ct) =>
-        Reply(()=>Owner.ConversionBatch(batchId,ct),hideUnreadable:true);
+        Reply(()=>Owner.ConversionBatch(batchId,HttpContext.RequestServices.GetService<PurchaseOrderCommercialOwner>(),ct),hideUnreadable:true);
 
     [HttpGet("/api/pur/pr/v1/conversion-groups/{groupId:guid}")]
     public Task<IActionResult> ConversionGroup(Guid groupId,CancellationToken ct) =>
-        Reply(()=>Owner.ConversionGroup(groupId,ct),hideUnreadable:true);
+        Reply(()=>Owner.ConversionGroup(groupId,HttpContext.RequestServices.GetService<PurchaseOrderCommercialOwner>(),ct),hideUnreadable:true);
 
     [HttpPost("/api/pur/pr/v1/conversion-groups/{groupId:guid}/resume")]
     public Task<IActionResult> ResumeConversion(Guid groupId,[FromBody] JsonElement body,CancellationToken ct) =>
         Reply(()=>Owner.ResumeConversion(groupId,Request.Headers["Idempotency-Key"].ToString(),body,
+            HttpContext.RequestServices.GetService<PurchaseOrderCommercialOwner>(),ct),hideUnreadable:true);
+
+    [HttpPost("/api/pur/pr/v1/conversion-groups/{groupId:guid}/end-unclaimed")]
+    public Task<IActionResult> EndConversion(Guid groupId,[FromBody] JsonElement body,CancellationToken ct) =>
+        Reply(()=>Owner.EndConversion(groupId,Request.Headers["Idempotency-Key"].ToString(),body,
             HttpContext.RequestServices.GetService<PurchaseOrderCommercialOwner>(),ct),hideUnreadable:true);
 
     [HttpPost("/api/pur/pr/v1/requests/{prId:guid}/withdraw")]

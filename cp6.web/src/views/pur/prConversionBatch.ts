@@ -1,4 +1,4 @@
-import type { ConversionBatch, ConversionGroup, ConversionOriginal, ConversionPreview, ConversionResume, ConversionStart } from '@/api/pur/prConversion'
+import type { ConversionBatch, ConversionGroup, ConversionOriginal, ConversionPreview, ConversionResume, ConversionStart, VisibleConversions } from '@/api/pur/prConversion'
 import type { SourceRef } from '@/api/pur/prSources'
 import { same, uuid } from './prRevision'
 import { validGrant } from './prConversion'
@@ -19,6 +19,7 @@ export const states:Record<string,string>={DRAFT:'待办理',REGISTERING:'登记
 export function validCommand(body:StoredCommand['body'],resume:boolean){
   if(!has(body,['commandId','schema']) || !uuid(body.commandId) || body.schema!=='pur.pr/1.0') return false
   if(resume) return 'expectedGroupRowVersion' in body && has(body,['expectedGroupRowVersion','expectedGroupState','reason'])
+    && (!Object.hasOwn(body,'operation') || body.operation==='END_UNCLAIMED')
     && version(body.expectedGroupRowVersion) && text(body.reason) && Object.hasOwn(states,body.expectedGroupState)
   return 'previewToken' in body && has(body,['previewToken','expectedRowVersion','intentDigest']) &&
     !!uuid(body.previewToken) && version(body.expectedRowVersion) && digest(body.intentDigest)
@@ -86,6 +87,7 @@ export function validGroup(g:ConversionGroup,site:string,previous?:ConversionGro
     || previous.identityBindingState==='BOUND' && !same(previous.frozen.value,f)
     || previous.state==='SUCCEEDED' && (g.state!=='SUCCEEDED' || uuid(g.poId)!==uuid(previous.poId)
       || g.poNo!==previous.poNo || !same(g.poLines,previous.poLines))
+    || previous.state==='REJECTED_NO_EFFECT' && g.state!==previous.state
     || previous.creationKey!==null && uuid(g.creationKey)!==uuid(previous.creationKey)
     || previous.preparationId!==null && uuid(g.preparationId)!==uuid(previous.preparationId)
     || !previous.transportSteps.every((s,i)=>uuid(s.transportCommandKey)===uuid(g.transportSteps[i]?.transportCommandKey)))) return false
@@ -103,6 +105,22 @@ export function validGroup(g:ConversionGroup,site:string,previous?:ConversionGro
     && g.poLines.value.every(l=>has(l,['poId','poNo','poLineId','grantRef','executionEffectId','commercialPayloadHash','sourceUom','quantity'])
       && uuid(l.poId)===uuid(g.poId) && l.poNo===g.poNo && !!uuid(l.poLineId) && !!uuid(l.executionEffectId) && hash(l.commercialPayloadHash)
       && f.allocations.some(r=>same(r.grantRef,l.grantRef) && r.quantity===l.quantity && r.uomCode===l.sourceUom))
+}
+// 只展示当前可读组，不能用可见子集推算整批是否完成。
+export function validVisible(v:VisibleConversions,pr:string,site:string){
+  if(!has(v,['prId','batches']) || !uuid(pr) || uuid(v.prId)!==uuid(pr) || !dense(v.batches)) return false
+  const batches=new Set<string>(),groups=new Set<string>()
+  return v.batches.every(b=>{
+    if(!has(b,['batchId','businessRevision','createdAt','groups']) || !uuid(b.batchId) || batches.has(uuid(b.batchId))
+      || !text(b.businessRevision) || !/^[1-9]\d*$/.test(b.businessRevision) || !date(b.createdAt)
+      || !dense(b.groups) || !b.groups.length || b.groups.length>200) return false
+    batches.add(uuid(b.batchId))
+    return b.groups.every(g=>{
+      if(!validGroup(g,site) || groups.has(uuid(g.groupId))) return false
+      groups.add(uuid(g.groupId))
+      return true
+    })
+  })
 }
 // 与服务端 SummaryState 共用同一口径，未明组不能显示成已结束的部分成功。
 function batchState(groups:ConversionGroup[]){

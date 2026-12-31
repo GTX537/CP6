@@ -85,7 +85,7 @@ public sealed partial class PurchaseRequestSourceOwner
             await ProtectLeaf(a,f.Head,f.Pr,row.Grant,row.Version,id,t,verified:true,conversion:true);
             claims.Add(row.Grant,id);
         }
-        await Advance(u,u.Head with {Claims=claims,State="CLAIMING",Error=null},t);
+        await Advance(u,u.Head with {Claims=claims,ClaimActor=a.Actor.UserId,State="CLAIMING",Error=null},t);
         return true;
     },ct);
 
@@ -104,11 +104,28 @@ public sealed partial class PurchaseRequestSourceOwner
               AND command_id={command} AND step={step} AND cp6_pur_gr_v1.committed_tuple(xmin)
             """).SingleOrDefaultAsync(ct)??throw Error("GROUP_IDENTITY_CONFLICT",409);
         var u=await Unit(a,group,ct,true);
+        RequireSender(a,u);
         var sent=u.Head.Steps[preparation==null?0:1];
         Need(sent.State=="SENT" && sent.Key==command && sent.Request!=null && sent.Request.AsSpan().SequenceEqual(raw)
             && u.Head.Preparation==preparation && u.Head.Creation==null && u.Head.Claims==null,"GROUP_IDENTITY_CONFLICT",409);
         await CurrentGroup(a,u,false,ct);
+        await HoldGroupVersion(u,ct);
         return a.Expires;
+    }
+
+    private static void RequireSender(Access a,UnitOfConversion u)
+    {
+        Need((u.Head.Sender??u.Batch.Actor)==a.Actor.UserId &&
+            (!(u.Head.Recover || u.Batch.Actor!=a.Actor.UserId) || Can(a,"convert.recover")),"NOT_FOUND",404);
+    }
+
+    private async Task HoldGroupVersion(UnitOfConversion u,CancellationToken ct)
+    {
+        var version=await db.Database.SqlQuery<long>($"""
+            SELECT version AS "Value" FROM cp6_main_owner_v1.pr_conversion_groups
+              WHERE tenant_id={Tenant} AND group_id={u.Group.Id} FOR UPDATE
+            """).SingleAsync(ct);
+        Need(version==u.Group.Version,"VERSION_CHANGED",412);
     }
 
     // 此入口只在 PO 的外层事务调用。先复核整组来源，最后锁定组版本，之后由 PO 一次消费这些原 Claim。
@@ -123,6 +140,7 @@ public sealed partial class PurchaseRequestSourceOwner
               AND command_id={command} AND step='CREATE_ORDER' AND cp6_pur_gr_v1.committed_tuple(xmin)
             """).SingleOrDefaultAsync(ct)??throw Error("GROUP_IDENTITY_CONFLICT",409);
         var u=await Unit(a,id,ct,true);
+        RequireSender(a,u);
         var h=u.Head;
         Need(h.Creation==creation && h.Preparation==preparation && h.Steps[2].Key==command &&
             h.Steps[2].State=="SENT" && h.State=="EXECUTING" && h.Bound!=null && h.Claims!=null &&
@@ -137,11 +155,7 @@ public sealed partial class PurchaseRequestSourceOwner
                 "SOURCE_VERSION_CONFLICT",409);
             sources[row.Grant]=share! with {ExpectedVersion=row.Version};
         }
-        var locked=await db.Database.SqlQuery<long>($"""
-            SELECT version AS "Value" FROM cp6_main_owner_v1.pr_conversion_groups
-              WHERE tenant_id={Tenant} AND group_id={id} FOR UPDATE
-            """).SingleAsync(ct);
-        Need(locked==u.Group.Version,"VERSION_CHANGED",412);
+        await HoldGroupVersion(u,ct);
         var auth=ReadCommercial<JsonElement>(u.Plan.Authorization);
         var source=Element(new {groupId=id,creationKey=creation,sourceType="PR",sourceId=u.Batch.Pr,
             authorizationScopeId=auth.GetProperty("unit"),submissionId=auth.GetProperty("submission"),

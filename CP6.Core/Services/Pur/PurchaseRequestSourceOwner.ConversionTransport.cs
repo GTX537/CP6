@@ -17,8 +17,8 @@ public sealed partial class PurchaseRequestSourceOwner
         Need(f.Head.Revision==u.Batch.Revision,"VERSION_CHANGED",412);
         var rows=u.Plan.Rows;
         var source=await ConversionSources(a,f,rows.Select(r=>r.Grant).ToArray(),hold,ct,u.Head.Claims);
-        Need(source.Authorization.AsSpan().SequenceEqual(u.Plan.Authorization),"PR_APPROVAL_REQUIRED",409);
-        var choices=await ChoicesFor(a,f,rows.Select(r=>Id(r.Selection.Id)).ToArray(),null,null,ct);
+        VerifyApproval(u,source);
+        var choices=await ChoicesFor(a,f,rows.Select(r=>Id(r.Selection.Id)).ToArray(),null,null,ct,originalBuyer:u.Batch.Actor);
         var byId=choices.ToDictionary(x=>x.Document.SelectionRef);
         var records=await CommercialRecords(a,f,choices,ct);
         foreach(var row in rows)
@@ -34,6 +34,17 @@ public sealed partial class PurchaseRequestSourceOwner
             a.RequireUntil(result.Until);
         }
         return f;
+    }
+
+    // 建批时保留原买方及授权快照。接手人由当前读写门、字段、范围和原件读权判定，不能替换批准或政策。
+    private static void VerifyApproval(UnitOfConversion u,ConversionSource source)
+    {
+        var saved=ReadCommercial<JsonElement>(u.Plan.Authorization);
+        var current=ReadCommercial<JsonElement>(source.Authorization);
+        Need(saved.GetProperty("userId").GetGuid()==u.Batch.Actor &&
+            new[]{"tenantId","environment","pr","legal","site","policy","submission","receiptId","unit","subject","version"}
+                .All(name=>JsonElement.DeepEquals(saved.GetProperty(name),current.GetProperty(name))),
+            "PR_APPROVAL_REQUIRED",409);
     }
 
     private static Progress ReplaceStep(Progress h,int i,Transport step)
@@ -61,12 +72,29 @@ public sealed partial class PurchaseRequestSourceOwner
         },ct);
     }
 
-    // 发送前提交原键和准确字节。失答路径只读原命令，不能把未观察到当作回滚。
-    private async Task Drive(Guid id,Po po,bool resume,CancellationToken ct)
+    private static Po.DirectCommand OriginalStep(Transport step)=>
+        new(step.Key,step.Path??throw Error("ORIGINAL_UNAVAILABLE",503),step.Request??throw Error("ORIGINAL_UNAVAILABLE",503));
+
+    // 只在命令锁内核对原文和可能的创建效果。未登记不释放占用，重入仍经过原命令锁和参加者最终门。
+    private Task<RfqReply?> ObserveStep(UnitOfConversion before,int index,Po po,CancellationToken ct)=>
+        Run<RfqReply?>(null,false,async(a,t)=>
+        {
+            var u=await Unit(a,before.Group.Id,t,true,true);
+            Need(u.Group.Version==before.Group.Version,"VERSION_CHANGED",412);
+            var observation=await po.ObserveDirect(db.Database.CurrentTransaction!.GetDbTransaction(),a.Actor.UserId,
+                OriginalStep(u.Head.Steps[index]),u.Head.Preparation,u.Head.Creation,u.Plan.PreparationBody,t);
+            a.RequireUntil(observation.Until);
+            return observation.Reply;
+        },ct);
+
+    // 发送前提交原键和准确字节。中途取消保留 SENT，下一次办理先核实该步。
+    private async Task Drive(Guid id,Po po,string expectedVersion,bool resume,CancellationToken ct)
     {
         for(var pass=0;pass<4;pass++)
         {
             var unit=await Run(null,false,(a,t)=>Unit(a,id,t,true,resume),ct);
+            // 建批提交后其他设备已能接手。只推进本次登记或本调用上一步刚提交的版本。
+            if(RowVersion(id,unit.Group.Version)!=expectedVersion) return;
             var h=unit.Head;
             if(h.State is "SUCCEEDED" or "REJECTED_NO_EFFECT") return;
             var i=h.Preparation==null?0:h.Creation==null?1:2;
@@ -77,39 +105,44 @@ public sealed partial class PurchaseRequestSourceOwner
             var answered=false;
             try
             {
-                if(resume && i==2 && h.Claims!=null && (lookup || h.State=="BLOCKED") &&
-                    await CloseDirect(unit,po,ct)) return;
                 if(i==2 && h.Claims==null)
                 {
                     await ClaimGroup(unit,po,resume,ct);
+                    expectedVersion=RowVersion(id,version+1);
                     continue;
                 }
-                if(!lookup)
+                var reply=resume && (lookup || step.Attempt>0) ? await ObserveStep(unit,i,po,ct) : null;
+                var replay=reply!=null;
+                if(reply==null)
                 {
+                    // 查回已有订单不写认证根，也不尝试终止。只有尚未得到原件的占用才进入双证明核对。
+                    if(resume && i==2 && h.Claims!=null && await CloseDirect(unit,po,ct)) return;
                     var sending=step with {State="SENT",Attempt=step.Attempt+1,Observed=Instant(clock.GetUtcNow())};
                     await Run(null,true,async(a,t)=>
                     {
                         var u=await Unit(a,id,t,true,resume);
                         Need(u.Group.Version==version,"VERSION_CHANGED",412);
                         await CurrentGroup(a,u,true,t);
-                        await Advance(u,ReplaceStep(h,i,sending) with {State=i==0?"REGISTERING":i==1?"VALIDATING":"EXECUTING",Error=null},t);
+                        await Advance(u,ReplaceStep(h,i,sending) with {State=i==0?"REGISTERING":i==1?"VALIDATING":"EXECUTING",
+                            Error=null,Sender=a.Actor.UserId,Recover=resume},t);
                         return true;
                     },ct);
                     version++;
                     step=sending;
                     sent=true;
-                }
-                var reply=lookup?await po.Original(step.Key,ct):
-                    await po.Write(i==0?"preparation.create":i==1?"preparation.validate":"create.execute",
+                    lookup=false;
+                    reply=await po.Write(i==0?"preparation.create":i==1?"preparation.validate":"create.execute",
                         i==0?null:h.Preparation,step.Path!,step.Key,step.Request!,ct);
+                }
                 answered=true;
-                if(lookup && i==2)
+                if(replay && i==2)
                 {
                     var original=await po.CreationResult(h.Creation!.Value,ct);
                     var data=RfqCommercialWire.Parse<JsonElement>(reply.Body).GetProperty("data");
                     Need(Po.Canonical(original).AsSpan().SequenceEqual(Po.Canonical(data)),"GROUP_IDENTITY_CONFLICT",409);
                 }
-                await AcceptReply(id,version,i,reply,po,resume,ct);
+                if(!await AcceptReply(id,version,i,reply,po,resume,ct)) return;
+                expectedVersion=RowVersion(id,version+1);
             }
             catch(OrderPriceCorrectionException e)
             {

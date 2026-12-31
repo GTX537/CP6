@@ -114,12 +114,12 @@ public sealed partial class PurchaseRequestSourceOwner
             issues = Array.Empty<object>(), isExecutionPermit = false });
     }, ct);
 
-    private async Task<RegistryBody> Registry(Access a, Grant g, PrNativeRef allocation, CancellationToken ct)
+    private async Task<RegistryBody> Registry(Access a, Grant g, PrNativeRef allocation, CancellationToken ct,bool releasing=false)
     {
         var row = await db.Database.SqlQuery<RegistryRow>($"""
             SELECT registry_body AS "Cut",namespace_body AS "Namespace",valid_until AS "Until"
             FROM cp6_main_owner_v1.pr_registry_for({Tenant},CAST({Text(allocation)} AS jsonb))
-            WHERE legal={g.Legal} AND site={g.Site} AND valid_until>clock_timestamp()
+            WHERE legal={g.Legal} AND site={g.Site} AND ({releasing} OR valid_until>clock_timestamp())
             """).SingleOrDefaultAsync(ct) ?? throw Error("OWNER_PROTOCOL_NOT_READY",503);
         var cut = Parse<RegistryCut>(JsonDocument.Parse(row.Cut).RootElement);
         var nsJson = JsonDocument.Parse(row.Namespace).RootElement;
@@ -134,7 +134,7 @@ public sealed partial class PurchaseRequestSourceOwner
         foreach (var e in new[] { ns.PlanningSiteRef,ns.PlanningLegalEntityRef,ns.PlanningItemRef,ns.PlanningUomRef,cut.TechnicalBasisRef })
             Need(e.Owner.Length > 0 && e.Id.Length > 0 && e.Version.Length > 0
                 && System.Text.RegularExpressions.Regex.IsMatch(e.Digest,"^[0-9a-f]{64}\\z"),"OWNER_PROTOCOL_NOT_READY",503);
-        a.RequireUntil(row.Until);
+        if(!releasing) a.RequireUntil(row.Until);
         return new(cut,ns,row.Until);
     }
     private static void ValidateRegistry(RegistryBody r, PrPlanIntakeCommand c)

@@ -136,8 +136,8 @@ public sealed partial class PurchaseRequestSourceOwner
         { registered=await Register(true); }
         catch(OrderPriceCorrectionException e) when(e.Message=="TECHNICAL_RETRY" && e.InnerException is PostgresException {SqlState:"40001"})
         { registered=await Register(true); }
-        foreach(var id in registered.Groups) await Drive(id,po!,false,ct);
-        return await ConversionBatch(registered.Batch,ct);
+        foreach(var id in registered.Groups) await Drive(id,po!,RowVersion(id,1),false,ct);
+        return await ConversionBatch(registered.Batch,po,ct);
     }
 
     // 只读核对始终先过原件读门。仅当原预览已由别的命令消费或在数据库时点已过期，迟到的旧请求才必然不能生效。
@@ -201,6 +201,7 @@ public sealed partial class PurchaseRequestSourceOwner
         var run=await Run(null,true,async(a,t)=>
         {
             var u=await Unit(a,group,t,true,true);
+            await RequireResultRead(a,u,po,t);
             var f=await FrameFor(a,u.Batch.Pr,t);
             await LockChange(key,t);
             if(await PriorConversion(a,f,key,GroupKind,input,t) is {} prior)
@@ -211,10 +212,12 @@ public sealed partial class PurchaseRequestSourceOwner
             Need(request.ExpectedGroupState==u.Head.State && request.ExpectedGroupRowVersion==RowVersion(group,u.Group.Version),
                 "VERSION_CHANGED",412);
             Need(po!=null && po.ParticipatesIn(db,this),"OWNER_PARTICIPANT_UNPROVEN",503);
+            // 登记与版本推进互斥。读到新版后仍未登记的旧版本请求，迟到时不能再通过。
+            await HoldGroupVersion(u,t);
             await RecordConversion(a,f,key,group,GroupKind,input,Instant(clock.GetUtcNow()),t);
             return u.Head.State is not ("SUCCEEDED" or "REJECTED_NO_EFFECT");
         },ct);
-        if(run) await Drive(group,po!,true,ct);
-        return await ConversionGroup(group,ct);
+        if(run) await Drive(group,po!,request.ExpectedGroupRowVersion,true,ct);
+        return await ConversionGroup(group,po,ct);
     }
 }

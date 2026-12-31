@@ -156,7 +156,9 @@ public sealed partial class PurchaseOrderCommercialOwner
         Require(input.AuthorizedBundleRef.Owner == "PO_AUTHORIZED_BUNDLE", "PO_SOURCE_AUTHORIZATION_REQUIRED");
         var bytes = (await ReadEvidence(a, site, input.AuthorizedBundleRef, false, ct)).Body;
         var basis = Parse<PoAuthorizedBundle>(bytes);
-        if (basis.CreationKey != target || basis.Buyer != a.Actor.UserId) throw Missing();
+        var draft = Parse<PreparationInput>(preparation.Body);
+        var directPurchase = draft.Lines.Any(l=>l.SourceAuthorizationRef?.Owner=="PR_COMMERCIAL_SELECTION");
+        if (basis.CreationKey != target || basis.Buyer != (directPurchase?Id(draft.BuyerKey):a.Actor.UserId)) throw Missing();
         await Lock("creation", target, ct);
         if (await FindStop(target, ct) is { } stop)
         {
@@ -167,6 +169,8 @@ public sealed partial class PurchaseOrderCommercialOwner
         var prior = await Headers().SingleOrDefaultAsync(h => h.CreationKey == target, ct);
         if (prior != null)
         {
+            // 接手人从已登记的申请组核原运输命令，不得从通用下单入口另登记一条命令。
+            if (basis.Buyer != a.Actor.UserId) throw Missing();
             var order = await ReadOrder(a, prior.Id, ct);
             Require(order.Origin == "AUTHORIZED_PURCHASE" && order.ManifestHash == hash && hash == input.ExpectedValidatedSnapshotHash,
                 "PO_CREATION_CONTENT_CONFLICT", 409);
@@ -177,8 +181,6 @@ public sealed partial class PurchaseOrderCommercialOwner
         var sources = new Dictionary<Guid, RfqShare>();
         await CheckAuthorized(a, site, basis, true, ct, forClaim: sources);
         Require(hash == input.ExpectedValidatedSnapshotHash, "PO_CREATION_CONTENT_CONFLICT", 409);
-        var draft = Parse<PreparationInput>(preparation.Body);
-        var directPurchase = draft.Lines.Any(l=>l.SourceAuthorizationRef?.Owner=="PR_COMMERCIAL_SELECTION");
         var directTaxes = directPurchase ? await VerifyPrTaxMappings(a,site,basis,ct) : null;
         var direct = directPurchase
             ? await pr.EnlistDirectClaims(Transaction,a.Actor.UserId,key,preparation.Id,target,bytes,sources,ct) : null;

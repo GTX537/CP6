@@ -63,7 +63,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             """);
     }
 
-    private static (PrSourceController Api,Po Orders) DirectController(ConversionCase c,DirectMasters masters)
+    private static (PrSourceController Api,Po Orders) DirectController(ConversionCase c,DirectMasters masters,TimeProvider? clock=null)
     {
         var h=c.H;
         var catalog=new AuthorizationCatalogStoreV1();
@@ -79,7 +79,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var http=new OperationsHttp { HttpContext=h.Http };
         var authority=new OperationsOwnerV1(h.Db,http,_=>Task.FromResult(h.User),catalog.Capture);
         PoWorkParticipants? ports=null;
-        var po=new Po(h.Db,authority,http,null!,c.Approval.Owner,TimeProvider.System,
+        var po=new Po(h.Db,authority,http,null!,c.Approval.Owner,clock??TimeProvider.System,
             UseWorkspace(h,h.Db,masters.Protection),masters.Protection,workParticipants:()=>ports!) { Catalog=catalog.Capture };
         var gr=new GoodsReceiptProviderV1(h.Db,authority,po,null);
         var sequence=new WmsSequenceService(h.Db);
@@ -90,7 +90,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         return (new PrSourceController { ControllerContext=new(){ HttpContext=new DefaultHttpContext { RequestServices=services } } },po);
     }
 
-    private async Task<DirectCase> StartDirect(Harness h,bool together=false,Func<Task>? beforeStart=null)
+    private async Task<DirectCase> StartDirect(Harness h,bool together=false,Func<Task>? beforeStart=null,bool pending=false)
     {
         var db=h.Db;
         var physical=await PhysicalReturnSetup(h,false);
@@ -150,8 +150,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var command=Guid.NewGuid();
         api.Request.Headers["Idempotency-Key"]=command.ToString("D");
         var start=ConversionCommand(c,view,command);
-        var batch=RevisionValue(await api.StartConversion(pr,start,default),201);
-        Assert.Equal("BLOCKED",batch.GetProperty("state").GetString());
+        var batch=RevisionValue(await api.StartConversion(pr,start,default),pending?202:201);
+        Assert.Equal(pending?"PENDING":"BLOCKED",batch.GetProperty("state").GetString());
         return new(c,masters,api,orders,intent,view,start,batch);
     }
 
@@ -429,7 +429,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 GRANT EXECUTE ON FUNCTION cp6_product_identity_v1.payload(jsonb) TO {group};
                 GRANT SELECT ON public."{bp}",public."T_ProductMaster",public."Pur_PurchaseOrder",
                     cp6_number_allocation_v1.scopes,cp6_scope_authorization_v1.environment,cp6_scope_authorization_v1.fences,
-                    cp6_po_v1.group_stops TO {group};
+                    cp6_po_v1.group_stops,cp6_po_v1.rates,cp6_po_v1.tax_uses TO {group};
                 GRANT UPDATE ON cp6_scope_authorization_v1.fences TO {group};
                 GRANT SELECT,UPDATE ON public."Pub_DocSequence" TO {group};
                 GRANT SELECT,UPDATE ON cp6_currency_policy_v1.heads,cp6_currency_policy_v1.versions TO {group};
@@ -768,11 +768,15 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var batch=RevisionValue(await api.StartConversion(c.Pr,ConversionCommand(c,view,key),default),202);
         var group=batch.GetProperty("groups")[0];
         ExpectDirect(group,"UNKNOWN");
-        var absent=await ContinueDirect(api,group);
-        ExpectDirect(absent,"UNKNOWN");
-        var step=absent.GetProperty("transportSteps")[0];
+        var step=group.GetProperty("transportSteps")[0];
         var po=api.HttpContext.RequestServices.GetRequiredService<Po>();
         var command=step.GetProperty("transportCommandKey").GetGuid();
+        var missing=await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>po.Original(command,default));
+        Assert.Equal("PO_NOT_FOUND",missing.Message);
+        // 只读未命中仍要保留原组。显式续办现在可以核实后沿原号重入，故先由有权者封闭原步骤。
+        var absent=RevisionValue(await api.ConversionGroup(group.GetProperty("groupId").GetGuid(),default));
+        ExpectDirect(absent,"UNKNOWN");
+        Assert.Equal(1,await ActiveConversions(h));
         var fence=await po.Fence(command,Guid.NewGuid(),Po.Canonical(new {originalMethod="POST",
             originalPath="/api/pur/po/v1/preparations",originalRequestHash=step.GetProperty("requestHash")}),default);
         Assert.Equal("CANCELLED_NO_EFFECT",RfqCommercialWire.Parse<JsonElement>(fence.Body).GetProperty("outcome").GetString());

@@ -6,23 +6,31 @@
         @click="start">{{ t('确认转采购单') }}</button>
     </div>
     <h4>{{ t('采购转单记录') }}</h4>
+    <button data-test="batch-list" :disabled="busy" @click="listAgain">{{ t('查看本申请可见的转单组') }}</button>
+    <p v-if="listIssue" role="status">{{ t(listIssue) }}</p>
     <p v-for="p in pending" :key="p.body.commandId">
       {{ t('待核对原命令') }} · {{ p.body.commandId }}
       <button :disabled="busy" data-test="batch-recover" @click="recover(p.body.commandId)">{{ t('只查原结果') }}</button>
+      <button v-if="p.group && canRecover && (!ending(p) || canEnd)" :disabled="busy" data-test="group-retry"
+        @click="retryGroup(p)">{{ t(ending(p)?'核对原号并重试结束':'核对原号并重试续办') }}</button>
       <button v-if="endable===p.body.commandId" :disabled="busy" data-test="batch-end" @click="end(p)">{{ t('再次核对后结束本机记录') }}</button>
       <button v-if="p.rolledBack && canExecute && !p.group && preview && 'previewToken' in p.body && p.body.previewToken===preview.previewToken"
         :disabled="busy" data-test="batch-retry" @click="submit(p,preview)">{{ t('已回滚，按原号重试') }}</button>
     </p>
     <form @submit.prevent="recover(originalId)">
       <label>{{ t('原命令编号') }} <input data-test="conversion-original-id" v-model.trim="originalId" @input="editOriginal" /></label>
-      <button data-test="conversion-original" :disabled="busy || !uuid(originalId)">{{ t('按原号查询') }}</button>
+      <button data-test="conversion-original" :disabled="busy || !uuid(originalId)" @click.prevent="recover(originalId)">{{ t('按原号查询') }}</button>
     </form>
     <p v-if="notice" role="status">{{ t(notice) }}</p>
+    <p v-if="related.length" data-test="related-batches">
+      {{ t('与所选份额对应的可见批次') }} · {{ related.join('、') }}
+    </p>
     <template v-if="batch">
       <p>{{ t('批次') }} {{ batch.batchId }} · {{ t(states[batch.state]!) }} · {{ t('第') }} {{ batch.businessRevision }} {{ t('版') }}</p>
       <button data-test="batch-refresh" :disabled="busy" @click="refresh">{{ t('刷新批次') }}</button>
     </template>
     <article v-for="g in groups" :key="g.groupId" class="group">
+      <p v-if="!batch && !single">{{ t('批次') }} {{ batchOf(g) }}</p>
       <h5>{{ g.frozen.kind==='VALUE'?g.frozen.value.supplierKey:'' }} · {{ t(states[g.state]!) }}</h5>
       <p>{{ t('组编号') }} {{ g.groupId }} · {{ t(g.identityBindingState==='BOUND'?'已绑定':'尚未绑定') }}</p>
       <p v-if="g.preparationId">{{ t('准备单') }} {{ g.preparationId }}</p>
@@ -50,8 +58,14 @@
         <p v-if="summary?.id===g.poId">{{ summary.supplier }} · {{ summary.currency }} · {{ t('订单状态') }} {{ summary.state }}</p>
       </template>
       <button data-test="group-read" :disabled="busy" @click="readGroup(g)">{{ t('查原组') }}</button>
-      <button v-if="canRecover && !['SUCCEEDED','REJECTED_NO_EFFECT'].includes(g.state)" :disabled="busy || pending.some(p=>p.group===g.groupId)"
+      <button v-if="canRecover && !['SUCCEEDED','REJECTED_NO_EFFECT'].includes(g.state)" :disabled="busy || pending.some(p=>p.group===uuid(g.groupId))"
         data-test="group-resume" @click="resume(g)">{{ t(g.state==='UNKNOWN'?'按原步骤核对':'继续办理本组') }}</button>
+      <p v-else-if="!['SUCCEEDED','REJECTED_NO_EFFECT'].includes(g.state)">{{ t('请有转单执行、恢复和采购单办理权限的采购负责人接手。') }}</p>
+      <template v-if="unclaimed(g)">
+        <button v-if="canEnd" data-test="group-end" :disabled="busy || pending.some(p=>p.group===uuid(g.groupId))"
+          @click="resume(g,true)">{{ t('结束未占用组并封闭原命令') }}</button>
+        <p v-else>{{ t('如需结束本组，请联系有转单续办和采购命令封闭权的采购负责人。') }}</p>
+      </template>
     </article>
   </section>
 </template>
@@ -61,11 +75,11 @@ import {computed,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {useI18n} from 'vue-i18n'
 import {usePermissionStore} from '@/stores/permission'
 import {AUTH_EVENT,identityStamp,PR_BATCH_RECOVERY_PREFIX as prefix} from '@/auth/identity'
-import {prConversion as api,type ConversionBatch,type ConversionGroup,type ConversionPreview} from '@/api/pur/prConversion'
+import {prConversion as api,type ConversionBatch,type ConversionGroup,type ConversionPreview,type VisibleConversions} from '@/api/pur/prConversion'
 import {commercialOrders,type PoCommercialView} from '@/api/pur/commercialOrders'
 import {messages} from './prMovementReasons'
 import {uuid,same} from './prRevision'
-import {states,validBatch,validGroup,validCommand,originalMatches,type StoredCommand} from './prConversionBatch'
+import {states,validBatch,validGroup,validCommand,validVisible,originalMatches,type StoredCommand} from './prConversionBatch'
 
 const props=defineProps<{prId:string;site:string;revision:string;rowVersion:string;preview?:ConversionPreview}>()
 const emit=defineEmits<{consumed:[]}>()
@@ -76,8 +90,14 @@ const readable=computed(()=>perm.loaded && ['pur-pr:query','pur-pr:source.read',
 const canExecute=computed(()=>readable.value && ['pur-pr:convert.execute','pur-po:command.read','pur-po:create.prepare',
   'pur-po:create.execute'].every(x=>perm.has(x)))
 const canRecover=computed(()=>canExecute.value && perm.has('pur-pr:convert.recover'))
+const canEnd=computed(()=>canRecover.value && perm.has('pur-po:command.fence'))
 const batch=ref<ConversionBatch>(),single=ref<ConversionGroup>(),summary=ref<PoCommercialView>()
-const groups=computed(()=>single.value?[single.value]:batch.value?.groups??[])
+const visible=ref<VisibleConversions['batches']>([]),listIssue=ref('')
+const groups=computed(()=>single.value?[single.value]:batch.value?.groups??visible.value.flatMap(b=>b.groups))
+const batchOf=(g:ConversionGroup)=>visible.value.find(b=>b.groups.some(x=>uuid(x.groupId)===uuid(g.groupId)))?.batchId
+const unclaimed=(g:ConversionGroup)=>g.claimBundleRef.kind==='EMPTY' && !g.poId &&
+  !['SUCCEEDED','REJECTED_NO_EFFECT'].includes(g.state) && g.transportSteps[2]?.attempt===0
+const ending=(p:StoredCommand)=>'operation' in p.body && p.body.operation==='END_UNCLAIMED'
 const originalId=ref(''),pending=ref<StoredCommand[]>([]),busy=ref(false),notice=ref('')
 const endable=ref('')
 const stepNames:Record<string,string>={PREPARATION:'准备',VALIDATE:'校验',CREATE_ORDER:'创建采购单'}
@@ -88,7 +108,11 @@ const reasons:Record<string,string>={...messages,
   PO_REVOKE_UNPROVEN:'请采购订单负责人核实终止权限、创建键、全部份额和终止证明的有效期。',
   PO_NOT_FOUND:'请采购订单负责人核实原命令及当前读权。未查到不能证明没有建单。',
   GROUP_IDENTITY_CONFLICT:'组与采购单原件不一致，请采购订单负责人核对原创建键和完整行清单。',
-  SOURCE_BUDGET_EXCEEDED:'份额已被占用，请查来源账和原询价或转单记录。',
+  SOURCE_BUDGET_EXCEEDED:'份额已被占用，请查看本申请可见的转单组，按份额核对批次。若无对应组，请联系询价或采购申请负责人。',
+  GROUP_EFFECT_NOT_EXCLUDED:'无法排除占用或建单，请按原组核对。已建单请联系采购订单负责人正式取消。',
+  PO_SOURCE_AUTHORIZATION_REQUIRED:'请采购订单负责人确认是否签发授权。如决定放弃，可结束未占用组。',
+  PO_COMMAND_FENCED:'采购命令已封闭，请按原组核实封闭结果。',
+  TECHNICAL_RETRY:'本次操作中断，请核对原号后重试。仍无结果请联系采购负责人。',
   COMMERCIAL_BASIS_UNRESOLVED:'请采购员补齐有效商业依据后重新预览。',
   PO_AUTHORIZATION_NOT_CURRENT:'采购授权已到期，请采购订单负责人核对原授权。'}
 const mismatch='回执与原命令或组不符，请保留编号并核对原件。'
@@ -98,12 +122,18 @@ let generation=0,stamp=''
 const root=()=>prefix+stamp+'/'+pr.value+'/'
 const key=(p:StoredCommand)=>root()+(p.group??'start/'+p.body.commandId)
 const grants=(v:ConversionPreview)=>v.groups.flatMap(g=>g.allocations.map(r=>uuid(r.grantRef.id)))
+const related=computed(()=>{
+  if(!props.preview || notice.value!==reasons.SOURCE_BUDGET_EXCEEDED) return []
+  const selected=new Set(grants(props.preview))
+  return visible.value.filter(b=>b.groups.some(g=>g.state!=='REJECTED_NO_EFFECT' && g.frozen.kind==='VALUE' &&
+    g.frozen.value.allocations.some(r=>selected.has(uuid(r.grantRef.id))))).map(b=>b.batchId)
+})
 function overlaps(v:ConversionPreview,except?:string){
   const selected=new Set(grants(v))
   return pending.value.some(p=>!p.group && p.body.commandId!==except && p.grants.some(x=>selected.has(x)))
 }
 function invalidate(){generation++;busy.value=false;notice.value='';summary.value=undefined;endable.value=''}
-function editOriginal(){invalidate();single.value=undefined;batch.value=undefined}
+function editOriginal(){invalidate();single.value=undefined;batch.value=undefined;visible.value=[]}
 function load(){
   try{
     const records=Object.keys(localStorage).filter(k=>k.startsWith(root())).map(k=>{
@@ -119,9 +149,34 @@ function load(){
 }
 function reset(){
   invalidate();batch.value=undefined;single.value=undefined;pending.value=[];originalId.value=''
+  visible.value=[];listIssue.value=''
   if(!readable.value) return
   try{stamp=identityStamp()}catch{notice.value=storageIssue;return}
   if(load() && pending.value[0]) void recover(pending.value[0].body.commandId)
+  void listVisible()
+}
+async function listVisible(){
+  const id=pr.value,n=generation
+  if(!readable.value || !id) return
+  const live=()=>n===generation && id===pr.value && readable.value && stamp===identityStamp()
+  try{
+    const page=await api.batches(id)
+    if(!live()) return
+    if(!validVisible(page,id,props.site)){listIssue.value=mismatch;return}
+    visible.value=page.batches
+    listIssue.value=''
+  }catch{
+    if(live()){visible.value=[];listIssue.value='暂时无法读取转单组，请刷新或联系采购负责人核对申请和原件读权。'}
+  }
+}
+function listAgain(){
+  invalidate();batch.value=undefined;single.value=undefined;visible.value=[]
+  void listVisible()
+}
+function updateGroup(g:ConversionGroup){
+  visible.value=visible.value.map(b=>({...b,groups:b.groups.map(x=>uuid(x.groupId)===uuid(g.groupId)?g:x)}))
+  if(batch.value) refresh()
+  else if(single.value || !batchOf(g)) single.value=g
 }
 function changed(){try{if(stamp!==identityStamp()) reset()}catch{reset()}}
 function storage(e:StorageEvent){if(!e.key || e.key.startsWith(root())) reset();else changed()}
@@ -135,7 +190,17 @@ async function act(fn:(live:Live)=>Promise<void>){
   catch(e){
     if(!live()) return
     const err=e as {response?:{status?:number;data?:{code?:string}}}
-    if(err.response?.status===403 || err.response?.status===404){batch.value=undefined;single.value=undefined}
+    if(err.response?.status===403 || err.response?.status===404){
+      batch.value=undefined;single.value=undefined;visible.value=[]
+      notice.value='请采购负责人核实当前申请、采购单和原件读权，恢复后按原号查回。'
+      await listVisible()
+      return
+    }
+    if(err.response?.data?.code==='SOURCE_BUDGET_EXCEEDED'){
+      batch.value=undefined;single.value=undefined
+      await listVisible()
+      if(!live()) return
+    }
     notice.value=reasons[err.response?.data?.code??'']??(pending.value.length?unknown:'查询失败，请核对原编号和当前查看权限。')
   }finally{if(n===generation) busy.value=false}
 }
@@ -153,6 +218,14 @@ function clear(p:StoredCommand){
 }
 function show(b:ConversionBatch){batch.value=b;single.value=undefined}
 async function mayEnd(p:StoredCommand){
+  if(p.group && 'expectedGroupRowVersion' in p.body && validCommand(p.body,true)){
+    // 组版本只前进。先读已提交的新版本，再核对原登记；只结束本机旧版本命令，不改变服务端份额。
+    const current=await api.group(p.group)
+    if(!validGroup(current,props.site) || uuid(current.groupId)!==p.group || current.rowVersion===p.body.expectedGroupRowVersion) return false
+    const saved=await api.original(p.pr,p.body.commandId)
+    return saved?.kind==='COMMAND' && saved.result?.outcome==='NOT_OBSERVED' &&
+      uuid(saved.result.commandId)===p.body.commandId && saved.result.queryRef==='/api/pur/pr/v1/commands/'+p.body.commandId+'?prId='+p.pr
+  }
   if(p.group!==null || !('previewToken' in p.body) || !validCommand(p.body,false)) return false
   const r=await api.checkStart(p.pr,p.body)
   return !!r && 'provesNoEffect' in r && r.provesNoEffect===true && r.outcome==='NOT_OBSERVED' &&
@@ -162,13 +235,13 @@ async function mayEnd(p:StoredCommand){
 }
 function end(p:StoredCommand){
   if(endable.value!==p.body.commandId) return
-  void act(async live=>locked(null,live,async()=>{
+  void act(async live=>locked(p.group,live,async()=>{
     if(!pending.value.some(x=>same(x,p))) return
     const ok=await mayEnd(p)
     if(!live()) return
     if(!ok){notice.value=unknown;return}
     clear(p)
-    notice.value='原预览已失效，已结束本机未登记记录。其他批次不变。'
+    notice.value=p.group?'已结束本机旧版本记录，服务端组和占用不变。':'原预览已失效，已结束本机未登记记录。其他批次不变。'
   }))
 }
 async function recover(value:string){
@@ -181,8 +254,8 @@ async function recover(value:string){
     if(p && saved?.kind==='COMMAND' && saved.result?.outcome==='NOT_OBSERVED' && uuid(saved.result.commandId)===id){
       const closed=await mayEnd(p)
       if(!live()) return
-      if(closed){endable.value=id;notice.value='原命令未登记，原预览已失效。可再次核对后结束本机记录。'}
-      else notice.value='尚未查到原命令，不能据此断定未生效。请稍后核对原号。'
+      if(closed){endable.value=id;notice.value=p.group?'原组版本已变更，旧命令未登记。可再次核对后结束本机记录。':'原命令未登记，原预览已失效。可再次核对后结束本机记录。'}
+      else notice.value=p.group?'尚未查到原命令，可核对原号并重试本组。仍无结果请联系采购订单负责人，不能换号重建。':'尚未查到原命令，不能据此断定未生效。请稍后核对原号。'
       return
     }
     if(!originalMatches(saved,id,pr.value,p)){notice.value=unknown;return}
@@ -196,8 +269,11 @@ async function recover(value:string){
     }else{
       const result=await api.group(uuid(resource.id))
       if(!live()) return
-      if(!validGroup(result,props.site) || uuid(result.groupId)!==uuid(resource.id)){notice.value=mismatch;return}
-      single.value=result;batch.value=undefined
+      const previous=groups.value.find(g=>uuid(g.groupId)===uuid(resource.id))
+      if(!validGroup(result,props.site,previous) || uuid(result.groupId)!==uuid(resource.id) ||
+        (p && ending(p) && result.state!=='REJECTED_NO_EFFECT')){notice.value=mismatch;return}
+      if(batchOf(result)) updateGroup(result)
+      else {single.value=result;batch.value=undefined}
     }
     originalId.value=id
     if(p) await locked(p.group,live,async()=>clear(p))
@@ -219,8 +295,7 @@ function readGroup(g:ConversionGroup){
     const next=await api.group(g.groupId)
     if(!live()) return
     if(!validGroup(next,props.site,g)){notice.value=mismatch;return}
-    if(batch.value) refresh()
-    else single.value=next
+    updateGroup(next)
   })
 }
 function order(g:ConversionGroup){
@@ -238,18 +313,42 @@ function start(){
   submit({stamp,pr:pr.value,group:null,sent:true,grants:grants(v),body:{schema:'pur.pr/1.0',commandId:crypto.randomUUID(),
     previewToken:uuid(v.previewToken),intentDigest:v.intentDigest,expectedRowVersion:props.rowVersion}},v)
 }
-function resume(g:ConversionGroup){
-  if(!canRecover.value) return
+function resume(g:ConversionGroup,stop=false){
+  if(!canRecover.value || (stop && (!canEnd.value || !unclaimed(g)))) return
   submit({stamp,pr:pr.value,group:uuid(g.groupId),sent:true,grants:[],body:{schema:'pur.pr/1.0',commandId:crypto.randomUUID(),
-    expectedGroupState:g.state,expectedGroupRowVersion:g.rowVersion,reason:'核对原步骤并继续本组'}},undefined,g)
+    expectedGroupState:g.state,expectedGroupRowVersion:g.rowVersion,...(stop?
+      {operation:'END_UNCLAIMED' as const,reason:'结束未占用组并封闭原命令'}:{reason:'核对原步骤并继续本组'})}},undefined,g)
 }
-function submit(p:StoredCommand,v?:ConversionPreview,g?:ConversionGroup){
+function retryGroup(p:StoredCommand){
+  if(!p.group || !canRecover.value || !validCommand(p.body,true)) return
+  submit(p,undefined,groups.value.find(g=>uuid(g.groupId)===p.group),true)
+}
+function submit(p:StoredCommand,v?:ConversionPreview,g?:ConversionGroup,repeat=false){
   void act(async live=>locked(p.group,live,async()=>{
-    if(!validCommand(p.body,!!g) || !canExecute.value || (g && !canRecover.value)) return
-    if(g){
-      const current=await api.group(g.groupId)
+    if(!validCommand(p.body,!!p.group) || !canExecute.value || (p.group && !canRecover.value) || (ending(p) && !canEnd.value)) return
+    if(p.group && 'expectedGroupRowVersion' in p.body){
+      if(repeat && !pending.value.some(x=>same(x,p))) return
+      const current=await api.group(p.group)
       if(!live()) return
-      if(!validGroup(current,props.site,g) || !same(current,g)){notice.value='组状态已变，请重新查询。';return}
+      if(!validGroup(current,props.site,g) || uuid(current.groupId)!==p.group){notice.value=mismatch;return}
+      if(repeat){
+        const saved=await api.original(p.pr,p.body.commandId)
+        if(!live()) return
+        if(originalMatches(saved,p.body.commandId,p.pr,p)){
+          const latest=await api.group(p.group)
+          if(!live()) return
+          if(!validGroup(latest,props.site,current)){notice.value=mismatch;return}
+          clear(p);updateGroup(latest);return
+        }
+        if(saved?.kind!=='COMMAND' || saved.result?.outcome!=='NOT_OBSERVED' ||
+          uuid(saved.result.commandId)!==p.body.commandId || saved.result.queryRef!=='/api/pur/pr/v1/commands/'+p.body.commandId+'?prId='+p.pr){
+          notice.value=unknown;return
+        }
+      }
+      if(current.state!==p.body.expectedGroupState || current.rowVersion!==p.body.expectedGroupRowVersion || (g && !same(current,g))){
+        updateGroup(current);notice.value='组状态已变，请重新查询。';return
+      }
+      g=current
     }else{
       const current=await api.current(pr.value)
       if(!live()) return
@@ -257,9 +356,10 @@ function submit(p:StoredCommand,v?:ConversionPreview,g?:ConversionGroup){
         || current.approval!=='APPLIED' || current.rowVersion!==props.rowVersion || current.businessRevision!==v.businessRevision
         || Date.parse(v.expiresAt)<=Date.now()){notice.value='预览或申请已变更，请重新核对。';return}
     }
-    if(!live() || !load() || !canExecute.value || (g && (!canRecover.value || pending.value.some(x=>x.group===p.group)))) return
+    if(!live() || !load() || !canExecute.value || (ending(p) && !canEnd.value) ||
+      (g && (!canRecover.value || pending.value.some(x=>x.group===p.group && x.body.commandId!==p.body.commandId)))) return
     if(v && overlaps(v,p.body.commandId)) return
-    const retry=p.rolledBack===true
+    const retry=repeat || p.rolledBack===true
     if(retry && !pending.value.some(x=>same(x,p))) return
     p={stamp:p.stamp,pr:p.pr,group:p.group,grants:p.grants,body:p.body,sent:true}
     try{localStorage.setItem(key(p),JSON.stringify(p))}catch{notice.value=storageIssue;return}
@@ -273,10 +373,10 @@ function submit(p:StoredCommand,v?:ConversionPreview,g?:ConversionGroup){
         show(result);emit('consumed')
       }else{
         const result=await api.resume(p.group!,p.body)
-        if(!live()) return
-        if(!validGroup(result,props.site,g)){notice.value=mismatch;return}
-        if(batch.value) refresh()
-        else single.value=result
+        if(!live() || !canRecover.value || (ending(p) && !canEnd.value)) return
+        if(!validGroup(result,props.site,g) || uuid(result.groupId)!==p.group ||
+          (ending(p) && result.state!=='REJECTED_NO_EFFECT')){notice.value=mismatch;return}
+        clear(p);updateGroup(result);return
       }
       clear(p)
     }catch(e){
@@ -286,6 +386,7 @@ function submit(p:StoredCommand,v?:ConversionPreview,g?:ConversionGroup){
       if(response?.status===503 && code==='TECHNICAL_RETRY' && load() && pending.value.some(x=>same(x,p))){
         try{localStorage.setItem(key(p),JSON.stringify({...p,rolledBack:true}));load()}catch{notice.value=storageIssue;return}
       }else if(!retry && response?.status && ([400,412,422].includes(response.status) ||
+          response.status===409 && code==='GROUP_EFFECT_NOT_EXCLUDED' ||
         response.status===409 && ['PREVIEW_ALREADY_CONSUMED','PREVIEW_MISMATCH','SOURCE_BUDGET_EXCEEDED','PR_APPROVAL_REQUIRED',
           'SOURCE_VERSION_CONFLICT','SOURCE_VERSION_CHANGED'].includes(code))) clear(p)
       throw e

@@ -17,7 +17,7 @@ export type PreviewInput = {commandDraftId:string;expectedBusinessRevision:strin
   allocations:(GrantInput & {commercialSelection:Selection})[]}
 type Digest = {algorithm:'sha256';canonicalizationVersion:'PUR-PR-JCS-1';value:string}
 export type ConversionStart={schema:'pur.pr/1.0';commandId:string;previewToken:string;intentDigest:Digest;expectedRowVersion:string}
-export type ConversionResume={schema:'pur.pr/1.0';commandId:string;expectedGroupState:GroupState;expectedGroupRowVersion:string;reason:string}
+export type ConversionResume={schema:'pur.pr/1.0';commandId:string;expectedGroupState:GroupState;expectedGroupRowVersion:string;reason:string;operation?:'END_UNCLAIMED'}
 type GroupState='DRAFT'|'REGISTERING'|'VALIDATING'|'BOUND'|'CLAIMING'|'EXECUTING'|'SUCCEEDED'|'PENDING'|'UNKNOWN'|'BLOCKED'|'REJECTED_NO_EFFECT'
 type Field<T>={kind:'VALUE';value:T}|{kind:'EMPTY'|'REDACTED'|'UNKNOWN'}
 type Step={step:'PREPARATION'|'VALIDATE'|'CREATE_ORDER';transportCommandKey:string;requestHash:string|null;
@@ -35,6 +35,7 @@ export type ConversionGroup={groupId:string;provisionalGroupDigest:Digest;identi
   poLines:Field<PoLink[]>;possibleEffectGrantRefs:Field<SourceRef[]>;errorCode:string|null;queryRef:string;lastObservedAt:string}
 export type ConversionBatch={batchId:string;prId:string;businessRevision:string;state:'DRAFT'|'PENDING'|'PARTIAL'|'COMPLETE'|'FAILED_NO_EFFECT'|'BLOCKED';
   manifestDigest:Digest;groups:ConversionGroup[];createdAt:string;updatedAt:string}
+export type VisibleConversions={prId:string;batches:Pick<ConversionBatch,'batchId'|'businessRevision'|'createdAt'|'groups'>[]}
 export type ConversionOriginal={kind:'COMMAND';result:{commandId:string;prId:string;outcome:string;effect:string;
   replayed:boolean;request:ConversionStart|ConversionResume;recordedAt:string;queryRef:string;errorCode:string|null;
   resource:{kind:'CONVERSION_BATCH'|'CONVERSION_GROUP';id:string;businessRevision:string;rowVersion:string|null}|null}}
@@ -53,11 +54,13 @@ export const commercialResponse=(data:unknown,headers:Record<string,string>)=>{
 }
 const local={handleErrorLocally:true,transformResponse:[commercialResponse]}
 export const prConversion={
+  batches:(pr:string)=>http.get<unknown,VisibleConversions>(url(pr)+'/conversion-batches',local),
   start:(pr:string,b:ConversionStart)=>http.post<unknown,ConversionBatch>(url(pr)+'/conversion-batches',b,
     {...local,headers:{'Idempotency-Key':b.commandId}}),
   batch:(id:string)=>http.get<unknown,ConversionBatch>('/pur/pr/v1/conversion-batches/'+id,local),
   group:(id:string)=>http.get<unknown,ConversionGroup>('/pur/pr/v1/conversion-groups/'+id,local),
-  resume:(id:string,b:ConversionResume)=>http.post<unknown,ConversionGroup>('/pur/pr/v1/conversion-groups/'+id+'/resume',b,
+  resume:(id:string,b:ConversionResume)=>http.post<unknown,ConversionGroup>('/pur/pr/v1/conversion-groups/'+id+
+    (b.operation==='END_UNCLAIMED'?'/end-unclaimed':'/resume'),b,
     {...local,headers:{'Idempotency-Key':b.commandId}}),
   original:(pr:string,id:string)=>http.get<unknown,ConversionOriginal>('/pur/pr/v1/commands/'+id,{...local,params:{prId:pr}}),
   checkStart:(pr:string,b:ConversionStart)=>http.post<unknown,StartCheck>(url(pr)+'/commands/'+b.commandId+'/check',b,local),

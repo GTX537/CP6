@@ -191,19 +191,39 @@ public sealed partial class PurchaseOrderCommercialOwner(CP6Context db, Operatio
         return h;
     }
 
-    private async Task CheckScope(Access a, Guid creator, Guid? department, CancellationToken ct)
+    private Task CheckScope(Access a, Guid creator, Guid? department, CancellationToken ct) =>
+        CheckScope(db,a.Actor,creator,department,ct);
+
+    private static async Task CheckScope(CP6Context db,UserPermissionContext actor,Guid creator,Guid? department,CancellationToken ct)
     {
-        var allowed = a.Actor.DataScopes.GetValueOrDefault(Menu, 1) switch
+        var allowed = actor.DataScopes.GetValueOrDefault(Menu, 1) switch
         {
-            1 => creator == a.Actor.UserId,
-            2 => department.HasValue && department == a.Actor.DeptId,
-            3 => department.HasValue && a.Actor.DeptId.HasValue && await PostgreSqlOrganizationV1.Healthy(db)
-                .AnyAsync(d => d.Id == department && d.Path.StartsWith(a.Actor.DeptPath), ct),
-            4 => department.HasValue && a.Actor.CustomDeptIds.GetValueOrDefault(Menu, []).Contains(department.Value),
+            1 => creator == actor.UserId,
+            2 => department.HasValue && department == actor.DeptId,
+            3 => department.HasValue && actor.DeptId.HasValue && await PostgreSqlOrganizationV1.Healthy(db)
+                .AnyAsync(d => d.Id == department && d.Path.StartsWith(actor.DeptPath), ct),
+            4 => department.HasValue && actor.CustomDeptIds.GetValueOrDefault(Menu, []).Contains(department.Value),
             5 => true,
             _ => false
         };
         if (!allowed) throw Missing();
+    }
+
+    private sealed record DirectObject(Guid Creator,Guid? Department);
+    internal static async Task CheckDirectScope(CP6Context db,UserPermissionContext actor,string legal,string site,string mode,
+        Guid? preparation,Guid? order,CancellationToken ct)
+    {
+        if(preparation==null && order==null) return;
+        var originals=await db.Database.SqlQuery<DirectObject>($"""
+            SELECT creator AS "Creator",department AS "Department" FROM cp6_po_v1.preparations
+              WHERE tenant_id={db.CurrentTenantId} AND id={preparation} AND generation=1 AND legal={legal}
+                AND site={site} AND mode={mode} AND cp6_pur_gr_v1.committed_tuple(xmin)
+            UNION ALL
+            SELECT creator,department FROM cp6_po_v1.orders WHERE tenant_id={db.CurrentTenantId} AND id={order}
+              AND legal={legal} AND site={site} AND mode={mode} AND cp6_pur_gr_v1.committed_tuple(xmin)
+            """).ToArrayAsync(ct);
+        if(preparation==null || originals.Length!=(order.HasValue?2:1)) throw Missing();
+        foreach(var item in originals) await CheckScope(db,actor,item.Creator,item.Department,ct);
     }
 
     private async Task ReadOrderContents(Access a, Site site, Header h, CancellationToken ct, PurchaseReceiptDisclosureV1? admission = null)
@@ -269,9 +289,9 @@ public sealed partial class PurchaseOrderCommercialOwner(CP6Context db, Operatio
         FROM cp6_po_v1.commands WHERE tenant_id={Tenant} AND (key={key} OR original_key={key})
         """).SingleOrDefaultAsync(ct);
 
-    private async Task<RfqReply> Replay(Access a, CommandRow row, byte[]? input, CancellationToken ct)
+    private async Task<RfqReply> Replay(Access a, CommandRow row, byte[]? input, CancellationToken ct,bool direct=false)
     {
-        if (row.Actor != a.Actor.UserId || !a.Can("command.read")) throw Missing();
+        if ((!direct && row.Actor != a.Actor.UserId) || !a.Can("command.read")) throw Missing();
         var scopes = Parse<ReadScope[]>(row.Scopes).ToHashSet();
         var site = a.Sites.FirstOrDefault(s => scopes.Contains(new(s.Legal, s.SiteKey, s.Mode)) && (row.SiteKey == null || row.SiteKey == s.SiteKey)) ?? throw Missing();
         a.Pin(site.Until);
@@ -293,8 +313,10 @@ public sealed partial class PurchaseOrderCommercialOwner(CP6Context db, Operatio
             var fact = await ReadEvidence(a, site, reference, false, ct);
             if (reference.Owner == "PO_AUTHORIZED_BUNDLE") await CheckAuthorized(a, site, Parse<PoAuthorizedBundle>(fact.Body), false, ct);
         }
-        var original = await new MainOwnerOperationJournalV1(db).Read(row.JournalOwner, row.Key, ct);
-        Require(original?.Actor == a.Actor.UserId && original.Contract == Contract, "PO_HISTORY_UNPROVEN", 503);
+        var journal=new MainOwnerOperationJournalV1(db);
+        var original = direct ? await journal.ReadCommitted(row.JournalOwner,row.Key,ct)
+            : await journal.Read(row.JournalOwner, row.Key, ct);
+        Require(original?.Actor == row.Actor && original.Contract == Contract, "PO_HISTORY_UNPROVEN", 503);
         if (input != null) Require(MainOwnerOperationJournalV1.Matches(original!, input), "PO_COMMAND_CONTENT_CONFLICT", 409);
         return new(row.Status, row.Response);
     }

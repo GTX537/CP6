@@ -97,9 +97,9 @@ public sealed partial class PurchaseOrderCommercialOwner
         {
             var draft = AssignLines(Parse<PreparationInput>(raw));
             var site = access.At(draft.SiteKey);
-            if (Id(draft.BuyerKey) != access.Actor.UserId) throw Missing();
             if (draft.Lines.Any(l=>l.SourceAuthorizationRef?.Owner=="PR_COMMERCIAL_SELECTION"))
                 access.Pin(await pr.EnlistPreparation(Transaction,access.Actor.UserId,key,null,raw,ct));
+            else if (Id(draft.BuyerKey) != access.Actor.UserId) throw Missing();
             row = new(Guid.NewGuid(), Guid.NewGuid(), 1, access.Actor.UserId, access.Actor.DeptId, site.SiteKey, site.Legal, site.Mode,
                 "DRAFT", Canonical(draft), null, null, null, null);
         }
