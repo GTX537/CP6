@@ -36,7 +36,7 @@ public sealed class ErpHandlerRelationalTests(ErpRelationalFixture database, ITe
     {
         var s = await ScenarioAsync();
         output.WriteLine("Stage=real preregistration and ERP authority; failures here remain business prerequisite failures.");
-        await s.RegisterPartnerAsync();
+        await ErpReplayPostgreSqlSetup.RegisterPartnerAsync(s);
         var request = s.PartnerRequest();
         var envelope = s.Envelope(request);
         output.WriteLine("Stage=handler; prerequisite=real preregistration completed.");
