@@ -194,7 +194,8 @@ public sealed partial class SalesOrderDraftOwnerV1
                     codes.Add(prefix + "ZERO_PRICE_REASON_REQUIRED");
             }
             var shares = schedules[line.OrderLineId ?? Guid.Empty];
-            if (line.Quantity is { } quantity && shares.Sum(schedule => Quantity(schedule.Quantity)) != Quantity(quantity))
+            if (line.Quantity is { } quantity && shares.Sum(schedule => Quantity(schedule.Quantity)) !=
+                (source.SourceKind == QuoteKind ? Amount(quantity.Value) : Quantity(quantity)))
                 codes.Add(prefix + "SCHEDULE_ALLOCATION_INCOMPLETE");
             if (line.LineKind == "GOODS" && shares.Any(schedule => schedule.RequiredDate is null))
                 codes.Add(prefix + "CUSTOMER_REQUIRED_DATE_REQUIRED");

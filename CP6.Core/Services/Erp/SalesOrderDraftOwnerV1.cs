@@ -7,12 +7,15 @@ using CP6.Core.EFDbContext;
 using CP6.Core.Services.Common;
 using CP6.Core.Services.Integration;
 using CP6.Entity.DomainModels.Erp;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using Npgsql;
 
 namespace CP6.Core.Services.Erp;
 
 public sealed partial class SalesOrderDraftOwnerV1(CP6Context db, OrderWriteOwnerV1 write, OrderReadOwnerV1 read,
-    SalesOrderDraftSourcesV1 sources, TimeProvider clock)
+    SalesOrderDraftSourcesV1 sources, TimeProvider clock, IDataProtectionProvider? quoteProtection = null)
 {
     internal const string Owner = "Main.Sales.OrderDraft.v1";
     internal const string Contract = "ORD-DRAFT/1";
@@ -62,28 +65,35 @@ public sealed partial class SalesOrderDraftOwnerV1(CP6Context db, OrderWriteOwne
             if (input.ReferenceOrder is { } reference)
                 await CheckRepeat(access, reference, token);
             await ReviewSources(access.Actor, input, null, null, token);
-            var (number, _) = await DocNumber.NextAsync(db, "ORD", date: null, token);
-            var order = new Order
-            {
-                Id = Guid.NewGuid(), TenantId = Tenant, WebOrderNo = number,
-                OrderDepartment = input.SalesOrganization, OrderStatus = OrderLifecycleStatus.Draft,
-                Creator = access.UserName, Modifier = access.UserName,
-                CreateDate = clock.GetLocalNow().DateTime, ModifyDate = clock.GetLocalNow().DateTime
-            };
-            db.Orders.Add(order);
-            await db.SaveChangesAsync(token);
-            await access.CheckCreated(order, token);
-            var source = MainOwnerOperationJournalV1.Encode(input);
-            var storageKey = StorageKey(new(CreateOperation, key));
-            await db.Database.ExecuteSqlInterpolatedAsync($"""
-                INSERT INTO cp6_sales_order_draft_v1.roots
-                  (tenant_id,order_id,source_kind,source_intent_key,original_operation,source_input,head_version,editing_version)
-                VALUES ({Tenant},{order.Id},{input.SourceKind},{input.SourceIntentKey},{storageKey},{source},1,1)
-                """, token);
+            var order = await NewDraftOrder(access, input, token);
+            await InsertDraftRoot(order.Id, input, StorageKey(new(CreateOperation, key)), token);
             var content = new SalesDraftSaveV1 { EditingVersion = "1" };
             await InsertRevision(order.Id, 1, access.Actor, new(content, [], MissingConditions(input, content)), token);
             return (order.Id, 1, true);
         }, ct);
+
+    private async Task<Order> NewDraftOrder(OrderWriteOwnerV1.DraftAccess access, SalesDraftCreateV1 input, CancellationToken ct)
+    {
+        var (number, _) = await DocNumber.NextAsync(db, "ORD", date: null, ct);
+        var order = new Order
+        {
+            Id = Guid.NewGuid(), TenantId = Tenant, WebOrderNo = number,
+            OrderDepartment = input.SalesOrganization, OrderStatus = OrderLifecycleStatus.Draft,
+            Creator = access.UserName, Modifier = access.UserName,
+            CreateDate = clock.GetLocalNow().DateTime, ModifyDate = clock.GetLocalNow().DateTime
+        };
+        db.Orders.Add(order);
+        await db.SaveChangesAsync(ct);
+        await access.CheckCreated(order, ct);
+        return order;
+    }
+
+    private Task InsertDraftRoot(Guid id, SalesDraftCreateV1 input, Guid storageKey, CancellationToken ct) =>
+        db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_sales_order_draft_v1.roots
+              (tenant_id,order_id,source_kind,source_intent_key,original_operation,source_input,head_version,editing_version)
+            VALUES ({Tenant},{id},{input.SourceKind},{input.SourceIntentKey},{storageKey},{MainOwnerOperationJournalV1.Encode(input)},1,1)
+            """, ct);
 
     public Task<SalesDraftReceiptV1> SaveAsync(Guid id, string key, string? expected, SalesDraftSaveV1 input,
         CancellationToken ct = default) =>
@@ -91,7 +101,8 @@ public sealed partial class SalesOrderDraftOwnerV1(CP6Context db, OrderWriteOwne
         {
             var current = await Editable(root!, id, expected, token);
             if (input.EditingVersion != current.Content.EditingVersion) throw Stale();
-            var revised = ValidateAndAssign(input, current.Content);
+            var revised = root!.SourceKind == QuoteKind
+                ? ValidateQuoteEdit(input, current.Content) : ValidateAndAssign(input, current.Content);
             await ProtectRemoval(id, root!, current.Content, revised, token);
             await ReviewSources(access.Actor, root!.Create, revised, null, token);
             var next = await SaveRevision(root, id, access.Actor, current with { Content = revised }, token);
@@ -104,7 +115,8 @@ public sealed partial class SalesOrderDraftOwnerV1(CP6Context db, OrderWriteOwne
         {
             RequireKey(input.Reason, 1000);
             var current = await Editable(root!, id, expected, token);
-            if (root!.EditingVersion is null) throw Invalid("ORDER_DRAFT_EDITING_VERSION_REQUIRED");
+            if (root!.SourceKind == QuoteKind) throw new OrderPriceCorrectionException("ORDER_DRAFT_QUOTE_RELEASE_REQUIRED", 409);
+            if (root.EditingVersion is null) throw Invalid("ORDER_DRAFT_EDITING_VERSION_REQUIRED");
             var effective = await SnapshotAt(id, root.EffectiveVersion, token);
             await ProtectRemoval(id, root, current.Content, effective?.Content ?? new(), token);
             await ReviewSources(access.Actor, root.Create, current.Content, effective?.Content, token);
@@ -203,6 +215,14 @@ public sealed partial class SalesOrderDraftOwnerV1(CP6Context db, OrderWriteOwne
         if (root.Discarded && !allowDiscarded) throw Missing();
         var editing = await SnapshotAt(id, root.EditingVersion ?? (root.Discarded ? root.HeadVersion : null), ct);
         var effective = await SnapshotAt(id, root.EffectiveVersion, ct);
+        if (root.SourceKind != root.Create.SourceKind) throw Unavailable();
+        if (root.SourceKind == QuoteKind)
+        {
+            var receipt = await ReadQuoteSource(db, (NpgsqlTransaction)db.Database.CurrentTransaction!.GetDbTransaction(), id, ct, access)
+                ?? throw Unavailable();
+            if (receipt.Number != number || editing == null || !FrozenQuoteFields(QuoteContent(receipt.Source), editing.Content))
+                throw Unavailable();
+        }
         await ReviewSources(access.Actor, root.Create, editing?.Content, effective?.Content, ct);
         return (number, root, editing, effective);
     }
@@ -214,6 +234,7 @@ public sealed partial class SalesOrderDraftOwnerV1(CP6Context db, OrderWriteOwne
             || !long.TryParse(reference.EvidenceVersion, NumberStyles.None, CultureInfo.InvariantCulture, out var revision))
             throw Invalid("ORDER_DRAFT_REFERENCE_INVALID");
         var (_, root, _, _) = await RequireVisible(access, id, ct);
+        if (root.SourceKind == QuoteKind) throw Invalid("ORDER_DRAFT_SOURCE_INVALID");
         var bytes = root.EffectiveVersion == revision ? await RevisionBytes(id, revision, ct) : null;
         if (bytes is null || MainOwnerOperationJournalV1.Digest(bytes) != reference.ContentDigest)
             throw Missing();
@@ -233,7 +254,14 @@ public sealed partial class SalesOrderDraftOwnerV1(CP6Context db, OrderWriteOwne
     }
 
     private Task ReviewSources(Guid actor, SalesDraftCreateV1 create, SalesDraftSaveV1? editing, SalesDraftSaveV1? effective,
-        CancellationToken ct) => sources.Review(actor, create, editing, effective, ct);
+        CancellationToken ct)
+    {
+        if (create.SourceKind != QuoteKind) return sources.Review(actor, create, editing, effective, ct);
+        // 这三项已按受保护的首版核对。仅对可补录的独立商业字段调用原专业读门。
+        static SalesDraftSaveV1? Supplemental(SalesDraftSaveV1? value) =>
+            value == null ? null : value with { SoldTo = null, Currency = null, Lines = [] };
+        return sources.Review(actor, create with { SourceEvidence = [] }, Supplemental(editing), Supplemental(effective), ct);
+    }
 
     private static Guid StorageKey(SalesDraftLocatorV1 key) =>
         new(SHA256.HashData(MainOwnerOperationJournalV1.Encode(key)).AsSpan(0, 16));

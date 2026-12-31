@@ -52,6 +52,38 @@ internal sealed partial class QuoteAllocationStoreV1(CP6Context db, Guid environ
         return ledger.Sequence == 0 ? null : ledger.Book;
     }
 
+    private sealed record PlanOriginal(Guid Operation, byte[] Input);
+
+    // 缺号和他人计划同样只扫本人的受保护原件。逐条开封，不按行往返，不提前取得报价根。
+    internal async Task<bool> OwnsPreview(Guid actor, Guid root, long version, Guid intent, Guid id, CancellationToken ct)
+    {
+        await EngineeringQuoteStoreV1.RequireCommitted(db, ct);
+        var rows = db.Database.SqlQuery<PlanOriginal>($"""
+            SELECT operation_id AS "Operation",input_bytes AS "Input" FROM cp6_main_owner_v1.operations
+            WHERE tenant_id={Tenant} AND owner={Owner} AND actor_id={actor} AND contract={Contract}
+              AND object_ids[1]={root} AND object_ids[2]={environment} AND state='COMMITTED'
+            """);
+        Guid? match = null;
+        await foreach (var row in rows.AsAsyncEnumerable().WithCancellation(ct))
+        {
+            var item = vault.Open<Entry>($"allocation/{row.Operation:D}", row.Input);
+            if (item.Preview?.PlanId != id) continue;
+            match = row.Operation;
+            break;
+        }
+        if (match == null) return false;
+        var original = await Original(root, match.Value, false, ct);
+        return original.Preview is { Sales.Subject: { } subject } plan && plan.PlanId == id &&
+            original.Actor == actor && subject.Actor == actor && subject.Tenant == Tenant &&
+            subject.Environment == environment && subject.QuoteId == root && subject.VersionNo == version &&
+            subject.IntentId == intent && plan.IntentId == intent &&
+            await db.Database.SqlQuery<bool>($"""
+                SELECT EXISTS(SELECT FROM cp6_quote_v1.order_previews
+                  WHERE tenant_id={Tenant} AND quote_id={root} AND intent_id={intent}
+                    AND plan_id={id} AND plan_digest={Digest(plan)}) AS "Value"
+                """).SingleAsync(ct);
+    }
+
     internal Task<QuoteOrderBookV1> Prepare(Guid actor, QuoteOrderIntentV1 intent, CancellationToken ct) =>
         Append(actor, intent.QuoteId, intent, null, null, ct);
 
@@ -78,14 +110,18 @@ internal sealed partial class QuoteAllocationStoreV1(CP6Context db, Guid environ
             current.State != "PREPARED" || Digest(current) != Digest(prior)) throw Invalid("QUOTE_STALE", 412);
         var subject = Subject(current);
         if (provider == null) throw Invalid("QUOTE_ORDER_ABSENCE_UNPROVEN", 503);
+        if (provider is SalesOrderDraftOwnerV1 sales) sales.BindAbsence(db, subject, access);
         var proof = await provider.Hold(db, subject, ct);
         if (!ProvesAbsence(proof, subject)) throw Invalid("QUOTE_ORDER_ABSENCE_UNPROVEN", 503);
+        var entry = new Entry(Tenant, environment, root, ledger.Sequence + 1, ledger.Previous,
+            actor, Guid.NewGuid(), null, null, null, null, proof);
+        await Persist(ledger, entry, ct);
         access.AtCommit(async last =>
         {
             if (await provider.Hold(db, subject, last) != proof) throw Invalid("QUOTE_ORDER_ABSENCE_UNPROVEN", 503);
+            if (Digest(await Original(root, entry.Id, true, last)) != ledger.Previous) throw Broken();
+            await VerifyRows(root, ledger.Rows, last);
         });
-        await Persist(ledger, new(Tenant, environment, root, ledger.Sequence + 1, ledger.Previous,
-            actor, Guid.NewGuid(), null, null, null, null, proof), ct);
         return ledger.Intents[subject.IntentId];
     }
 
@@ -186,6 +222,35 @@ internal sealed partial class QuoteAllocationStoreV1(CP6Context db, Guid environ
             throw Broken();
         var chain = await new QuoteFactImpactV1(db, environment, vault).Chain(accepted, ct);
         return new(seal, accepted, [accepted.Fact, .. chain.Select(item => item.Fact)]);
+    }
+
+    internal async Task<(QuoteSealedV1 Seal, QuoteAcceptanceReceiptV1 Decision)> CurrentSale(
+        QuoteOrderIntentV1 intent, QuoteOrderVectorV1 vector, CancellationToken ct)
+    {
+        await EngineeringQuoteStoreV1.RequireCommitted(db, ct);
+        var source = await ReadSource(intent, ct);
+        await RequireCurrent(source, vector, ct);
+        return (source.Seal, source.Acceptance);
+    }
+
+    // 仅供销售方在外层提交回调核写。不能把本事务的分配条目当成下一次预览依据。
+    internal async Task VerifySalesClaim(Guid actor, Guid root, QuoteOrderIntentV1 intent, QuoteOrderPreviewV1 plan,
+        QuoteOrderClaimV1 claim, CancellationToken ct)
+    {
+        var digest = Digest(new { Tenant, Environment = environment, Root = root, Intent = intent, plan, claim });
+        var ids = await db.Database.SqlQuery<Guid>($"""
+            SELECT operation_id AS "Value" FROM cp6_main_owner_v1.operations
+            WHERE tenant_id={Tenant} AND owner={Owner} AND object_ids[1]={root}
+            ORDER BY (audit_json->>'Sequence')::bigint DESC LIMIT 1
+            """).ToArrayAsync(ct);
+        if (ids.Length != 1) throw Broken();
+        var entry = await Original(root, ids[0], true, ct);
+        if (entry.Actor != actor || entry.Claim != claim || !await db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS(SELECT FROM cp6_quote_v1.allocations
+              WHERE tenant_id={Tenant} AND quote_id={root} AND intent_id={intent.IntentId} AND plan_id={claim.PlanId}
+                AND allocation_id={claim.AllocationId} AND order_id={claim.OrderId} AND receipt_id={claim.ReceiptId}
+                AND set_revision={plan.Plan.Vector.AllocationSetRevision + 1} AND digest={digest}) AS "Value"
+            """).SingleAsync(ct)) throw Broken();
     }
 
     private async Task RequireCurrent(Source source, QuoteOrderVectorV1? vector, CancellationToken ct)

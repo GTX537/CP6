@@ -32,6 +32,7 @@ public sealed partial class SalesOrderDraftOwnerV1
             var (number, root, _, _) = await RequireVisible(access, order, token);
             await access.RequireWrite("edit", number, token);
             var before = await Editable(root, order, expected, token);
+            if (root.SourceKind == QuoteKind) throw Invalid("ORDER_DRAFT_SOURCE_LINE_IMMUTABLE");
             if (root.EditingVersion is not long version) throw Invalid("ORDER_DRAFT_EDITING_VERSION_REQUIRED");
             var digest = MainOwnerOperationJournalV1.Digest(original);
             var batch = await ReviewImport(access.Actor, fileName, original, digest, before, token);
@@ -54,6 +55,7 @@ public sealed partial class SalesOrderDraftOwnerV1
         CancellationToken ct = default) =>
         Command(ImportOperation, key, order, expected, input, "edit", async (access, root, token) =>
         {
+            if (root!.SourceKind == QuoteKind) throw Invalid("ORDER_DRAFT_SOURCE_LINE_IMMUTABLE");
             if (input.PreviewId == Guid.Empty || !ValidDigest(input.OriginalDigest)) throw Invalid();
             var preview = await db.Database.SqlQuery<PreviewRow>($"""
                 SELECT actor_id AS "Actor",editing_version AS "Version",file_name AS "FileName",original_bytes AS "Bytes",

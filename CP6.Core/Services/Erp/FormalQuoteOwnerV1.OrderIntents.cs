@@ -120,7 +120,8 @@ public sealed partial class FormalQuoteOwnerV1
     {
         var (key, control, tag) = IntentCommandHeaders(headers, true);
         if (!Code(input?.Reason, 1000)) throw Invalid("QUOTE_COMMAND_INVALID", 400);
-        return WriteIntent(new(root, null, intent, key, control, tag, null, input), headers, absence, ct);
+        return WriteIntent(new(root, null, intent, key, control, tag, null, input), headers,
+            absence ?? salesCreation as IQuoteOrderAbsenceV1, ct);
     }
 
     private Task<QuoteIntentCommandV1> WriteIntent(QuoteIntentAttemptV1 attempt, QuoteOfferHeadersV1 headers,

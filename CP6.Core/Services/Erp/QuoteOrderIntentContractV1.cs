@@ -34,7 +34,7 @@ internal sealed record QuoteIntentSubjectV1(Guid Tenant, Guid Environment, Guid 
 internal sealed record QuoteOrderAbsenceV1(QuoteIntentSubjectV1 Subject, string Owner, Guid ProofId,
     string Version, string Digest, string State);
 
-// 仅销售侧能在同一事务排除已创建、在途和未知订单，保护必须持续到提交。生产尚无提供方。
+// 仅销售侧能在同一事务排除已创建、在途和未知订单，保护必须持续到提交。
 internal interface IQuoteOrderAbsenceV1
 {
     Task<QuoteOrderAbsenceV1?> Hold(CP6Context db, QuoteIntentSubjectV1 subject, CancellationToken ct);

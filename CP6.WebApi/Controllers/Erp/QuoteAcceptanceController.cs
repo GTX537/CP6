@@ -109,14 +109,14 @@ public sealed class QuoteAcceptanceController(FormalQuoteOwnerV1 owner) : Contro
 
     private IActionResult Hidden() => StatusCode(404, new { code = 404, message = "RESOURCE_NOT_FOUND" });
 
-    private static string PreviewReason(string code) => code switch
+    internal static string PreviewReason(string code) => code switch
     {
         "QUOTE_SALES_CREATION_UNPROVEN" => "尚不能预览。请销售订单负责人核实报价转单的建单资格证明。",
         "QUOTE_SALES_CREATION_DENIED" => "销售方已拒绝本次建单资格，请销售订单负责人核实该意图的建单条件。",
         "QUOTE_SALES_CREATION_CHANGED" or "QUOTE_SALES_CREATION_EXPIRED" => "建单资格已变化或过期，请销售负责人核实后重新预览。",
         "QUOTE_INTENT_NOT_PREPARED" => "该意图已不在准备状态，请销售经办人查看意图和原订单。",
         "QUOTE_EXPIRED" => "报价已过有效期，请报价经办人找客户重新确认或出新版。",
-        "QUOTE_MAPPING_EXPIRED" => "客户关系证明已过期，请先重新续证，再带上续证编号预览。",
+        "QUOTE_MAPPING_EXPIRED" => "客户关系证明已过期，请客户档案负责人续证，再由有客户决定权限（customer.decide）的经办人带上续证编号预览。",
         "QUOTE_MAPPING_RENEWAL_INVALID" => "无法核实该续证适用于本报价，请经办人核对续证编号、受理来源、客户和关系修订。",
         "QUOTE_MAPPING_RENEWAL_EXPIRED" => "选用的续证已过期，请客户档案负责人重新续证，再带上新编号预览。",
         "QUOTE_MAPPING_UNPROVEN" => "无法核实受理账户和客户的当前关系，请客户档案负责人核对映射决定、修订及使用资格。",
@@ -147,6 +147,9 @@ public sealed class QuoteAcceptanceController(FormalQuoteOwnerV1 owner) : Contro
             "技术依据已变化或不能覆盖当前报价，请工程负责人核实后重新预览。",
         "QUOTE_RATE_CHANGED" or "QUOTE_FX_INVALID" => "原汇率依据已变化或无效，请财务负责人核对币对、适用日期和版本。",
         "BP_FROZEN" => "客户已冻结，请客户档案负责人核实交易资格。",
+        "BP_RETIRED" or "BP_NOT_REGISTERED" or "BP_ROLE_MISSING" or "BP_VERSION_STALE" =>
+            "请客户档案负责人核实客户登记、启用状态、销售角色和当前版本，再重新预览。",
+        "QUOTE_POLICY_CHANGED" => "审批政策已变化，请审批负责人核对当前政策，必要时重新送审。",
         "QUOTE_PARTNER_CHANGED" => "客户档案或交易依赖已变化，请客户档案负责人核实伙伴版本和交易资格。",
         "SOURCE_OFFER_CLAIM_REQUIRED" or "INCOMPLETE" or "SOURCE_BINDING_CONFLICT" =>
             "受理来源、要约认领或发布记录不一致，请报价负责人和受理方核对原件及发布顺序。",

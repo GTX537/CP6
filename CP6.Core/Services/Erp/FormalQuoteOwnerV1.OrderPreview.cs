@@ -26,6 +26,31 @@ public sealed partial class FormalQuoteOwnerV1
     private async Task<QuoteIntentCommandV1> PreviewCommand(OfferSession s, QuoteIntentAttemptV1 attempt,
         QuoteOfferHeadersV1 headers, CancellationToken ct)
     {
+        var check = await CheckOrder(s, attempt, false, ct);
+        if (check.Replay != null) return check.Replay;
+        var gate = check.Gate!;
+        var actor = gate.Subject.Actor;
+        var root = gate.Subject.QuoteId;
+        var key = attempt.CommandKey;
+        var preview = new QuoteOrderPreviewV1(Guid.NewGuid(), gate.Subject.IntentId, gate.Expected, gate.Plan, gate.Proof);
+        var persisted = await gate.Store.SavePreview(actor, root, preview, ct, s.Access);
+        if (Digest(persisted.Previews.Single(p => p.PlanId == preview.PlanId)) != Digest(preview))
+            throw OriginalUnavailable();
+        var reply = new QuoteIntentCommandV1(key, attempt.Action, IntentView(gate.Seal, gate.Intent),
+            QuoteOrderSourcePreviewV1.From(preview.PlanId, gate.Subject.SalesOrganization, gate.Seal.Version!.Content, gate.Plan));
+        await s.Offers.RecordIntent(actor, attempt, headers, reply, ct);
+        s.Access.AtCommit(async last =>
+        {
+            var original = await s.Offers.OriginalIntent(actor, key, last, own: true) ?? throw OriginalUnavailable();
+            if (original.Attempt != attempt || Digest(original.Result) != Digest(reply) ||
+                await s.Offers.Control(root, gate.Subject.VersionNo, false, last) != gate.Control) throw OriginalUnavailable();
+        });
+        return reply;
+    }
+
+    private async Task<(QuoteIntentCommandV1? Replay, SalesAdmission? Gate)> CheckOrder(
+        OfferSession s, QuoteIntentAttemptV1 attempt, bool adopting, CancellationToken ct)
+    {
         var actor = s.Access.ActorId;
         var key = attempt.CommandKey;
         var root = attempt.QuoteId;
@@ -59,18 +84,17 @@ public sealed partial class FormalQuoteOwnerV1
             JOIN cp6_quote_v1.order_intent_revisions r USING (tenant_id,quote_id,intent_id)
             WHERE i.tenant_id={db.CurrentTenantId} AND i.environment_id={scope.EnvironmentId}
               AND i.quote_id={root} AND i.version_no={version} AND i.intent_id={body.OrderIntentId}
-              AND ({body.ExpectedPlanId == null} OR EXISTS (
-                SELECT FROM cp6_quote_v1.order_previews p WHERE p.tenant_id=i.tenant_id
-                  AND p.quote_id=i.quote_id AND p.intent_id=i.intent_id AND p.plan_id={body.ExpectedPlanId ?? Guid.Empty}))
             ORDER BY r.revision DESC LIMIT 1
             """).SingleOrDefaultAsync(ct) ?? throw Missing();
+        if (body.ExpectedPlanId is Guid requested &&
+            !await IntentStore().OwnsPreview(actor, root, version, body.OrderIntentId, requested, ct)) throw Missing();
         if (saved is { } original)
         {
             if (original.Attempt.QuoteId != root || original.Attempt.VersionNo != version)
                 await ReadOrigin(s, binding, ct);
             await DiscloseIntent(s, original.Result, ct);
-            if (original.Attempt != attempt) throw Invalid("COMMAND_KEY_REUSED", 409);
-            return original.Result;
+            if (adopting || original.Attempt != attempt) throw Invalid("COMMAND_KEY_REUSED", 409);
+            return (original.Result, null);
         }
         if (observed != null) throw OriginalUnavailable();
         if (await HiddenCommandCollision(s, key, CommandEntry.Intent, ct)) throw Missing();
@@ -94,8 +118,6 @@ public sealed partial class FormalQuoteOwnerV1
         {
             // 预读时的审批人异常不能越过经办人的文档、客户证据、受理与伙伴读门。
             await DisclosePartner(s, basis.Use, ct, audit: true);
-            if (body.ExpectedPlanId is Guid id && (await IntentStore().Read(root, ct))?.Previews.Any(p =>
-                p.PlanId == id && p.IntentId == body.OrderIntentId && p.Sales?.Subject.Actor == actor) != true) throw Missing();
             await s.Validation.Validate(actor, ct);
             refusal.Throw();
         }
@@ -124,22 +146,15 @@ public sealed partial class FormalQuoteOwnerV1
         var subject = new QuoteSalesSubjectV1(db.CurrentTenantId, scope.EnvironmentId, actor, root, version,
             intent.SealDigest, intent.IntentId, revision.Revision, expected.IntentDigest, body.SalesOrganization,
             department, Digest(plan));
+        s.Validation.LimitSales(until);
+        var gate = new SalesAdmission(this, Native, s.Access, s.Validation, store, s.Offers, subject, seal.State, control,
+            revision, expected, plan, prior, basis.First, basis.Request.Evidence, basis.Use, binding, adopting);
+        activeSales = gate;
+        if (salesCreation is SalesOrderDraftOwnerV1 participant) participant.BindQuote(gate);
         var proof = await HoldSalesCreation(s, subject, ct);
         if (prior != null && proof != prior.Sales) throw Invalid("QUOTE_SALES_CREATION_CHANGED", 412);
-        var preview = new QuoteOrderPreviewV1(Guid.NewGuid(), intent.IntentId, expected, plan, proof);
-        var persisted = await store.SavePreview(actor, root, preview, ct, s.Access);
-        if (Digest(persisted.Previews.Single(p => p.PlanId == preview.PlanId)) != Digest(preview))
-            throw OriginalUnavailable();
-        var reply = new QuoteIntentCommandV1(key, attempt.Action, IntentView(seal.State, revision),
-            QuoteOrderSourcePreviewV1.From(preview.PlanId, body.SalesOrganization, content, plan));
-        await s.Offers.RecordIntent(actor, attempt, headers, reply, ct);
-        s.Access.AtCommit(async last =>
-        {
-            var original = await s.Offers.OriginalIntent(actor, key, last, own: true) ?? throw OriginalUnavailable();
-            if (original.Attempt != attempt || Digest(original.Result) != Digest(reply) ||
-                await s.Offers.Control(root, version, false, last) != control) throw OriginalUnavailable();
-        });
-        return reply;
+        gate.Proof = proof;
+        return (null, gate);
     }
 
     private async Task<Guid> SalesDepartment(OperationsAccessV1 access, string organization, bool create, CancellationToken ct)
