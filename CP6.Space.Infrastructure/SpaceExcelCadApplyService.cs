@@ -54,13 +54,22 @@ public sealed partial class SpaceExcelCadApplyService(
             try
             {
                 var pins = await SpaceExcelCadApplyEvidence.CaptureAsync(context, services, mappings,
-                    authority.Version, authority.Artifact, authority.File, original?.Templates, cancellationToken);
-                if (original != null && pins != original)
+                    authority.Version, authority.Artifact, authority.File, authority.Chain, original?.Templates, cancellationToken);
+                if (original != null && JsonSerializer.Serialize(pins, JsonOptions) != JsonSerializer.Serialize(original, JsonOptions))
                     throw ArtifactInvalid("确认重试时原提案、来源或绑定已变化，请重新匹配。");
                 return original = pins;
             }
             catch (InvalidDataException error) { throw ArtifactInvalid(error.Message); }
             catch (JsonException) { throw ArtifactInvalid("原匹配作业或映射定义不可读，请重新匹配。"); }
+            catch (SpaceJobProcessingException e) when (e.FailureKind == SpaceJobFailureKind.Security)
+            {
+                throw ArtifactInvalid(e.Message);
+            }
+            catch (SpaceJobProcessingException e) when (e.FailureKind == SpaceJobFailureKind.Transient)
+            {
+                throw new SpaceProblemException(e.ErrorCode, 503, "暂时无法核实审核人权限，请稍后按原编号重试。",
+                    recoveryAction: "retry-excel-cad-confirmation", retryable: true);
+            }
         }
     }
 
@@ -80,6 +89,13 @@ public sealed partial class SpaceExcelCadApplyService(
             "space-excel-cad-apply-batch-v1",
             matchJobId,
             request.ArtifactPayloadSha256);
+        // 原键回放仍以事务内的登记为准。预读仅用于跳过不需要的父文件核验。
+        SpaceReviewedImport? chain = null;
+        if (authority.Artifact.Import is { Reviews.Count: > 0 } &&
+            !await context.IdempotencyRecords.AsNoTracking().AnyAsync(record =>
+                record.PrincipalId == execution.ActorId && record.Operation == operation &&
+                record.IdempotencyKeyHash == keyHash, cancellationToken))
+            chain = await SpaceReviewedImport.PrepareAsync(context, services, authority.Artifact, cancellationToken);
         await using var transaction = context.Database.IsRelational()
             ? await SpaceDesignWriteTransaction.BeginAsync(context, writeAuthority, cancellationToken)
             : null;
@@ -132,12 +148,16 @@ public sealed partial class SpaceExcelCadApplyService(
                 commandBatchId,
                 cancellationToken);
             var job = prior?.Job;
+            if (job != null && authority.Source.State == SpaceSourceState.PreviewReady &&
+                await SpaceImportPreviewService.Successors(context, matchJobId).AnyAsync(cancellationToken))
+                throw ArtifactInvalid("已有后继审核，请核对最新预览。原申请请按原编号查回。");
             var reused = job is not null;
             var now = RequireUtcNow();
             if (job is null)
             {
                 // 仅首次受理选版，不能在原键或同批次回放时重新解释模板代码。
-                var enqueue = CreatePinnedRequest(authority.Artifact, request, commandBatchId, await pin(authority));
+                var enqueue = CreatePinnedRequest(authority.Artifact, request, commandBatchId,
+                    await pin(authority with { Chain = chain }));
                 job = SpaceJob.CreateQueued(
                     execution.TenantId,
                     enqueue.JobType,
@@ -199,16 +219,25 @@ public sealed partial class SpaceExcelCadApplyService(
         }
     }
 
-    private static SpaceJobEnqueueRequest CreatePinnedRequest(SpaceExcelCadMatchArtifactV1 artifact,
+    internal static SpaceExcelCadApplyJobPayload BuildPayload(SpaceExcelCadMatchArtifactV1 artifact,
         ConfirmSpaceExcelCadMatchRequest request, Guid batchId, SpaceExcelCadApplyPins pins)
     {
-        var payload = new SpaceExcelCadApplyJobPayload(SpaceExcelCadApplyVersions.PinnedPayloadSchemaVersion,
+        var schema = pins.ReviewCount == null ? SpaceExcelCadApplyVersions.PinnedPayloadSchemaVersion :
+            SpaceExcelCadApplyVersions.ReviewedPayloadSchemaVersion;
+        return new SpaceExcelCadApplyJobPayload(schema,
             artifact.ModelVersionId, artifact.MatchJobId, request.ArtifactId, request.ArtifactPayloadSha256,
             artifact.ExcelSourceId, artifact.FloorLogicalId, request.ClientInstanceId, request.LeaseId,
             request.ExpectedFloorRevision, request.ExpectedContentRevision, batchId) { Pinned = pins };
+    }
+
+    private static SpaceJobEnqueueRequest CreatePinnedRequest(SpaceExcelCadMatchArtifactV1 artifact,
+        ConfirmSpaceExcelCadMatchRequest request, Guid batchId, SpaceExcelCadApplyPins pins)
+    {
+        var payload = BuildPayload(artifact, request, batchId, pins);
         if (!SpaceExcelCadApplyEvidence.Valid(payload)) throw ArtifactInvalid(SpaceExcelCadApplyEvidence.Rematch);
         var json = JsonSerializer.Serialize(payload, JsonOptions);
-        if (json.Length > 65_536) throw ArtifactInvalid("固定的模板和来源证据超过作业容量，请分批匹配。");
+        if (json.Length > SpaceExcelCadApplyEvidence.MaximumPayloadLength)
+            throw ArtifactInvalid(SpaceExcelCadApplyEvidence.CapacityMessage);
         return new SpaceJobEnqueueRequest(SpaceJobType.ExcelCadApply, SpaceJobSubjectType.ModelSource,
             artifact.ExcelSourceId, Hash(json), SpaceExcelCadApplyJobProcessor.Version,
             VariantKey: $"{artifact.ModelVersionId:N}:{artifact.MatchJobId:N}:{batchId:N}",
@@ -295,9 +324,15 @@ public sealed partial class SpaceExcelCadApplyService(
             value.ModelVersionId != versionId ||
             value.ExcelSourceId != scope.Source.Id ||
             value.FloorLogicalId != matchPayload.FloorLogicalId || value.ExpectedContentRevision != request.ExpectedContentRevision ||
-            value.ArtifactPayloadSha256 != request.ArtifactPayloadSha256 ||
-            !value.Preview.CanConfirm)
+            value.ArtifactPayloadSha256 != request.ArtifactPayloadSha256)
         {
+            throw ArtifactInvalid(value.Import == null ? SpaceExcelCadApplyEvidence.Rematch :
+                "所选预览与当前确认不一致或尚不允许确认，请重新核对。");
+        }
+        if (!value.Preview.CanConfirm && value.Import is not { Reviews.Count: > 0 })
+        {
+            if (await SpaceImportPreviewService.Successors(context, matchJobId).AnyAsync(cancellationToken))
+                throw ArtifactInvalid("原匹配已有后继审核，请重新核对最新预览。");
             throw ArtifactInvalid(value.Import == null ? SpaceExcelCadApplyEvidence.Rematch :
                 "所选预览与当前确认不一致或尚不允许确认，请重新核对。");
         }
@@ -327,7 +362,9 @@ public sealed partial class SpaceExcelCadApplyService(
         if (!initialConfirmation && !alreadyApplied)
         {
             throw Conflict(
-                "The Match Artifact is no longer attached to the current Draft revision.");
+                authority.Source.State != SpaceSourceState.PreviewReady
+                    ? "Excel 来源状态已变化，请核对来源和原应用结果后重新匹配。"
+                    : "草稿内容或状态已变化，请刷新草稿并重新匹配。");
         }
 
         var expectedFloorRevision = alreadyApplied
@@ -336,7 +373,7 @@ public sealed partial class SpaceExcelCadApplyService(
         if (authority.Floor.Revision != expectedFloorRevision)
         {
             throw Conflict(
-                "The floor revision changed before Excel/CAD Apply confirmation.");
+                "楼层修订已变化，请刷新草稿并重新匹配。");
         }
     }
 
@@ -471,9 +508,9 @@ public sealed partial class SpaceExcelCadApplyService(
                               json,
                               JsonOptions) ?? throw new JsonException();
             if (payload.SchemaVersion is < 1 or >
-                    SpaceExcelCadApplyVersions.PinnedPayloadSchemaVersion ||
+                    SpaceExcelCadApplyVersions.ReviewedPayloadSchemaVersion ||
                 !SpaceExcelCadApplyEvidence.Valid(payload) ||
-                (payload.SchemaVersion == SpaceExcelCadApplyVersions.PinnedPayloadSchemaVersion &&
+                (payload.SchemaVersion >= SpaceExcelCadApplyVersions.PinnedPayloadSchemaVersion &&
                     JsonSerializer.Serialize(payload, JsonOptions) != json) ||
                 payload.ModelVersionId == Guid.Empty ||
                 payload.MatchJobId == Guid.Empty ||
@@ -732,7 +769,8 @@ public sealed partial class SpaceExcelCadApplyService(
         SpaceModelSource Source,
         SpaceFloorRevision Floor,
         SpaceExcelCadMatchArtifactV1 Artifact,
-        SpaceFile File);
+        SpaceFile File,
+        SpaceReviewedImport? Chain = null);
 
     private sealed record PriorApply(
         SpaceJob Job,
