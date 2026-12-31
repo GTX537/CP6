@@ -37,7 +37,9 @@ public sealed partial class PurchaseRequestSourceOwner
 
     private async Task<JsonElement> ChangeResult(Access a,Frame f,Guid command,ChangeRow change,CancellationToken ct)
     {
-        Need(change.Pr==f.Pr && change.Actor==a.Actor.UserId,"NOT_FOUND",404);
+        Need(await CanReadChange(a,f,command,change,ct),"NOT_FOUND",404);
+        if (change.Kind is "RESTRUCTURE" or "CANCEL" or "CANCEL_LINE")
+            return await MovementOriginal(a,f,command,change,ct);
         var original=await new MainOwnerOperationJournalV1(db).ReadCommitted(Journal(a.Environment,change.Actor,change.Kind),command,ct);
         Need(original?.Actor==change.Actor && original.Objects.SequenceEqual([f.Pr]) &&
             MainOwnerOperationJournalV1.Matches(original,Canonical(JsonSerializer.Deserialize<JsonElement>(change.Body))),
@@ -50,7 +52,7 @@ public sealed partial class PurchaseRequestSourceOwner
     {
         var f=await FrameFor(a,pr,t);
         var row=await FindChange(command,t);
-        return row==null || row.Pr!=pr || row.Actor!=a.Actor.UserId ? Missing(command,false,pr) : await ChangeResult(a,f,command,row,t);
+        return row==null || !await CanReadChange(a,f,command,row,t) ? Missing(command,false,pr) : await ChangeResult(a,f,command,row,t);
     },ct);
 
     private async Task LockRevision(Frame f,CancellationToken ct)
@@ -70,6 +72,11 @@ public sealed partial class PurchaseRequestSourceOwner
     internal Task<JsonElement> Change(Guid pr,string header,JsonElement raw,bool submit,CancellationToken ct,bool inspect=false)
     {
         var revise=submit ? null : Parse<PrReviseCommand>(raw);
+        if (revise!=null && revise.Content.Lines.Any(IsCancellation))
+        {
+            Need(revise.Content.Lines.All(IsCancellation));
+            return Cancel(pr,header,raw,ct,inspect,revise);
+        }
         var send=submit ? Parse<PrSubmitCommand>(raw) : null;
         var command=Id(send?.CommandId ?? revise!.CommandId);
         Need(header==command.ToString("D"),"IDEMPOTENCY_KEY_INVALID",400);
@@ -106,7 +113,7 @@ public sealed partial class PurchaseRequestSourceOwner
             Need(h.State is "DRAFT" or "REJECTED" && h.Approval is "NOT_SUBMITTED" or "REJECTED" or "WITHDRAWN" or "STALE",
                 "DOCUMENT_NOT_DRAFT",409);
             var options=await Options(f.Grant,t);
-            var plan=h.Kind=="PLAN" ? await CheckPlanRegistry(a,f.Grant,pr,t) : null;
+            var plan=h.Kind=="MANUAL" ? null : await CheckPlanRegistry(a,f.Grant,pr,t);
             if (!inspect) await LockRevision(f,t);
             var check=await Assess(a,f,options,plan,t,revising:!submit);
             Need(!check.Blockers.Any(b=>b.StartsWith("SHARE_",StringComparison.Ordinal)),"SHARE_NOT_MOVABLE",409);

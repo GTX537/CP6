@@ -210,7 +210,7 @@ public sealed class RfqRevisionController(RfqRevisionOwner owner) : ControllerBa
                 ContentType = "application/json; charset=utf-8",
                 Content = "{\"code\":\"RFQ_NOT_FOUND\",\"message\":\"当前范围内未找到原件。\"}"
             };
-        var message = status switch
+        var message = code=="PR_SHARE_SUPERSEDED" ? "申请已拆分或合并，请改用新申请" : status switch
         {
             400 => "请核对字段格式、单据标识和原命令键。",
             401 => "请重新验证身份。",

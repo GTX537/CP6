@@ -31,7 +31,7 @@ public sealed partial class PurchaseOrderCommercialOwner
     }
 
     private async Task CheckAuthorized(Access a, Site site, PoAuthorizedBundle basis, bool current, CancellationToken ct,
-        PurchaseReceiptDisclosureV1? admission = null)
+        PurchaseReceiptDisclosureV1? admission = null, Dictionary<Guid, RfqShare>? forClaim = null)
     {
         if (site.SiteKey != basis.SiteKey || site.Legal != basis.Legal || site.Mode != basis.Mode || basis.FinanceContext != site.FinanceContext) throw Missing();
         Require(partners != null && protection != null, "PO_OWNER_ATOMICITY_UNAVAILABLE", 503);
@@ -124,11 +124,14 @@ public sealed partial class PurchaseOrderCommercialOwner
                 if (admission != null && !admission.Locks.PrGrants.Contains(original)) throw BpUseScopeGate.LockUnproven();
                 var leaf = admission != null ? await pr.RfqLeafForAdmissionAsync(Transaction, original, ct)
                     : a.ReceiptDiscovery != null ? await pr.RfqLeafForDiscoveryAsync(Transaction, original, ct)
-                    : await pr.RfqLeaf(Transaction, grant.PrId, grant.GrantId, grant.PrRevision, false, null, ct);
+                    : await pr.RfqLeaf(Transaction, grant.PrId, grant.GrantId, grant.PrRevision, false, null, ct, newReference: current);
                 if (leaf.Site != site.SiteKey || leaf.Legal != site.Legal || leaf.Environment != site.Mode || leaf.Item != line.ItemKey) throw Missing();
                 if ((admission != null || a.ReceiptDiscovery != null) && (leaf.Share.UomCode != grant.UomCode ||
                     Number(leaf.Share.Quantity, 19, 6) != Number(grant.Quantity, 19, 6))) throw Missing();
                 a.Pin(leaf.Expires);
+                if (forClaim != null)
+                    Require(forClaim.TryAdd(grant.GrantId, leaf.Share with { NativeGrant = grant.GrantId, PrRevision = grant.PrRevision }),
+                        "PO_SOURCE_MAPPING_INCOMPLETE");
             }
         }
     }
@@ -171,9 +174,10 @@ public sealed partial class PurchaseOrderCommercialOwner
             return new(order, "ORDER", order.Id, 1, "ORIGINAL_RESULT_RETURNED", 200, [input.AuthorizedBundleRef], Parse<JsonElement>(ev.Body));
         }
         await ReadEvidence(a, site, input.AuthorizedBundleRef, true, ct);
-        await CheckAuthorized(a, site, basis, true, ct);
+        var sources = new Dictionary<Guid, RfqShare>();
+        await CheckAuthorized(a, site, basis, true, ct, forClaim: sources);
         Require(hash == input.ExpectedValidatedSnapshotHash, "PO_CREATION_CONTENT_CONFLICT", 409);
-        var seen = new HashSet<Guid>();
+        var claims = new Dictionary<Guid, Guid>();
         var lines = new List<PoCommercialLine>();
         var taxes = new List<PoTaxSource>();
         foreach (var line in basis.Lines)
@@ -194,13 +198,12 @@ public sealed partial class PurchaseOrderCommercialOwner
             var parts = new List<PoSourcePart>();
             foreach (var grant in line.Grants.OrderBy(g => g.GrantId))
             {
-                Require(seen.Add(grant.GrantId), "PO_SOURCE_MAPPING_INCOMPLETE");
+                var share = sources[grant.GrantId];
+                Require(share.ExpectedVersion == grant.ExpectedVersion && Number(share.Quantity, 19, 6) == Number(grant.Quantity, 19, 6)
+                    && share.UomCode == grant.UomCode, "PO_SOURCE_VERSION_CONFLICT", 409);
                 var claim = Guid.NewGuid();
-                var leaf = await pr.RfqLeaf(Transaction, grant.PrId, grant.GrantId, grant.PrRevision, true, claim, ct);
-                Require(leaf.Item == line.ItemKey && leaf.Share.ExpectedVersion == grant.ExpectedVersion &&
-                    Number(leaf.Share.Quantity, 19, 6) == Number(grant.Quantity, 19, 6) && leaf.Share.UomCode == grant.UomCode, "PO_SOURCE_VERSION_CONFLICT", 409);
-                a.Pin(leaf.Expires);
-                parts.Add(new(Guid.NewGuid(), claim, leaf.Share with { NativeGrant = grant.GrantId, PrRevision = grant.PrRevision }));
+                claims.Add(grant.GrantId, claim);
+                parts.Add(new(Guid.NewGuid(), claim, share));
             }
             var byGrant = parts.ToDictionary(p => p.Share.NativeGrant);
             var allocations = line.Schedules ?? [new(line.Quantity, byGrant.Keys.Order().ToArray())];
@@ -215,6 +218,8 @@ public sealed partial class PurchaseOrderCommercialOwner
                 Hash(Canonical(new { line.RequiredDate, line.RequirementKind, line.Terms.Delivery })), JsonSerializer.SerializeToElement(line, RfqCommercialWire.Json),
                 schedules));
         }
+        // 使用同一事务中已核对归属的份额，按申请核一次批准和完整来源，再按份额顺序保护。
+        a.Pin(await pr.RfqBatch(Transaction, sources.Values.ToArray(), site.Legal, site.SiteKey, s => claims[s.NativeGrant], ct));
         var original = JsonSerializer.SerializeToElement(new
         {
             input.AuthorizedBundleRef,
