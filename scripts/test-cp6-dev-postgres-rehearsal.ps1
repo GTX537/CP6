@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [ValidateSet('All','Forward','Backup','Failure','Preflight','Drift','Redeploy','ResumeBackup','ResumeHealth','InitialDrift')][string]$Scenario = 'All',
+    [ValidateSet('All','Forward','Backup','Failure','Preflight','Drift','Redeploy','ResumeBackup','ResumeHealth','InitialDrift','EmptyAcl','Runtime')][string]$Scenario = 'All',
     [ValidateScript({ $_ -in 55471..55479 -or $_ -in 55850..55899 -or $_ -in 55952..55999 })][int]$Port = 55952,
     [string]$PgBin = 'C:\Program Files\PostgreSQL\18\bin'
 )
@@ -341,8 +341,9 @@ function Stop-TestApi {
     }
 }
 function Start-TestApi {
-    if ($site.Process -or $site.Port -notin 55952..55999) { throw '演练 API 必须独占登记的回环端口。' }
+    if ($site.Process -or ($site.Port -notin 55850..55899 -and $site.Port -notin 55952..55999)) { throw '演练 API 必须独占登记的回环端口。' }
     $before = Get-TestRowCounts
+    $startTime = Read-TestDb 'SELECT extract(epoch FROM clock_timestamp())'
     $info = New-TestHost cp6_dev_pg PostgreSql -Runtime
     $site.Url = "http://127.0.0.1:$($site.Port)"
     $info.Environment['ASPNETCORE_URLS'] = $site.Url
@@ -375,9 +376,17 @@ function Start-TestApi {
     Assert-Test ($after['public."DataProtectionKeys"'] -eq 1 -and $before['public."DataProtectionKeys"'] -eq [int]($global:DevMigrationCount -gt 1)) '首次启动真实持久化，后续启动不重复'
     Assert-Test ($after['cp6_oee_legacy_v1.calculations'] -gt $before['cp6_oee_legacy_v1.calculations'] -and
         $after['public."T_OeeDaily"'] -gt 0) 'OEE 托管服务已持久化日记录和本轮计算凭据'
+    $saved = Read-TestDb "SELECT count(*) FROM cp6_oee_legacy_v1.calculations
+        WHERE saved_at BETWEEN to_timestamp($startTime) AND clock_timestamp() AND actor_kind='OEE_WORKER_V1'"
+    Assert-Test ([long]$saved -eq $after['cp6_oee_legacy_v1.calculations'] - $before['cp6_oee_legacy_v1.calculations']) '本轮计算凭据的保存时间均在数据库计时窗口内'
+    $denied = $false
+    try { Read-TestDb "INSERT INTO cp6_oee_legacy_v1.calculations(saved_at) VALUES ('2000-01-01 UTC')" cp6_dev_runtime | Out-Null }
+    catch { if (!$_.Exception.Message.Contains('42501')) { throw }; $denied = $true }
+    Assert-Test $denied '运行身份直接指定 saved_at 被拒绝，SQLSTATE 42501'
     $limited = Read-TestDb @'
 SELECT NOT has_sequence_privilege('cp6_storage_core.rowversion_v1','UPDATE')
-   AND NOT has_table_privilege('cp6_oee_legacy_v1.calculations','SELECT,UPDATE,DELETE,TRUNCATE')
+   AND NOT has_table_privilege('cp6_oee_legacy_v1.calculations','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+   AND NOT has_column_privilege('cp6_oee_legacy_v1.calculations','saved_at','INSERT')
    AND NOT has_any_column_privilege('cp6_audit_v1.policies','INSERT,UPDATE')
    AND NOT has_any_column_privilege('cp6_audit_v1.plans','INSERT,UPDATE')
    AND NOT has_any_column_privilege('cp6_audit_v1.receipts','INSERT,UPDATE')
@@ -421,7 +430,7 @@ try {
     $version = Read-TestDb 'SHOW server_version' postgres postgres
     Write-Host "隔离 PostgreSQL $version，端口 $Port"
     Read-TestDb 'CREATE DATABASE cp6_dev_pg' postgres postgres | Out-Null
-    if ($Scenario -in 'Redeploy','ResumeBackup','ResumeHealth','InitialDrift') {
+    if ($Scenario -in 'Redeploy','ResumeBackup','ResumeHealth','InitialDrift','EmptyAcl','Runtime') {
         # 把编排中的 API 请求转到本轮进程。仅 Web 静态版本页使用替身。
         function Invoke-RestMethod([string]$Uri) {
             if ($Uri -ceq 'http://127.0.0.1:18080/release.json') { return [pscustomobject]@{version='0.0.0-lab'; gitSha=$env:CP6_GIT_SHA} }
@@ -452,7 +461,7 @@ try {
         function Set-Attempt([int]$Number) {
             # 重发每轮验收后释放本轮 API 和大清单占用，避免影响下一组权限探针。
             # 首次健康失败的续做保留运行中的 API，直到编排实际发出停止命令。
-            if ($global:DevScenario -eq 'Redeploy') {
+            if ($global:DevScenario -in 'Redeploy','Runtime') {
                 Stop-TestApi
                 [GC]::Collect()
             }
@@ -501,14 +510,30 @@ try {
             Test-BlockedRun '只有迁移开始记录时禁止续做' '迁移中断' @{ResumeFirstDevDatabase=$true} -BeforeBackup
             return
         }
-        if ($Scenario -in 'ResumeBackup','ResumeHealth') {
+        if ($Scenario -in 'ResumeBackup','ResumeHealth','EmptyAcl') {
             $resume = @{ResumeFirstDevDatabase=$true}
-            if ($Scenario -eq 'ResumeBackup') {
+            if ($Scenario -in 'ResumeBackup','EmptyAcl') {
                 & $pg { $script:Fault = 'pg_dump' }
                 Test-BlockedRun '首次备份失败，尚未停旧应用' 'pg_dump 失败' @{FirstDevDatabase=$true}
                 & $pg { $script:Fault = '' }
                 Assert-Test (!($global:DevComposeCalls -match 'stop|db-init') -and $global:DevMigrationCount -eq 0) '无停机或迁移'
                 Set-Attempt 2
+                if ($Scenario -eq 'EmptyAcl') {
+                    $acl = "SELECT cardinality(defaclacl) FROM pg_default_acl WHERE defaclrole='cp6_dev_migrator'::regrole AND defaclnamespace=0 AND defaclobjtype='r'"
+                    $empty = Get-Cp6DevRoleHistory $deploy.DevBackupRoot -ResumeFirst
+                    Assert-Test ((Read-TestDb $acl) -ceq '') '登记空库时无全局新表默认权限记录'
+                    Read-TestDb 'ALTER DEFAULT PRIVILEGES REVOKE ALL ON TABLES FROM cp6_dev_migrator' cp6_dev_migrator | Out-Null
+                    Assert-Test ((Read-TestDb $acl) -ceq '0') '撤权后全局新表默认权限明确为空'
+                    $changed = Get-Cp6DevRoleManifest $container
+                    Assert-Test ($changed.Digest -cne $empty.Last.RoleDigest) '清单能区分没有记录与显式空列表'
+                    $lines = [Text.Encoding]::UTF8.GetString($changed.Bytes)
+                    Assert-Test ($lines.Contains('["cp6_dev_migrator", "default-record", null, "r", true]') -and
+                        $lines.Contains('["cp6_dev_migrator", "default-record", "public", "r", false]') -and
+                        $lines.Contains('["cp6_dev_migrator", "default", "public", "r", "cp6_dev_migrator", "cp6_dev_runtime", "INSERT", false]')) '全局空记录、模式非空记录和具体授权均保留'
+                    Test-BlockedRun '续做在备份和停机前拒绝空默认权限' '有效权限清单或迁移历史漂移' $resume -BeforeBackup
+                    Assert-Test ((Read-TestDb $acl) -ceq '0' -and (Get-Cp6DevRoleHistory $deploy.DevBackupRoot -ResumeFirst).Number -eq 1) '未补授、未登记迁移开始'
+                    return
+                }
                 Read-TestDb 'ALTER ROLE cp6_dev_runtime NOINHERIT' | Out-Null
                 Test-BlockedRun '续做拒绝角色属性被改' '漂移' $resume -BeforeBackup
                 Read-TestDb 'ALTER ROLE cp6_dev_runtime INHERIT' | Out-Null
@@ -560,6 +585,12 @@ try {
         Assert-VerifiedBackup
         Assert-Test ($global:DevMigrationCount -eq 1 -and (Get-Cp6DevRoleHistory $deploy.DevBackupRoot).Count -eq 1) '首次隔离部署完成并登记成功'
         Set-Attempt 2
+        if ($Scenario -eq 'Runtime') {
+            & "$PSScriptRoot/Invoke-Cp6LabEnvironment.ps1" @deploy | Out-Null
+            Assert-VerifiedBackup
+            Assert-Test ($global:DevMigrationCount -eq 2 -and (Get-Cp6DevRoleHistory $deploy.DevBackupRoot).Count -eq 2) '正常重发完成并登记第二份成功清单'
+            return
+        }
         function Test-RoleChange([string]$Change, [string]$Undo, [string]$Check) {
             $migrationCount = $global:DevMigrationCount
             Read-TestDb $Change | Out-Null

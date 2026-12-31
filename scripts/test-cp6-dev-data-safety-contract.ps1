@@ -29,6 +29,11 @@ Assert-Order $lab @(
 )
 Assert-Order $pipeline @('lockBehavior: sequential','Revalidate automatic freshness','-Action Deploy','database-backup.json','backup-readiness.json','condition: always()')
 $pg = Read-Contract 'scripts/Cp6.DevPostgres.psm1'
+$writer = Read-Contract 'CP6.Core/Services/Mes/OeeEvidenceV1.cs'
+$columns = [regex]::Match($writer,'INSERT INTO cp6_oee_legacy_v1\.calculations\s*\(([^)]+)\)').Groups[1].Value -replace '\s',''
+$grant = [regex]::Match($pg,'GRANT INSERT\s*\(([^)]+)\)\s+ON cp6_oee_legacy_v1\.calculations TO cp6_dev_runtime').Groups[1].Value -replace '\s',''
+if (!$columns -or $columns -cne $grant -or $grant.Split(',') -contains 'saved_at' -or
+    $pg -match 'GRANT INSERT\s+ON cp6_oee_legacy_v1\.calculations') { throw '计算凭据追加授权必须与实际写入列一致，排除 saved_at。' }
 Assert-Order $pipeline @('resumeFirstDevDatabase','default: false','CP6_RESUME_FIRST_DEV_DATABASE:',
     '$first -and $resume', '$env:CP6_TRIGGER_MODE -ne ''manual''', '-ResumeFirstDevDatabase:$resume',
     'Get-Cp6DevRoleHistory', "Last.Kind -cne 'Success'", '$roleManifest.Run', '$roleManifest.Attempt',
@@ -53,7 +58,7 @@ if ($pipeline.Contains('$(Pipeline.Workspace)\cp6-dev-evidence''') -or
 $guide = Read-Contract 'docs/devops/DEV-AUTOMATIC-DEPLOYMENT.md'
 $recovery = [regex]::Match($guide,'(?ms)^## 失败以后怎么办\s*(.*?)(?=^## )').Groups[1].Value
 if ([regex]::Matches($recovery,'(?m)^\|').Count -ne 7) { throw '恢复表应包含表头、分隔行和五种状态。' }
-Assert-Order $recovery @('还没停旧应用','停了还没迁移','迁移了没有待验收清单','有待验收清单','已登记成功')
+Assert-Order $recovery @('Get-Cp6DevRecovery','还没停旧应用','停了还没迁移','迁移了没有待验收清单','有待验收清单','已登记成功')
 foreach ($term in 'role-history.json','补写','本机记录','role-pending.json','role-success.json') {
     if (!$guide.Contains($term)) { throw "缺少独立副本处置说明 $term" }
 }
@@ -107,6 +112,57 @@ foreach ($legacy in 'CP6_DEV','cp6-dev-pg') {
 # 只在子进程内生成无业务含义的字节。固定容量流模拟写满，不能等仍持有管道的进程自行退出。
 $module = Import-Module "$PSScriptRoot/Cp6.DevPostgres.psm1" -PassThru
 try {
+    # 用实际写入格式逐步生成两处原件。只读判定不应查询引擎、数据库或独立副本。
+    & $module {
+        function Assert-Cp6DevEngine { if (!$writing) { throw '判定查询了引擎。' } }
+        function Invoke-Cp6PgTool { throw '判定访问了数据库。' }
+        $path = Join-Path ([IO.Path]::GetTempPath()) ("cp6-history-" + [guid]::NewGuid().ToString('N'))
+        $null = [IO.Directory]::CreateDirectory($path)
+        function Test-Recovery($Attempt,$Stage,$Expected) {
+            $result = Get-Cp6DevRecovery -BackupRoot $path -Run 123 -Attempt $Attempt -Stage $Stage
+            if ($result -cnotmatch $Expected) { throw "恢复判断不符，预期 $Expected，实际 $result" }
+            Write-Host $result
+        }
+        $saved = @{}
+        $identity = @{BUILD_BUILDID='123'; SYSTEM_STAGEATTEMPT='1'; CP6_GIT_SHA='a'*40; CP6_API_IMAGE='sha256:'+('1'*64); CP6_WEB_IMAGE='sha256:'+('2'*64)}
+        $writing = $false
+        try {
+            foreach ($name in $identity.Keys) {
+                $saved[$name] = [Environment]::GetEnvironmentVariable($name)
+                [Environment]::SetEnvironmentVariable($name,$identity[$name])
+            }
+            Test-Recovery 1 未停 '停下来，交用户决定.*缺失'
+            Test-Recovery 1 未停且无目标 '第 1 行.*首次.*firstDevDatabase'
+            $history = Get-Cp6DevRoleHistory $path -First
+            $manifest = @{Bytes=[Text.Encoding]::UTF8.GetBytes("[]`n"); Digest=Get-Cp6DevDigest "[]`n"}
+            foreach ($kind in 'Empty','Migrating','Pending','Success') {
+                $writing = $true
+                $history = Write-Cp6DevRecord $history $kind ('b'*64) $manifest @{MigrationDigest='C'*64}
+                $writing = $false
+                switch ($kind) {
+                    Empty {
+                        Test-Recovery 1 未停 '第 1 行.*记录 1.*续做首次'
+                        Test-Recovery 1 已停未迁移 '第 2 行.*记录 1.*续做首次'
+                        Test-Recovery 1 不明 '停下来，交用户决定.*停机'
+                    }
+                    Migrating { Test-Recovery 1 不明 '第 3 行.*记录 2.*停下来，交用户决定' }
+                    Pending {
+                        Test-Recovery 1 不明 '第 4 行.*记录 3.*续做首次.*resumeFirstDevDatabase'
+                        Test-Recovery 1 未停 '停下来，交用户决定.*不符'
+                    }
+                    Success {
+                        Test-Recovery 1 不明 '第 5 行.*记录 4.*成功清单 1.*重发'
+                        Test-Recovery 2 已停未迁移 '第 2 行.*记录 4.*重发'
+                        Test-Recovery 2 不明 '停下来，交用户决定.*轮次'
+                    }
+                }
+            }
+            [IO.File]::WriteAllText(($history.Directory.EnumerateFiles('*.jsonl') | Select-Object -First 1).FullName,'损坏')
+            Test-Recovery 1 不明 '停下来，交用户决定.*损坏'
+        } finally {
+            foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name,$saved[$name]) }
+        }
+    }
     # 仅构造子进程参数，不启动 Docker，不传入数据库配置。
     & $module {
         function docker {

@@ -350,7 +350,11 @@ WITH roles AS (
   ))::text AS entry
   FROM roles r CROSS JOIN objects o
   UNION ALL
-  -- 默认授权也是权限，不能随首次数据核对一起停止。用角色名和模式名保持顺序稳定。
+  -- 全局范围用 null 表示。先记录条目本身，避免空数组经 aclexplode 展开后与未设置混淆。
+  SELECT json_build_array(d.defaclrole::regrole::text,'default-record',n.nspname,d.defaclobjtype,
+                          cardinality(d.defaclacl)=0)::text
+    FROM pg_default_acl d LEFT JOIN pg_namespace n ON n.oid=d.defaclnamespace
+  UNION ALL
   SELECT json_build_array(d.defaclrole::regrole::text,'default',n.nspname,d.defaclobjtype,
                           a.grantor::regrole::text,a.grantee::regrole::text,a.privilege_type,a.is_grantable)::text
     FROM pg_default_acl d LEFT JOIN pg_namespace n ON n.oid=d.defaclnamespace
@@ -478,7 +482,7 @@ function Assert-Cp6DevHistoryDirectory([IO.DirectoryInfo]$Directory, [switch]$Cr
     }
 }
 
-function Read-Cp6DevHistory([string]$BackupRoot) {
+function Read-Cp6DevHistory([string]$BackupRoot, [switch]$VerifyAll) {
     $history = [pscustomobject]@{
         Root=$BackupRoot
         Directory=[IO.DirectoryInfo]::new([IO.Path]::Combine($BackupRoot,'role-manifests'))
@@ -507,7 +511,16 @@ function Read-Cp6DevHistory([string]$BackupRoot) {
             $hash = $Matches[2]
             $bytes = [IO.File]::ReadAllBytes($file.FullName)
             if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)) -cne $hash) { throw 'DEV 部署记录摘要损坏。' }
-            $record = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json
+            $record = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json -NoEnumerate
+            if ($VerifyAll) {
+                # 禁止数组或数字字符串借助 PowerShell 隐式转换通过比较。
+                if ($record -isnot [pscustomobject] -or $record.Number -isnot [long] -or $record.SuccessNumber -isnot [long]) {
+                    throw 'DEV 部署记录格式或编号类型不符。'
+                }
+                foreach ($field in 'Previous','Kind','SuccessDigest','Run','Attempt','GitSha','ContainerId','ApiImage','WebImage','RoleDigest','MigrationDigest') {
+                    if ($record.PSObject.Properties[$field]?.Value -isnot [string]) { throw "DEV 部署记录字段 $field 缺失或类型不符。" }
+                }
+            }
             $prior = $history.Last
             if ($record.Number -ne $history.Number -or $record.Previous -cne $history.Head -or
                 $record.SuccessNumber -ne $history.Count -or $record.SuccessDigest -cne $history.Digest -or
@@ -528,6 +541,10 @@ function Read-Cp6DevHistory([string]$BackupRoot) {
                 }
                 'Migrating' {
                     if (!$prior -or $prior.Kind -cnotin 'Empty','Pending','Success') { throw 'DEV 迁移记录跳接。' }
+                    if ($VerifyAll -and !(($record.RoleDigest -ceq $prior.RoleDigest -and $record.MigrationDigest -ceq $prior.MigrationDigest) -or
+                        ($history.Success -and $record.RoleDigest -ceq $history.Success.RoleDigest -and $record.MigrationDigest -ceq $history.Success.MigrationDigest))) {
+                        throw 'DEV 迁移开始记录未接续同一份权限与迁移历史。'
+                    }
                 }
                 'Pending' {
                     $name = $file.BaseName + '.pending.json'
@@ -548,6 +565,9 @@ function Read-Cp6DevHistory([string]$BackupRoot) {
                     $name = '{0:D10}-{1}.jsonl' -f $history.Count,$history.Digest
                     if (!$files.ContainsKey($name)) { throw 'DEV 成功清单缺失。' }
                     $latest = $files[$name].FullName
+                    if ($VerifyAll -and (Get-FileHash -LiteralPath $latest -Algorithm SHA256).Hash -cne $history.Digest) {
+                        throw "DEV 第 $($history.Count) 份成功清单摘要损坏。"
+                    }
                     $null = $files.Remove($name)
                 }
                 default { throw 'DEV 部署记录类型异常。' }
@@ -564,10 +584,63 @@ function Read-Cp6DevHistory([string]$BackupRoot) {
         }
         if (!$history.Number) { throw 'DEV 部署记录缺失。' }
     }
-    if ($files.Count -or ($history.Count -and (Get-FileHash -LiteralPath $latest -Algorithm SHA256).Hash -cne $history.Digest)) {
+    if ($files.Count -or (!$VerifyAll -and $history.Count -and (Get-FileHash -LiteralPath $latest -Algorithm SHA256).Hash -cne $history.Digest)) {
         throw 'DEV 权限清单损坏或有中断残件，请管理员核查。'
     }
     return $history
+}
+
+function Get-Cp6DevRecovery {
+    param(
+        [Parameter(Mandatory)][string]$Run,
+        [Parameter(Mandatory)][string]$Attempt,
+        [ValidateSet('不明','未停','已停未迁移','未停且无目标')][string]$Stage = '不明',
+        [string]$BackupRoot = 'C:\CP6Backups\cp6-dev-pg'
+    )
+    # 只读两处原件。停机发生在写 Migrating 之前，不能从缺少本轮记录倒推出停机状态。
+    $stop = '停下来，交用户决定。'
+    if ($Run -cnotmatch '^[1-9][0-9]*\z' -or $Attempt -cnotmatch '^[1-9][0-9]*\z') {
+        return "$stop 运行编号或轮次不是正整数。"
+    }
+    try {
+        $history = Read-Cp6DevHistory $BackupRoot -VerifyAll
+    } catch {
+        # 只显示模块的固定诊断，不回显损坏的 JSON、文件内容或系统异常。
+        $reason = if ($_.Exception.Message.StartsWith('DEV ')) { $_.Exception.Message }
+                  else { '本机记录无法读取或解析，请核实目录权限和记录格式。' }
+        return "$stop $reason"
+    }
+    $last = $history.Last
+    $current = "运行 $Run 第 $Attempt 轮"
+    $approval = '记录无需另案决定，重跑仍须用户批准。'
+    if (!$last) {
+        if ($Stage -eq '未停且无目标' -and !$history.Directory.Exists -and [IO.Directory]::Exists($BackupRoot)) {
+            return "第 1 行 还没停旧应用。$current 无记录，已确认容器和卷全无。首次只勾 firstDevDatabase。$approval"
+        }
+        return "$stop 本机记录缺失，无法证明首次目标和原件完整。"
+    }
+    $basis = "依据运行 $($last.Run) 第 $($last.Attempt) 轮记录 $($history.Number)（$($last.Kind)）"
+    if ($history.Count) { $basis += "，成功清单 $($history.Count)" }
+    $option = if ($history.Count) { '重发，两项均不勾' } else { '续做首次，只勾 resumeFirstDevDatabase' }
+    $same = $last.Run -ceq $Run -and $last.Attempt -ceq $Attempt
+    if ($Stage -eq '未停且无目标' -or ($last.Kind -ceq 'Empty' -and $history.Directory.Exists)) {
+        return "$stop $basis 与现场说明或权限清单目录不符。"
+    }
+    if ($last.Kind -ceq 'Migrating') {
+        return "第 3 行 迁移了没有待验收清单。$basis。$stop 只有迁移开始记录，保持停机，不选任何选项。"
+    }
+    if ($same -and $last.Kind -cin 'Pending','Success') {
+        if ($Stage -ne '不明') { return "$stop $basis 与所报停机阶段不符。" }
+        $row = if ($last.Kind -ceq 'Pending') { '第 4 行 有待验收清单' } else { '第 5 行 已登记成功' }
+        return "$row。$basis。获准后可选$option。$approval"
+    }
+    if (!$same -and ($Stage -eq '不明' -or [bigint]$Run -lt [bigint]$last.Run -or
+        ($Run -ceq $last.Run -and [bigint]$Attempt -lt [bigint]$last.Attempt))) {
+        return "$stop $current 与末份记录的运行编号或轮次不符，无法确认本轮停机阶段。$basis。"
+    }
+    if ($Stage -eq '不明') { return "$stop $basis。缺少本轮停机依据，无法区分第 1 行和第 2 行。" }
+    $row = if ($Stage -eq '未停') { '第 1 行 还没停旧应用' } else { '第 2 行 停了还没迁移' }
+    return "$row。$current，$basis。获准后可选$option。$approval"
 }
 
 function Get-Cp6DevRoleHistory([string]$BackupRoot, [switch]$First, [switch]$ResumeFirst) {
@@ -775,7 +848,11 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA cp6_authentication_
 -- OEE 写日记录时由触发器取行版本，同一事务追加计算凭据。
 GRANT USAGE ON SCHEMA cp6_storage_core, cp6_oee_legacy_v1 TO cp6_dev_runtime;
 GRANT USAGE ON SEQUENCE cp6_storage_core.rowversion_v1 TO cp6_dev_runtime;
-GRANT INSERT ON cp6_oee_legacy_v1.calculations TO cp6_dev_runtime;
+-- 与 OeeEvidenceV1.Save 一致，保存时间只由数据库生成。
+REVOKE INSERT ON cp6_oee_legacy_v1.calculations FROM cp6_dev_runtime;
+GRANT INSERT (id,tenant_id,daily_id,machine_id,profile,evidence_version,input_bytes,input_hash,
+              result_bytes,result_hash,daily_version,observed_at,actor_kind,actor_id,actor_name)
+  ON cp6_oee_legacy_v1.calculations TO cp6_dev_runtime;
 -- 空库启动时审计清理只查询已启用的策略和未完成的计划，不需要候选明细或处置写权。
 GRANT USAGE ON SCHEMA cp6_audit_v1 TO cp6_dev_runtime;
 GRANT SELECT (tenant_id, retention_class, enabled, worker_enabled, sequence) ON cp6_audit_v1.policies TO cp6_dev_runtime;
@@ -793,7 +870,13 @@ SELECT current_user = 'cp6_dev_runtime'
    AND has_function_privilege('cp6_platform_admin_guard_v1.acquire()','EXECUTE')
    AND has_column_privilege('cp6_platform_admin_guard_v1.root','revision','UPDATE')
    AND has_sequence_privilege('cp6_storage_core.rowversion_v1','USAGE')
-   AND has_table_privilege('cp6_oee_legacy_v1.calculations','INSERT')
+   AND NOT has_table_privilege('cp6_oee_legacy_v1.calculations','INSERT')
+   AND NOT has_column_privilege('cp6_oee_legacy_v1.calculations','saved_at','INSERT')
+   AND (SELECT array_agg(attname::text ORDER BY attnum) FROM pg_attribute
+         WHERE attrelid='cp6_oee_legacy_v1.calculations'::regclass AND attnum>0 AND NOT attisdropped
+           AND has_column_privilege(attrelid,attnum,'INSERT')) =
+       ARRAY['id','tenant_id','daily_id','machine_id','profile','evidence_version','input_bytes','input_hash',
+             'result_bytes','result_hash','daily_version','observed_at','actor_kind','actor_id','actor_name']
    AND has_column_privilege('cp6_audit_v1.policies','worker_enabled','SELECT')
    AND has_column_privilege('cp6_audit_v1.plans','mode','SELECT')
    AND has_column_privilege('cp6_audit_v1.receipts','plan_id','SELECT')
@@ -806,7 +889,7 @@ SELECT current_user = 'cp6_dev_runtime'
 }
 
 Export-ModuleMember -Function Assert-Cp6DevEngine,New-Cp6DevConnection,Get-Cp6DevTarget,New-Cp6DevVolume,Assert-Cp6DevContainer,
-    Get-Cp6DevRoleHistory,Get-Cp6DevRoleManifest,Assert-Cp6DevRoleManifest,Save-Cp6DevRoleManifest,Copy-Cp6DevRoleHistory,
+    Get-Cp6DevRecovery,Get-Cp6DevRoleHistory,Get-Cp6DevRoleManifest,Assert-Cp6DevRoleManifest,Save-Cp6DevRoleManifest,Copy-Cp6DevRoleHistory,
     Initialize-Cp6DevFirstRecord,Start-Cp6DevMigration,Save-Cp6DevPendingManifest,Get-Cp6DevInitialDataDigest,
     Assert-Cp6DevDirectory,Assert-Cp6DevEvidence,Write-Cp6DevEvidence,Assert-Cp6DevResources,
     Invoke-Cp6PgTool,Assert-Cp6DevRoles,Initialize-Cp6DevRoles,Grant-Cp6DevRuntime
