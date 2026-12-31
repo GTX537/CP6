@@ -66,6 +66,8 @@
       </div>
     </article>
   </section>
+  <PrConversionBatch :pr-id="prId" :revision="revision" :row-version="rowVersion" :site="site"
+    :preview="allowed && approved && !expired ? shown : undefined" @consumed="shown=undefined;chosen=[]" />
 </template>
 
 <script setup lang="ts">
@@ -74,6 +76,7 @@ import { useI18n } from 'vue-i18n'
 import { usePermissionStore } from '@/stores/permission'
 import { AUTH_EVENT, identityStamp, PR_CONVERSION_RECOVERY_PREFIX as prefix } from '@/auth/identity'
 import { messages as movementReasons } from './prMovementReasons'
+import PrConversionBatch from './PrConversionBatch.vue'
 import { prConversion as api, type Candidate, type CandidatePage, type CommercialDetail, type GrantInput,
   type ConversionPreview, type PreviewInput, type Check } from '@/api/pur/prConversion'
 import { same, uuid } from './prRevision'

@@ -483,3 +483,91 @@ types-final 的定向 vue-tsc 检查包含拆合、申请、审批、询价和�
 页面验证按用例去重共 111 条通过。ui-green 首次运行 89 条中 88 条通过，权限重装用例的模拟只在第一次返回批准稿，之后回落到草稿。修正夹具后 ui-permission 精确复测该条通过，沿用首次通过的 11 条申请读取和 70 条拆合用例。ui-red-display 另检出缺少分组原因和过期提示，修正后 ui-final 使用 case-A-final-sample.json 的真实服务端序列化样本运行转单组件 29 条，全部通过。过滤未选的项目不计为当次通过。
 
 最初 types-green 检出 Axios 配置不符合类型，改为同时核对成功和失败响应的 no-store。types-final 对 PrView、相关组件、服务和测试执行 vue-tsc --noEmit 通过。首次浏览器隔离页未能加载表单，统一服务模块路径后通过。browser-final 在本机 55897 通过 gstack 的 Playwright 驱动全新无头 Chrome，宿主身份和 HTTP 边界使用隔离样本。实际操作改量、两行搜索、详情、选用和两组预览，1280 和 390 像素截图为 preview-final-1280.png、preview-final-390.png。两种宽度都显示付款或交付差异及已到期提示，无横向溢出和脚本异常。未接入真实浏览器登录或生产业务环境。
+
+## 丁二 · WP07-02f 直接转单
+
+### 承接范围及边界
+
+本段接丁一候选 875f4a7c。500cc1f7 先修同身份续期、来源拒绝、换人存档清理和按行保留日期。登录周期变化时立即清除本机旧稿，已发送的业务命令可由原办理人在重新登录后凭编号查回。预览本身不产生采购效果，连续两次查回均因无读权失败后，允许本人只结束这份本机预览，不声称服务端没有登记。原预览和已建批的转单是两种不同对象。
+
+实际业务入口使用 PrSourceController、PurchaseRequestSourceOwner 和 PurchaseOrderCommercialOwner。只有已登记申请、当前批准和完整整叶来源可以进入批次。单次 1 至 200 份，输入和每份 PO 运输正文上限 2 MiB。拆分继续按八位小数核对守恒，转单必须可精确表达为六位。要求日期、承诺日期随行，运费责任、交付方式、币种、付款条件、技术用途仍影响分组。坏候选跳过并计数，只读搜索不采用低代次替代。Core 20270122100000 前滚，不回写既有预览、审批、份额历史。按申请筛选商业选择并索引 PLAN 源分配，外来错误编码不使前滚失败。
+
+### 入口、身份和锁
+
+| 入口与身份 | 先后顺序和权限 |
+|---|---|
+| 所有 HTTP 的宿主与恢复身份 | Program.cs 3908 起，PrivacyRestoreAdmissionMiddlewareV1 先于认证。普通库需 pg_catalog USAGE，pg_database SELECT，current_database()、shobj_description(oid,text) EXECUTE。带恢复标记时独立恢复连接另查 cp6_privacy_disposition_v1.restore_admission、restore_epoch、restore_outcomes，执行 inet_server_addr()、inet_server_port()，取认证根，普通读 cp6_scope_authorization_v1.environment。恢复身份的额外权力不交业务读组，失败停在准入层。 |
+| 登录者与浏览器 | public USAGE，Sys_Users、Sys_Tenants、Sys_TenantSsoConfigs、Sys_RefreshTokens SELECT，网页会话族再读 Sys_BrowserSessions。cp6_authentication_v1 USAGE 和 access_sessions、session_evidence、interactions、identity_admission_revisions SELECT。登录通过后再查 Sys_Roles、Sys_UserRole、Sys_Dept、Sys_Menus、Sys_MenuAction、Sys_RoleMenus、Sys_RoleAction、Sys_RoleDataScope、Sys_RoleFieldPerm。操作日志 INSERT Sys_OperLogs。非 Space，未用 Space_AuditEvent、job_inputs 或其 cp6_cp936_length_v1 约束。 |
+| 申请与 PO 共同门 | 认证及 cp6_platform_admin_guard_v1 USAGE。读事务对 root 取 FOR SHARE 需 SELECT、UPDATE(revision)，写事务调用两层 acquire()。按调用点读环境，涉及 WF_AUTH 的 fences 取 FOR UPDATE 需 SELECT 和 UPDATE，普通申请读不引入工作流写权。cp6_main_owner_v1、cp6_po_v1、cp6_pur_gr_v1 USAGE。pr_installations、pr_heads、pr_revisions、pr_slots、pr_movement_heads 与 site_access SELECT。pr_access_for、pr_options_for、pr_registry_for EXECUTE，定义者在 pr_access、pr_manual_options、pr_source_registry 的 FOR SHARE 需 SELECT、UPDATE。committed_tuple(xid) EXECUTE 只需目录事务可见性函数。 |
+| 查看批次、查看组和按原编号查询的采购员 | 当前身份、菜单、范围与字段先于披露。pur-pr 的 query、history.read、source.read、approval.read、commercial.read 及 Request、Source、Result 读权，叠加 pur-po 的 query、source.read、commercial.read 与三字段读权。只准原办理人、同环境、当前法人和站点。批、组、版本、原件和 evidence、evidence_readers 普通 SELECT，原命令还读 pr_changes、operations。统一 no-store。恢复权限不授 GET，撤执行权后可凭现读权查原件。 |
+| 执行者建批 | 认证根 → 原对象读门 → 命令自然键与既有原件 → convert.execute、来源写权、can_claim 和 PO 的 command.read、create.prepare、create.execute、Source/Commercial 写权 → 批准流 → 整版 Root 去重排序、Grant 排序、PR 头 FOR UPDATE → 修订及批准链、确切应用回执、无待取消、当前来源与商业依据、无活跃转换。根 UPDATE(root_id)、份额 UPDATE(state,version)、头 UPDATE(control_version) 和各表 SELECT。先对 pr_conversion_control 做 ACTIVE 条件更新，再 INSERT pr_changes、operations、pr_conversion_batches、pr_conversion_groups、pr_conversion_allocations、pr_conversion_transport、pr_conversion_versions。终检当前人和有效期后同提交。已登记原编号只查原资源。 |
+| 原办理人恢复 | 读门、convert.recover 与当前执行权、组编号绑定的八字节版本、原组状态、恢复原键、命令登记。后续与执行相同。读权、执行权、恢复权独立。按申请、组隔离存档。 |
+| PO 准备和校验 | 释放 PR 锁后，PO 分两笔 Serializable。认证根、命令锁、原结果、已有准备锁、当前申请及完整授权原件、业务终检。INSERT preparations、commands、operations，读取 evidence、evidence_readers；po_deadline 的 check_deadline() 在提交时复核期限，原件不可变触发器用既有 immutable()。准备与校验的决定只认本次登记的运输键和准确正文。 |
+| 绑定与保护 | PB 复核真实准备、版本、完整草稿、解析、授权、控制包、行和商业映射，再按批准流、根、份额、头、原件顺序复核后追加 BOUND 版本并以组版本 CAS。C 另笔重查，再按整组 F→P，INSERT pr_claims，组头 UPDATE(version,preparation_id,creation_key) 及版本追加同提交。未曾占量的确定拒绝才允许 UPDATE(active) 结束该组索引。 |
+| 订单办理身份 | PO 事务按命令、准备、创建键、停止记录和原结果、供应商和财务、货币、产品、技术与税务资格、PR 完整计划、组版本、订单顺序。业务身份还须分别有伙伴查询、货币政策、产品查询及实际采用的财税参加权。读取专业 Owner 原件与 PO 证据。既有 AUTHORIZED_PURCHASE 创建路径使用同连接，写 orders、revisions、lines、tiers、schedules、portions、events、outbox、commands、operations、按需 rates、tax_lines、tax_uses，PR 执行写 pr_shares、pr_outbox。旧授权采购和 RFQ 不复用直接组的原键。 |
+| 本地结果核对 | 在原 PO 结果返回或按原号重读后，查询已提交 commands、orders、events、lines、schedules、portions 和 PR 出站，核原字节、创建键、版本、量、行和 Claim。唯一 Inbox 及组版本一起提交。不把单纯缺档当作无效果。 |
+
+上述权限是代码路径盘点。新增对象只按原件直接授权交集赋权，不给 PUBLIC 或仅继承的成员复制权限。完整普通角色、真实供应商和财税环境是否已跑见本段验证记录。
+### 原编号与后续办理
+
+| 情形 | 原编号首次发送 | 曾经未明或重试 | 谁来办以及出口 |
+|---|---|---|---|
+| 预览未登记、登记前拒绝 | 首次 400、404、412、422 清本机预览号并说明原因 | 保留，重新核登记 | 采购员重查，确认为未登记则同稿重试或再次核对后结束。 |
+| 预览登记后过期、冲突或来源换代 | 已登记的编号不换正文 | 重新查回，过期或失配二次查清后结束预览 | 采购员重新选择，来源或政策问题转对应负责人。预览读权到期时只结束本机稿，不能据此结束已执行的转单。 |
+| 建批或恢复发送前 | 校验当前版本、获取页面锁、重读目标和本地记录，同步写入原编号及正文 | 查回不取锁，写、清理要取锁 | 浏览器锁、存储或网络不可用分别处理。换人登录立即清除旧存档和显示，原办理人凭原命令编号查回服务端登记。 |
+| 批次或组已登记 | 原命令只回原资源，组条件更新用版本号 | 查询原命令后只取其指向的批次或组 | 采购员继续该组，已成功的组不再执行。原件比对不通过不得清记录或显示成功。 |
+| DRAFT、REGISTERING、VALIDATING | 先固化三个不同的运输键，执行到哪一步才保存该步的准确正文 | SENT、UNKNOWN 只取该步原命令。尚未发送的后续步骤用原组保留键 | 原办理人通过继续办理核原准备单、行号和签发。签发缺失请 PO 负责人按实际准备号补证。 |
+| BOUND、CLAIMING、EXECUTING | 绑定后才准整组保护，已保护只能使用原 Claim | 已经发送建单时只按 PO 原命令核对 | 采购员核原创建键和订单。不能在保护仍有效时替换份额或使用 RFQ 入口重建。 |
+| BLOCKED、确定回滚 | 保留原组及各步失败原因 | 先补齐签发、授权或事务参加者，再按原组、同键和原文处理 | 无在途或已执行效果的永久业务拒绝可以结束该组。已有保护或可能效果的组不因超时释放。 |
+| UNKNOWN、断线、原查 404、撤权 | 先保留原编号，不声称没有登记 | 原办理人恢复读权后核原件，仍缺档时交双方负责人补证 | 已有准备单不再另建。没有原件又没有终止证明时，仍不能换键，见本段缺口。 |
+| SUCCEEDED 或 REJECTED_NO_EFFECT | 查已提交的原件 | 不重新执行 | 已建单由 PO 负责人依正式取消和来源处置办理，不改历史。确认无占用且无效果后才可重新选择。 |
+
+| 页面回执比较 | 对照原件 | 缺字段处理 |
+|---|---|---|
+| 预览进入建批 | 当前申请、版本、有效期、全组可用、意图摘要和冻结头、完整行、映射、原始商业摘要 | 双侧或单侧缺少必需字段均拒绝。输入换行、换量、换依据、移除、申请换版时旧预览失效。 |
+| 原命令查回 | 编号、申请、原文、结果种类、效果和查询地址、资源标识。本人重新登录后未持有原稿时只核格式和资源归属 | 未明、缺失、错对象或错误状态不清本机原编号。 |
+| 组与刷新 | 当前请求序号、登录周期、组编号、组冻结摘要、原三步运输键、行、映射及原准备和创建键 | 缺少必须字段、错 Owner、空标识、非法版本或重复键不采用。当前状态、组版本、尝试次数和最后观察时间可按新结果变化。 |
+| 订单 | 已提交组的 PO 编号、标识、行、份额映射、数量和单位，点击原单按当前 PO 读门再查 | 缺原结果或订单不匹配不显示确认。建单不表示批准、供应商确认、发货或收货。 |
+
+### 原验收逐项出口
+
+证据根为 D:/CP6-test-artifacts/WP07-02/f-20261231T062015Z/。表中 A1 至 D2 与 N01 均指 PrConversionBatchPostgreSqlTests.cs 的 WP07_02f 用例。D3 是 PrCommercialEvidencePostgreSqlTests.cs 的普通角色用例。隔离 PostgreSQL 18 上实际运行申请、审批应用、准备单和查询。身份、专业商业选择、审批签发来自隔离数据。没有用夹具签发直接采购授权包。以下“未验”均保留在 WP07-02 原卡，不作为下游已承接。
+
+| AC-PUR-PR | 本轮实证与缺口 |
+|---|---|
+| 025、032、048 | 续期、撤权、错误提示及其他丁一复核项见 ui-red、ui-e-green。日期随行与运费责任拆分、坏选择隔离见 e-red、e-green。 |
+| 026 | A1 缺当前权限或缺财税依据不消费预览。A3 错意图、错版本、缺同库 PO 参加者拒绝，无占用和订单。 |
+| 027 | A2 实际创建原准备单，核两组各自的三步键及原件。缺少正式 PO 准备解析、授权包和控制签发，未验 PB 正向、错绑定键和完整 P→E。 |
+| 028 | B1 不同草稿同叶两连接仅登记一次，B3 重投原批准后不产生第二批。未验已绑定后的并发建单。 |
+| 029 | B2 准备提交失答只查原键，不重复准备。尚无实际校验和创建失答证据。 |
+| 030 | 分组独立办理，恢复一组不覆盖其他组。N01 到重新批准及两张准备。E60+U40 和恢复 E100 未验。 |
+| 031 | reg-cancel 核旧待取消、已执行与未明保护。直接采购成功后取消、迟到冲突和全路径无效果后重新分组未验。 |
+| 033、037 | 复用丁一缺财税、缺技术、整叶精度和禁止未来依据。未经验证的估价不能建批。 |
+| 034、055 | SC06 未验。产品仓可定位 IPrPlanningParticipant 接口和可选注入点，未定位能办理 WO100、PLAN-SC06-BUY-100 generation3 的真实调用链。未把单域样例当成制造供给守恒。 |
+| 035 | 已登记转单拒越权和错误原文，既有审批、旧写者及撤销入口沿前段限制。旧写者全链重放未新增实证。 |
+| 038 | B3 在第二个连接由 RFQ 先保护，直接转换不得抢回。两方同刻争已绑定叶和真实订单成功后的金额量纲守恒未验。 |
+| 040 | O.PrConversion、S.ConversionBinding、O.Authorized、O.Create 是准备绑定和已有 Claim 参加路径。真实订单分交期用例只证明既有 AUTHORIZED_PURCHASE。未把旧样例计为本轮转单成功。 |
+| 043 | C1、C2 验恢复不授读、撤权、随机子键和跨租户同体。C3 针对未登记命令再次核原预览，另一命令已消费时拒迟到提交。 |
+| 045 | S.ConversionResult 校验同库订单、原命令、事件、出站、行与实际份额，在同事务写 Inbox 并推进。未有签发后的真实收件与事件重投竞态实证。未新增外部事件接收身份。 |
+| 049 | N01 按留存第 2 版和新申请第 1 版各重新批准，实际准备量 60、40。原样例版本 3 不变，丙段旧结论范围不变。 |
+| 050 | D1 建批提交回包丢失后只回原批，D2 保存点、第二组失败与整笔 40001 重试，D3 普通身份至准备。未验绑定后第二份额失败、提交前撤权或租约、正式建单提交失答。 |
+| 056 | 原号查回、错组版本、跨租户和当前权复核见 B2、C1、C2。正式无效果终止与迟到处置的全流程仍待核。 |
+
+原卡其他 AC 沿甲、乙、丙、丁一证据边界。乙二真实工作流签发与生产批准仍缺证。未找到独立承接直接采购授权提供方的已批准新卡。
+
+| 直接下游 | 单独核对的出口 |
+|---|---|
+| WP14-04 | 拆合及真实转单到货读权、来料检验、供应更新。 |
+| WP14-06 | 实际订单原义务、正式取消、退货与财务处置。 |
+| WP14-08 | 建单和转单时的撤权、未明、迟到、恢复及终止。 |
+| WP14-09 | 旧分配与拆合谱系前滚、旧写者切换及回退兼容。 |
+
+### 复验范围和失败原件
+
+- f-red 捕获缺入口，f-a、f-d 验启动、零写和建批失答。f-complete-b 的 B1 首次得到 503。该组隔离库 postgres.log 第 9–18 行为认证根两次 40001。改为在确认回滚后用新只读快照查原命令和实际占用；没有证据仍答技术重试。f-review-race 4 条通过，含 B1、B3、C2 及 N01。f-review-role 3 条通过，含 C3、D3 和原普通角色预览。f-review-flow 3 条通过，含真实准备、失答、保存点及第二组中止。
+- catalog-gen 只生成身份目录，不算目录一致性通过。f-forward 两项实测已打包目录和依赖。reg-migration 4 条通过，覆盖旧审批与来源摘要、普通角色、重试和提交失答。reg-auth 的 6 条权限类、3 条入口相关回归通过。reg-owner 按 4+1 串行跑，5 条通过。reg-cancel、reg-preview、reg-read 各 4 条通过。旧授权采购用例为 WP07_02d_direct_authorized_purchase_reads_both_claims_in_one_review，旧 RFQ 权限用例为 WP07_04_R1_rfq_group_http_keeps_original_bytes_when_po_projection_is_unreadable。
+- 本机只跑定向验证。使用登记号 WP0702-F、重任务守卫、十项目 Release /m:2、同一步关闭编译服务器。每组 PostgreSQL 18 使用 55850–55896，--no-build、--jobs 1，按最多四条分段。样本来自 f-complete-a 隔离库的控制器序列化结果。每步日志、失败原件、TRX 及去重清单均在证据根。
+- reg-disposition 4 条通过，覆盖旧授权采购真实取消、迟到原件、第二来源失败和 PO/GR 锁及保存点。reg-index 在最终索引上重新核分行日期、异常选择、不同付款条件和同条件合组，4 条通过。53 条为分阶段按名称去重的最终通过数，覆盖 PostgreSQL 及权限反射。不是全量回归。observations.json 包含所有 .NET 观察，verified-cases.json 列出每条最后一次实际结果。f-complete-b 另外三项本来已通过，B1 修正后以 f-review-race 为准。
+- ui-sample 首次在映射数组空洞和未等重试按钮启用两项失败，ui-probe 两条修正后通过。ui-final 合计 4 文件 128 条通过。types-final 以证据目录 tsconfig.json 对 PrView 及本轮相关组件、API、测试执行 vue-tsc --noEmit。未登录生产浏览器。build-reviewed 是最后十项目编译，321 条警告，0 错误。
+- 本轮没有真实外部签发方。PO_PREPARATION_RESOLUTION、PO_AUTHORIZED_BUNDLE 和 PO_SOURCE_CONTROL 只消费当前正式原件。缺件时组可继续核对原准备号，不签发替代原件。启动缺同库参加者在消费前拒绝。无真实原件未实证校验成功、绑定、建单、创建失答、收件竞争、完整无效果释放、已执行直接组取消、迟到结果与 SC06。缺少终止证明的未明组仍须双方负责人补证。未连外部事件消费者。不能据此关闭 WP07-02。
+- 实施中本地跟踪主线从 6adace83 前进至 0217889d，合入报价 20270123100000 和清理线。主总控集成时应按号保留 20270121100000、20270122100000、20270123100000 的迁移和各自的目录项，并据集成输入再验。未把其他席位变更引入本候选，未推送或发布。

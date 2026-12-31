@@ -595,12 +595,18 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     [CurrentPermissionPostgresFact]
-    public async Task WP07_02e_D2_direct_group_member_commits_and_loses_read_after_revocation()
+    public Task WP07_02e_D2_direct_group_member_commits_and_loses_read_after_revocation()=>ConversionRole(false);
+
+    [CurrentPermissionPostgresFact]
+    public Task WP07_02f_D3_ordinary_member_starts_real_preparation_and_loses_read_after_revocation()=>ConversionRole(true);
+
+    private async Task ConversionRole(bool execute)
     {
         var database=await server.CreateIsolatedDatabaseAsync("20270119100000_PurchaseRequestMovementsV1");
         await using var h=await SeedForDatabase(database);
         var c=await ConversionReady(h);
         var intent=c.Intent(await c.Issue());
+        var api=execute?await ConversionController(c):c.Api;
         var db=h.Db.Database;
         var group="pr_prepare_"+Guid.NewGuid().ToString("N");
         var member="pr_member_"+Guid.NewGuid().ToString("N");
@@ -636,10 +642,20 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             GRANT SELECT ON cp6_main_owner_v1.pr_revisions,cp6_po_v1.evidence TO {version};
             """;
         await cmd.ExecuteNonQueryAsync();
+        if(execute)
+        {
+            cmd.CommandText=$"""
+                GRANT USAGE ON SCHEMA cp6_scope_authorization_v1 TO {group};
+                GRANT INSERT ON cp6_main_owner_v1.pr_claims TO {group};
+                GRANT SELECT,INSERT ON cp6_po_v1.preparations,cp6_po_v1.commands TO {group};
+                GRANT SELECT ON cp6_po_v1.orders,cp6_po_v1.events,cp6_po_v1.lines,cp6_po_v1.schedules TO {group};
+                """;
+            await cmd.ExecuteNonQueryAsync();
+        }
         await h.Db.GetService<IMigrator>().MigrateAsync();
         Assert.Equal(0,await db.SqlQuery<int>($"""
             SELECT count(*)::int AS "Value" FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
-            WHERE c.relnamespace='cp6_main_owner_v1'::regnamespace AND c.relname IN ('pr_conversion_previews','pr_conversion_control')
+            WHERE c.relnamespace='cp6_main_owner_v1'::regnamespace AND c.relname LIKE 'pr_conversion_%'
               AND (a.grantee=0 OR a.grantee IN (SELECT oid FROM pg_roles WHERE rolname IN ({version},{member})))
             """).SingleAsync());
         cmd.CommandText=$"SET ROLE {member}";
@@ -647,11 +663,22 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         try
         {
             RevisionValue(await c.Api.CommercialSearch(c.Pr,c.Search(),default));
-            RevisionValue(await c.Api.ConversionPreview(c.Pr,intent,default));
+            var view=RevisionValue(await c.Api.ConversionPreview(c.Pr,intent,default));
             RevisionValue(await c.Api.CheckConversion(c.Pr,intent,default));
+            Guid? batch=null;
+            if(execute)
+            {
+                var id=Guid.NewGuid();
+                api.Request.Headers["Idempotency-Key"]=id.ToString("D");
+                var result=RevisionValue(await api.StartConversion(c.Pr,ConversionCommand(c,view,id),default),201);
+                Assert.NotEqual(Guid.Empty,result.GetProperty("groups")[0].GetProperty("preparationId").GetGuid());
+                batch=result.GetProperty("batchId").GetGuid();
+                RevisionValue(await api.ConversionBatch(batch.Value,default));
+            }
             cmd.CommandText=$"RESET ROLE; REVOKE {group} FROM {member}; SET ROLE {member}";
             await cmd.ExecuteNonQueryAsync();
             RevisionFailure(await c.Api.CheckConversion(c.Pr,intent,default),404,"NOT_FOUND");
+            if(batch.HasValue) RevisionFailure(await api.ConversionBatch(batch.Value,default),404,"NOT_FOUND");
         }
         finally { await db.ExecuteSqlRawAsync("RESET ROLE"); }
         await c.Clean();

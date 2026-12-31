@@ -99,6 +99,24 @@ public sealed class PrSourceController : ControllerBase
     public Task<IActionResult> CheckConversion(Guid prId,[FromBody] JsonElement body,CancellationToken ct) =>
         Reply(()=>Owner.ConversionPreview(prId,body,true,ct),hideUnreadable:true);
 
+    [HttpPost("/api/pur/pr/v1/requests/{prId:guid}/conversion-batches")]
+    public Task<IActionResult> StartConversion(Guid prId,[FromBody] JsonElement body,CancellationToken ct) =>
+        Reply(()=>Owner.StartConversion(prId,Request.Headers["Idempotency-Key"].ToString(),body,
+            HttpContext.RequestServices.GetService<PurchaseOrderCommercialOwner>(),ct),hideUnreadable:true,batch:true);
+
+    [HttpGet("/api/pur/pr/v1/conversion-batches/{batchId:guid}")]
+    public Task<IActionResult> ConversionBatch(Guid batchId,CancellationToken ct) =>
+        Reply(()=>Owner.ConversionBatch(batchId,ct),hideUnreadable:true);
+
+    [HttpGet("/api/pur/pr/v1/conversion-groups/{groupId:guid}")]
+    public Task<IActionResult> ConversionGroup(Guid groupId,CancellationToken ct) =>
+        Reply(()=>Owner.ConversionGroup(groupId,ct),hideUnreadable:true);
+
+    [HttpPost("/api/pur/pr/v1/conversion-groups/{groupId:guid}/resume")]
+    public Task<IActionResult> ResumeConversion(Guid groupId,[FromBody] JsonElement body,CancellationToken ct) =>
+        Reply(()=>Owner.ResumeConversion(groupId,Request.Headers["Idempotency-Key"].ToString(),body,
+            HttpContext.RequestServices.GetService<PurchaseOrderCommercialOwner>(),ct),hideUnreadable:true);
+
     [HttpPost("/api/pur/pr/v1/requests/{prId:guid}/withdraw")]
     public Task<IActionResult> Withdraw(Guid prId,[FromBody] JsonElement body,CancellationToken ct) =>
         Reply(()=>Owner.Withdraw(prId,Request.Headers["Idempotency-Key"].ToString(),Request.Headers.IfMatch.ToString(),body,ct),true,true);
@@ -118,6 +136,9 @@ public sealed class PrSourceController : ControllerBase
     [HttpPost("/api/pur/pr/v1/requests/{prId:guid}/commands/{commandId:guid}/check")]
     public Task<IActionResult> Check(Guid prId,Guid commandId,[FromBody] JsonElement body,CancellationToken ct) =>
         Reply(()=>body.ValueKind==JsonValueKind.Object && body.TryGetProperty("previewToken",out _)
+                && body.TryGetProperty("expectedRowVersion",out _)
+            ? Owner.CheckConversionStart(prId,commandId,body,HttpContext.RequestServices.GetService<PurchaseOrderCommercialOwner>(),ct)
+            : body.ValueKind==JsonValueKind.Object && body.TryGetProperty("previewToken",out _)
             ? Owner.Confirm(prId,commandId.ToString("D"),body,ct,true)
             : body.ValueKind==JsonValueKind.Object && body.TryGetProperty("expectedRowVersion",out _)
                 && !body.TryGetProperty("content",out _) && !body.TryGetProperty("policyLocator",out _)
@@ -219,14 +240,15 @@ public sealed class PrSourceController : ControllerBase
         return await body(new(tenant,issuer,client,jti,DateTimeOffset.FromUnixTimeSeconds(expires)));
     },created);
 
-    private async Task<IActionResult> Reply(Func<Task<JsonElement>> work, bool created = false, bool hideUnreadable = false, bool complete = false, bool machine = false, bool movement = false)
+    private async Task<IActionResult> Reply(Func<Task<JsonElement>> work, bool created = false, bool hideUnreadable = false, bool complete = false, bool machine = false, bool movement = false, bool batch = false)
     {
         Response.Headers.CacheControl="no-store";
         try
         {
             var result = await work();
             var command=movement && result.TryGetProperty("headResults",out _) ? result.GetProperty("command") : result;
-            var status = machine ? Response.StatusCode : (created || movement) && command.GetProperty("outcome").GetString() is "UNKNOWN" or "PENDING" ? 202
+            var status = batch ? result.GetProperty("state").GetString()=="PENDING" ? 202 : 201
+                : machine ? Response.StatusCode : (created || movement) && command.GetProperty("outcome").GetString() is "UNKNOWN" or "PENDING" ? 202
                 : created && command.TryGetProperty("effect",out var effect) && effect.GetString() is "CANCELLED" or "LINES_CANCELLED" or "SHARES_RELEASED" ? 200
                 : created && !result.GetProperty("replayed").GetBoolean() ? 201 : 200;
             return new JsonResult(result) { StatusCode = status };

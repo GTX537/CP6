@@ -60,7 +60,8 @@ public sealed partial class PurchaseRequestSourceOwner
     }
 
     // 批准流锁在来源锁之前。只读查询使用同一份串行化快照，绝不在已持有申请头时回取流锁。
-    private async Task<ConversionSource> ConversionSources(Access a,Frame f,Guid[] grants,bool hold,CancellationToken ct)
+    private async Task<ConversionSource> ConversionSources(Access a,Frame f,Guid[] grants,bool hold,CancellationToken ct,
+        IReadOnlyDictionary<Guid,Guid>? protectedBy=null)
     {
         var h=f.Head;
         var pr=f.Pr;
@@ -107,12 +108,14 @@ public sealed partial class PurchaseRequestSourceOwner
         foreach (var grant in grants.Order())
         {
             var leaf=rows.GetValueOrDefault(grant) ?? throw Error("WHOLE_GRANT_REQUIRED");
-            Need(leaf.Row.State=="FREE" && leaf.Row.Claim==null && leaf.Row.Effect==null && leaf.Row.Returned==null,
+            var held=protectedBy==null ? leaf.Row.State=="FREE" && leaf.Row.Claim==null :
+                leaf.Row.State=="PROTECTED" && protectedBy.TryGetValue(grant,out var claim) && leaf.Row.Claim==claim;
+            Need(held && leaf.Row.Effect==null && leaf.Row.Returned==null,
                 "SOURCE_VERSION_CONFLICT",409);
             OriginalQuantity(leaf,leaf.Row.Quantity);
             leaves.Add(grant,new(leaf,lines[leaf.Row.Line!.Value]));
         }
-        await VerifyClaimSources(a,f.Grant,h,pr,grants,ct);
+        await VerifyClaimSources(a,f.Grant,h,pr,grants,ct,protectedBy);
         var ledger=Digest(Canonical(Element(new { pr,revision=Sequence(h.Revision),submission,receiptId,
             grants=leaves.Values.Select(x=>x.Leaf),edges=book.Edges })));
         var auth=Canonical(Element(new { tenantId=Tenant,a.Environment,a.Actor.UserId,pr,h.Legal,h.Site,

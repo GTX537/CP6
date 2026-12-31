@@ -21,7 +21,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Contains(("GET",prefix+"commercial-resolutions/{resolutionId:guid}"),endpoints);
         Assert.Contains(("POST",prefix+"conversion-previews"),endpoints);
         Assert.Contains(("POST",prefix+"conversion-previews/check"),endpoints);
-        Assert.DoesNotContain(("POST",prefix+"conversion-batches"),endpoints);
+        Assert.Contains(("POST",prefix+"conversion-batches"),endpoints);
     }
 
     [CurrentPermissionPostgresFact]
@@ -31,7 +31,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await ConfigurePr(h);
         await EnableMovement(h);
         var menu=await h.Db.Sys_Menus.SingleAsync(m=>m.MenuKey=="pur-pr");
-        foreach(var action in new[]{"convert.prepare","commercial.read"})
+        foreach(var action in new[]{"convert.prepare","commercial.read","convert.execute","convert.recover"})
         {
             Assert.True(await h.Db.Sys_MenuActions.AnyAsync(m=>m.MenuId==menu.MenuId && m.ActionCode==action));
             Assert.False(await h.Db.Sys_RoleActions.AnyAsync(m=>m.MenuId==menu.MenuId && m.ActionCode==action));

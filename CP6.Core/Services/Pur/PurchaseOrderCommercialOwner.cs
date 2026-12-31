@@ -64,13 +64,18 @@ public sealed partial class PurchaseOrderCommercialOwner(CP6Context db, Operatio
     // 采购申请只在本事务内取得当前商业原件的读权，不取得订单命令权。
     internal static async Task<DateTimeOffset> RequireCommercialReader(CP6Context db, OperationsOwnerV1 authority,
         IHttpContextAccessor http, Func<AuthorizationCatalogSnapshotV1> catalog, Guid subject, string legal,
-        string site, string mode, CancellationToken ct)
+        string site, string mode, CancellationToken ct, bool execute=false)
     {
         var access=await ReadCommercialAccess(db,authority,http,catalog,ct,true);
         var permission=access.At(site);
         if (access.Actor.UserId!=subject || permission.Legal!=legal || permission.Mode!=mode) throw Missing();
+        if (execute && (!access.Can("command.read") || !access.Can("create.prepare") || !access.Can("create.execute")
+            || !access.CanWrite("Commercial") || !access.CanWrite("Source"))) throw Missing();
         return access.Until;
     }
+
+    internal bool ParticipatesIn(CP6Context context,PurchaseRequestSourceOwner source)=>
+        ReferenceEquals(context,db) && ReferenceEquals(pr,source) && authority.Owns(db);
 
     private static async Task<Access> ReadCommercialAccess(CP6Context db, OperationsOwnerV1 authority,
         IHttpContextAccessor http, Func<AuthorizationCatalogSnapshotV1> catalog, CancellationToken ct, bool committedOnly)

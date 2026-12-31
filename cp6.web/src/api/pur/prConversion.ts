@@ -16,6 +16,30 @@ export type CommercialDetail = Candidate & {sourceOwner:string;authorizationRevi
 export type PreviewInput = {commandDraftId:string;expectedBusinessRevision:string;expectedRowVersion:string
   allocations:(GrantInput & {commercialSelection:Selection})[]}
 type Digest = {algorithm:'sha256';canonicalizationVersion:'PUR-PR-JCS-1';value:string}
+export type ConversionStart={schema:'pur.pr/1.0';commandId:string;previewToken:string;intentDigest:Digest;expectedRowVersion:string}
+export type ConversionResume={schema:'pur.pr/1.0';commandId:string;expectedGroupState:GroupState;expectedGroupRowVersion:string;reason:string}
+type GroupState='DRAFT'|'REGISTERING'|'VALIDATING'|'BOUND'|'CLAIMING'|'EXECUTING'|'SUCCEEDED'|'PENDING'|'UNKNOWN'|'BLOCKED'|'REJECTED_NO_EFFECT'
+type Field<T>={kind:'VALUE';value:T}|{kind:'EMPTY'|'REDACTED'|'UNKNOWN'}
+type Step={step:'PREPARATION'|'VALIDATE'|'CREATE_ORDER';transportCommandKey:string;requestHash:string|null;
+  state:'NOT_SENT'|'SENT'|'SUCCEEDED'|'REJECTED'|'UNKNOWN';attempt:number;queryRef:string;resultRef:SourceRef|null;lastObservedAt:string|null}
+type Frozen=Pick<PreviewGroup,'allocations'|'commercialPayloadHash'|'mappingRefs'>&Header&{
+  generation:string;provisionalGroupDigest:Digest;targetCommercialPayloadCanonicalBytesBase64:string;
+  mappingEvidenceCanonicalBytesBase64:string[]}&({stage:'PROVISIONAL'}|{stage:'BOUND';preparationVersion:string;
+  authorizedBundleRef:SourceRef;authorizedBundleHash:string;manifestHash:string;controlUseRef:SourceRef;contractRef:SourceRef;
+  evidenceMode:'REAL'|'DEMO';poAuthorizedBundleCanonicalBytesBase64:string})
+type PoLink={grantRef:SourceRef;quantity:string;sourceUom:string;executionEffectId:string;poId:string;poNo:string;
+  poLineId:string;commercialPayloadHash:string}
+export type ConversionGroup={groupId:string;provisionalGroupDigest:Digest;identityBindingState:'UNBOUND'|'BOUND';
+  canonicalGroupKey:string|null;state:GroupState;rowVersion:string;preparationId:string|null;creationKey:string|null;
+  transportSteps:Step[];frozen:Field<Frozen>;claimBundleRef:Field<SourceRef>;poId:string|null;poNo:string|null;
+  poLines:Field<PoLink[]>;possibleEffectGrantRefs:Field<SourceRef[]>;errorCode:string|null;queryRef:string;lastObservedAt:string}
+export type ConversionBatch={batchId:string;prId:string;businessRevision:string;state:'DRAFT'|'PENDING'|'PARTIAL'|'COMPLETE'|'FAILED_NO_EFFECT'|'BLOCKED';
+  manifestDigest:Digest;groups:ConversionGroup[];createdAt:string;updatedAt:string}
+export type ConversionOriginal={kind:'COMMAND';result:{commandId:string;prId:string;outcome:string;effect:string;
+  replayed:boolean;request:ConversionStart|ConversionResume;recordedAt:string;queryRef:string;errorCode:string|null;
+  resource:{kind:'CONVERSION_BATCH'|'CONVERSION_GROUP';id:string;businessRevision:string;rowVersion:string|null}|null}}
+export type StartCheck=ConversionOriginal['result']|{commandId:string;prId:string;request:ConversionStart;
+  outcome:'NOT_OBSERVED';provesNoEffect:boolean;eligibility:'REJECTED'|'UNDETERMINED';errorCode:string|null;queryRef:string}
 type CommercialBasis = Header & Evidence & {mappingRef:SourceRef;targetPayloadHash:string}
 export type PreviewGroup = Header & {previewGroupKey:string;allocations:(GrantInput & {commercialBasis:CommercialBasis})[]
   commercialPayloadHash:string;mappingRefs:SourceRef[];eligible:boolean;issues:Issue[]}
@@ -29,6 +53,14 @@ export const commercialResponse=(data:unknown,headers:Record<string,string>)=>{
 }
 const local={handleErrorLocally:true,transformResponse:[commercialResponse]}
 export const prConversion={
+  start:(pr:string,b:ConversionStart)=>http.post<unknown,ConversionBatch>(url(pr)+'/conversion-batches',b,
+    {...local,headers:{'Idempotency-Key':b.commandId}}),
+  batch:(id:string)=>http.get<unknown,ConversionBatch>('/pur/pr/v1/conversion-batches/'+id,local),
+  group:(id:string)=>http.get<unknown,ConversionGroup>('/pur/pr/v1/conversion-groups/'+id,local),
+  resume:(id:string,b:ConversionResume)=>http.post<unknown,ConversionGroup>('/pur/pr/v1/conversion-groups/'+id+'/resume',b,
+    {...local,headers:{'Idempotency-Key':b.commandId}}),
+  original:(pr:string,id:string)=>http.get<unknown,ConversionOriginal>('/pur/pr/v1/commands/'+id,{...local,params:{prId:pr}}),
+  checkStart:(pr:string,b:ConversionStart)=>http.post<unknown,StartCheck>(url(pr)+'/commands/'+b.commandId+'/check',b,local),
   search:(pr:string,input:CommercialSearch)=>http.post<unknown,CandidatePage>(url(pr)+'/commercial-resolutions/search',input,local),
   detail:(pr:string,id:string)=>http.get<unknown,CommercialDetail>(url(pr)+'/commercial-resolutions/'+id,local),
   preview:(pr:string,input:PreviewInput)=>http.post<unknown,ConversionPreview>(url(pr)+'/conversion-previews',input,local),

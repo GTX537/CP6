@@ -37,10 +37,14 @@ public sealed partial class PurchaseRequestSourceOwner
         var rows=await db.Database.SqlQuery<EvidenceRecord>($"""
             WITH latest AS (
               SELECT DISTINCT ON (e.source_key) e.source_key,e.version,e.body,r.valid_until,
-                convert_from(e.body,'UTF8')::jsonb doc
+                cp6_main_owner_v1.pr_selection_document(e.body) doc
               FROM cp6_po_v1.evidence e JOIN cp6_po_v1.evidence_readers r USING(tenant_id,site,kind,source_key)
               WHERE e.tenant_id={Tenant} AND e.site={f.Head.Site} AND e.legal={f.Head.Legal} AND e.mode={a.Environment}
                 AND e.kind='PR_COMMERCIAL_SELECTION' AND r.subject={a.Actor.UserId} AND r.valid_until>clock_timestamp()
+                AND cp6_main_owner_v1.pr_selection_document(e.body)->>'prId'={f.Pr.ToString("D")}
+                AND NOT EXISTS(SELECT FROM cp6_po_v1.evidence n WHERE n.tenant_id=e.tenant_id AND n.site=e.site
+                  AND n.kind=e.kind AND n.source_key=e.source_key AND n.generation>e.generation
+                  AND cp6_pur_gr_v1.committed_tuple(n.xmin))
                 AND (CAST({keys} AS text[]) IS NULL OR e.source_key=ANY(CAST({keys} AS text[])))
                 AND cp6_pur_gr_v1.committed_tuple(e.xmin) AND cp6_pur_gr_v1.committed_tuple(r.xmin)
               ORDER BY e.source_key,e.generation DESC)

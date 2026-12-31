@@ -7,7 +7,8 @@ namespace CP6.Core.Services.Pur;
 public sealed partial class PurchaseRequestSourceOwner
 {
     // 新占用必须基于已提交批准和当前有效叶。仅检查这次申请使用的根，历史返还不影响其他行。
-    private async Task VerifyClaimSources(Access a,Grant scope,Head h,Guid pr,Guid[] grants,CancellationToken ct)
+    private async Task VerifyClaimSources(Access a,Grant scope,Head h,Guid pr,Guid[] grants,CancellationToken ct,
+        IReadOnlyDictionary<Guid,Guid>? protectedBy=null)
     {
         var content=JsonSerializer.Deserialize<JsonElement>(h.Body);
         var control=await Control(pr,ct);
@@ -26,7 +27,9 @@ public sealed partial class PurchaseRequestSourceOwner
         var leaves=(await CurrentLeaves(pr,h.Revision,ct)).Where(x=>selected.Contains(x.Grant)).ToArray();
         var executions=await ReadExecutions(pr,ct);
         Need(selected.Count==grants.Length && leaves.Length==grants.Length && selected.SetEquals(leaves.Select(x=>x.Grant)) &&
-            leaves.All(x=>x.Balanced && x.UniqueAssignment && x.State=="FREE" && x.Claim==null && !executions.Contains(x.Grant)),
+            leaves.All(x=>x.Balanced && x.UniqueAssignment && !executions.Contains(x.Grant) &&
+                (protectedBy==null ? x.State=="FREE" && x.Claim==null :
+                    x.State=="PROTECTED" && protectedBy.TryGetValue(x.Grant,out var claim) && x.Claim==claim)),
             "SOURCE_VERSION_CONFLICT",409);
         var frozen=content.GetProperty("lines").EnumerateArray().ToDictionary(l=>l.GetProperty("prLineId").GetGuid());
         var lineIds=leaves.Select(l=>l.Line).Distinct().ToArray();

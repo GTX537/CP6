@@ -177,7 +177,13 @@ public sealed partial class PurchaseOrderCommercialOwner
         var sources = new Dictionary<Guid, RfqShare>();
         await CheckAuthorized(a, site, basis, true, ct, forClaim: sources);
         Require(hash == input.ExpectedValidatedSnapshotHash, "PO_CREATION_CONTENT_CONFLICT", 409);
-        var claims = new Dictionary<Guid, Guid>();
+        var draft = Parse<PreparationInput>(preparation.Body);
+        var directPurchase = draft.Lines.Any(l=>l.SourceAuthorizationRef?.Owner=="PR_COMMERCIAL_SELECTION");
+        var directTaxes = directPurchase ? await VerifyPrTaxMappings(a,site,basis,ct) : null;
+        var direct = directPurchase
+            ? await pr.EnlistDirectClaims(Transaction,a.Actor.UserId,key,preparation.Id,target,bytes,sources,ct) : null;
+        if(direct!=null) a.Pin(direct.Until);
+        var claims = direct?.Ids ?? new Dictionary<Guid, Guid>();
         var lines = new List<PoCommercialLine>();
         var taxes = new List<PoTaxSource>();
         foreach (var line in basis.Lines)
@@ -189,7 +195,9 @@ public sealed partial class PurchaseOrderCommercialOwner
                 basis.CommercialRefs.Contains(line.Terms.TermsEvidenceRef) && line.AppliedTiers.Length > 0, "PO_SOURCE_MAPPING_INCOMPLETE");
             var taxRef = line.Terms.Tax.PolicyRef ?? throw Error("PO_TAX_USE_REQUIRED");
             Require(basis.CommercialRefs.Contains(taxRef), "PO_TAX_USE_REQUIRED");
-            if (line.Terms.Tax.Mode != "EXEMPT_WITH_BASIS")
+            if (line.Terms.Tax.Mode != "EXEMPT_WITH_BASIS" && directTaxes!=null)
+                taxes.Add(directTaxes[line.DraftLineId]);
+            else if (line.Terms.Tax.Mode != "EXEMPT_WITH_BASIS")
             {
                 Require(taxRef.Owner == "PO_TAX_MAPPING", "PO_TAX_USE_REQUIRED");
                 var mapping = Parse<RfqTaxMapping>((await ReadEvidence(a, site, taxRef, false, ct)).Body);
@@ -201,8 +209,8 @@ public sealed partial class PurchaseOrderCommercialOwner
                 var share = sources[grant.GrantId];
                 Require(share.ExpectedVersion == grant.ExpectedVersion && Number(share.Quantity, 19, 6) == Number(grant.Quantity, 19, 6)
                     && share.UomCode == grant.UomCode, "PO_SOURCE_VERSION_CONFLICT", 409);
-                var claim = Guid.NewGuid();
-                claims.Add(grant.GrantId, claim);
+                if (direct==null) claims.Add(grant.GrantId,Guid.NewGuid());
+                var claim = claims[grant.GrantId];
                 parts.Add(new(Guid.NewGuid(), claim, share));
             }
             var byGrant = parts.ToDictionary(p => p.Share.NativeGrant);
@@ -219,15 +227,22 @@ public sealed partial class PurchaseOrderCommercialOwner
                 schedules));
         }
         // 使用同一事务中已核对归属的份额，按申请核一次批准和完整来源，再按份额顺序保护。
-        a.Pin(await pr.RfqBatch(Transaction, sources.Values.ToArray(), site.Legal, site.SiteKey, s => claims[s.NativeGrant], ct));
+        if(direct==null)
+            a.Pin(await pr.RfqBatch(Transaction, sources.Values.ToArray(), site.Legal, site.SiteKey, s => claims[s.NativeGrant], ct));
         var original = JsonSerializer.SerializeToElement(new
         {
             input.AuthorizedBundleRef,
             basis,
             preparationId = preparation.Id,
             preparationVersion = Version(preparation.VersionId),
-            preparationInput = Parse<PreparationInput>(preparation.Body)
+            preparationInput = draft
         }, RfqCommercialWire.Json);
+        if(direct!=null)
+        {
+            var fields=original.Deserialize<Dictionary<string,JsonElement>>()!;
+            fields["prSource"]=direct.Source;
+            original=JsonSerializer.SerializeToElement(fields,RfqCommercialWire.Json);
+        }
         return await CreateOrder(a, site, key, "AUTHORIZED_PURCHASE", target, hash, new(basis.SupplierKey, site.SiteKey, basis.Currency, original, lines.ToArray(),
                 basis.Fx is { } rate ? [rate] : [], taxes.ToArray()),
             [input.AuthorizedBundleRef], ct);

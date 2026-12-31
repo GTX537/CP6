@@ -38,6 +38,7 @@ public sealed partial class PurchaseRequestSourceOwner
     private async Task<JsonElement> ChangeResult(Access a,Frame f,Guid command,ChangeRow change,CancellationToken ct)
     {
         Need(await CanReadChange(a,f,command,change,ct),"NOT_FOUND",404);
+        if(change.Kind is BatchKind or GroupKind) await BatchAccess(a,f.Pr,ct);
         if (change.Kind is "RESTRUCTURE" or "CANCEL" or "CANCEL_LINE")
             return await MovementOriginal(a,f,command,change,ct);
         var original=await new MainOwnerOperationJournalV1(db).ReadCommitted(Journal(a.Environment,change.Actor,change.Kind),command,ct);

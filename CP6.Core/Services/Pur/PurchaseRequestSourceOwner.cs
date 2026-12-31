@@ -233,6 +233,13 @@ public sealed partial class PurchaseRequestSourceOwner(CP6Context db, Operations
         if (caller != null) return await ReadPlanOriginal(a, key, null, legalEntityKey, siteKey, t);
         Fields(a, false, "Result", "Source", "Request");
         var slot = await FindSlot(a.Actor.UserId, "MANUAL", key, null, t);
-        return slot == null ? Missing(key, false) : await Original(a, slot, null, t);
+        if(slot!=null) return await Original(a,slot,null,t);
+        if(a.Grants.Length>0 && Can(a,"history.read") && Can(a,"source.read") && Can(a,"commercial.read") && Can(a,"approval.read")
+            && await FindChange(key,t) is { Kind:BatchKind or GroupKind } change && change.Actor==a.Actor.UserId)
+        {
+            try { return await ChangeResult(a,await FrameFor(a,change.Pr,t),key,change,t); }
+            catch(OrderPriceCorrectionException e) when(e.Status is 403 or 404) { return Missing(key,false); }
+        }
+        return Missing(key, false);
     }, ct);
 }

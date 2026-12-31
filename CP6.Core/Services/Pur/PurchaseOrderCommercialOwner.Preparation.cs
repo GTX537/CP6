@@ -98,6 +98,8 @@ public sealed partial class PurchaseOrderCommercialOwner
             var draft = AssignLines(Parse<PreparationInput>(raw));
             var site = access.At(draft.SiteKey);
             if (Id(draft.BuyerKey) != access.Actor.UserId) throw Missing();
+            if (draft.Lines.Any(l=>l.SourceAuthorizationRef?.Owner=="PR_COMMERCIAL_SELECTION"))
+                access.Pin(await pr.EnlistPreparation(Transaction,access.Actor.UserId,key,null,raw,ct));
             row = new(Guid.NewGuid(), Guid.NewGuid(), 1, access.Actor.UserId, access.Actor.DeptId, site.SiteKey, site.Legal, site.Mode,
                 "DRAFT", Canonical(draft), null, null, null, null);
         }
@@ -106,6 +108,11 @@ public sealed partial class PurchaseOrderCommercialOwner
             await Lock("preparation", target ?? throw Missing(), ct);
             var old = await ReadPreparation(access, target.Value, ct);
             Require(old.State != "CREATED", "PO_PREPARATION_CLOSED", 409);
+            if(Parse<PreparationInput>(old.Body).Lines.Any(l=>l.SourceAuthorizationRef?.Owner=="PR_COMMERCIAL_SELECTION"))
+            {
+                Require(action=="preparation.validate","PO_PREPARATION_CLOSED",409);
+                access.Pin(await pr.EnlistPreparation(Transaction,access.Actor.UserId,key,old.Id,raw,ct));
+            }
             var site = access.At(old.Site);
             row = old with { VersionId = Guid.NewGuid(), Generation = old.Generation + 1 };
             if (action == "preparation.edit")

@@ -461,10 +461,11 @@ public sealed partial class PurchaseRequestSourceOwner
         return valid[0]<leaf.Expires?valid[0]:leaf.Expires;
     }
 
-    private async Task ProtectLeaf(Access a, Head h, Guid pr, Guid grant, long expectedVersion, Guid claim,CancellationToken ct,bool verified=false)
+    private async Task ProtectLeaf(Access a, Head h, Guid pr, Guid grant, long expectedVersion, Guid claim,CancellationToken ct,bool verified=false,
+        bool conversion=false)
     {
         var scope = await Scope(a,h.Legal,h.Site,h.Creator,false,ct,true,h.Department);
-        Need(scope.Claim && a.Actor.ActionKeys.Contains("pur-pr:convert"),"NOT_AUTHORIZED",403);
+        Need(scope.Claim && Can(a,conversion?"convert.execute":"convert"),"NOT_AUTHORIZED",403);
         Fields(a,true,"Source");
         var prior = await db.Database.SqlQuery<bool?>($"""
             SELECT grant_id={grant} AND subject={a.Actor.UserId} AND expected_version={expectedVersion}

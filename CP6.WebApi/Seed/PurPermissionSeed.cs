@@ -104,7 +104,8 @@ public static class PurPermissionSeed
             ("ingest.quality", "接收来料检验通知"), ("ingest.physical", "接收实物质量应用回执")]);
         RegisterOwnerActions(db, "pur-po", [
             ("query","查看采购订单"), ("source.read","查看采购来源"), ("commercial.read","查看商业原件"),
-            ("command.read","查看原命令"), ("work.read","查看履约工作"), ("change.apply","变更未履约分交期"),
+            ("command.read","查看原命令"), ("create.prepare","准备采购订单"), ("create.execute","执行授权建单"),
+            ("work.read","查看履约工作"), ("change.apply","变更未履约分交期"),
             ("cancel.apply","取消未履约份额"), ("supply.delay","登记供应延期"),
             ("receiving.close","关闭收货"), ("procurement.close","关闭采购执行")
         ]);
@@ -113,7 +114,8 @@ public static class PurPermissionSeed
     public static void EnsurePrMovementActions(CP6Context db) =>
         RegisterOwnerActions(db, "pur-pr", [("restructure", "拆分或合并采购申请"), ("cancel", "取消采购申请"),
             ("source.read", "查看来源账"), ("history.read", "查看申请修订"),
-            ("commercial.read", "查看申请商业依据"), ("convert.prepare", "预览采购申请转单")]);
+            ("commercial.read", "查看申请商业依据"), ("convert.prepare", "预览采购申请转单"),
+            ("convert.execute","执行采购申请转单"), ("convert.recover","按原组恢复采购申请转单")]);
 
     private static void RegisterOwnerActions(CP6Context db, string menuKey, (string Code, string Name)[] definitions)
     {
