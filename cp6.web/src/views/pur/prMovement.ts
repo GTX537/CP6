@@ -27,7 +27,7 @@ export type Preview = {previewToken:string;intentDigest:Digest;expiresAt:string;
     projectedLines:Revision['lines'];newRevisionProjection:Revision|null}[]}
 type Base = {schema:'pur.pr/1.0';commandId:string}
 type Cancel = Base & {expectedRowVersion:string;reason:string}
-export type CancelWork = {commandId:string;registeredBy:string;registeredAt:string;waitingFor:string[]}
+export type CancelWork = {commandId:string;registeredBy:string;registeredByName?:string|null;registeredAt:string;waitingFor:string[]}
 export type Handling = 'RESUME'|'WITHDRAW'
 type Follow = Base & {expectedRowVersion:string;action:Handling}
 type Confirm = Base & {previewToken:string;intentDigest:Digest;sourceHeads:Version[]}
@@ -56,6 +56,7 @@ const amount=(r:Amount)=>text(r?.rootOwner) && text(r.rootKey) && seq(r.generati
 const location=(v:Location)=>own(v,['prId','prNo','businessRevision']) && !!uuid(v.prId) && text(v.prNo) && seq(v.businessRevision)
 export function validWork(v:CancelWork){
   return own(v,['commandId','registeredBy','registeredAt','waitingFor']) && !!uuid(v.commandId) && !!uuid(v.registeredBy)
+    && (v.registeredByName==null || text(v.registeredByName))
     && time(v.registeredAt) && same(v.waitingFor,['PO_EXECUTE','PO_WORKER','SOURCE_CLAIM'])
 }
 export function validLedger(v:Ledger,pr:string,revision:string){

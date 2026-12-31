@@ -237,6 +237,12 @@ public sealed partial class PurchaseRequestSourceOwner
                     AND m.command_id=c.command_id AND m.revision=c.revision+1)
                 OR EXISTS(SELECT FROM cp6_main_owner_v1.pr_cancel_results z WHERE z.tenant_id=c.tenant_id
                     AND z.command_id=c.command_id AND z.revision=c.revision+1))
+        UNION SELECT convert_from(o.body,'UTF8')::jsonb->>'handledBy' FROM versions v
+            JOIN cp6_main_owner_v1.pr_cancel_results z ON z.tenant_id={Tenant} AND z.pr_id=v.pr
+              AND z.revision BETWEEN v.approved+1 AND v.rev
+            JOIN cp6_main_owner_v1.pr_outbox o USING(tenant_id,pr_id,event_id)
+            WHERE convert_from(o.body,'UTF8')::jsonb->>'effect'='LINES_CANCELLED'
+              AND convert_from(o.body,'UTF8')::jsonb->>'handledBy' IS NOT NULL
         UNION SELECT c.subject::text FROM versions v JOIN cp6_main_owner_v1.pr_lineage_edges e
             ON e.tenant_id={Tenant} AND e.target_pr=v.pr AND e.target_revision BETWEEN v.approved+1 AND v.rev
             JOIN cp6_main_owner_v1.pr_changes c USING(tenant_id,command_id)

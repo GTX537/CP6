@@ -1,0 +1,284 @@
+{
+  "detail": {
+    "authorizationRevision": "v1",
+    "availability": "AVAILABLE",
+    "basisRef": {
+      "id": "4acfde71-bc21-4286-b7d0-5c829af22427",
+      "owner": "PRICE_VERSION",
+      "version": "3"
+    },
+    "buyerKey": "72a77221-9d69-4c80-ad24-663c445fade5",
+    "commercialResolutionId": "5acb9325-b55a-4e17-87ce-b277440b5329",
+    "displayTerms": {
+      "kind": "VALUE",
+      "value": {
+        "currencyCode": "CNY",
+        "deliverySummary": "2026-12-14 · 入库甲 · 30天",
+        "priceUom": "EA"
+      }
+    },
+    "isExecutionPermit": false,
+    "issues": [],
+    "kind": "PRICE_VERSION",
+    "orderKind": "STANDARD",
+    "selectionAuthorityRef": {
+      "id": "89f7feb4-4b9f-4d0a-ab4a-aa6f7902226c",
+      "owner": "Main Procurement Policy",
+      "version": "v1"
+    },
+    "selectionRef": {
+      "id": "5acb9325-b55a-4e17-87ce-b277440b5329",
+      "owner": "PR_COMMERCIAL_SELECTION",
+      "version": "1"
+    },
+    "siteKey": "BPA",
+    "sourceOwner": "PRICE_VERSION",
+    "supplierKey": "供应甲",
+    "unavailableReason": null,
+    "validUntil": "2027-01-20T05:23:07.910Z",
+    "version": "1"
+  },
+  "intent": {
+    "allocations": [
+      {
+        "commercialSelection": {
+          "commercialResolutionId": "5acb9325-b55a-4e17-87ce-b277440b5329",
+          "selectionRef": {
+            "id": "5acb9325-b55a-4e17-87ce-b277440b5329",
+            "owner": "PR_COMMERCIAL_SELECTION",
+            "version": "1"
+          }
+        },
+        "grantRef": {
+          "id": "f6d694f5-42ec-4e09-ab74-2056009724b4",
+          "owner": "Main Procurement",
+          "version": "1"
+        },
+        "prLineId": "483f12c1-21d0-4540-86f9-c960d7a5c21f",
+        "quantity": "3.00000000",
+        "uomCode": "EA"
+      },
+      {
+        "commercialSelection": {
+          "commercialResolutionId": "10d70adb-1560-45a0-bae0-a0ee85115563",
+          "selectionRef": {
+            "id": "10d70adb-1560-45a0-bae0-a0ee85115563",
+            "owner": "PR_COMMERCIAL_SELECTION",
+            "version": "1"
+          }
+        },
+        "grantRef": {
+          "id": "b4d27110-7455-4e6e-83ec-b784791c0e82",
+          "owner": "Main Procurement",
+          "version": "1"
+        },
+        "prLineId": "77fc1727-f1b8-4d52-b7e4-cd0b123bbdf3",
+        "quantity": "3.00000000",
+        "uomCode": "EA"
+      }
+    ],
+    "commandDraftId": "4b405baf-2bdf-47c8-b515-c3a5003a231f",
+    "expectedBusinessRevision": "1",
+    "expectedRowVersion": "O6sco9OUl94="
+  },
+  "other": {
+    "authorizationRevision": "v1",
+    "availability": "AVAILABLE",
+    "basisRef": {
+      "id": "f78bf0c8-9d92-428a-ae14-2e9f102bd7c7",
+      "owner": "AUTHORIZED_EXCEPTION",
+      "version": "3"
+    },
+    "buyerKey": "72a77221-9d69-4c80-ad24-663c445fade5",
+    "commercialResolutionId": "10d70adb-1560-45a0-bae0-a0ee85115563",
+    "displayTerms": {
+      "kind": "VALUE",
+      "value": {
+        "currencyCode": "CNY",
+        "deliverySummary": "2026-12-15 · 入库甲 · 60天",
+        "priceUom": "EA"
+      }
+    },
+    "isExecutionPermit": false,
+    "issues": [],
+    "kind": "AUTHORIZED_EXCEPTION",
+    "orderKind": "STANDARD",
+    "selectionAuthorityRef": {
+      "id": "89f7feb4-4b9f-4d0a-ab4a-aa6f7902226c",
+      "owner": "Main Procurement Policy",
+      "version": "v1"
+    },
+    "selectionRef": {
+      "id": "10d70adb-1560-45a0-bae0-a0ee85115563",
+      "owner": "PR_COMMERCIAL_SELECTION",
+      "version": "1"
+    },
+    "siteKey": "BPA",
+    "sourceOwner": "AUTHORIZED_EXCEPTION",
+    "supplierKey": "供应甲",
+    "unavailableReason": null,
+    "validUntil": "2027-01-20T05:23:07.918Z",
+    "version": "1"
+  },
+  "page": {
+    "asOf": "2026-12-31T05:23:07.977Z",
+    "coverage": "COMPLETE",
+    "items": [
+      {
+        "availability": "AVAILABLE",
+        "basisRef": {
+          "id": "4acfde71-bc21-4286-b7d0-5c829af22427",
+          "owner": "PRICE_VERSION",
+          "version": "3"
+        },
+        "buyerKey": "72a77221-9d69-4c80-ad24-663c445fade5",
+        "commercialResolutionId": "5acb9325-b55a-4e17-87ce-b277440b5329",
+        "displayTerms": {
+          "kind": "VALUE",
+          "value": {
+            "currencyCode": "CNY",
+            "deliverySummary": "2026-12-14 · 入库甲 · 30天",
+            "priceUom": "EA"
+          }
+        },
+        "kind": "PRICE_VERSION",
+        "orderKind": "STANDARD",
+        "selectionRef": {
+          "id": "5acb9325-b55a-4e17-87ce-b277440b5329",
+          "owner": "PR_COMMERCIAL_SELECTION",
+          "version": "1"
+        },
+        "siteKey": "BPA",
+        "supplierKey": "供应甲",
+        "unavailableReason": null,
+        "validUntil": "2027-01-20T05:23:07.910Z",
+        "version": "1"
+      }
+    ],
+    "nextCursor": null,
+    "snapshotId": "64a391d7-1265-4098-bb76-c7b5a35a0e09"
+  },
+  "view": {
+    "businessRevision": "1",
+    "expiresAt": "2026-12-31T05:33:08.093Z",
+    "groups": [
+      {
+        "allocations": [
+          {
+            "commercialBasis": {
+              "basisRef": {
+                "id": "f78bf0c8-9d92-428a-ae14-2e9f102bd7c7",
+                "owner": "AUTHORIZED_EXCEPTION",
+                "version": "3"
+              },
+              "buyerKey": "72a77221-9d69-4c80-ad24-663c445fade5",
+              "kind": "AUTHORIZED_EXCEPTION",
+              "mappingRef": {
+                "id": "84fec3e36889ff1e3516dca722307207c9139cfaac822df395963a5a06c09395",
+                "owner": "Main Procurement",
+                "version": "1"
+              },
+              "orderKind": "STANDARD",
+              "selectionRef": {
+                "id": "10d70adb-1560-45a0-bae0-a0ee85115563",
+                "owner": "PR_COMMERCIAL_SELECTION",
+                "version": "1"
+              },
+              "siteKey": "BPA",
+              "supplierKey": "供应甲",
+              "targetPayloadHash": "ac745062676f92ca5c5b0cb37be792e2924bdc0e3c273710a3a14ef1e0da1437"
+            },
+            "grantRef": {
+              "id": "b4d27110-7455-4e6e-83ec-b784791c0e82",
+              "owner": "Main Procurement",
+              "version": "1"
+            },
+            "prLineId": "77fc1727-f1b8-4d52-b7e4-cd0b123bbdf3",
+            "quantity": "3.00000000",
+            "uomCode": "EA"
+          }
+        ],
+        "buyerKey": "72a77221-9d69-4c80-ad24-663c445fade5",
+        "commercialPayloadHash": "ac745062676f92ca5c5b0cb37be792e2924bdc0e3c273710a3a14ef1e0da1437",
+        "eligible": true,
+        "issues": [],
+        "mappingRefs": [
+          {
+            "id": "84fec3e36889ff1e3516dca722307207c9139cfaac822df395963a5a06c09395",
+            "owner": "Main Procurement",
+            "version": "1"
+          }
+        ],
+        "orderKind": "STANDARD",
+        "previewGroupKey": "fc9947614d2d14179e87e7834408f50ba65cdc14adb4de672c7a005720d7a790",
+        "siteKey": "BPA",
+        "supplierKey": "供应甲"
+      },
+      {
+        "allocations": [
+          {
+            "commercialBasis": {
+              "basisRef": {
+                "id": "4acfde71-bc21-4286-b7d0-5c829af22427",
+                "owner": "PRICE_VERSION",
+                "version": "3"
+              },
+              "buyerKey": "72a77221-9d69-4c80-ad24-663c445fade5",
+              "kind": "PRICE_VERSION",
+              "mappingRef": {
+                "id": "68596180d3818da7885b8a7f599d75474469a7da456a19259800def006dbef7c",
+                "owner": "Main Procurement",
+                "version": "1"
+              },
+              "orderKind": "STANDARD",
+              "selectionRef": {
+                "id": "5acb9325-b55a-4e17-87ce-b277440b5329",
+                "owner": "PR_COMMERCIAL_SELECTION",
+                "version": "1"
+              },
+              "siteKey": "BPA",
+              "supplierKey": "供应甲",
+              "targetPayloadHash": "10563d477a57ecdfba33cad275758c507ce7c5f68298479c13338c6935e0b413"
+            },
+            "grantRef": {
+              "id": "f6d694f5-42ec-4e09-ab74-2056009724b4",
+              "owner": "Main Procurement",
+              "version": "1"
+            },
+            "prLineId": "483f12c1-21d0-4540-86f9-c960d7a5c21f",
+            "quantity": "3.00000000",
+            "uomCode": "EA"
+          }
+        ],
+        "buyerKey": "72a77221-9d69-4c80-ad24-663c445fade5",
+        "commercialPayloadHash": "10563d477a57ecdfba33cad275758c507ce7c5f68298479c13338c6935e0b413",
+        "eligible": true,
+        "issues": [],
+        "mappingRefs": [
+          {
+            "id": "68596180d3818da7885b8a7f599d75474469a7da456a19259800def006dbef7c",
+            "owner": "Main Procurement",
+            "version": "1"
+          }
+        ],
+        "orderKind": "STANDARD",
+        "previewGroupKey": "f12b984795a656159f36ba30401f621f5c0f028b7594aaaa68396fb3011bb8e9",
+        "siteKey": "BPA",
+        "supplierKey": "供应甲"
+      }
+    ],
+    "intentDigest": {
+      "algorithm": "sha256",
+      "canonicalizationVersion": "PUR-PR-JCS-1",
+      "value": "e4d56a0a4953ce19b336b80c3c599046533e4e435ab2e371f74de6161c6dc449"
+    },
+    "isExecutionPermit": false,
+    "prId": "e5e3752f-0ee7-41f1-a362-a1d2fd034a6c",
+    "previewToken": "b8e32b80-2d31-4305-8ab2-14c9855671da",
+    "sourceLedgerDigest": {
+      "algorithm": "sha256",
+      "canonicalizationVersion": "PUR-PR-JCS-1",
+      "value": "4ac45eae1aae1c3e55c54b111631dd8019aad7123faf33824a0e5eb0137b66d0"
+    }
+  }
+}

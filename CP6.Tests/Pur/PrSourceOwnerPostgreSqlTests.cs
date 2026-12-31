@@ -51,6 +51,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var http = new HttpContextAccessor { HttpContext=h.Http };
         var catalog = new AuthorizationCatalogStoreV1();
         catalog.RegisterFields("pur-pr",PurchaseRequestSourceOwner.PermissionFields);
+        catalog.RegisterFields("pur-po",PurchaseOrderCommercialOwner.PermissionFields);
+        catalog.RegisterScope("pur-po","采购订单",[1,2,3,4,5],1);
         catalog.RegisterScope("pur-pr","采购申请",[1,2,3,4,5],1); catalog.Seal();
         return new(db,new OperationsOwnerV1(db,http,_=>Task.FromResult(h.User),h.Catalog.Capture),
             protection ?? new EphemeralDataProtectionProvider(),clock ?? TimeProvider.System,http,plan) { FieldCatalog=catalog.Capture, ApprovalSource=approval, CancelEvidence=cancel };

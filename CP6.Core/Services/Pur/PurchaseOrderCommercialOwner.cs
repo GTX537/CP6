@@ -58,8 +58,24 @@ public sealed partial class PurchaseOrderCommercialOwner(CP6Context db, Operatio
         }
     }
 
-    private async Task<Access> AccessNow(CancellationToken ct, bool committedOnly = false)
+    private Task<Access> AccessNow(CancellationToken ct, bool committedOnly = false) =>
+        ReadCommercialAccess(db,authority,http,Catalog,ct,committedOnly);
+
+    // 采购申请只在本事务内取得当前商业原件的读权，不取得订单命令权。
+    internal static async Task<DateTimeOffset> RequireCommercialReader(CP6Context db, OperationsOwnerV1 authority,
+        IHttpContextAccessor http, Func<AuthorizationCatalogSnapshotV1> catalog, Guid subject, string legal,
+        string site, string mode, CancellationToken ct)
     {
+        var access=await ReadCommercialAccess(db,authority,http,catalog,ct,true);
+        var permission=access.At(site);
+        if (access.Actor.UserId!=subject || permission.Legal!=legal || permission.Mode!=mode) throw Missing();
+        return access.Until;
+    }
+
+    private static async Task<Access> ReadCommercialAccess(CP6Context db, OperationsOwnerV1 authority,
+        IHttpContextAccessor http, Func<AuthorizationCatalogSnapshotV1> catalog, CancellationToken ct, bool committedOnly)
+    {
+        var tenant=db.CurrentTenantId;
         var subject = await authority.CurrentSubjectAsync(ct);
         var actor = await PostgreSqlPermissionReader.ReadAsync(db, subject, ct);
         var actions = await (from m in db.Sys_Menus.AsNoTracking()
@@ -69,8 +85,8 @@ public sealed partial class PurchaseOrderCommercialOwner(CP6Context db, Operatio
         actor.ActionKeys.IntersectWith(actions);
         if (actor.UserId != subject || !new[] { "query", "source.read", "commercial.read" }.All(x => actor.ActionKeys.Contains(Menu + ":" + x)))
             throw Missing();
-        var source = await new CurrentFieldPermissionSourceReaderV1(db, http, Catalog).ReadTrustedSubjectAsync(Menu, subject, ct);
-        Require(source.SubjectId == subject && source.TenantId == Tenant && actor.RoleIds.Order().SequenceEqual(source.Roles.Select(r => r.RoleId).Order())
+        var source = await new CurrentFieldPermissionSourceReaderV1(db, http, catalog).ReadTrustedSubjectAsync(Menu, subject, ct);
+        Require(source.SubjectId == subject && source.TenantId == tenant && actor.RoleIds.Order().SequenceEqual(source.Roles.Select(r => r.RoleId).Order())
             && source.Fields.ToHashSet().SetEquals(PermissionFields.Select(f => f.Name)), "AUTHORITY_FENCE_UNAVAILABLE", 503);
         const string mapping = "PUR-PO/1";
         FieldPermissionUseV1[] uses = [FieldPermissionUseV1.Read, FieldPermissionUseV1.Write];
@@ -83,7 +99,7 @@ public sealed partial class PurchaseOrderCommercialOwner(CP6Context db, Operatio
         if (!fields.Fields.Values.All(f => f.CanRead)) throw Missing();
         var sites = await db.Database.SqlQuery<Site>(GoodsReceiptStoreV1.AdmissionQuery($"""
             SELECT legal AS "Legal",site AS "SiteKey",mode AS "Mode",valid_until AS "Until",finance_context AS "FinanceContext" FROM cp6_po_v1.site_access
-            WHERE tenant_id={Tenant} AND subject={subject} AND valid_until>clock_timestamp()
+            WHERE tenant_id={tenant} AND subject={subject} AND valid_until>clock_timestamp()
             """, committedOnly, "cp6_pur_gr_v1.committed_tuple(xmin)")).ToArrayAsync(ct);
         if (sites.Length == 0) throw Missing();
         return new(actor, fields, sites, source.TenantExpiresAt is { } expiry ? new DateTimeOffset(expiry) : DateTimeOffset.MaxValue)

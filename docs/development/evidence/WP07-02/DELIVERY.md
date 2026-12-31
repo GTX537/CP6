@@ -391,3 +391,95 @@ PrView 保留原列表和详情入口，只有 sourcePrId 且无旧 prNo 时在 
 每个来源行按物料、单位、用途、技术依据、交期约束和日期、估价及建议供应商找完全匹配的目标行，数量独立累加。只按服务器投影确认，页面核逐份映射，不自行计算换算。取消登记前明确被拒绝时列出可见占用信息；收到暂时拒绝、断线或无法核实的结果保留本机原号。换人只能用服务端登记的待办，不能查看上一人的浏览器原文。动作与办理版本在取得页面锁后再次读取。证明先到时按办结结果显示，撤回先到时仍可按原号查撤回结果。
 
 types-final 的定向 vue-tsc 检查包含拆合、申请、审批、询价和授权采购面板，退出码 0。browser-final 用隔离数据和本地浏览器装载实际申请组件。1280、390 像素宽度下拆合区的可见宽度与内容宽度分别同为 1210、320 像素，切换取消后原因已清除，浏览器无错误。截图为 movement-1280.png 和 movement-390.png。窄屏下原有份额明细表仍需在表内横向滚动。此项不代替真实身份、服务端或数据库的整链联验。
+
+## 丁一 · WP07-02e 商业解析和转换预览
+
+入口为登记申请的 PrView → PrReadiness → PrConversion。申请处于 APPROVED / APPLIED 时，采购员按当前行和完整 FREE 份额搜索、看详情、逐份选用，再核对分组。只保存核对原件，isExecutionPermit 固定为 false。不产生准备单、未来 creationKey、Claim、PO、实收或质检事实。旧列表和旧转单入口不采用新协议。
+
+### 合同与签发边界
+
+- 以 PUR-PR-01 第 227–241、346–348 行为输入输出合同。预览输入只接受原稿号、业务版本、八字节行版本和分配数组。每一项绑定行、Grant、量和单位，商业选择只收 commercialResolutionId、selectionRef。未知或重复字段为 400。Grant 按原份额 Ref 的版本 1 核对，申请批准版另取审批原件，不能互换。搜索每页 20 或 50 项，页面每页 20 项，单行过滤后超过 1000 项时要求缩小检索范围，一次预览最多 200 份。范围、行、量、候选或授权变动后重新搜索。
+- 采购单侧已存在 cp6_po_v1.evidence、evidence_readers 和 site_access。申请复用采购单日常取数的菜单、动作、字段和站点授权，按主体读已提交的 PR_COMMERCIAL_SELECTION、对应 RFQ_QUOTE / PRICE_VERSION / AUTHORIZED_EXCEPTION 及供应资格、财务政策、技术用途、计量映射原件。每个精确引用取同一来源的现行代次比对原始版本和摘要，不能以更新版本替换。选择换版时只用原精确版本解释失效，未经签发、异体或误选其他份额拒绝。签发原件必须绑定本环境、租户、法人、站点、当前人、申请版、行、份额、量、申请政策和效期。四种证明各自绑定准确商业原件及摘要。普通采购申请没有这些证明的签发入口。
+- 支持具有精确证据的逐分配定价和固定交付日。定价复用 RfqCommercialBasis 的整数换算、阶梯价和舍入。按源量八位校验原分数和原件，约分后两端不超 10^12。转采购单只能精确表示六位小数，金额 decimal(19,4)。无独立依据的费用分摊、合组累进、相对交期不猜测。分组按法人、供应商及版本、站点、目的地、买方、订单类别、币种与版本、付款、定价范围、税、舍入、交付、技术用途和限制。排序后固定每组份额、单位、量和完整原件，组身份不取临时运输编号。
+- 预览输出和来源账、意图摘要采用 PUR-PR-JCS-1。商业载荷摘要排除自身 payloadHash。映射引用取含核验时刻的映射原字节摘要。组身份排除核验时刻。映射、原件、规范输入输出、授权主体和范围、准确审批应用、期限均入库。负结果以所选份额、原件及问题冻结未解析摘要，映射标 BLOCKED，目标载荷为空。缺项按 allocations[i] 定位，不删除问题行。任一组存在问题时同事务核对接口不交付可用商业包。
+- 生产签发和生产采用未证。隔离用例在已有采购单证据登记中写外部签发样本，使用隔离 OA 的送审批次和决定。没有模拟申请的送审、决定应用、谱系、授权、搜索、选择、价格计算、分组、持久化或读回。没有新建生产供应资格、报价、财务和 PLM 登记，也不从估价、建议供应商、最新默认值或未来质检制造结论。
+
+### 逐入口权限与锁序
+
+调用角色为采购员。恢复身份、证据签发者、后续执行参加者权限互不替代。模式均需 USAGE，表读取列为 SELECT，函数为 EXECUTE。未加前缀的 pr_*、operations 和 immutable() 均在 cp6_main_owner_v1。
+
+| 入口或身份 | 从宿主到最终披露 |
+|---|---|
+| 所有 HTTP，认证前 | PrivacyRestoreAdmissionMiddlewareV1 使用 pg_catalog.pg_database、current_database()、shobj_description(oid,text)。有恢复标记才用 cp6_privacy_disposition_v1.restore_admission、inet_server_addr()、inet_server_port()，独立恢复连接经 cp6_authentication_v1.acquire()、cp6_platform_admin_guard_v1.acquire() 持认证根，读 cp6_scope_authorization_v1.environment、cp6_privacy_disposition_v1.restore_epoch、restore_outcomes。恢复附加权限不交普通业务角色。准入失败 503。 |
+| 所有 HTTP，登录及 IAM | public.Sys_Users、Sys_Tenants、Sys_TenantSsoConfigs、Sys_RefreshTokens，带网页会话族再读 Sys_BrowserSessions。cp6_authentication_v1.access_sessions、session_evidence、interactions、identity_admission_revisions。public.Sys_Roles、Sys_UserRole、Sys_Dept、Sys_Menus、Sys_MenuAction、Sys_RoleMenus、Sys_RoleAction、Sys_RoleDataScope、Sys_RoleFieldPerm。读路径对 cp6_platform_admin_guard_v1.root 取 FOR SHARE，需 SELECT 和 UPDATE(revision)。写预览经两层 acquire。两种路径均需认证和平台根模式 USAGE。POST 操作日志需 INSERT public.Sys_OperLogs。非 Space，不经强制 Space_AuditEvent、cp6_cp936_length_v1、job_inputs、空间 fences 或空间后台身份。 |
+| 所有商业入口，采购员 | Serializable 事务。读 pr_installations，pr_access_for 取法人站点，再按菜单、部门数据范围、申请及字段核对。pur-pr 的 query、history.read、source.read、approval.read、commercial.read、convert.prepare 和 Request/Source/Result 读权，与 pur-po 的 query、source.read、commercial.read、Source/Commercial/Result 和 cp6_po_v1.site_access 交集。只登记新动作，无默认角色授权。pr_heads、pr_slots、pr_revisions、拆合新头的 pr_movement_heads。禁止仅凭旧 convert 动作或知道子键查询。不可见同体 404，响应 no-store。 |
+| 批准与来源公共部分 | pr_submissions、pr_outbox、pr_decision_streams、pr_decision_inbox、pr_application_receipts、operations 验提交、连续决定、准确单元、应用和回执。pr_cancel_work、pr_cancel_results 排除未决。pr_assignments、pr_roots、pr_shares、pr_lines、pr_lineage_edges、pr_returns、pr_claims、pr_po_dispositions、cp6_po_v1.portions 及相连头普通读门。pr_access_for、pr_options_for、pr_registry_for 的定义者分别在 pr_access、pr_manual_options、pr_source_registry 取 FOR SHARE，定义者需 SELECT 和 UPDATE。cp6_pur_gr_v1.committed_tuple(xid) 内部只用 pg_catalog 的事务号、age、mod、pg_xact_status 等，无业务表或收货锁。 |
+| POST commercial-resolutions/search | 公共只读围栏 → 对象和采购单读门 → 当前批准和来源 → 精确整叶 → cp6_po_v1.evidence、evidence_readers 的主体、原始版本和有效期 → 有界候选和受保护游标 → 当前人和数据库时点终检。无权项不进入分页。 |
+| GET commercial-resolutions/{resolutionId} | 公共只读围栏 → 对象和采购单读门 → 授权子键 → 准确批准、整叶 → 同一商业证据读门和终检。返回准确依据和授权版本、可选状态及原因。该 GET 和三个 POST 全部按动词与模板登记在 PurPermissionAttributeTests。 |
+| POST conversion-previews | 锁外解析封闭输入。公共写围栏 → 对象和采购单读门 → 原稿号事务锁和原件 → 审批流事务锁 → 按 root_id、grant_id 排序后取根、份额、头 FOR UPDATE，需各表 SELECT 及 UPDATE(root_id)、UPDATE(state,version)、UPDATE(control_version) → 复核修订、行、批准单元、占用、商业依据 → INSERT pr_conversion_previews 和 pr_conversion_control → 主体及数据库时点终检 → 一次提交。串行化冲突整笔重试。唯一键竞争重开只读事务查原件。锁内无网络或文件操作。 |
+| POST conversion-previews/check | 公共只读围栏 → 对象和采购单读门 → 按环境、租户、主体、申请、原稿号读 pr_conversion_previews 和 pr_conversion_control → 原件、授权、原文、时效与来源核对 → 重算组、映射和完整输出。未登记时同路径试核，不插入、不消费、不取业务写锁。 |
+| 同事务参加者 | ConversionOriginal 需要同一连接的 Serializable 事务，复核认证根、当前读权、已提交控制和意图，返回已核实证据。丁二在消费事务内另核执行权、资源与控制 CAS。本段不办理消费。 |
+| 迁移和签发者 | Core 20270121100000 仅前滚。清除新表默认授权，按申请原件、审批链、业务操作和采购单证据的直接 SELECT 持有角色交集授权。直接持有 pr_previews 与 operations 的 INSERT 才获新表 INSERT 和控制状态列 UPDATE。快照用现有 immutable() 触发器，禁止修改、删除和截断。不新增函数，采购单原模式的触发器精确清单不变。外部签发者独立维护证据和读者，预览不向其授写权。 |
+| 回避与取消接手 | 配置审批来源并存在后续修订、拆合新头或已送审轮次时，readiness、validation、approval-context、修订/送审及其 check、应用决定、拆合 preview/confirm 和确认 check 经 Review 或 Assess 读取 ContentAuthors。回溯 pr_heads、pr_revisions、pr_changes、pr_lineage_edges、pr_application_receipts、pr_movement_heads、pr_cancel_results 和 pr_outbox。取消行换版的登记人、实际接手人均回避。未换版的撤回、仅解除占用不产生新稿。取消待办显示登记人的 Sys_Users.NickName，缺少姓名提示联系采购负责人。 |
+
+### 页面、状态和原编号出路
+
+| 状态 | 谁办理、下一步和影响 |
+|---|---|
+| 未获批、批准未应用、断链、撤回中、取消中 | 申请人查看准确审批轮和取消待办，原负责人或有权接手人完成处置。拆合新头须按各自版本重新送审。已替代父叶仍可从历史来源账查看。 |
+| 仅估价、没有授权候选或精确价格 | 采购员联系报价或价格负责人补正式依据。无候选时不编造选择编号。有选项但缺原件则预览保留行并返回 COMMERCIAL_BASIS_UNRESOLVED。 |
+| 政策、技术、交期或单位不足 | 财务补币种、税、舍入版本，技术负责人补用途及有效证据，计划负责人核未知交期，计量人员补准确映射。超过六位小数的不可表示数量不能转单。随后按整份重新选择。 |
+| 已选另一行、部分数量、占用、未明或当前头变动 | 不用旧选择重试。重新核对本行原件。部分量先拆分再批准。占用或未明由原组经办人核实原结果，别的申请照常办理。 |
+| 预览可核对 | 各组列出供应商、站点、类别、份额、商业依据和缺项。预览不自动消费。原件有效期取十分钟与各项读权及依据期限的较早者。后续执行时仍需丁二另核。 |
+| 依据改版、调价、隔日或人员变更 | 估价和建议供应商变动仍只提示。正式原件变化由采购员查原稿，确认失效后重新选择。恢复当前身份和范围后才可查看旧稿，不能改绑其他人员。 |
+
+| 原编号状态 | 首次提交 | 未明后的重试、查回及操作员出路 |
+|---|---|---|
+| 发送前 | 浏览器锁内核当前 PR 和本地存档，先写入同身份、同 PR、原编号和原正文，再发请求。 | 另一窗口占锁不再发。查回不取页面锁，确认清除才取锁。浏览器不支持锁、存储异常、服务不可用分别提示。 |
+| 确认登记 | 核完整回执和页面版本后清除。 | RECORDED 用同一验证函数。响应不符保留，按原稿重新核对。 |
+| 未登记或登记前拒绝 | 明确的 400、404、412、422 可以清除。 | 既往未明时保留，404 不视为未登记。NOT_RECORDED 允许同稿重试，REJECTED 可结束旧稿。结束之前再核对一次。 |
+| 已登记异体、暂时失败或未明 | 409、服务失败和断线先保留。已证明回滚可以同号重试。 | 核实原件和当前状态，不把临时故障写为终态。未查明时不换号重发，其他申请不受影响。 |
+| 撤权、换身份、来源变化和到期 | 清当前显示和在途结果，已发送记录按身份隔离。 | 恢复权限后按原号查。已登记但过期、已消费或失效时提示具体原因，本人重新核实后可结束旧稿。 |
+
+| 回执比较盘点 | 核对内容 | 缺字段处理 |
+|---|---|---|
+| 搜索和跨页 | 规范化申请、版本、当前份额、查询序号、快照、可选状态、商业引用和显示条款。下一页沿用 snapshotId，拒绝换快照和重复选项。 | 必需字段缺失、空值、无效日期、非有限数或格式错误时整页不展示。可空的游标、原因和有效期按合同处理。 |
+| 详情与已选候选 | detail 去掉详情扩展字段后与整条候选逐字段比较，核依据 Owner、版本、选择权和不可执行标志。 | 双侧同缺、单侧缺或误选其他条目都不采用。 |
+| 预览和原稿查回 | UUID 按值，重算规范原意图摘要，逐份比行、份额、量、单位、商业选择，逐组核映射、摘要和头部。已掌握详情时复核依据和交易方。原稿不存报价正文。 | 数组和每一层必需字段均检查存在性、类型和非空。漏行、重复行、两侧同缺、单侧缺、错误 Owner 一律拒绝。重取时仅原件以外的当前观察时间、查询游标和新的快照号可以改变。 |
+| 页面清空和替换 | 换申请、版本、行版本、身份、权限及跨页存储事件统一重置。切换行或搜索词清候选及未选用的详情，改量撤下本行选择，移除或增加任何份额清旧预览。在途成功或失败均需当前序号、身份和对象仍匹配。 | 当前版本、存档、身份或读权无法核实时不新发。 |
+
+### 本段验收和余项
+
+| 原验收 | 本段承担与剩余出口 |
+|---|---|
+| AC025、032、048 | 整叶商业查询、详情、受权选择、注入拒绝、分组、可重算原件及页面。真实签发、生产部署及跨域联验未做。 |
+| AC026、033、037 | 只核预览的缺依据、缺财务、精度和无未来质检。026 启动的 422 和执行侧所有拒绝由丁二承接。 |
+| AC049、N01 | 拆合原例沿丙。100 拆为 60 和 40 后，保留申请第 2 版、新申请第 1 版各自重新获批，各得一组。没有沿用原第 1 版批准或把独立示例版本 3 写成 2。两组执行仍属丁二。 |
+| 丁二 | AC027–031、034–035、038、040 的 PO 侧、043 新组、045、050、055–056，以及 026 启动、真实 PO、未明恢复、PR/RFQ 争量和重复投递只转一次。其余原 AC 保留甲乙丙出口。 |
+| WP14-04 | 申请到货读权、来料检验、供给更新联验。 |
+| WP14-06 | 原义务、取消、退货和财务处置联验。 |
+| WP14-08 | 建单与转单的撤权、未明、迟到和原号恢复联验。 |
+| WP14-09 | 分配账、谱系、前滚和旧写者切换联验。 |
+
+九项直接前置及拆分余卡均按丙段余项表。未关闭整卡，未改台账。
+
+### 丁一验证及复用
+
+本轮隔离原件在 D:/CP6-test-artifacts/WP07-02/e-20261231T035727Z/。下表的每一步都有同名 args、time、log，后端有组内 results/p001.trx 和 summary.json。verified-cases.json 为去重核对表。构建为十项目 Release /m:2，未关共享编译或限核，同步关闭构建服务器。所有构建与测试逐步用 WP0702-E 标签通过 heavy-guard，PostgreSQL 18 隔离端口 55850–55896，浏览器 55897。
+
+| 证据 | 结果和复用理由 |
+|---|---|
+| build-red、red、ui-red | 首批三个后端反例分别检出缺少路由、独立动作和前滚表。页面反例检出无商业查询入口。仅反例按预期失败。 |
+| build-green、build-green-fix1、build-probe-red、build-final | 首次绿构建的测试命名参数和迁移命名空间三处编译错误，修正后重编一次。另为换代探针和最终产品变更分别构建。最终 0 错误、319 个警告。 |
+| case-A、case-D | 复用 A1、A2、D1，分别为路由、独立动作和前滚原件逐份核对。后续调整不影响这些输入。 |
+| case-A-final、case-B-final、case-C-final、case-D-final | 2、4、4、3 条通过。复验准确选择、原件和映射摘要、缺项、串行化冲突、权限、过期、重启、篡改、换头、两条谱系、普通角色和失答查回。D4 在快照写入后控制写入前注入 40001，断言每次尝试一次根锁且两表最终各一行。 |
+| red-version、case-probes | 精确旧引用的探针先在 basisRef 失败。修正后四条通过，新增覆盖相同条款合组和授权撤回、接手人回避、真实整叶小数第七位和硬交期拒绝。未把过期原件替换为当前版本。 |
+| reg-readiness、reg-policy、reg-decision、reg-leaf | 各 4 条通过。覆盖 PrReadinessPostgreSqlTests 两条、PrDecisionReturnPostgreSqlTests 七条以及丙段新头、父叶、重组和接手。后续只调整丁一商业解析、映射及显示，复用旧路径结果。 |
+| reg-po、reg-permission | 采购单与询价原件读取 3 条通过。PurPermissionAttributeTests 全类与两条权限登记 8 条通过。普通订单读取继续调用同一商业门。 |
+| reg-directory、catalog-gen、reg-catalog-final | 原身份依赖子项通过。逐对象子项首次发现缺少新表的 immutable 触发器登记。对照隔离导出只多此一条，补入目录后单项复验通过。导出步骤不计为验收用例。 |
+
+后端及回归去重 49 条通过，无跳过。未做全量回归、生产数据或真实外部服务验收。真实库迁移、外部签发、部署和后续执行未在本段实施。
+
+页面验证按用例去重共 111 条通过。ui-green 首次运行 89 条中 88 条通过，权限重装用例的模拟只在第一次返回批准稿，之后回落到草稿。修正夹具后 ui-permission 精确复测该条通过，沿用首次通过的 11 条申请读取和 70 条拆合用例。ui-red-display 另检出缺少分组原因和过期提示，修正后 ui-final 使用 case-A-final-sample.json 的真实服务端序列化样本运行转单组件 29 条，全部通过。过滤未选的项目不计为当次通过。
+
+最初 types-green 检出 Axios 配置不符合类型，改为同时核对成功和失败响应的 no-store。types-final 对 PrView、相关组件、服务和测试执行 vue-tsc --noEmit 通过。首次浏览器隔离页未能加载表单，统一服务模块路径后通过。browser-final 在本机 55897 通过 gstack 的 Playwright 驱动全新无头 Chrome，宿主身份和 HTTP 边界使用隔离样本。实际操作改量、两行搜索、详情、选用和两组预览，1280 和 390 像素截图为 preview-final-1280.png、preview-final-390.png。两种宽度都显示付款或交付差异及已到期提示，无横向溢出和脚本异常。未接入真实浏览器登录或生产业务环境。

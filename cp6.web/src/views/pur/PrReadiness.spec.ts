@@ -55,6 +55,25 @@ beforeEach(() => {
 })
 
 describe('登记采购申请只读核对', () => {
+  it('丁一 旧转单权限不能选价，批准后须同时具备准备和商业读取权限', async () => {
+    // 每次重装权限会先清空旧读数再重读，三次都核同一份批准稿。
+    api.get.mockResolvedValue({ ...sample(), documentState:'APPROVED', approval:'APPLIED', rowVersion:'AAAAAAAAAAI=' })
+    const { page, perm } = open()
+    await flushPromises()
+    const actions=['pur-pr:query','pur-pr:history.read','pur-pr:source.read','pur-pr:approval.read',
+      'pur-pr:convert','pur-po:query','pur-po:source.read','pur-po:commercial.read']
+    perm.applyCurrent(actions)
+    await flushPromises()
+    expect(page.find('[data-test="commercial-search"]').exists()).toBe(false)
+    perm.applyCurrent([...actions,'pur-pr:convert.prepare','pur-pr:commercial.read'])
+    await flushPromises()
+    expect(api.get.mock.calls.filter(([url])=>url.endsWith(a)).length).toBeGreaterThan(1)
+    expect(page.text()).toContain('当前版本已批准')
+    expect(page.find('[data-test="commercial-search"]').exists()).toBe(true)
+    perm.applyCurrent([...actions,'pur-pr:convert.prepare'])
+    await flushPromises()
+    expect(page.find('[data-test="commercial-search"]').exists()).toBe(false)
+  })
   it('乙二 只有审批读权才能展开审批双轴，先读当前申请上下文', async () => {
     const { page, perm } = open()
     await flushPromises()

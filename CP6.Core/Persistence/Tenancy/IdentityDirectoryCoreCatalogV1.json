@@ -966,6 +966,7 @@
     {"name":"immutable","type":58,"table":"pr_changes","schema":"cp6_main_owner_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"f9c020854d59455f114dcd675f935b61a495b9fb55bb5af9516ea61971396e15","functionArguments":""},
     {"name":"immutable","type":58,"table":"pr_claims","schema":"cp6_main_owner_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"e37c65aafd5705c07f40367218853a91a3325dabc2a3bce051fbe3e5e9287d76","functionArguments":""},
     {"name":"pr_claim_deadline","type":5,"table":"pr_claims","schema":"cp6_main_owner_v1","enabled":"O","argumentsHex":"","functionName":"pr_claim_deadline","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"83ddddb54d37b9e64a68201463080dcaaa216372f6be7548be5031bd9d763828","functionArguments":""},
+    {"name":"immutable","type":58,"table":"pr_conversion_previews","schema":"cp6_main_owner_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"52407c53f24573c7c399fc3f63a95e905c9efd98daba285a5fc9de9d96f89be2","functionArguments":""},
     {"name":"immutable","type":58,"table":"pr_decision_inbox","schema":"cp6_main_owner_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"89e4b0f74161cccd9bf1c42c15cb0cc9f625c081df475b9554b875e6e46420e6","functionArguments":""},
     {"name":"immutable","type":58,"table":"pr_decision_streams","schema":"cp6_main_owner_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"cf5c8a940d581e19070922ac15f2cd7eb6a3bbc42776ee47ccc02a1cc1e660cd","functionArguments":""},
     {"name":"immutable","type":58,"table":"pr_installations","schema":"cp6_main_owner_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"d20921fa9addb55b6e8b9c264436e81d436aeb584af1e2d2042c0db7d1adc608","functionArguments":""},
@@ -3838,6 +3839,7 @@
     "20270112100000_PurchaseRequestRevisionsV1",
     "20270115100000_PurchaseRequestDecisionsV1",
     "20270117100000_QuoteAllocationLedgerV1",
-    "20270119100000_PurchaseRequestMovementsV1"
+    "20270119100000_PurchaseRequestMovementsV1",
+    "20270121100000_PurchaseRequestConversionPreviewsV1"
   ]
 }

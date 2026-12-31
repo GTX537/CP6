@@ -19,14 +19,18 @@
       </p>
       <p v-if="report.documentState==='SUPERSEDED_BY_MERGE'" class="notice">{{ t('已合并，请从来源账打开新申请。') }}</p>
       <div v-else class="notice" role="status">
-        <strong>{{ t(report.canSubmit ? '可校验送审' : '尚不能送审') }}</strong>
-        <ul><li v-for="code in report.blockers" :key="code">{{ reason(code) }}</li></ul>
+        <strong>{{ t(report.approval==='APPLIED' ? '当前版本已批准，请核对可用份额和商业依据。' : report.canSubmit ? '可校验送审' : '尚不能送审') }}</strong>
+        <ul><li v-for="code in report.blockers.filter(x=>report?.approval!=='APPLIED' || !['DOCUMENT_NOT_DRAFT','APPROVAL_NOT_READY'].includes(x))"
+          :key="code">{{ reason(code) }}</li></ul>
         <p v-for="code in report.warnings" :key="code">{{ warning(code) }}</p>
       </div>
       <PrMovement v-if="report.rowVersion" :pr-id="report.prId" :revision="report.businessRevision"
         :row-version="report.rowVersion" :state="report.documentState" :cancel-work="report.cancelWork"
         :linked="report.approval==='STALE' || report.sourceKind==='RESTRUCTURE' || report.documentState==='SUPERSEDED_BY_MERGE'" />
       <PrDecision :pr-id="report.prId" :revision="report.businessRevision" :row-version="report.rowVersion" />
+      <PrConversion v-if="report.rowVersion" :pr-id="report.prId" :revision="report.businessRevision"
+        :row-version="report.rowVersion" :site="report.siteKey" :lines="report.lines"
+        :approved="report.documentState==='APPROVED' && report.approval==='APPLIED'" />
       <PrRevision :pr-id="report.prId" :revision="report.businessRevision" :row-version="report.rowVersion"
         :issues="report.lines.flatMap(l => l.blockers.map(code => ({ prLineId:l.prLineId, code })))" />
       <div class="scroll">
@@ -92,6 +96,7 @@ import http from '@/api/http'
 import PrRevision from './PrRevision.vue'
 import PrDecision from './PrDecision.vue'
 import PrMovement from './PrMovement.vue'
+import PrConversion from './PrConversion.vue'
 import { reviewReasons } from './prRevision'
 import { validWork, type CancelWork } from './prMovement'
 
@@ -144,7 +149,7 @@ const reasons: Record<string, string> = {
   REVISION_CHANGED: '修订已变更，请按当前版本重新核对。',
   DOCUMENT_NOT_DRAFT: '当前单据状态不允许送审。', APPROVAL_NOT_READY: '请先核对当前审批进度。',
   TECHNICAL_BASIS_BLOCKED: '技术依据已阻断，请联系技术负责人。', TECHNICAL_BASIS_MISSING: '缺少技术依据，请补齐本物料和用途的依据。',
-  DATE_UNKNOWN: '交期约束未知，请核实要求日期。', SUPPLY_BASIS_MISSING: '缺少供应依据，请核实供应来源。',
+  DATE_UNKNOWN: '交期约束未知，请联系计划负责人核实要求日期。', SUPPLY_BASIS_MISSING: '缺少供应依据，请核实供应来源。',
   SUPPLY_BASIS_UNVERIFIED: '建议供应商尚无已核实的供应依据。',
   SHARE_INCONSISTENT: '份额记录不一致，数量未知，请核对来源分配。', SHARE_UNKNOWN: '份额去向未知，请核对原转换结果。',
   SHARE_RETURNED: '含已返还的份额。', SHARE_BLOCKED: '含已阻断的份额。', SHARE_IN_USE: '含已占用或已转单的份额。',
@@ -152,7 +157,10 @@ const reasons: Record<string, string> = {
   ESTIMATE_NOT_APPLICABLE: '估价不适用。',
 }
 function label(code: string) { return t(labels[code] ?? '未知') }
-function reason(code: string) { return t(reasons[code] ?? '依据未知，请核实原件。') }
+function reason(code: string) {
+  if(code==='DATE_UNKNOWN' && report.value?.sourceKind==='MANUAL') return t('交期约束未知，请联系申请人核实要求日期。')
+  return t(reasons[code] ?? '依据未知，请核实原件。')
+}
 function warning(code:string){
   if(code==='ESTIMATE_STALE') return t('估价已更新，已批准采购可继续。重新送审前请选择现行估价。')
   if(code==='SUPPLIER_STALE') return t('建议供应商选项已更新，已批准采购可继续。重新送审前请核实建议。')

@@ -418,13 +418,14 @@ it.each(['ESTIMATE_STALE','SUPPLIER_STALE','DATE_UNKNOWN','TECHNICAL_BASIS_BLOCK
 })
 
 it('换人重开待办仍可按服务端编号撤回，已合并的原单提示查看去向',async()=>{
-  const cancelWork={commandId:crypto.randomUUID(),registeredAt:v.createdAt,registeredBy:v.createdBy,
+  const cancelWork={commandId:crypto.randomUUID(),registeredAt:v.createdAt,registeredBy:v.createdBy,registeredByName:'采购经办甲',
     waitingFor:['PO_EXECUTE','PO_WORKER','SOURCE_CLAIM']}
   api.get.mockResolvedValue({...report,documentState:'CANCEL_PENDING',cancelWork})
   const p=page()
   await flushPromises()
   expect(p.text()).toContain(cancelWork.commandId)
-  expect(p.text()).toContain(cancelWork.registeredBy)
+  expect(p.text()).toContain(cancelWork.registeredByName)
+  expect(p.text()).not.toContain(cancelWork.registeredBy)
   expect(p.find('[data-test="resume-cancel"]').exists()).toBe(true)
   await p.get('[data-test="withdraw-cancel"]').trigger('click')
   await flushPromises()

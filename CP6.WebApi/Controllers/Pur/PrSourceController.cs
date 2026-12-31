@@ -83,6 +83,22 @@ public sealed class PrSourceController : ControllerBase
     public Task<IActionResult> SourceLedger(Guid prId,CancellationToken ct) =>
         Reply(()=>Owner.SourceLedger(prId,ct),hideUnreadable:true);
 
+    [HttpPost("/api/pur/pr/v1/requests/{prId:guid}/commercial-resolutions/search")]
+    public Task<IActionResult> CommercialSearch(Guid prId,[FromBody] JsonElement body,CancellationToken ct) =>
+        Reply(()=>Owner.CommercialSearch(prId,body,ct),hideUnreadable:true);
+
+    [HttpGet("/api/pur/pr/v1/requests/{prId:guid}/commercial-resolutions/{resolutionId:guid}")]
+    public Task<IActionResult> CommercialDetail(Guid prId,Guid resolutionId,CancellationToken ct) =>
+        Reply(()=>Owner.CommercialDetail(prId,resolutionId,ct),hideUnreadable:true);
+
+    [HttpPost("/api/pur/pr/v1/requests/{prId:guid}/conversion-previews")]
+    public Task<IActionResult> ConversionPreview(Guid prId,[FromBody] JsonElement body,CancellationToken ct) =>
+        Reply(()=>Owner.ConversionPreview(prId,body,false,ct),hideUnreadable:true);
+
+    [HttpPost("/api/pur/pr/v1/requests/{prId:guid}/conversion-previews/check")]
+    public Task<IActionResult> CheckConversion(Guid prId,[FromBody] JsonElement body,CancellationToken ct) =>
+        Reply(()=>Owner.ConversionPreview(prId,body,true,ct),hideUnreadable:true);
+
     [HttpPost("/api/pur/pr/v1/requests/{prId:guid}/withdraw")]
     public Task<IActionResult> Withdraw(Guid prId,[FromBody] JsonElement body,CancellationToken ct) =>
         Reply(()=>Owner.Withdraw(prId,Request.Headers["Idempotency-Key"].ToString(),Request.Headers.IfMatch.ToString(),body,ct),true,true);

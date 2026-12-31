@@ -2,7 +2,9 @@
   <div class="pur-pr">
     <div class="page-header">
       <h2>{{ t('采购申请') }}</h2>
-      <span class="subtitle">{{ t('需求入口：手工/缺料/工单 → 送审 → PR转PO(有建议供应商)，无供应商行走询价') }}</span>
+      <span class="subtitle">{{ t(route.query.sourcePrId && !route.query.prNo
+        ? '申请获批后，按空闲份额选择商业依据并预览转单分组。'
+        : '需求入口：手工/缺料/工单 → 送审 → PR转PO(有建议供应商)，无供应商行走询价') }}</span>
     </div>
 
     <PrSourceForm />

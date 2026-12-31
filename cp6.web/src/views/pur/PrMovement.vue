@@ -10,7 +10,7 @@
     </div>
     <div v-if="work && canCancel" class="work">
       <strong>{{ t('取消待办') }} · {{ work.commandId }}</strong>
-      <p>{{ t('登记人') }} {{ work.registeredBy }} · {{ work.registeredAt }}</p>
+      <p>{{ t('登记人') }} {{ work.registeredByName ?? t('姓名未登记，请联系采购负责人') }} · {{ work.registeredAt }}</p>
       <p>{{ t('等待采购订单执行方、后台处理方和来源占用方共同确认。未释放或返还前可撤回。') }}</p>
       <div class="tools">
         <button data-test="resume-cancel" :disabled="busy" @click="submit('RESUME')">{{ t('继续核对证明') }}</button>

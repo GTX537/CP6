@@ -26,7 +26,9 @@ public sealed partial class PurchaseRequestSourceOwner
                   WHERE z.tenant_id=w.tenant_id AND z.command_id=w.command_id)
             """).SingleOrDefaultAsync(ct) ?? throw Error("ORIGINAL_UNAVAILABLE",503);
         // 同一次裁决必须重新取得全部三路仍有效的证明，先前观察不授予部分释放权。
+        var name=await db.Sys_Users.AsNoTracking().Where(u=>u.Id==row.Actor).Select(u=>u.NickName).SingleOrDefaultAsync(ct);
         return Element(new { commandId=row.Command,registeredBy=row.Actor,registeredAt=Now(row.At),
+            registeredByName=string.IsNullOrWhiteSpace(name) ? null : name,
             waitingFor=new[]{"PO_EXECUTE","PO_WORKER","SOURCE_CLAIM"} });
     }
 
