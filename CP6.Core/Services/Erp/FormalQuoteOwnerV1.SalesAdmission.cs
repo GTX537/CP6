@@ -58,7 +58,7 @@ public sealed partial class FormalQuoteOwnerV1
             var attempt = new QuoteIntentAttemptV1(root, version, null, command, null, null, null, null, input);
             var check = await CheckOrder(session, attempt, true, token);
             var gate = check.Gate ?? throw Invalid("QUOTE_ORDER_ADMISSION_REQUIRED", 409);
-            if (gate.Prior?.PlanId != id || gate.Proof == null || gate.Proof != gate.Prior.Sales)
+            if (gate.Prior?.PlanId != id || gate.Proof?.SameBasis(gate.Prior.Sales) != true)
                 throw Invalid("QUOTE_SALES_CREATION_CHANGED", 412);
             return await participate(gate, token);
         }, ct, intent: IntentAccess.Write);

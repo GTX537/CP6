@@ -205,7 +205,7 @@ public sealed partial class SalesOrderDraftOwnerV1 : IQuoteSalesCreationV1, IQuo
         }
         if (state == SlotState.Unknown) return null;
         var eligible = state == SlotState.Vacant;
-        var digest = Digest(new { Owner, QuoteContract, subject, gate.Expected, access.CreationAuthority, until, eligible });
+        var digest = Digest(new { Owner, QuoteContract, subject, gate.Expected, access.CreationAuthority, eligible });
         return new(subject, Owner, ProofId(digest), QuoteContract, digest, until, eligible, true);
     }
 }

@@ -100,7 +100,7 @@ public sealed partial class SalesOrderDraftOwnerV1
 
     private async Task<bool> MatchesStaged(Admission gate, QuoteDraftReceipt receipt, CancellationToken ct)
     {
-        if (!gate.Matches(db, gate.Transaction) || gate.Proof != receipt.Source.Preview.Sales ||
+        if (!gate.Matches(db, gate.Transaction) || gate.Proof?.SameBasis(receipt.Source.Preview.Sales) != true ||
             Digest(await LoadQuote(receipt.OrderId, gate, ct)) != Digest(receipt)) return false;
         var root = await LoadRoot(receipt.OrderId, ct);
         return root is { HeadVersion: 1, EditingVersion: 1, EffectiveVersion: null, Discarded: false } &&
@@ -122,7 +122,7 @@ public sealed partial class SalesOrderDraftOwnerV1
         var use = BpUseParticipant.ReadOriginal(actual);
         if (use.Consumer != result.Consumer || use.UseKey != result.UseId || use.Purpose != "SALES_NEW_SOURCE" ||
             use.Bp != result.Source.Partner || use.Mapping != result.Source.Mapping ||
-            use.BusinessEffectKey != result.OrderId.ToString("D") || use.Currency != result.Source.Quote.Content.Sources.CurrencyCode)
+            use.BusinessEffectKey != result.OrderId.ToString("D") || use.Currency != gate.AcceptedUse.Receipt.Currency)
             throw AdmissionRequired();
         var inventory = await new QuoteFactImpactV1(db, s.Environment, gate.Vault).Read(gate.Acceptance, ct, ownWrite: true);
         if (inventory.Revision != gate.Expected.ObservationRevision + 1 ||

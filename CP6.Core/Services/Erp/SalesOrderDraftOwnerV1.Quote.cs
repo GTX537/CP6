@@ -38,7 +38,7 @@ public sealed partial class SalesOrderDraftOwnerV1
         var intent = book.Intents.SingleOrDefault(x => x.Intent.IntentId == s.IntentId);
         var preview = book.Previews.SingleOrDefault(x => x.PlanId == gate.Prior!.PlanId);
         if (intent is not { State: "PREPARED" } || Digest(intent) != Digest(gate.Intent) ||
-            preview == null || preview.Sales != gate.Proof || preview.IntentId != s.IntentId ||
+            preview == null || gate.Proof?.SameBasis(preview.Sales) != true || preview.IntentId != s.IntentId ||
             Digest(preview.Expected) != Digest(gate.Expected) || Digest(preview.Plan) != s.PlanDigest ||
             !FormalQuoteOwnerV1.ProvesSalesCreation(preview.Sales, s)) throw AdmissionRequired();
 

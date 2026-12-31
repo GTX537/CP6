@@ -152,7 +152,7 @@ public sealed partial class FormalQuoteOwnerV1
         activeSales = gate;
         if (salesCreation is SalesOrderDraftOwnerV1 participant) participant.BindQuote(gate);
         var proof = await HoldSalesCreation(s, subject, ct);
-        if (prior != null && proof != prior.Sales) throw Invalid("QUOTE_SALES_CREATION_CHANGED", 412);
+        if (prior != null && !proof.SameBasis(prior.Sales)) throw Invalid("QUOTE_SALES_CREATION_CHANGED", 412);
         gate.Proof = proof;
         return (null, gate);
     }
