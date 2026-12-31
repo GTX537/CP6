@@ -11,13 +11,13 @@ using Npgsql;
 
 namespace CP6.Space.IntegrationTests;
 
-public sealed partial class SpaceCadProviderSqlServerTests
+public sealed partial class SpaceCadProviderPostgreSqlTests
 {
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public Task Replace_waiter_recovers_native_serialization_conflict() =>
         CoordinatedReplacementAsync(replay: false);
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public Task Replace_waiter_replays_same_key_after_native_serialization_conflict() =>
         CoordinatedReplacementAsync(replay: true);
 
@@ -58,8 +58,7 @@ public sealed partial class SpaceCadProviderSqlServerTests
                     var conflict = await Assert.ThrowsAsync<SpaceProblemException>(() => second.WaitAsync(budget.Token));
                     Assert.Equal(SpaceErrorCodes.CadProviderRevisionConflict, conflict.Code);
                 }
-                if (waiter.Database.IsNpgsql())
-                    Assert.True(observer.SerializationFailures > 0, "Observe actual PostgreSQL 40001 before recovery.");
+                Assert.True(observer.SerializationFailures > 0, "Observe actual PostgreSQL 40001 before recovery.");
                 Assert.Null(winner.Database.CurrentTransaction);
                 Assert.Null(waiter.Database.CurrentTransaction);
                 Assert.False(waiter.ChangeTracker.HasChanges());
@@ -86,23 +85,23 @@ public sealed partial class SpaceCadProviderSqlServerTests
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public Task Replace_serialization_failure_retries_the_whole_transaction() =>
         ControlledReplacementAsync("serialization", expectedAttempts: 2);
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public Task Replace_deadlock_retries_the_whole_transaction() =>
         ControlledReplacementAsync("deadlock", expectedAttempts: 2);
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public Task Replace_unknown_unique_constraint_is_not_retried() =>
         ControlledReplacementAsync("unknown", expectedAttempts: 1);
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public Task Replace_recovery_is_bounded_and_rolls_back() =>
         ControlledReplacementAsync("exhaust", expectedAttempts: 3);
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public Task Replace_recovery_honors_cancellation() =>
         ControlledReplacementAsync("cancel", expectedAttempts: 1);
 
@@ -127,7 +126,10 @@ public sealed partial class SpaceCadProviderSqlServerTests
             else if (mode == "cancel")
                 await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ReplaceAsync());
             else if (mode == "exhaust")
-                await Assert.ThrowsAsync<DatabaseResourceLockDeadlockException>(() => ReplaceAsync());
+            {
+                var error = await Assert.ThrowsAsync<Npgsql.PostgresException>(() => ReplaceAsync());
+                Assert.Equal(Npgsql.PostgresErrorCodes.DeadlockDetected, error.SqlState);
+            }
             else
             {
                 var response = await ReplaceAsync();
@@ -157,7 +159,7 @@ public sealed partial class SpaceCadProviderSqlServerTests
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Replace_preserves_caller_pending_changes()
     {
         await WithDatabaseAsync(async (connectionString, tenantId, siteId) =>
@@ -181,7 +183,7 @@ public sealed partial class SpaceCadProviderSqlServerTests
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Replace_preserves_caller_transaction()
     {
         await WithDatabaseAsync(async (connectionString, tenantId, siteId) =>
@@ -203,7 +205,7 @@ public sealed partial class SpaceCadProviderSqlServerTests
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Replace_preserves_caller_ambient_transaction()
     {
         await WithDatabaseAsync(async (connectionString, tenantId, siteId) =>
@@ -248,7 +250,7 @@ public sealed partial class SpaceCadProviderSqlServerTests
             if (mode == "serialization" && Saves == 3)
                 throw new PostgresException("Controlled serialization failure", "ERROR", "ERROR", "40001");
             if (mode is "exhaust" or "cancel" || mode == "deadlock" && Saves == 3)
-                throw new DatabaseResourceLockDeadlockException(DatabaseProvider.SqlServer);
+                throw new Npgsql.PostgresException("受控死锁", "ERROR", "ERROR", Npgsql.PostgresErrorCodes.DeadlockDetected);
             return ValueTask.FromResult(result);
         }
     }
@@ -280,15 +282,12 @@ public sealed partial class SpaceCadProviderSqlServerTests
         {
             if (Interlocked.Exchange(ref used, 1) == 0)
             {
-                if (eventData.Context!.Database.IsNpgsql())
-                {
-                    // Establish an actual Serializable snapshot before releasing the
-                    // winner's first save. The production site lock remains unchanged.
-                    await using var command = connection.CreateCommand();
-                    command.Transaction = result;
-                    command.CommandText = "SELECT pg_catalog.txid_current_snapshot()::text;";
-                    await command.ExecuteScalarAsync(cancellationToken);
-                }
+                // Establish an actual Serializable snapshot before releasing the
+                // winner's first save. The production site lock remains unchanged.
+                await using var command = connection.CreateCommand();
+                command.Transaction = result;
+                command.CommandText = "SELECT pg_catalog.txid_current_snapshot()::text;";
+                await command.ExecuteScalarAsync(cancellationToken);
                 Waiting.TrySetResult();
             }
             return result;

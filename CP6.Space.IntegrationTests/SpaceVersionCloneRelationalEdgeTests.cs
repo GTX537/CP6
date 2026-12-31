@@ -15,9 +15,9 @@ using Microsoft.EntityFrameworkCore.Storage;
 
 namespace CP6.Space.IntegrationTests;
 
-public sealed partial class SpaceVersionCloneSqlServerTests
+public sealed partial class SpaceVersionClonePostgreSqlTests
 {
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Native_last_table_failure_rolls_back_snapshot_and_scheduled_retry_succeeds()
     {
         await WithDatabaseAsync(async (seed, execution, originalClock) =>
@@ -44,9 +44,8 @@ public sealed partial class SpaceVersionCloneSqlServerTests
             var nextAttemptAt = clock.UtcNow;
             try
             {
-                await seed.Database.ExecuteSqlRawAsync(seed.Database.IsNpgsql()
-                    ? $"ALTER TABLE public.\"Space_ElementAttribute\" ADD CONSTRAINT \"{constraint}\" CHECK (\"TenantId\" <> '{execution.TenantId:D}'::uuid OR \"ModelVersionId\" <> '{reservation.ModelVersionId:D}'::uuid) NOT VALID"
-                    : $"ALTER TABLE [Space_ElementAttribute] WITH NOCHECK ADD CONSTRAINT [{constraint}] CHECK ([TenantId] <> '{execution.TenantId:D}' OR [ModelVersionId] <> '{reservation.ModelVersionId:D}')",
+                await seed.Database.ExecuteSqlRawAsync(
+                    $"ALTER TABLE public.\"Space_ElementAttribute\" ADD CONSTRAINT \"{constraint}\" CHECK (\"TenantId\" <> '{execution.TenantId:D}'::uuid OR \"ModelVersionId\" <> '{reservation.ModelVersionId:D}'::uuid) NOT VALID",
                     cancellationToken);
                 installed = true;
                 var lease = await leases.TryClaimNextAsync("clone-edge-failure", SpaceVersionCloneContract.ProcessorVersion,
@@ -65,8 +64,7 @@ public sealed partial class SpaceVersionCloneSqlServerTests
 
                 var failure = Assert.Single(observer.Failures, value => value.ConstraintName == constraint);
                 Assert.Equal(DatabaseFailureKind.CheckConstraint, failure.Kind);
-                if (worker.Database.IsNpgsql()) Assert.Equal("23514", failure.SqlState);
-                else Assert.Equal(547, failure.DatabaseErrorCode);
+                Assert.Equal("23514", failure.SqlState);
                 Assert.False(failure.CanRetryTransaction);
                 Assert.Single(observer.CloneBatches);
                 Assert.Equal(backend, await CloneEdgeBackendAsync(worker, cancellationToken));
@@ -102,12 +100,10 @@ public sealed partial class SpaceVersionCloneSqlServerTests
                 if (installed)
                 {
                     await using var cleanup = CreateCloneEdgeContext(connectionString, execution, clock);
-                    await cleanup.Database.ExecuteSqlRawAsync(cleanup.Database.IsNpgsql()
-                        ? $"ALTER TABLE public.\"Space_ElementAttribute\" DROP CONSTRAINT \"{constraint}\""
-                        : $"ALTER TABLE [Space_ElementAttribute] DROP CONSTRAINT [{constraint}]");
-                    Assert.Equal(0, await cleanup.Database.GetDbConnection().QuerySingleAsync<int>(cleanup.Database.IsNpgsql()
-                        ? "SELECT COUNT(*)::int FROM pg_catalog.pg_constraint WHERE conname=@constraint AND conrelid='public.\"Space_ElementAttribute\"'::regclass"
-                        : "SELECT COUNT(*) FROM sys.check_constraints WHERE name=@constraint AND parent_object_id=OBJECT_ID('Space_ElementAttribute')",
+                    await cleanup.Database.ExecuteSqlRawAsync(
+                        $"ALTER TABLE public.\"Space_ElementAttribute\" DROP CONSTRAINT \"{constraint}\"");
+                    Assert.Equal(0, await cleanup.Database.GetDbConnection().QuerySingleAsync<int>(
+                        "SELECT COUNT(*)::int FROM pg_catalog.pg_constraint WHERE conname=@constraint AND conrelid='public.\"Space_ElementAttribute\"'::regclass",
                         new { constraint }));
                 }
             }
@@ -147,7 +143,7 @@ public sealed partial class SpaceVersionCloneSqlServerTests
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Concurrent_same_operation_returns_one_reservation_and_job()
     {
         await WithDatabaseAsync(async (seed, execution, clock) =>
@@ -206,7 +202,7 @@ public sealed partial class SpaceVersionCloneSqlServerTests
             {
                 deadline.Cancel();
                 barrier.Release.TrySetResult();
-                // Join both operations before their pinned connections or the legacy owned database are disposed.
+                // 等两个操作结束后才释放各自的固定连接。
                 try { await (combined ?? Task.WhenAll(tasks)); }
                 catch { /* The original task/barrier failure is preserved by the try block. */ }
                 foreach (var failure in firstObserver.Failures.Concat(secondObserver.Failures))
@@ -218,32 +214,18 @@ public sealed partial class SpaceVersionCloneSqlServerTests
     private SpaceContext CreateCloneEdgeContext(string connectionString, TestExecutionContext execution, ISpaceClock clock,
         params IInterceptor[] interceptors)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
-                "Clone edge contexts must use the selected fixture connection.");
-            return database.CreateSpaceContext(execution, clock, interceptors);
-        }
-        var options = new DbContextOptionsBuilder<SpaceContext>().UseSqlServer(connectionString,
-            sql => sql.MigrationsHistoryTable(SpaceContext.MigrationsHistoryTable));
-        options.AddInterceptors(interceptors);
-        var context = new SpaceContext(options.Options, execution, clock);
-        context.Database.SetCommandTimeout(180);
-        return context;
+        Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
+            "Clone edge contexts must use the selected fixture connection.");
+        return database.CreateSpaceContext(execution, clock, interceptors);
     }
 
     private static Task<int> CloneEdgeBackendAsync(SpaceContext context, CancellationToken cancellationToken) =>
         context.Database.GetDbConnection().QuerySingleAsync<int>(new CommandDefinition(
-            context.Database.IsNpgsql() ? "SELECT pg_backend_pid()" : "SELECT @@SPID",
+            "SELECT pg_backend_pid()",
             cancellationToken: cancellationToken));
 
     private static async Task AssertCloneEdgeMapsGoneAsync(SpaceContext context, string[] maps, CancellationToken cancellationToken)
     {
-        if (!context.Database.IsNpgsql())
-        {
-            Assert.Empty(maps);
-            return;
-        }
         Assert.True(maps.Length is 3 or 6);
         Assert.Equal(maps.Length, maps.Distinct(StringComparer.Ordinal).Count());
         Assert.Equal(0, await context.Database.GetDbConnection().QuerySingleAsync<int>(new CommandDefinition(
@@ -362,8 +344,7 @@ public sealed partial class SpaceVersionCloneSqlServerTests
 
         private void CaptureBatch(DbCommand command)
         {
-            if (!command.CommandText.Contains("DECLARE @SourceMap", StringComparison.Ordinal)
-                && !command.CommandText.Contains("CREATE TEMP TABLE pg_temp.", StringComparison.Ordinal)) return;
+            if (!command.CommandText.Contains("CREATE TEMP TABLE pg_temp.", StringComparison.Ordinal)) return;
             CloneBatches.Add(Regex.Matches(command.CommandText,
                     "CREATE TEMP TABLE pg_temp\\.\"(?<name>cp6_clone_(?:source|calibration|element)_[0-9a-f]{32})\"")
                 .Select(match => match.Groups["name"].Value).ToArray());

@@ -1,8 +1,8 @@
 using System.Collections.Concurrent;
+using System.Data.Common;
 using CP6.Space.Application;
 using CP6.Space.Contracts;
 using CP6.Space.Infrastructure;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Xunit.Abstractions;
@@ -10,11 +10,11 @@ using Xunit.Abstractions;
 namespace CP6.Space.IntegrationTests;
 
 [Collection(SpaceSqlServerCollection.Name)]
-public sealed class SpaceCadMappingProfileSqlServerTests(
+public sealed class SpaceCadMappingProfilePostgreSqlTests(
     SpaceRelationalFixture database,
     ITestOutputHelper output)
 {
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Sql_migration_persists_rowversion_versions_and_tenant_scope()
     {
         await WithDatabaseAsync(async connectionString =>
@@ -71,10 +71,53 @@ public sealed class SpaceCadMappingProfileSqlServerTests(
                 Assert.Empty(await tenantB.Context.CadMappingProfiles.ToListAsync());
                 Assert.Empty(await tenantB.Context.CadMappingProfileVersions.ToListAsync());
             }
+
+            await VerifyLostCommitResponseAsync(connectionString);
         });
     }
 
-    [SqlServerFact]
+    private async Task VerifyLostCommitResponseAsync(string connectionString)
+    {
+        var tenant = Guid.NewGuid();
+        var actor = Guid.NewGuid();
+        var system = StandardSpaceCadMappingProfileCatalog.SystemProfile;
+        var request = new SaveSpaceCadMappingProfileRequest(null, "提交后断线", true, system.Rules,
+            CopyFromProfileId: system.ProfileId, CopyFromVersion: system.Version);
+        const string operation = "cad-commit-disconnect";
+        var disconnect = new DisconnectAfterCommit();
+        await using (var writer = CreateContext(connectionString, tenant, actor, disconnect))
+        {
+            var service = new SpaceCadMappingProfileService(writer.Context, writer.Execution, writer.Clock);
+            var error = await Assert.ThrowsAsync<IOException>(() => service.SaveProfileAsync(request, operation));
+            Assert.Same(disconnect.LostResponse, error);
+            Assert.Equal(System.Data.ConnectionState.Closed, writer.Context.Database.GetDbConnection().State);
+        }
+
+        await using var reader = CreateContext(connectionString, tenant, actor);
+        var original = await reader.Context.CadMappingProfiles.AsNoTracking().SingleAsync();
+        var replay = await new SpaceCadMappingProfileService(reader.Context, reader.Execution, reader.Clock)
+            .SaveProfileAsync(request, operation);
+        Assert.True(replay.IdempotentReplay);
+        Assert.Equal(original.Id, replay.Profile.Id);
+        Assert.Equal(1, replay.Profile.Version);
+        Assert.Single(await reader.Context.CadMappingProfileVersions.AsNoTracking().ToArrayAsync());
+        Assert.Single(await reader.Context.IdempotencyRecords.AsNoTracking().ToArrayAsync());
+    }
+
+    private sealed class DisconnectAfterCommit : DbTransactionInterceptor
+    {
+        public IOException LostResponse { get; } = new("模拟提交成功后回包丢失。");
+
+        public override async Task TransactionCommittedAsync(
+            DbTransaction transaction, TransactionEndEventData eventData, CancellationToken cancellationToken = default)
+        {
+            // 仅在驱动确认提交成功之后断开，避免把写入前回滚误判为提交结果未知。
+            await eventData.Context!.Database.GetDbConnection().CloseAsync();
+            throw LostResponse;
+        }
+    }
+
+    [SpacePostgreSqlFact]
     public async Task Concurrent_same_key_create_returns_one_profile_and_replay()
     {
         await WithDatabaseAsync(async connectionString =>
@@ -173,7 +216,7 @@ public sealed class SpaceCadMappingProfileSqlServerTests(
     private static async Task<int> SessionIdAsync(SpaceContext context, CancellationToken cancellationToken)
     {
         await using var command = context.Database.GetDbConnection().CreateCommand();
-        command.CommandText = context.Database.IsNpgsql() ? "SELECT pg_backend_pid()" : "SELECT @@SPID";
+        command.CommandText = "SELECT pg_backend_pid()";
         command.CommandTimeout = 30;
         return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken));
     }
@@ -207,31 +250,8 @@ public sealed class SpaceCadMappingProfileSqlServerTests(
 
     private async Task WithDatabaseAsync(Func<string, Task> action)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            database.WriteSetupEvidence(output);
-            await action(database.ConnectionString);
-            return;
-        }
-
-        var baseConnection = Environment.GetEnvironmentVariable(
-            SqlServerFactAttribute.EnvVar)!;
-        var connectionString = new SqlConnectionStringBuilder(baseConnection)
-        {
-            InitialCatalog = $"CP6_Space_CadMap_{Guid.NewGuid():N}",
-        }.ConnectionString;
-        await using var migration = CreateContext(
-            connectionString,
-            Guid.NewGuid());
-        try
-        {
-            await migration.Context.Database.MigrateAsync();
-            await action(connectionString);
-        }
-        finally
-        {
-            await migration.Context.Database.EnsureDeletedAsync();
-        }
+        database.WriteSetupEvidence(output);
+        await action(database.ConnectionString);
     }
 
     private ContextFixture CreateContext(
@@ -242,28 +262,15 @@ public sealed class SpaceCadMappingProfileSqlServerTests(
     {
         var execution = new TestExecutionContext(tenantId, actorId ?? Guid.NewGuid());
         var clock = new FixedClock();
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
-                "Selected cad-mapping contexts must use the fixture-owned connection.");
-            IInterceptor[] allInterceptors =
-            [
-                new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "cad-mapping-business"),
-                .. interceptors,
-            ];
-            return new ContextFixture(database.CreateSpaceContext(execution, clock, allInterceptors),
-                execution, clock);
-        }
-
-        var options = new DbContextOptionsBuilder<SpaceContext>()
-            .UseSqlServer(connectionString, sql => sql.MigrationsHistoryTable(SpaceContext.MigrationsHistoryTable));
-        if (interceptors.Length > 0)
-            options.AddInterceptors(interceptors);
-        var context = new SpaceContext(
-            options.Options,
-            execution,
-            clock);
-        return new ContextFixture(context, execution, clock);
+        Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
+            "Selected cad-mapping contexts must use the fixture-owned connection.");
+        IInterceptor[] allInterceptors =
+        [
+            new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "cad-mapping-business"),
+            .. interceptors,
+        ];
+        return new ContextFixture(database.CreateSpaceContext(execution, clock, allInterceptors),
+            execution, clock);
     }
 
     private sealed record ContextFixture(

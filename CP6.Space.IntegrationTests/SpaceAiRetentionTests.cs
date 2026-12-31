@@ -2,7 +2,6 @@ using CP6.Core.Persistence;
 using CP6.Space.Application;
 using CP6.Space.Domain;
 using CP6.Space.Infrastructure;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Xunit.Abstractions;
@@ -132,83 +131,60 @@ public sealed class SpaceAiRetentionTests(SpaceRelationalFixture fixture, ITestO
         }
     }
 
-    [SqlServerFact]
-    public async Task SqlServer_migration_and_cleanup_are_retry_safe()
+    [SpacePostgreSqlFact]
+    public async Task PostgreSql_migration_and_cleanup_are_retry_safe()
     {
         var tenantId = Guid.NewGuid();
-        var connectionString = BusinessConnectionString();
+        fixture.WriteSetupEvidence(output);
         var clock = new MutableClock(Now.AddDays(-400));
-        await using var context = CreateBusinessContext(connectionString, tenantId, clock);
-        try
-        {
-            if (!SpaceRelationalFixture.IsSelected) await context.Database.MigrateAsync();
-            var graph = NewGraph(tenantId, clock.UtcNow);
-            context.AddRange(graph.Entities);
-            await context.SaveChangesAsync();
+        await using var context = CreateBusinessContext(tenantId, clock);
+        var graph = NewGraph(tenantId, clock.UtcNow);
+        context.AddRange(graph.Entities);
+        await context.SaveChangesAsync();
 
-            clock.UtcNow = Now;
-            var store = new EfSpaceAiRetentionStore(context, clock);
-            var payload = SpaceAiRetentionJobPayload.Create(
-                new SpaceAiRetentionOptions { BatchSize = 25 },
-                Now);
-            var first = await store.PurgeAsync(tenantId, payload);
-            var second = await store.PurgeAsync(tenantId, payload);
+        clock.UtcNow = Now;
+        var store = new EfSpaceAiRetentionStore(context, clock);
+        var payload = SpaceAiRetentionJobPayload.Create(
+            new SpaceAiRetentionOptions { BatchSize = 25 },
+            Now);
+        var first = await store.PurgeAsync(tenantId, payload);
+        var second = await store.PurgeAsync(tenantId, payload);
 
-            Assert.Equal(1, first.RunPayloadsPurged);
-            Assert.Equal(1, first.ProposalPayloadsPurged);
-            Assert.Equal(1, first.DiagnosticPayloadsPurged);
-            Assert.Equal(1, first.StagingRowsDeleted);
-            Assert.Equal(1, first.UsageRowsArchived);
-            Assert.Equal(
-                new SpaceAiRetentionCleanupResult(0, 0, 0, 0, 0, 0),
-                second);
-            Assert.Single(await context.ProposalDecisions.AsNoTracking().ToListAsync());
-            var retiredStaging = Assert.Single(await context.GenerationStagingElements
-                .IgnoreQueryFilters()
-                .Where(candidate => candidate.TenantId == tenantId && candidate.IsDeleted)
-                .ToListAsync());
-            Assert.Equal("{}", retiredStaging.NormalizedPayloadJson);
-        }
-        finally
-        {
-            if (!SpaceRelationalFixture.IsSelected) await context.Database.EnsureDeletedAsync();
-        }
+        Assert.Equal(1, first.RunPayloadsPurged);
+        Assert.Equal(1, first.ProposalPayloadsPurged);
+        Assert.Equal(1, first.DiagnosticPayloadsPurged);
+        Assert.Equal(1, first.StagingRowsDeleted);
+        Assert.Equal(1, first.UsageRowsArchived);
+        Assert.Equal(
+            new SpaceAiRetentionCleanupResult(0, 0, 0, 0, 0, 0),
+            second);
+        Assert.Single(await context.ProposalDecisions.AsNoTracking().ToListAsync());
+        var retiredStaging = Assert.Single(await context.GenerationStagingElements
+            .IgnoreQueryFilters()
+            .Where(candidate => candidate.TenantId == tenantId && candidate.IsDeleted)
+            .ToListAsync());
+        Assert.Equal("{}", retiredStaging.NormalizedPayloadJson);
     }
 
-    [SqlServerFact]
-    public async Task SqlServer_tenant_lock_rejects_concurrent_cleanup()
+    [SpacePostgreSqlFact]
+    public async Task PostgreSql_tenant_lock_rejects_concurrent_cleanup()
     {
         var tenantId = Guid.NewGuid();
-        var connectionString = BusinessConnectionString();
+        fixture.WriteSetupEvidence(output);
         var clock = new MutableClock(Now);
-        await using var owner = CreateBusinessContext(connectionString, tenantId, clock);
-        try
-        {
-            if (!SpaceRelationalFixture.IsSelected) await owner.Database.MigrateAsync();
-            await using var transaction = await owner.Database.BeginTransactionAsync();
-            var resource = $"cp6:space:ai-retention:{tenantId:N}";
-            if (owner.Database.IsNpgsql())
-                Assert.True(await DatabaseResourceLocks.TryAcquireTransactionAsync(owner, resource, 0));
-            else
-                await owner.Database.ExecuteSqlInterpolatedAsync(
-                    $"EXEC sys.sp_getapplock @Resource={resource}, @LockMode=N'Exclusive', @LockOwner=N'Transaction', @LockTimeout=0;");
+        await using var owner = CreateBusinessContext(tenantId, clock);
+        await using var transaction = await owner.Database.BeginTransactionAsync();
+        var resource = $"cp6:space:ai-retention:{tenantId:N}";
+        Assert.True(await DatabaseResourceLocks.TryAcquireTransactionAsync(owner, resource, 0));
 
-            await using var contender = CreateBusinessContext(
-                connectionString,
+        await using var contender = CreateBusinessContext(tenantId, clock);
+        var store = new EfSpaceAiRetentionStore(contender, clock);
+        await Assert.ThrowsAsync<SpaceAiRetentionBusyException>(() =>
+            store.PurgeAsync(
                 tenantId,
-                clock);
-            var store = new EfSpaceAiRetentionStore(contender, clock);
-            await Assert.ThrowsAsync<SpaceAiRetentionBusyException>(() =>
-                store.PurgeAsync(
-                    tenantId,
-                    SpaceAiRetentionJobPayload.Create(
-                        new SpaceAiRetentionOptions(),
-                        Now)));
-        }
-        finally
-        {
-            if (!SpaceRelationalFixture.IsSelected) await owner.Database.EnsureDeletedAsync();
-        }
+                SpaceAiRetentionJobPayload.Create(
+                    new SpaceAiRetentionOptions(),
+                    Now)));
     }
 
     private static RetentionGraph NewGraph(
@@ -365,43 +341,9 @@ public sealed class SpaceAiRetentionTests(SpaceRelationalFixture fixture, ITestO
             new TestExecutionContext(tenantId, Guid.NewGuid()),
             clock);
 
-    private string BusinessConnectionString()
-    {
-        if (!SpaceRelationalFixture.IsSelected) return NewSqlServerDatabase();
-        fixture.WriteSetupEvidence(output);
-        return fixture.ConnectionString;
-    }
-
-    private SpaceContext CreateBusinessContext(string connectionString, Guid tenantId, MutableClock clock)
-        => SpaceRelationalFixture.IsSelected
-            ? fixture.CreateSpaceContext(new TestExecutionContext(tenantId, Guid.NewGuid()), clock,
-                new SpaceNativeFailureObserver(fixture.Database.Provider, message => output.WriteLine(message), "ai-retention-business"))
-            : CreateSqlContext(connectionString, tenantId, clock);
-
-    private static SpaceContext CreateSqlContext(
-        string connectionString,
-        Guid tenantId,
-        MutableClock clock) =>
-        new(
-            new DbContextOptionsBuilder<SpaceContext>()
-                .UseSqlServer(
-                    connectionString,
-                    sql => sql.MigrationsHistoryTable(
-                        SpaceContext.MigrationsHistoryTable))
-                .Options,
-            new TestExecutionContext(tenantId, Guid.NewGuid()),
-            clock);
-
-    private static string NewSqlServerDatabase()
-    {
-        var baseConnection = Environment.GetEnvironmentVariable(
-            SqlServerFactAttribute.EnvVar)!;
-        return new SqlConnectionStringBuilder(baseConnection)
-        {
-            InitialCatalog = $"CP6SpaceE13S17_{Guid.NewGuid():N}",
-            TrustServerCertificate = true,
-        }.ConnectionString;
-    }
+    private SpaceContext CreateBusinessContext(Guid tenantId, MutableClock clock) =>
+        fixture.CreateSpaceContext(new TestExecutionContext(tenantId, Guid.NewGuid()), clock,
+            new SpaceNativeFailureObserver(fixture.Database.Provider, output.WriteLine, "ai-retention-business"));
 
     private sealed record RetentionGraph(
         SpaceModel Model,

@@ -10,13 +10,13 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace CP6.Space.IntegrationTests;
 
-public sealed partial class SpaceVersionCloneSqlServerTests
+public sealed partial class SpaceVersionClonePostgreSqlTests
 {
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public Task Design_v1_floor_waiter_recovers_native_conflict_as_revision_conflict() =>
         FloorWaiterRecoversAsync(sameKey: false);
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public Task Design_v1_floor_waiter_recovers_native_conflict_and_replays_same_key() =>
         FloorWaiterRecoversAsync(sameKey: true);
 
@@ -62,8 +62,7 @@ public sealed partial class SpaceVersionCloneSqlServerTests
                     Assert.Null(second.Response);
                     Assert.Equal(SpaceErrorCodes.ConcurrencyConflict, second.Problem);
                 }
-                if (secondContext.Database.IsNpgsql())
-                    Assert.True(failures.SerializationFailures > 0, "The PostgreSQL floor waiter must observe real native 40001 before recovery.");
+                Assert.True(failures.SerializationFailures > 0, "The PostgreSQL floor waiter must observe real native 40001 before recovery.");
             }
             finally
             {
@@ -95,7 +94,7 @@ public sealed partial class SpaceVersionCloneSqlServerTests
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Design_v1_floor_creation_preserves_unsaved_caller_changes()
     {
         await WithDatabaseAsync(async (context, execution, clock) =>
@@ -114,34 +113,45 @@ public sealed partial class SpaceVersionCloneSqlServerTests
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Design_v1_floor_creation_preserves_caller_owned_transaction()
     {
         await WithDatabaseAsync(async (context, execution, clock) =>
         {
             var versionId = await SeedFloorRecoveryCandidateAsync(context, execution.ActorId);
             await using var transaction = await context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+            await transaction.CreateSavepointAsync("caller_floor_guard");
             var service = NewDesignService(context, execution, clock);
             await Assert.ThrowsAsync<InvalidOperationException>(() => service.CreateFloorAsync(versionId, FloorRecoveryRequest("F1"), "caller-transaction"));
             Assert.Same(transaction, context.Database.CurrentTransaction);
             var pending = SpaceModel.Create(execution.TenantId, Guid.NewGuid());
             context.Add(pending);
             await context.SaveChangesAsync();
+            Assert.True(await context.Models.AsNoTracking().AnyAsync(value => value.Id == pending.Id));
+            await transaction.RollbackToSavepointAsync("caller_floor_guard");
+            await transaction.ReleaseSavepointAsync("caller_floor_guard");
+            Assert.False(await context.Models.AsNoTracking().AnyAsync(value => value.Id == pending.Id));
+            var afterSavepoint = SpaceModel.Create(execution.TenantId, Guid.NewGuid());
+            context.Add(afterSavepoint);
+            await context.SaveChangesAsync();
+            await using var observer = CreateContext(context.Database.GetConnectionString()!, execution, clock);
+            Assert.False(await observer.Models.AnyAsync(value => value.Id == afterSavepoint.Id));
             await transaction.RollbackAsync();
             await using var verify = CreateContext(context.Database.GetConnectionString()!, execution, clock);
             Assert.False(await verify.Models.AnyAsync(value => value.Id == pending.Id));
+            Assert.False(await verify.Models.AnyAsync(value => value.Id == afterSavepoint.Id));
             Assert.Empty(await verify.FloorRevisions.Where(value => value.ModelVersionId == versionId).ToListAsync());
             Assert.Empty(await verify.IdempotencyRecords.ToListAsync());
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public Task Design_v1_floor_creation_unknown_failure_is_not_retried() => FloorRecoveryStopsAsync("unknown", 1);
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public Task Design_v1_floor_creation_recovery_honors_cancellation() => FloorRecoveryStopsAsync("cancel", 1);
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public Task Design_v1_floor_creation_recovery_is_bounded_and_rolls_back() => FloorRecoveryStopsAsync("exhaust", 3);
 
     private async Task FloorRecoveryStopsAsync(string mode, int expectedAttempts)
@@ -161,8 +171,12 @@ public sealed partial class SpaceVersionCloneSqlServerTests
             else if (mode == "cancel")
                 await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.CreateFloorAsync(versionId, FloorRecoveryRequest("F1"), "controlled-stop", cancellation.Token));
             else
-                await Assert.ThrowsAsync<DatabaseResourceLockDeadlockException>(() => service.CreateFloorAsync(versionId, FloorRecoveryRequest("F1"), "controlled-stop", cancellation.Token));
-            Assert.Equal(expectedAttempts, failure.Attempts);
+            {
+                var error = await Assert.ThrowsAsync<Npgsql.PostgresException>(() => service.CreateFloorAsync(versionId, FloorRecoveryRequest("F1"), "controlled-stop", cancellation.Token));
+                Assert.Equal(Npgsql.PostgresErrorCodes.DeadlockDetected, error.SqlState);
+            }
+            Assert.Equal(expectedAttempts, failure.Transactions.Count);
+            Assert.Equal(expectedAttempts, failure.Transactions.Distinct().Count());
             Assert.Null(requestContext.Database.CurrentTransaction);
             await using var verify = CreateContext(context.Database.GetConnectionString()!, execution, clock);
             Assert.Empty(await verify.FloorRevisions.Where(value => value.ModelVersionId == versionId).ToListAsync());
@@ -217,15 +231,12 @@ public sealed partial class SpaceVersionCloneSqlServerTests
             if (!started)
             {
                 started = true;
-                if (eventData.Context!.Database.IsNpgsql())
-                {
-                    // Establish a real Serializable snapshot before the first save
-                    // is released. Production transaction locks remain unchanged.
-                    await using var command = connection.CreateCommand();
-                    command.Transaction = result;
-                    command.CommandText = "SELECT pg_catalog.txid_current_snapshot()::text;";
-                    await command.ExecuteScalarAsync(cancellationToken);
-                }
+                // Establish a real Serializable snapshot before the first save
+                // is released. Production transaction locks remain unchanged.
+                await using var command = connection.CreateCommand();
+                command.Transaction = result;
+                command.CommandText = "SELECT pg_catalog.txid_current_snapshot()::text;";
+                await command.ExecuteScalarAsync(cancellationToken);
                 Waiting.TrySetResult();
             }
             return result;
@@ -248,15 +259,15 @@ public sealed partial class SpaceVersionCloneSqlServerTests
     // are separate from the coordinated regression's actual PostgreSQL 40001.
     private sealed class FloorSaveFailure(string mode, CancellationTokenSource cancellation) : SaveChangesInterceptor
     {
-        public int Attempts { get; private set; }
+        public List<Guid> Transactions { get; } = [];
         public InvalidOperationException UnknownFailure { get; } = new("BUG157 controlled unknown failure");
         public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData,
             InterceptionResult<int> result, CancellationToken cancellationToken = default)
         {
-            Attempts++;
+            Transactions.Add(eventData.Context!.Database.CurrentTransaction!.TransactionId);
             if (mode == "unknown") throw UnknownFailure;
             if (mode == "cancel") cancellation.Cancel();
-            throw new DatabaseResourceLockDeadlockException(DatabaseProvider.SqlServer);
+            throw new Npgsql.PostgresException("受控死锁", "ERROR", "ERROR", Npgsql.PostgresErrorCodes.DeadlockDetected);
         }
     }
 }

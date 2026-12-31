@@ -2,7 +2,6 @@ using CP6.Space.Application;
 using CP6.Space.Contracts;
 using CP6.Space.Domain;
 using CP6.Space.Infrastructure;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
@@ -72,15 +71,13 @@ public sealed class SpaceAiCapacityPersistenceTests(SpaceRelationalFixture datab
             SpaceAiCapacityOptions>().Validate();
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Three_concurrent_slots_succeed_and_fourth_is_rejected()
     {
         var tenantId = Guid.NewGuid();
         var clock = new MutableClock(InitialNow);
 
         await WithDatabaseAsync(
-            tenantId,
-            clock,
             async connectionString =>
             {
                 IReadOnlyList<Guid> runIds;
@@ -180,15 +177,13 @@ public sealed class SpaceAiCapacityPersistenceTests(SpaceRelationalFixture datab
             });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Budget_is_atomic_idempotent_and_usage_charges_once()
     {
         var tenantId = Guid.NewGuid();
         var clock = new MutableClock(InitialNow);
 
         await WithDatabaseAsync(
-            tenantId,
-            clock,
             async connectionString =>
             {
                 IReadOnlyList<Guid> runIds;
@@ -299,15 +294,13 @@ public sealed class SpaceAiCapacityPersistenceTests(SpaceRelationalFixture datab
             });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Expired_unsent_budget_releases_but_monthly_charge_remains()
     {
         var tenantId = Guid.NewGuid();
         var clock = new MutableClock(InitialNow);
 
         await WithDatabaseAsync(
-            tenantId,
-            clock,
             async connectionString =>
             {
                 IReadOnlyList<Guid> runIds;
@@ -534,58 +527,17 @@ public sealed class SpaceAiCapacityPersistenceTests(SpaceRelationalFixture datab
         Guid tenantId,
         MutableClock clock)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
-                "Selected capacity contexts must use the fixture-owned connection.");
-            return database.CreateSpaceContext(new TestExecutionContext(tenantId, Guid.NewGuid()), clock,
-                new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "ai-capacity-business"));
-        }
-
-        return new(
-            new DbContextOptionsBuilder<SpaceContext>()
-                .UseSqlServer(
-                    connectionString,
-                    sql => sql.MigrationsHistoryTable(
-                        SpaceContext.MigrationsHistoryTable))
-                .Options,
-            new TestExecutionContext(tenantId, Guid.NewGuid()),
-            clock);
+        Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
+            "Selected capacity contexts must use the fixture-owned connection.");
+        return database.CreateSpaceContext(new TestExecutionContext(tenantId, Guid.NewGuid()), clock,
+            new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "ai-capacity-business"));
     }
 
     private async Task WithDatabaseAsync(
-        Guid tenantId,
-        MutableClock clock,
         Func<string, Task> action)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            database.WriteSetupEvidence(output);
-            await action(database.ConnectionString);
-            return;
-        }
-
-        var baseConnection = Environment.GetEnvironmentVariable(
-            SqlServerFactAttribute.EnvVar)!;
-        var connectionString = new SqlConnectionStringBuilder(baseConnection)
-        {
-            InitialCatalog = $"CP6SpaceE13S12_{Guid.NewGuid():N}",
-            TrustServerCertificate = true,
-        }.ConnectionString;
-        await using var context = CreateSqlContext(
-            connectionString,
-            tenantId,
-            clock);
-
-        try
-        {
-            await context.Database.MigrateAsync();
-            await action(connectionString);
-        }
-        finally
-        {
-            await context.Database.EnsureDeletedAsync();
-        }
+        database.WriteSetupEvidence(output);
+        await action(database.ConnectionString);
     }
 
     private sealed record TestExecutionContext(

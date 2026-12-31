@@ -3,14 +3,13 @@ using CP6.Space.Contracts;
 using CP6.Space.Domain;
 using CP6.Space.Infrastructure;
 using System.Text.Json;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Xunit.Abstractions;
 
 namespace CP6.Space.IntegrationTests;
 
 [Collection(SpaceSqlServerCollection.Name)]
-public sealed partial class SpaceAiAtomicApplySqlServerTests(
+public sealed partial class SpaceAiAtomicApplyPostgreSqlTests(
     SpaceRelationalFixture database,
     ITestOutputHelper output)
 {
@@ -18,7 +17,7 @@ public sealed partial class SpaceAiAtomicApplySqlServerTests(
         new(2026, 8, 6, 15, 0, 0, DateTimeKind.Utc);
     private static readonly string SourceHash = new('a', 64);
 
-    [SpaceAiPostgreSqlFact]
+    [SpacePostgreSqlFact]
     public async Task Commit_without_write_authority_keeps_the_draft_and_job_unchanged()
     {
         await WithDatabaseAsync(async (context, execution, clock) =>
@@ -53,7 +52,7 @@ public sealed partial class SpaceAiAtomicApplySqlServerTests(
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Apply_is_idempotent_and_commits_one_atomic_revision()
     {
         await WithDatabaseAsync(async (context, execution, clock) =>
@@ -119,7 +118,7 @@ public sealed partial class SpaceAiAtomicApplySqlServerTests(
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Draft_change_marks_run_stale_without_apply_writes()
     {
         await WithDatabaseAsync(async (context, execution, clock) =>
@@ -159,7 +158,7 @@ public sealed partial class SpaceAiAtomicApplySqlServerTests(
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Commit_fault_rolls_back_then_reuses_plan_on_retry()
     {
         await WithDatabaseAsync(async (context, execution, clock) =>
@@ -212,7 +211,7 @@ public sealed partial class SpaceAiAtomicApplySqlServerTests(
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Concurrent_same_key_creates_one_apply_job_and_replays()
     {
         await WithDatabaseAsync(async (context, execution, clock) =>
@@ -274,7 +273,7 @@ public sealed partial class SpaceAiAtomicApplySqlServerTests(
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Queued_apply_cancels_idempotently_without_draft_writes()
     {
         await WithDatabaseAsync(async (context, execution, clock) =>
@@ -318,7 +317,7 @@ public sealed partial class SpaceAiAtomicApplySqlServerTests(
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Concurrent_cancel_same_key_replays_after_row_version_changes()
     {
         await WithDatabaseAsync(async (context, execution, clock) =>
@@ -374,7 +373,7 @@ public sealed partial class SpaceAiAtomicApplySqlServerTests(
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Running_apply_acknowledges_cancel_at_worker_safe_point()
     {
         await WithDatabaseAsync(async (context, execution, clock) =>
@@ -415,7 +414,7 @@ public sealed partial class SpaceAiAtomicApplySqlServerTests(
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Resource_failure_retries_same_apply_job_and_frozen_run()
     {
         await WithDatabaseAsync(async (context, execution, clock) =>
@@ -458,7 +457,7 @@ public sealed partial class SpaceAiAtomicApplySqlServerTests(
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Failed_recovery_retires_current_run_before_replacement()
     {
         await WithDatabaseAsync(async (context, execution, clock) =>
@@ -511,7 +510,7 @@ public sealed partial class SpaceAiAtomicApplySqlServerTests(
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Reconcile_repairs_run_from_authoritative_committed_batch()
     {
         await WithDatabaseAsync(async (context, execution, clock) =>
@@ -533,23 +532,15 @@ public sealed partial class SpaceAiAtomicApplySqlServerTests(
             const string failureSummary =
                 "Simulated post-commit status uncertainty.";
             var failedStatus = (short)SpaceGenerationRunStatus.Failed;
-            if (context.Database.IsNpgsql())
-            {
-                _ = await context.Database.ExecuteSqlInterpolatedAsync(
-                    $"""
-                    UPDATE "Space_GenerationRun"
-                    SET "Status" = {failedStatus},
-                        "FailureCode" = {failureCode},
-                        "FailureSummary" = {failureSummary}
-                    WHERE "TenantId" = {execution.TenantId}
-                      AND "Id" = {graph.RunId}
-                    """);
-            }
-            else
-            {
-                _ = await context.Database.ExecuteSqlInterpolatedAsync(
-                    $"UPDATE [Space_GenerationRun] SET [Status] = {failedStatus}, [FailureCode] = {failureCode}, [FailureSummary] = {failureSummary} WHERE [Id] = {graph.RunId}");
-            }
+            _ = await context.Database.ExecuteSqlInterpolatedAsync(
+                $"""
+                UPDATE "Space_GenerationRun"
+                SET "Status" = {failedStatus},
+                    "FailureCode" = {failureCode},
+                    "FailureSummary" = {failureSummary}
+                WHERE "TenantId" = {execution.TenantId}
+                  AND "Id" = {graph.RunId}
+                """);
             context.ChangeTracker.Clear();
             var uncertain = await context.GenerationRuns.SingleAsync(
                 item => item.Id == graph.RunId);
@@ -576,7 +567,7 @@ public sealed partial class SpaceAiAtomicApplySqlServerTests(
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Stale_recovery_creates_new_run_and_obsoletes_old_proposals()
     {
         await WithDatabaseAsync(async (context, execution, clock) =>
@@ -619,7 +610,7 @@ public sealed partial class SpaceAiAtomicApplySqlServerTests(
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Apply_materializes_hierarchy_rack_derivation_and_element()
     {
         await WithDatabaseAsync(async (context, execution, clock) =>
@@ -721,7 +712,7 @@ public sealed partial class SpaceAiAtomicApplySqlServerTests(
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Apply_updates_existing_baseline_and_reconciles_rack_derivation()
     {
         await WithDatabaseAsync(async (context, execution, clock) =>
@@ -1215,34 +1206,9 @@ public sealed partial class SpaceAiAtomicApplySqlServerTests(
         var tenantId = Guid.NewGuid();
         var execution = new TestExecutionContext(tenantId, Guid.NewGuid());
         var clock = new MutableClock(DateTime.UtcNow);
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            database.WriteSetupEvidence(output);
-            await using var ownedContext = CreateContext(database.ConnectionString, execution, clock);
-            await action(ownedContext, execution, clock);
-            return;
-        }
-
-        var baseConnection = Environment.GetEnvironmentVariable(
-            SqlServerFactAttribute.EnvVar)!;
-        var connectionString = new SqlConnectionStringBuilder(baseConnection)
-        {
-            InitialCatalog = $"CP6SpaceE13S10_{Guid.NewGuid():N}",
-            TrustServerCertificate = true,
-        }.ConnectionString;
-        await using var context = CreateContext(
-            connectionString,
-            execution,
-            clock);
-        try
-        {
-            await context.Database.MigrateAsync();
-            await action(context, execution, clock);
-        }
-        finally
-        {
-            await context.Database.EnsureDeletedAsync();
-        }
+        database.WriteSetupEvidence(output);
+        await using var ownedContext = CreateContext(database.ConnectionString, execution, clock);
+        await action(ownedContext, execution, clock);
     }
 
     private SpaceContext CreateContext(
@@ -1250,23 +1216,10 @@ public sealed partial class SpaceAiAtomicApplySqlServerTests(
         ISpaceExecutionContext execution,
         ISpaceClock clock)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
-                "Selected AI Apply contexts must use the fixture-owned connection.");
-            return database.CreateSpaceContext(execution, clock,
-                new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "ai-apply-business"));
-        }
-
-        return new(
-            new DbContextOptionsBuilder<SpaceContext>()
-                .UseSqlServer(
-                    connectionString,
-                    sql => sql.MigrationsHistoryTable(
-                        SpaceContext.MigrationsHistoryTable))
-                .Options,
-            execution,
-            clock);
+        Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
+            "Selected AI Apply contexts must use the fixture-owned connection.");
+        return database.CreateSpaceContext(execution, clock,
+            new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "ai-apply-business"));
     }
 
     private sealed record ApplyGraph(

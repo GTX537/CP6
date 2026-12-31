@@ -3,19 +3,18 @@ using CP6.Space.Application;
 using CP6.Space.Contracts;
 using CP6.Space.Domain;
 using CP6.Space.Infrastructure;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Xunit.Abstractions;
 
 namespace CP6.Space.IntegrationTests;
 
 [Collection(SpaceSqlServerCollection.Name)]
-public sealed class SpaceFileSafetySqlServerTests(SpaceRelationalFixture database, ITestOutputHelper output)
+public sealed class SpaceFileSafetyPostgreSqlTests(SpaceRelationalFixture database, ITestOutputHelper output)
 {
     // 每例独立取当前时间，按 PostgreSQL 微秒精度固定本例的租约和保留期基准。
     private readonly DateTime Now = new(DateTime.UtcNow.Ticks / 10 * 10, DateTimeKind.Utc);
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Clean_scan_commits_file_job_and_attempt_atomically()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
@@ -80,7 +79,7 @@ public sealed class SpaceFileSafetySqlServerTests(SpaceRelationalFixture databas
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Scanner_outage_returns_file_to_quarantine_and_schedules_retry()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
@@ -131,7 +130,7 @@ public sealed class SpaceFileSafetySqlServerTests(SpaceRelationalFixture databas
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Ready_underlay_attachment_is_revisioned_and_idempotent()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
@@ -303,7 +302,7 @@ public sealed class SpaceFileSafetySqlServerTests(SpaceRelationalFixture databas
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Underlay_calibration_is_audited_revisioned_and_idempotent()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
@@ -509,7 +508,7 @@ public sealed class SpaceFileSafetySqlServerTests(SpaceRelationalFixture databas
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Scan_and_retention_stores_do_not_cross_tenants()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
@@ -553,7 +552,7 @@ public sealed class SpaceFileSafetySqlServerTests(SpaceRelationalFixture databas
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Concurrent_source_reference_and_expiration_never_delete_a_referenced_file()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
@@ -648,7 +647,7 @@ public sealed class SpaceFileSafetySqlServerTests(SpaceRelationalFixture databas
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Unused_source_is_logically_removed_idempotently_and_file_is_retained()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
@@ -719,7 +718,7 @@ public sealed class SpaceFileSafetySqlServerTests(SpaceRelationalFixture databas
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Active_job_blocks_source_removal_but_terminal_job_is_retained_as_audit()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
@@ -811,7 +810,7 @@ public sealed class SpaceFileSafetySqlServerTests(SpaceRelationalFixture databas
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Active_design_revision_blocks_source_removal()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
@@ -875,7 +874,7 @@ public sealed class SpaceFileSafetySqlServerTests(SpaceRelationalFixture databas
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Tombstone_survives_object_failure_and_can_be_completed_later()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
@@ -1134,39 +1133,9 @@ public sealed class SpaceFileSafetySqlServerTests(SpaceRelationalFixture databas
     private async Task WithDatabaseAsync(
         Func<string, TestExecutionContext, TestClock, Task> action)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            database.WriteSetupEvidence(output);
-            var ownedExecution = new TestExecutionContext(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
-            await action(database.ConnectionString, ownedExecution, new TestClock(Now));
-            return;
-        }
-
-        var baseConnection = Environment.GetEnvironmentVariable(
-            SqlServerFactAttribute.EnvVar)!;
-        var connectionString = new SqlConnectionStringBuilder(baseConnection)
-        {
-            InitialCatalog = $"CP6SpaceFileSafety_{Guid.NewGuid():N}",
-            TrustServerCertificate = true,
-        }.ConnectionString;
-        var execution = new TestExecutionContext(
-            Guid.NewGuid(),
-            Guid.NewGuid(),
-            Guid.NewGuid());
-        var clock = new TestClock(Now);
-        await using var setup = CreateContext(
-            connectionString,
-            execution,
-            clock);
-        try
-        {
-            await setup.Database.MigrateAsync();
-            await action(connectionString, execution, clock);
-        }
-        finally
-        {
-            await setup.Database.EnsureDeletedAsync();
-        }
+        database.WriteSetupEvidence(output);
+        var ownedExecution = new TestExecutionContext(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        await action(database.ConnectionString, ownedExecution, new TestClock(Now));
     }
 
     private SpaceContext CreateContext(
@@ -1174,21 +1143,10 @@ public sealed class SpaceFileSafetySqlServerTests(SpaceRelationalFixture databas
         TestExecutionContext execution,
         TestClock clock)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
-                "Selected file contexts must use the fixture-owned connection.");
-            return database.CreateSpaceContext(execution, clock,
-                new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "file-business"));
-        }
-
-        var options = new DbContextOptionsBuilder<SpaceContext>()
-            .UseSqlServer(
-                connectionString,
-                sql => sql.MigrationsHistoryTable(
-                    SpaceContext.MigrationsHistoryTable))
-            .Options;
-        return new SpaceContext(options, execution, clock);
+        Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
+            "Selected file contexts must use the fixture-owned connection.");
+        return database.CreateSpaceContext(execution, clock,
+            new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "file-business"));
     }
 
     private sealed record TestExecutionContext(

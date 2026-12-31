@@ -11,9 +11,9 @@ using Microsoft.EntityFrameworkCore.Storage;
 
 namespace CP6.Space.IntegrationTests;
 
-public sealed partial class SpaceAiAtomicApplySqlServerTests
+public sealed partial class SpaceAiAtomicApplyPostgreSqlTests
 {
-    [SpaceAiPostgreSqlFact]
+    [SpacePostgreSqlFact]
     public async Task PostgreSql_cancel_contention_preserves_pending_caller_changes_without_retry()
     {
         Assert.True(SpaceRelationalFixture.IsSelected);
@@ -197,18 +197,6 @@ public sealed partial class SpaceAiAtomicApplySqlServerTests
         {
             Failures.Add(DatabaseFailureClassifier.Classify(eventData.Exception));
             return Task.CompletedTask;
-        }
-    }
-
-    private sealed class SpaceAiPostgreSqlFactAttribute : FactAttribute
-    {
-        public SpaceAiPostgreSqlFactAttribute()
-        {
-            if (!SpaceRelationalFixture.IsSelected)
-                Skip = "Select the owned WP5 PostgreSQL Space provider and connection for this native retry regression.";
-            else if (Environment.GetEnvironmentVariable(SpaceRelationalFixture.ProviderVariable) == "SqlServer")
-                Skip = "This PostgreSQL Serializable retry regression is excluded from the SQL Server matrix.";
-            // Invalid selected inputs fail the fixture; an explicitly selected PostgreSQL case never skips.
         }
     }
 }

@@ -67,6 +67,19 @@ public sealed class PostgreSqlOnlySourceTests
         "CP6.Tests/Pur/PurchaseRequestApprovalPostgreSqlTests.cs",
         "CP6.Core/Services/Wms/WmsBinConsumer.cs",
         "CP6.Tests/WmsBinConsumerRetryFenceTests.cs",
+        "CP6.Space.IntegrationTests/SpaceAiCapacityPersistenceTests.cs",
+        "CP6.Space.IntegrationTests/SpaceAiRetentionTests.cs",
+        "CP6.Space.IntegrationTests/SpaceAiAtomicApplyPostgreSqlTests.cs",
+        "CP6.Space.IntegrationTests/SpaceAiCallerPendingPostgreSqlTests.cs",
+        "CP6.Space.IntegrationTests/SpaceFileSafetyPostgreSqlTests.cs",
+        "CP6.Space.IntegrationTests/SpaceVersionCloneRelationalEdgeTests.cs",
+        "CP6.Space.IntegrationTests/SpaceVersionClonePostgreSqlTests.FloorRecoveryTests.cs",
+        "CP6.Space.IntegrationTests/SpaceVersionClonePostgreSqlTests.cs",
+        "CP6.Space.IntegrationTests/SpaceCadMappingProfilePostgreSqlTests.cs",
+        "CP6.Space.IntegrationTests/SpaceCadParsePostgreSqlTests.cs",
+        "CP6.Space.IntegrationTests/SpaceCadProviderPostgreSqlTests.RecoveryTests.cs",
+        "CP6.Space.IntegrationTests/SpaceCadProviderPostgreSqlTests.cs",
+        "CP6.Space.IntegrationTests/SpacePostgreSqlFactAttribute.cs",
     ];
 
     [Fact]

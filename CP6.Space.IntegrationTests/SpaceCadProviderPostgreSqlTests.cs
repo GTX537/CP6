@@ -2,7 +2,6 @@ using CP6.Space.Application;
 using CP6.Space.Contracts;
 using CP6.Space.Domain;
 using CP6.Space.Infrastructure;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Xunit.Abstractions;
@@ -10,7 +9,7 @@ using Xunit.Abstractions;
 namespace CP6.Space.IntegrationTests;
 
 [Collection(SpaceSqlServerCollection.Name)]
-public sealed partial class SpaceCadProviderSqlServerTests(
+public sealed partial class SpaceCadProviderPostgreSqlTests(
     SpaceRelationalFixture database,
     ITestOutputHelper output)
 {
@@ -19,7 +18,7 @@ public sealed partial class SpaceCadProviderSqlServerTests(
     private static readonly string DatasetSha256 = new('d', 64);
     private static readonly string EnvironmentSha256 = new('e', 64);
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Concurrent_replace_preserves_one_current_revision_and_immutable_evidence()
     {
         await WithDatabaseAsync(async (connectionString, tenantId, siteId) =>
@@ -120,7 +119,7 @@ public sealed partial class SpaceCadProviderSqlServerTests(
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Legacy_certification_without_qualification_is_fail_closed()
     {
         await WithDatabaseAsync(async (connectionString, tenantId, siteId) =>
@@ -132,7 +131,7 @@ public sealed partial class SpaceCadProviderSqlServerTests(
                 siteId,
                 Configuration(expectedRevision: 0),
                 "qualified-config");
-            await context.Database.ExecuteSqlRawAsync(context.Database.IsNpgsql() ? """
+            await context.Database.ExecuteSqlRawAsync("""
                 UPDATE "Space_CadSiteProviderCertification"
                 SET "LicensingApproved" = FALSE,
                     "SecurityApproved" = FALSE,
@@ -144,18 +143,6 @@ public sealed partial class SpaceCadProviderSqlServerTests(
                     "FrozenEnvironmentSha256" = NULL,
                     "QualificationEvidenceReference" = NULL
                 WHERE "TenantId" = {0} AND "SiteId" = {1}
-                """ : """
-                UPDATE [Space_CadSiteProviderCertification]
-                SET [LicensingApproved] = 0,
-                    [SecurityApproved] = 0,
-                    [DataRegionApproved] = 0,
-                    [DeletionRetentionApproved] = 0,
-                    [QualificationScore] = NULL,
-                    [QualificationRubricVersion] = NULL,
-                    [GoldenDatasetSha256] = NULL,
-                    [FrozenEnvironmentSha256] = NULL,
-                    [QualificationEvidenceReference] = NULL
-                WHERE [TenantId] = {0} AND [SiteId] = {1}
                 """, tenantId, siteId);
             context.ChangeTracker.Clear();
 
@@ -188,7 +175,7 @@ public sealed partial class SpaceCadProviderSqlServerTests(
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Legacy_certification_without_provider_version_is_fail_closed()
     {
         await WithDatabaseAsync(async (connectionString, tenantId, siteId) =>
@@ -200,14 +187,10 @@ public sealed partial class SpaceCadProviderSqlServerTests(
                 siteId,
                 Configuration(expectedRevision: 0),
                 "qualified-config");
-            await context.Database.ExecuteSqlRawAsync(context.Database.IsNpgsql() ? """
+            await context.Database.ExecuteSqlRawAsync("""
                 UPDATE "Space_CadSiteProviderCertification"
                 SET "ProviderVersion" = ''
                 WHERE "TenantId" = {0} AND "SiteId" = {1}
-                """ : """
-                UPDATE [Space_CadSiteProviderCertification]
-                SET [ProviderVersion] = ''
-                WHERE [TenantId] = {0} AND [SiteId] = {1}
                 """, tenantId, siteId);
             context.ChangeTracker.Clear();
 
@@ -227,7 +210,7 @@ public sealed partial class SpaceCadProviderSqlServerTests(
         long expectedRevision) =>
         new(
             expectedRevision,
-            "Approved SQL Server test configuration",
+            "已批准的 PostgreSQL 测试配置",
             [
                 new SpaceCadProviderCertificationInputDto(
                     "primary.local",
@@ -315,33 +298,8 @@ public sealed partial class SpaceCadProviderSqlServerTests(
     private async Task WithDatabaseAsync(
         Func<string, Guid, Guid, Task> action)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            database.WriteSetupEvidence(output);
-            await action(database.ConnectionString, Guid.NewGuid(), Guid.NewGuid());
-            return;
-        }
-
-        var baseConnection = Environment.GetEnvironmentVariable(
-            SqlServerFactAttribute.EnvVar)!;
-        var connectionString = new SqlConnectionStringBuilder(baseConnection)
-        {
-            InitialCatalog = $"CP6SpaceCadProviders_{Guid.NewGuid():N}",
-            TrustServerCertificate = true,
-        }.ConnectionString;
-        var tenantId = Guid.NewGuid();
-        var siteId = Guid.NewGuid();
-        var execution = new TestExecution(tenantId, Guid.NewGuid());
-        await using var setup = CreateContext(connectionString, execution);
-        try
-        {
-            await setup.Database.MigrateAsync();
-            await action(connectionString, tenantId, siteId);
-        }
-        finally
-        {
-            await setup.Database.EnsureDeletedAsync();
-        }
+        database.WriteSetupEvidence(output);
+        await action(database.ConnectionString, Guid.NewGuid(), Guid.NewGuid());
     }
 
     private SpaceContext CreateContext(
@@ -349,22 +307,10 @@ public sealed partial class SpaceCadProviderSqlServerTests(
         ISpaceExecutionContext execution,
         params IInterceptor[] interceptors)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
-                "Selected CAD provider contexts must use the fixture-owned connection.");
-            return database.CreateSpaceContext(execution, new FixedClock(),
-                [new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "cad-provider-business"), .. interceptors]);
-        }
-
-        var options = new DbContextOptionsBuilder<SpaceContext>()
-            .UseSqlServer(
-                connectionString,
-                sql => sql.MigrationsHistoryTable(
-                    SpaceContext.MigrationsHistoryTable))
-            .AddInterceptors(interceptors)
-            .Options;
-        return new SpaceContext(options, execution, new FixedClock());
+        Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
+            "Selected CAD provider contexts must use the fixture-owned connection.");
+        return database.CreateSpaceContext(execution, new FixedClock(),
+            [new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "cad-provider-business"), .. interceptors]);
     }
 
     private sealed record TestExecution(Guid TenantId, Guid ActorId) :

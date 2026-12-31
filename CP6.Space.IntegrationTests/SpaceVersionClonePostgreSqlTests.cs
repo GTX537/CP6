@@ -2,7 +2,6 @@ using CP6.Space.Application;
 using CP6.Space.Contracts;
 using CP6.Space.Domain;
 using CP6.Space.Infrastructure;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -11,7 +10,7 @@ using Xunit.Abstractions;
 namespace CP6.Space.IntegrationTests;
 
 [Collection(SpaceSqlServerCollection.Name)]
-public sealed partial class SpaceVersionCloneSqlServerTests(SpaceRelationalFixture database, ITestOutputHelper output)
+public sealed partial class SpaceVersionClonePostgreSqlTests(SpaceRelationalFixture database, ITestOutputHelper output)
 {
     private const string ContentHash =
         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -79,7 +78,7 @@ public sealed partial class SpaceVersionCloneSqlServerTests(SpaceRelationalFixtu
         Assert.Equal(SpaceErrorCodes.ExternalSubjectDenied, denied.Code);
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Draft_summary_reports_provenance_audit_times_and_open_blocking_count()
     {
         await WithDatabaseAsync(async (context, execution, clock) =>
@@ -239,7 +238,7 @@ public sealed partial class SpaceVersionCloneSqlServerTests(SpaceRelationalFixtu
             () => context.SaveChangesAsync());
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Migration_creates_clone_snapshot_tables_and_column()
     {
         await WithDatabaseAsync(async (context, _, _) =>
@@ -261,64 +260,43 @@ public sealed partial class SpaceVersionCloneSqlServerTests(SpaceRelationalFixtu
 
             var cloneColumn = await context.Database
                 .SqlQueryRaw<string>(
-                    context.Database.IsNpgsql() ?
                     """
                     SELECT attname AS "Value"
                     FROM pg_catalog.pg_attribute
                     WHERE attrelid = 'public."Space_ModelVersion"'::regclass
                       AND attname = 'CloneOperationId'
                       AND attnum > 0 AND NOT attisdropped
-                    """ :
-                    """
-                    SELECT [name] AS [Value]
-                    FROM sys.columns
-                    WHERE [object_id] = OBJECT_ID('Space_ModelVersion')
-                      AND [name] = 'CloneOperationId'
                     """)
                 .SingleAsync();
             Assert.Equal("CloneOperationId", cloneColumn);
 
             var calibrationColumn = await context.Database
                 .SqlQueryRaw<string>(
-                    context.Database.IsNpgsql() ?
                     """
                     SELECT attname AS "Value"
                     FROM pg_catalog.pg_attribute
                     WHERE attrelid = 'public."Space_FloorRevision"'::regclass
                       AND attname = 'UnderlayCalibrationId'
                       AND attnum > 0 AND NOT attisdropped
-                    """ :
-                    """
-                    SELECT [name] AS [Value]
-                    FROM sys.columns
-                    WHERE [object_id] = OBJECT_ID('Space_FloorRevision')
-                      AND [name] = 'UnderlayCalibrationId'
                     """)
                 .SingleAsync();
             Assert.Equal("UnderlayCalibrationId", calibrationColumn);
 
             var locationTypeColumn = await context.Database
                 .SqlQueryRaw<string>(
-                    context.Database.IsNpgsql() ?
                     """
                     SELECT attname AS "Value"
                     FROM pg_catalog.pg_attribute
                     WHERE attrelid = 'public."Space_LocationRevision"'::regclass
                       AND attname = 'LocationType'
                       AND attnum > 0 AND NOT attisdropped
-                    """ :
-                    """
-                    SELECT [name] AS [Value]
-                    FROM sys.columns
-                    WHERE [object_id] = OBJECT_ID('Space_LocationRevision')
-                      AND [name] = 'LocationType'
                     """)
                 .SingleAsync();
             Assert.Equal("LocationType", locationTypeColumn);
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Blank_mode_creates_an_idempotent_editable_draft_without_published_base()
     {
         await WithDatabaseAsync(async (context, execution, clock) =>
@@ -372,7 +350,7 @@ public sealed partial class SpaceVersionCloneSqlServerTests(SpaceRelationalFixtu
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task System_template_mode_initializes_every_floor_and_persists_provenance()
     {
         await WithDatabaseAsync(async (context, execution, clock) =>
@@ -465,7 +443,7 @@ public sealed partial class SpaceVersionCloneSqlServerTests(SpaceRelationalFixtu
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Tenant_template_mode_uses_only_the_current_tenant_template_scope()
     {
         await WithDatabaseAsync(async (context, execution, clock) =>
@@ -549,7 +527,7 @@ public sealed partial class SpaceVersionCloneSqlServerTests(SpaceRelationalFixtu
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Design_v1_blank_create_supports_replay_and_rejects_a_base_version()
     {
         await WithDatabaseAsync(async (context, execution, clock) =>
@@ -597,7 +575,7 @@ public sealed partial class SpaceVersionCloneSqlServerTests(SpaceRelationalFixtu
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Design_v1_floor_creation_is_explicit_idempotent_and_listed()
     {
         await WithDatabaseAsync(async (context, execution, clock) =>
@@ -665,7 +643,7 @@ public sealed partial class SpaceVersionCloneSqlServerTests(SpaceRelationalFixtu
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Design_v1_floor_creation_fails_closed_on_stale_or_duplicate_input()
     {
         await WithDatabaseAsync(async (context, execution, clock) =>
@@ -724,7 +702,7 @@ public sealed partial class SpaceVersionCloneSqlServerTests(SpaceRelationalFixtu
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Design_v1_floor_endpoints_reject_external_principals()
     {
         await WithDatabaseAsync(async (context, execution, clock) =>
@@ -784,7 +762,7 @@ public sealed partial class SpaceVersionCloneSqlServerTests(SpaceRelationalFixtu
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Design_v1_concurrent_floor_initialization_allows_one_revision_winner()
     {
         await WithDatabaseAsync(async (context, execution, clock) =>
@@ -871,7 +849,7 @@ public sealed partial class SpaceVersionCloneSqlServerTests(SpaceRelationalFixtu
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Empty_published_warehouse_clones_to_an_empty_draft()
     {
         await WithDatabaseAsync(async (context, execution, clock) =>
@@ -906,7 +884,7 @@ public sealed partial class SpaceVersionCloneSqlServerTests(SpaceRelationalFixtu
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Clone_remaps_row_ids_and_preserves_logical_identity()
     {
         await WithDatabaseAsync(async (context, execution, clock) =>
@@ -1066,7 +1044,7 @@ public sealed partial class SpaceVersionCloneSqlServerTests(SpaceRelationalFixtu
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Duplicate_operation_returns_the_same_reservation_and_job()
     {
         await WithDatabaseAsync(async (context, execution, clock) =>
@@ -1096,7 +1074,7 @@ public sealed partial class SpaceVersionCloneSqlServerTests(SpaceRelationalFixtu
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Planning_scenario_clones_pinned_history_without_taking_production_pointers()
     {
         await WithDatabaseAsync(async (context, execution, clock) =>
@@ -1412,15 +1390,14 @@ public sealed partial class SpaceVersionCloneSqlServerTests(SpaceRelationalFixtu
     {
         await context.Database.OpenConnectionAsync();
         await using var command = context.Database.GetDbConnection().CreateCommand();
-        command.CommandText = context.Database.IsNpgsql() ?
+        command.CommandText =
             """
             SELECT c.relname AS "Value"
             FROM pg_catalog.pg_class c
             INNER JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
             WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
             ORDER BY c.relname
-            """ :
-            "SELECT [name] FROM sys.tables ORDER BY [name]";
+            """;
         var result = new List<string>();
         await using var reader = await command.ExecuteReaderAsync();
         while (await reader.ReadAsync())
@@ -1447,41 +1424,11 @@ public sealed partial class SpaceVersionCloneSqlServerTests(SpaceRelationalFixtu
     private async Task WithDatabaseAsync(
         Func<SpaceContext, TestExecutionContext, TestClock, Task> action)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            database.WriteSetupEvidence(output);
-            var ownedExecution = new TestExecutionContext(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
-            var ownedClock = new TestClock();
-            await using var ownedContext = CreateContext(database.ConnectionString, ownedExecution, ownedClock);
-            await action(ownedContext, ownedExecution, ownedClock);
-            return;
-        }
-
-        var baseConnection = Environment.GetEnvironmentVariable(
-            SqlServerFactAttribute.EnvVar)!;
-        var connectionString = new SqlConnectionStringBuilder(baseConnection)
-        {
-            InitialCatalog = $"CP6SpaceClone_{Guid.NewGuid():N}",
-            TrustServerCertificate = true,
-        }.ConnectionString;
-        var execution = new TestExecutionContext(
-            Guid.NewGuid(),
-            Guid.NewGuid(),
-            Guid.NewGuid());
-        var clock = new TestClock();
-        await using var context = CreateContext(
-            connectionString,
-            execution,
-            clock);
-        try
-        {
-            await context.Database.MigrateAsync();
-            await action(context, execution, clock);
-        }
-        finally
-        {
-            await context.Database.EnsureDeletedAsync();
-        }
+        database.WriteSetupEvidence(output);
+        var ownedExecution = new TestExecutionContext(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var ownedClock = new TestClock();
+        await using var ownedContext = CreateContext(database.ConnectionString, ownedExecution, ownedClock);
+        await action(ownedContext, ownedExecution, ownedClock);
     }
 
     private SpaceContext CreateContext(
@@ -1490,21 +1437,10 @@ public sealed partial class SpaceVersionCloneSqlServerTests(SpaceRelationalFixtu
         TestClock clock,
         params IInterceptor[] interceptors)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
-                "Selected Space contexts must use the fixture-owned connection.");
-            return database.CreateSpaceContext(execution, clock,
-                [new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "clone-business"), .. interceptors]);
-        }
-
-        var options = new DbContextOptionsBuilder<SpaceContext>()
-            .UseSqlServer(
-                connectionString,
-                sql => sql.MigrationsHistoryTable(SpaceContext.MigrationsHistoryTable))
-            .AddInterceptors(interceptors)
-            .Options;
-        return new SpaceContext(options, execution, clock);
+        Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
+            "Selected Space contexts must use the fixture-owned connection.");
+        return database.CreateSpaceContext(execution, clock,
+            [new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "clone-business"), .. interceptors]);
     }
 
     private static SpaceContext CreateInMemoryContext(
@@ -1539,7 +1475,7 @@ public sealed partial class SpaceVersionCloneSqlServerTests(SpaceRelationalFixtu
 
     private sealed class TestClock : ISpaceClock
     {
-        // Both native providers preserve this microsecond precision exactly.
+        // 与 PostgreSQL 时间戳的微秒精度一致。
         public DateTime UtcNow { get; } =
             new(DateTime.UtcNow.Ticks / 10 * 10, DateTimeKind.Utc);
     }
