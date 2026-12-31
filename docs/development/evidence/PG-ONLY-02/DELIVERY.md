@@ -1085,3 +1085,20 @@ DEV-2 按本机专项派工单第 59–92 行执行。开工头 `020948a83f46606
 |P48 原主类|SpaceSqlServerTests.cs 第 631 行|Published_version_cannot_be_mutated_through_the_context|已发布版本不可经上下文修改|
 |P48 原主类|SpaceSqlServerTests.cs 第 670 行|Common_elements_and_attributes_persist_with_tenant_isolation|通用元素及属性按租户隔离|
 |P48 原主类|SpaceSqlServerTests.cs 第 814 行|Rack_levels_persist_independent_specifications_with_tenant_isolation|货架层规格独立持久化且按租户隔离|
+
+## PG-ONLY-02D · 03A-R1 空间演练离线修正
+
+本轮只修正 WMS 输出识别和 P46 原件的引擎核对。脚本提交 `b2821277a5f727dd1a5c28767bcdd592c296d9ef`，父提交 `a76c8e25de6a84bb067981ac41d492026abe2f3b`。以下本轮日志在 `D:/CP6-test-artifacts/PG-ONLY-02/d-03a-fix-20261231T151232Z/`。每次自测、直接复验及组合核对均单独经本机重任务锁。
+
+|核对项|原现象和判定|缺字段处理及验证|
+|---|---|---|
+|WMS 迁移摘要|旧批 `d-20261231T065108Z/p45-lease.trx` 第 8–15 行的通过用例 `Migration_adapter_and_transaction_contracts_close` 同时输出迁移摘要和唯一约束诊断。原解析器把两者都当作摘要。现仅排除与夹具格式相符的 PostgreSql 命令诊断，保留唯一摘要、双迁移计数为正、无待迁移和 WP5/WP6 归属要求。|仅有诊断、重复摘要、摘要或诊断错引擎、诊断夹带未清迁移、未清摘要、归属错误、好坏摘要并存均拒绝。见 `red.log` 第 4–7 行、`replay.log` 第 7 行和 `pg.log` 第 11–35 行。仍选发布 4、WMS 3、Viewer 1 和独立 HTTP 1，保留唯一约束断言。未拼接历史批次。|
+|P46 两份原件|原先恢复或观察记录同时声明顶层 PostgreSQL 和旧环境 SQLServer 时均会误放。现在两份原件分别核对 `environment.databaseEngine` 与已验证的顶层身份。|顶层仍必需。旧环境可省略，提供时须为对象。若声明引擎则须与顶层一致，空值和冲突均拒绝。观察摘要与外层九件摘要重算相符也拒绝冲突。见 `red.log` 第 8–11 行、`replay.log` 第 8–12 行、`pg.log` 第 36–47 行和 `binding.log` 第 21–22 行。|
+
+`pg.log` 第 1–100 行记录新脚本头离线自测 6 正、82 反，失败 0。直接复验不重复计数。`binding.log` 第 4–23 行对照上一版脚本提交 `ced282ff6661c658be921211129c74942bd4a709`。14 份来源中仅两份判定脚本的对象和原始字节摘要变化，旧合成包按 `SPACE_GA_PG_SOURCE_HEAD_DRIFT` 拒绝。四份基线未变，CAD 和三路径仍标记 SQLServer。新合成包只返回 `Synthetic`、`Pending`，`formalAcceptance` 与 `P46Completed` 均为 `false`。
+
+### 复用和剩余出口
+
+- `reuse.txt` 第 1–18 行核对不变输入。复用 `d-r1-20261231T122045Z/manual.log` 的手工 17 项（运行头 `408db9f04`，工作区脚本随 `952a1e245` 提交），以及 `d-03a-20261231T143414Z/rehearsal.log` 的历史发布 18 项和 `total.log` 的总自测 53 项（运行头 `952a1e245`，脚本随 `ced282ff6` 提交）。历史祖先仍为 `b21655c4323e75a7c55e02609fa3d7ca15996a70`。未重跑这些成功项。
+- 正式 GA 仍未通过。沿用 `main-check-20261231T141940Z/main.log`（`10614f816`）与 `d-03a-20261231T143414Z/current.log`（`ced282ff6`）的拒绝结果。`reuse.txt` 第 19–29 行逐件核对上表所列 9 项来源，主线 8 项加前轮生成器 1 项，本轮增减 0。正式索引和签发记录未变。
+- 本轮未运行生成器或真实演练。上文第 1053–1087 行的 27 项（P46 一项、P47 四项、P48 二十二项）、P49 公共门、WP5 重验、PostgreSQL 正式协议、同版本实测和负责人签发均保留。未取得真实备份与隔离恢复、失败保留或计时证据。未新增台账依赖边，草稿及席位交主总控继续处理。
