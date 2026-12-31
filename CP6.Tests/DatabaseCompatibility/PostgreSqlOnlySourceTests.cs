@@ -41,6 +41,14 @@ public sealed class PostgreSqlOnlySourceTests
         "CP6.Space.Infrastructure/SpaceAiWorkSlotQueries.cs",
         "CP6.Space.Infrastructure/EfSpaceFileSafety.cs",
         "CP6.Space.Infrastructure/EfSpaceVersionClone.cs",
+        "CP6.Space.Infrastructure/SpaceCadParseService.cs",
+        "CP6.Space.Infrastructure/SpaceDesignV1Service.cs",
+        "CP6.Space.Infrastructure/SpaceEditLeaseService.cs",
+        "CP6.Space.Infrastructure/SpaceExcelCadApplyJobStepExecutor.cs",
+        "CP6.Space.Infrastructure/SpaceExcelCadApplyService.cs",
+        "CP6.Space.Infrastructure/SpaceGenerationApplyStepExecutor.cs",
+        "CP6.Space.Infrastructure/SpaceUnderlayHistory.cs",
+        "CP6.Space.Infrastructure/SpaceResourceLocks.cs",
     ];
 
     [Fact]

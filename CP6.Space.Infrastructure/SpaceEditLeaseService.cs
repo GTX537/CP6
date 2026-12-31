@@ -347,8 +347,7 @@ public sealed class SpaceEditLeaseService(
         Func<Task<SpaceEditLeaseDto>> operation,
         CancellationToken cancellationToken)
     {
-        // Preserve the original single-command path for SQL Server and caller-owned work.
-        // Clearing failed attempt state is safe only when no pending caller changes entered this command.
+        // 只有自有事务且没有调用方待保存的改动时，才允许清理跟踪状态并整笔重试。
         if (!context.Database.IsNpgsql() || HasCallerTransaction() || context.ChangeTracker.HasChanges())
             return await operation();
 
@@ -449,7 +448,7 @@ public sealed class SpaceEditLeaseService(
     private async Task<DateTime> ReadAuthoritativeUtcNowAsync(
         CancellationToken cancellationToken)
     {
-        var now = (context.Database.IsSqlServer() || context.Database.IsNpgsql())
+        var now = SpaceResourceLocks.UseDatabaseClock(context)
             ? await DatabaseUtcClock.ReadUtcNowAsync(context, cancellationToken)
             : clock.UtcNow;
         if (now.Kind != DateTimeKind.Utc)
