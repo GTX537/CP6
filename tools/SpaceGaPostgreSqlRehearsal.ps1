@@ -141,6 +141,8 @@ function Read-PgTestResult([string]$Directory, $Plan, [string]$Kind) {
         $executions[$def.Execution.id] = $true
     }
     $delays = @()
+    # 只排除夹具输出的同引擎命令诊断。错引擎、残缺行和多余摘要仍参与唯一性检查。
+    $diagnostic = '^Provider=PostgreSql; Stage=[\w-]+; SQLSTATE=(?:[A-Z0-9]{5}|none); NativeCode=(?:-?[0-9]+|none); Kind=\w+\.$'
     foreach ($row in $results) {
         $def = $byId[$row.testId]
         if (!$def -or $row.executionId -cne $def.Execution.id -or $row.testName -cne $def.name -or $row.outcome -cne 'Passed') {
@@ -149,8 +151,9 @@ function Read-PgTestResult([string]$Directory, $Plan, [string]$Kind) {
         $byId.Remove($row.testId)
         if ($Plan.name -ne 'integration') { continue }
         $lines = ([string]$row.Output.StdOut) -split '\r?\n'
-        $provider = @($lines -cmatch '^Provider=')
-        if ($provider.Count -ne 1 -or $provider[0] -cnotmatch
+        $provider = @($lines -imatch '^\s*Provider\s*=')
+        $migration = @($provider -cnotmatch $diagnostic)
+        if ($migration.Count -ne 1 -or $migration[0] -cnotmatch
             '^Provider=PostgreSql; Core migrations=[1-9][0-9]*; Space migrations=[1-9][0-9]*; pending=0; WP[56] owner verified; shared database\.$') {
             throw 'SPACE_GA_PG_PROVIDER：缺少受管 PostgreSQL 和双迁移历史核对记录。'
         }

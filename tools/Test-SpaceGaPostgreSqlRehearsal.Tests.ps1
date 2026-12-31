@@ -83,6 +83,9 @@ function Set-SyntheticRecovery($Pair) {
     Write-PgJson (Join-Path $root 'recovery-v2.json') $Pair.receipt
 }
 
+$migrationSummary = 'Provider=PostgreSql; Core migrations=403; Space migrations=9; pending=0; WP5 owner verified; shared database.'
+$wmsDiagnostic = 'Provider=PostgreSql; Stage=wms-adapter; SQLSTATE=23505; NativeCode=none; Kind=UniqueConstraint.'
+
 function New-SyntheticTrx($Plan) {
     $definitions = @()
     $results = @()
@@ -93,7 +96,9 @@ function New-SyntheticTrx($Plan) {
         $definitions += "<UnitTest name='$name' id='$id'><Execution id='$execution'/><TestMethod className='$class' name='$method'/></UnitTest>"
         $message = 'Synthetic'
         if ($Plan.name -eq 'integration') {
-            $message = 'Provider=PostgreSql; Core migrations=400; Space migrations=9; pending=0; WP5 owner verified; shared database.'
+            $message = $migrationSummary
+            # 此用例主动触发唯一约束，正常通过时同一份输出还会带有命令诊断。
+            if ($method -ceq 'Migration_adapter_and_transaction_contracts_close') { $message += '&#xD;&#xA;' + $wmsDiagnostic }
             if ($method.StartsWith('Wms_timeout_')) { $message += '&#xD;&#xA;SPACE_GA_AUTOMATIC_RECOVERY_DELAY_SECONDS=5.5' }
             if ($method.StartsWith('Wms_retry_')) { $message += '&#xD;&#xA;SPACE_GA_AUTOMATIC_RECOVERY_DELAY_SECONDS=900' }
         }
@@ -146,6 +151,14 @@ if ($Scope -ne 'Package') {
         @('缺计数', 'COUNT', { $xml.TestRun.ResultSummary.Counters.RemoveAttribute('notExecuted') }),
         @('汇总同时报错', 'COUNT', { $xml.TestRun.ResultSummary.Counters.SetAttribute('error','1') }),
         @('错误引擎', 'PROVIDER', { $rows[2].Output.StdOut = 'Provider=SqlServer' }),
+        @('WMS 仅有诊断', 'PROVIDER', { $wmsRow.Output.StdOut = $wmsDiagnostic }),
+        @('WMS 重复迁移摘要', 'PROVIDER', { $wmsRow.Output.StdOut += [char]10 + $migrationSummary }),
+        @('WMS 诊断混入旧引擎', 'PROVIDER', { $wmsRow.Output.StdOut = $migrationSummary + [char]10 + $wmsDiagnostic.Replace('PostgreSql','SqlServer') }),
+        @('WMS 诊断后夹带未清迁移', 'PROVIDER', { $wmsRow.Output.StdOut += '; pending=1' }),
+        @('WMS 旧引擎摘要配当前诊断', 'PROVIDER', { $wmsRow.Output.StdOut = $migrationSummary.Replace('PostgreSql','SqlServer') + [char]10 + $wmsDiagnostic }),
+        @('WMS 迁移未清', 'PROVIDER', { $wmsRow.Output.StdOut = $wmsRow.Output.StdOut.Replace('pending=0','pending=1') }),
+        @('WMS 摘要缺有效归属', 'PROVIDER', { $wmsRow.Output.StdOut = $wmsRow.Output.StdOut.Replace('WP5','WP4') }),
+        @('WMS 合格摘要旁另有无效摘要', 'PROVIDER', { $wmsRow.Output.StdOut += [char]10 + $migrationSummary.Replace('Space migrations=9','Space migrations=0') }),
         @('无自动恢复指标', 'METRIC', { $rows[0].Output.StdOut = $rows[2].Output.StdOut }),
         @('自动恢复超时', 'METRIC', { $rows[1].Output.StdOut = $rows[1].Output.StdOut.Replace('=900','=900.01') }),
         @('重复延迟', 'METRIC', { $rows[1].Output.StdOut += [char]10 + 'SPACE_GA_AUTOMATIC_RECOVERY_DELAY_SECONDS=5' })
@@ -154,6 +167,7 @@ if ($Scope -ne 'Package') {
         Confirm-Case $case[0] {
             $xml = New-SyntheticTrx $integration
             $rows = $xml.TestRun.Results.UnitTestResult
+            $wmsRow = $rows | Where-Object testName -CLike '*.Migration_adapter_and_transaction_contracts_close'
             $defs = $xml.TestRun.TestDefinitions.UnitTest
             $null = & $case[2]
             Save-SyntheticTrx $integration $xml
@@ -174,9 +188,20 @@ if ($Scope -ne 'Package') {
         if ($result.manualRestoreSeconds -ne 36.5 -or $result.backupBytes -ne 4096) { throw '未读取原指标。' }
     }
     Confirm-Case '合成不能顶替实测' { Read-PgRecovery $root $commit 'Controlled' } 'IDENTITY'
+    Confirm-Case 'P46 两份原件的新旧引擎声明一致' {
+        $pair = New-SyntheticRecovery
+        $pair.receipt.environment = @{databaseEngine = 'PostgreSQL'}
+        $pair.observations.environment = @{databaseEngine = 'PostgreSQL'}
+        Set-SyntheticRecovery $pair
+        Read-PgRecovery $root $commit $kind
+    }
     $recoveryCases = @(
         @('旧版恢复', 'IDENTITY', { $r.schemaVersion = 1 }),
         @('旧库恢复', 'IDENTITY', { $o.databaseEngine = 'SQLServer' }),
+        @('P46 恢复记录的旧环境与顶层引擎冲突', 'IDENTITY', { $r.environment = @{databaseEngine = 'SQLServer'} }),
+        @('P46 观察记录的旧环境与顶层引擎冲突', 'IDENTITY', { $o.environment = @{databaseEngine = 'SQLServer'} }),
+        @('P46 恢复记录的旧环境不是对象', 'IDENTITY', { $r.environment = @(@{databaseEngine = 'SQLServer'}) }),
+        @('P46 观察记录的旧引擎声明为空', 'IDENTITY', { $o.environment = @{databaseEngine = $null} }),
         @('不同运行', 'IDENTITY', { $o.runId = [guid]::NewGuid().ToString() }),
         @('错提交', 'IDENTITY', { $r.applicationCommitSha = '0' * 40 }),
         @('旧备份工具', 'RECOVERY', { $r.backupTool = 'BACKUP DATABASE' }),

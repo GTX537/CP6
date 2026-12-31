@@ -22,6 +22,16 @@ function Read-PgRecovery([string]$Directory, [string]$Commit, [string]$Kind) {
     $observations = Read-PgDocument $path
     Assert-PgHeader $receipt 'P46_RECOVERY' $Commit $Kind $receipt.runId
     Assert-PgHeader $observations 'P46_OBSERVATIONS' $Commit $Kind $receipt.runId
+    # v1 在环境对象中声明引擎。两份外部原件若保留该声明，均须与已核实的 v2 头一致。
+    foreach ($document in $receipt, $observations) {
+        if ($document.psbase.Keys -notcontains 'environment') { continue }
+        $environment = $document['environment']
+        if ($environment -isnot [Collections.IDictionary] -or
+            ($environment.psbase.Keys -contains 'databaseEngine' -and
+                !(Test-PgSame $environment['databaseEngine'] $document.databaseEngine))) {
+            throw "SPACE_GA_PG_IDENTITY：$($document.evidenceClass) 的旧环境与顶层引擎不符。"
+        }
+    }
     if (!(Test-PgDigest $receipt.observationsSha256) -or $receipt.observationsSha256 -cne (Get-PgHash $path)) {
         throw 'SPACE_GA_PG_DIGEST：P46 观察原件摘要与恢复记录不符。'
     }
