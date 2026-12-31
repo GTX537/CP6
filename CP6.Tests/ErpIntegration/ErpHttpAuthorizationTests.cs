@@ -396,9 +396,9 @@ public sealed partial class ErpHttpAuthorizationTests
             builder.Logging.ClearProviders();
             builder.WebHost.UseUrls("http://127.0.0.1:0");
             var configuration = ConfigurationValues();
+            configuration["Database:Provider"] = "PostgreSql";
             if (proofConnection is not null)
             {
-                configuration["Database:Provider"] = "PostgreSql";
                 configuration["ConnectionStrings:DefaultConnection"] = proofConnection;
                 const string period = "ErpIntegration:BusinessPartnerOriginalSources:0:";
                 configuration[period + "TenantId"] = First.ToString("D");
@@ -435,6 +435,17 @@ public sealed partial class ErpHttpAuthorizationTests
             });
             builder.Services.AddErpIntegration(builder.Configuration, Oidc);
             configure?.Invoke(builder.Services);
+            // 内存夹具验证旧控制器对身份、CSRF 和原服务入参的处理。
+            // 需要共享 PostgreSQL 事务的运维授权由真实库分部按正式注册验证。
+            if (proofConnection is null)
+            {
+                Assert.IsType<QueueFactory>(Queue);
+                builder.Services.RemoveAll<ErpIntegrationOpsV1>();
+            }
+            else
+            {
+                Assert.Contains(builder.Services, service => service.ServiceType == typeof(ErpIntegrationOpsV1));
+            }
             // HTTP boundary tests must not start SQL, sidecar or bridge workers.
             foreach (var registration in builder.Services.Where(d => d.ServiceType == typeof(IHostedService) &&
                          d.ImplementationType?.Namespace == "CP6.WebApi.BackgroundServices").ToArray())
@@ -642,7 +653,7 @@ public sealed partial class ErpHttpAuthorizationTests
             ["ErpIntegration:DaprAppToken"] = new string('x', 32), ["CrmIdentity:Enabled"] = "true",
             ["ErpIntegration:DaprApiToken"] = new string('y', 32),
             ["CrmIdentity:Tenants:" + First] = "us", ["CrmIdentity:Tenants:" + Second] = "eu",
-            ["ConnectionStrings:DefaultConnection"] = "Server=localhost;Database=unused-http-fixture;Integrated Security=True;MultipleActiveResultSets=False"
+            ["ConnectionStrings:DefaultConnection"] = "Host=127.0.0.1;Port=55479;Database=unused_http_fixture"
         };
     }
 
