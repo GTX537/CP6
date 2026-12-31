@@ -1,6 +1,6 @@
 # WP10-66 甲段交付核对
 
-Main 甲段初版由 DEV-4 在 `codex/wp10-66a` 交付。DEV-3 在 `codex/wp10-66b` 从已接合主线的 `081784c7216af16444ab67e0cfefb8b399984337` 执行 R1。DEV-2 在 `codex/wp10-66c` 从 `e8988432c17d3222242cb2346e53e07c15e7ddf1` 执行 R2。DEV-3 在 `codex/wp10-66d` 从 `bdc90a73a8fcd7c56fd9b0f3089ddafb0ee1d051` 执行 R3。DEV-4 在 `codex/wp10-66e` 从 `c3ce3e28a166f15668cc80aefa3f9338d3f293cb` 执行 R4，前一位执行者中断后由 Claude 代理接手。文中 R1 至 R3 各段的测试行号属于各自提交，R4 段和代码依据的行号属于 R4 提交。范围见 [WP10-66 定义](../../task-definitions.json)。无迁移、无新授权动作、无新 HTTP 路由，未改页面。
+Main 甲段初版由 DEV-4 在 `codex/wp10-66a` 交付。DEV-3 在 `codex/wp10-66b` 从已接合主线的 `081784c7216af16444ab67e0cfefb8b399984337` 执行 R1。DEV-2 在 `codex/wp10-66c` 从 `e8988432c17d3222242cb2346e53e07c15e7ddf1` 执行 R2。DEV-3 在 `codex/wp10-66d` 从 `bdc90a73a8fcd7c56fd9b0f3089ddafb0ee1d051` 执行 R3。DEV-4 在 `codex/wp10-66e` 从 `c3ce3e28a166f15668cc80aefa3f9338d3f293cb` 执行 R4，前一位执行者中断后由 Claude 代理接手。DEV-4 在 `codex/wp10-66f` 从 `1bde940d0dbae379bb43780240dd2ba2672cbf26` 执行 R5。文中 R1 至 R3 各段的测试行号属于各自提交，R4 段和代码依据的行号属于 R4 提交。范围见 [WP10-66 定义](../../task-definitions.json)。无迁移、无新授权动作、无新 HTTP 路由，未改页面。
 
 ## 两个变更
 
@@ -13,7 +13,7 @@ Main 甲段初版由 DEV-4 在 `codex/wp10-66a` 交付。DEV-3 在 `codex/wp10-6
 - 计划和准备在原生 RC 事务中先按需求和完整池定位。Scope、历史池、PO、适用 RFQ 或直接包、PR、到货、收货之后，预收现存采购根的原收货地址，再按序持有 IN 来源与请求。核原过账、相关更正、工程与专业依据，最后按 36 目录、40 政策、41 Part 分批取锁。每次计划、准备均独立核当前证据，不写 Claim 或使用。不能证明的根按段排除，整池账实、授权或共享锁异常仍整笔拒绝。仅选中根的有效窗参与最后一次授权等待后的检查。
 - CREATE 在请求权限、准备原件和业务摘要通过后，首次预锁就合并原收货和动作。仍核原键、预算、已提交池版本和确定拒绝条件。BACK 和 ALLOCATE 同样合并地址，再核原 Claim、位置、保护屏障、原创建用途和允许正向变化。终检重算同一冻结计划，按库存实际结果和原命令反查使用。使用记录、IQC 索引、控制变化、余额、执行、命令及出站随外层一次提交，40001、40P01 只在确认中止后整笔重进。
 - 原号查询、已有别名回放、纯逻辑承诺、未背书余额和独立释放不签发普通使用。释放仍须原决定、真实名册、使用围栏、处置和 NoFurtherUse 证明。先前已提交的使用不随重开撤销。已验收入库且未经更正的货沿用普通移动的商业期限规则，核商业起日，商业截止日不再限制预留和分配。检验政策、重检有效窗和专业依据仍需有效。
-- 代码依据为 ReservationOwnerV1.cs:24–55、164–191、271–423，ReservationRejectionV1.cs:39–99，ReservationPurchaseQualityV1.cs:9–95、ReservationPlannerV1.cs:71–139、144–310，InboundReceiptProtocolV1.PurchaseAdmission.cs:9–35，StockIqcOrdinaryAdmissionV1.cs:16–440，StockMovementService.SourceControl.cs:39–185，StockIqcResultSourceV1.cs:48–160。库存公共锁登记沿用 StockProfileExecutorV1.Posting.cs:98–167 和 OwnerAdmissionLocksV1，保存点失锁后须按原协议重取。
+- 代码依据为 ReservationOwnerV1.cs:24–55、164–191、271–423，ReservationRejectionV1.cs:39–99，ReservationPurchaseQualityV1.cs:9–102、ReservationPlannerV1.cs:71–139、144–310，InboundReceiptProtocolV1.PurchaseAdmission.cs:9–35，StockIqcOrdinaryAdmissionV1.cs:16–440，StockMovementService.SourceControl.cs:39–185，StockIqcResultSourceV1.cs:48–160。库存公共锁登记沿用 StockProfileExecutorV1.Posting.cs:98–167 和 OwnerAdmissionLocksV1，保存点失锁后须按原协议重取。
 
 ## 授权、模式和锁
 
@@ -144,15 +144,31 @@ R1 的 Wp1066_R1_expired_cycle_excludes_only_its_leaf_and_blocks_partial_when_ne
 |余量不足且差额涉及已知原因的未知批|同上|后继计划答 409 STOCK_RESTRICTION_COVERAGE_UNKNOWN，来源补证后同一后继继续|
 |人工选段批准被撤销、被替代、到期或内容改版|同上|后继重新选段并取得新批准|
 |池版本已推进|同上。不再先要求人工批准仍有效|同上|
-|限制来源暂时答不全，来源当前性未核实，候选依据缺失|原错误码，CHECK_INPUT|来源恢复后按原号再交|
+|冻结时有检验依据的行，限制来源仍接着却答不全；来源当前性未核实；候选依据缺失|原错误码，CHECK_INPUT|来源恢复后按原号再交。期间另有真实变化的，恢复后转为确定拒绝|
+|冻结时就没有接限制来源，只选旧库存，之后路由、批准或旧库存限制有变（R5）|409 POOL_STALE，CREATE_SUCCESSOR|用原请求建后继。缺来源与变化无关，不算暂缺|
+|冻结后宿主不再接入限制来源（R5）|同上|同上，采购批在来源接回前不可选|
 |锁前锁后之间才变，或终检时变化已消失|409，CHECK_INPUT|按原号重试。仍有变化时会落到确定拒绝|
-|无读权、动作撤权、批准人失去资格|403 或 404|恢复权限后按原号再交，或查回|
+|无读权、动作撤权、批准人失去资格|403 或 404|恢复权限后按原号再交，或查回。批准人永久失去资格的处理见表后说明|
 |数据库错误、提交未明|503，按原协议|同号重试或只查原号|
 |预留请求本身到期或来源授予改变|RESERVATION_EXPIRED 等原错误码|这张请求不能再预留，由需求方重新签发。原方案不占库存|
 
 补足和分配没有单一草案限制，原方案不能提交时直接新建一笔动作。
 
-上表中库位停用、商品到期、路由到期、批准被替代或到期、批准内容改版、池推进时批准已失效，由代码推演，没有单独的用例。其余情形有用例，见下节和 R2、R3 两节。预留请求到期或来源授予改变沿用原有规则，本轮未改。
+批准人永久失去资格（例如离职）时，提交一直答 403 APPROVAL_AUTHORITY_INVALID，预留人员自己改不了。由批准来源的管理人员把该批准撤销或标为替代，或等批准到期。之后预留人员按原号再交一次，系统登记确定拒绝，再用原请求建后继，由另一名有资格的人批准。等待期间原方案不占库存。
+
+「依据暂缺」只在下列情形答可重试（ReservationPurchaseQualityV1.cs 的 `Recheck` 和 `ReadAsync`）：
+
+|限制来源读不到的情形|会不会自己恢复|处理|
+|---|---|---|
+|来源接着，冻结时该行有检验依据，现在四类答复缺一类、缺原件头或切点不符|会。由该限制来源的负责方恢复|可重试，等来源恢复。来源若停用并从宿主撤下，下一次提交转为确定拒绝|
+|读取期间采购根的状态恰好变化，本行一时没有可核的采购根|会。下次提交重新取数|可重试|
+|来源没有接入，或冻结后撤下|不会|不算暂缺。照常比较，有变化就确定拒绝|
+|来源接着，冻结时该行就没有依据，现在仍没有|不一定|不算暂缺。没有变化就正常提交，有变化就确定拒绝|
+|该行采购货已全部移走|不适用|空答复是正常结果，不算暂缺|
+
+旧库存自己的限制来源答不全时，在比较之前就按 STOCK_RESTRICTION_COVERAGE_UNKNOWN 上抛，可重试。这类来源答全了才能冻结。
+
+上表中库位停用、商品到期、路由到期、批准被替代、批准内容改版、池推进时批准已失效，由代码推演，没有单独的用例。批准到期由 R5 用例覆盖。其余情形有用例，见 R4、R5 实测和 R2、R3 两节。预留请求到期或来源授予改变沿用原有规则，本轮未改。
 
 ## R4 实测依据
 
@@ -165,9 +181,18 @@ R1 的 Wp1066_R1_expired_cycle_excludes_only_its_leaf_and_blocks_partial_when_ne
 |Wp1066_R4_frozen_during_specification_review_records_changed_reason|新版批准后，提交答 CHECK_INPUT，没有后继。|规格先修订，再冻结 B，再批准新版。提交 B 得到确定拒绝，后继成功取 13 件。|
 |Wp1066_R4_frozen_other_leaf_recall_and_transient_change|另一批新增召回后答 CHECK_INPUT，没有后继。|召回、路由换版都有后继。变化只出现一次读取时答 CHECK_INPUT，原号再交成功。选中的大批转为未知且余量不足时确定拒绝，恢复后由后继完成。|
 
-四条旧用例随规则调整。WP1007_forbid_simulation_incomplete_scope_expiry_and_wrong_technical_use 把路由换版移到最后，并核有后继，因为换版现在是确定拒绝。WP1007_manual_exact_authority_required_at_freeze_and_again_at_commit 原先撤销批准后再恢复、沿用原方案提交，现改为撤销即确定拒绝，由后继重新取得批准。WP1007_atomic_final_guard_and_serialization_retry_use_same_intent 因提交前多核一次来源，终检由第二次变为第三次，写入与回滚的断言不变。Wp1066_http_two_segments_allocate_own_and_protect_remaining_forty 原先在冻结后新增召回、解除召回后沿用原方案提交，按 R4 裁定改为原方案确定拒绝、由后继完成。这条在 build-green2 上因旧断言失败，改后只做了编译，没有重跑。
+四条旧用例随规则调整。WP1007_forbid_simulation_incomplete_scope_expiry_and_wrong_technical_use 把路由换版移到最后，并核有后继，因为换版现在是确定拒绝。WP1007_manual_exact_authority_required_at_freeze_and_again_at_commit 原先撤销批准后再恢复、沿用原方案提交，现改为撤销即确定拒绝，由后继重新取得批准。WP1007_atomic_final_guard_and_serialization_retry_use_same_intent 因提交前多核一次来源，终检由第二次变为第三次，写入与回滚的断言不变。Wp1066_http_two_segments_allocate_own_and_protect_remaining_forty 原先在冻结后新增召回、解除召回后沿用原方案提交，按 R4 裁定改为原方案确定拒绝、由后继完成。这条在 build-green2 上因旧断言失败，改后由主总控在提交 e5fc619217298993d414547565bcbdd1ab6bb79f 上补跑通过。
 
-截至交回，R4 新例 4 条、三条调整过的旧用例和原 32 条加 R3 四条中的 31 条通过。Wp1066_http_two_segments_allocate_own_and_protect_remaining_forty 待重跑，regression-locks 四条因有效时间用完没有跑完。逐条见本轮回执。
+R4 新例 4 条、三条调整过的旧用例和回归 36 条均通过。其中 Wp1066_http_two_segments_allocate_own_and_protect_remaining_forty 和 regression-locks 四条由主总控补跑，其余由执行方跑完。
+
+## R5 实测依据
+
+证据目录为 `D:/CP6-test-artifacts/WP10-66/f-20261231T023718Z/`。十项目 Release 构建 build-red、build-green 均为 0 个错误、320 个警告。隔离 PostgreSQL 18。R5 新例 2 条、R4 新例 4 条以及 green-gates、regression-rsv、rsv2-gates、rsv2-stock 四组共 15 条在本轮构建上重跑，逐项结果见 `verified-results.json`。其余回归没有重跑，理由见本轮回执。
+
+|用例|红态观察|绿态核对内容|
+|---|---|---|
+|Wp1066_R5_frozen_legacy_without_controls_always_has_a_successor|路由换版后提交答 CHECK_INPUT，没有后继。|旧库存加采购批，四类限制来源没有接。冻结旧库存 5 件后，依次让路由换版、人工批准撤销、人工批准到期、旧库存新增召回。四次都是确定拒绝，后继成功，共占 20 件，采购批没有新增使用。|
+|Wp1066_R5_short_control_gap_keeps_original_and_removed_source_ends_it|缺答复和恢复后的核对原本就通过。宿主撤下来源后提交答 CHECK_INPUT，没有后继。|来源接着但缺召回答复时答 CHECK_INPUT，恢复后原号成功。暂缺期间路由也换版，恢复后转为确定拒绝。冻结后宿主撤下来源，确定拒绝，后继在同一宿主成功。|
 
 ## R2 实测依据
 

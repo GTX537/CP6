@@ -15,6 +15,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         ReturnStockSpanV1[] spans,Guid[] rows) : IReservationAuthorityV1
     {
         internal Guid[] Rows=>rows;
+        internal Guid Tenant=>h.Tenant;
         internal Guid SecondActor {get;init;}
         internal ReturnStockSpanV1[] Spans=>spans;
         internal Guid Warehouse=>warehouse;
@@ -41,6 +42,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         internal string Selector {get;set;}="1";
         internal DateTimeOffset? End {get;set;}=DateTimeOffset.UtcNow.AddDays(5);
         internal ReturnStockSpanV1[] Blocked {get;set;}=[];
+        internal ReturnStockSpanV1[] Recalled {get;set;}=[];
         internal Func<CP6Context,string,Task>? Observe {get;set;}
         internal static FulfilmentRefV1 Proof(string id)=>new("SIMULATED-SALES",id,"1",Hash("DEMO",new {id}));
         internal RsvValidity Validity=>new("FINITE",DateTimeOffset.UnixEpoch,End,Proof("time"));
@@ -94,8 +96,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                question.Purpose!=dimensions.OriginPurposeRef.Id)return Task.FromResult(Array.Empty<StockRestrictionCoverageV1>());
             _=cut.For(db);
             return Task.FromResult(Enum.GetValues<StockRestrictionKindV1>().Select(k=>new StockRestrictionCoverageV1(
-                k,question,cut,Proof(k.ToString()),k==StockRestrictionKindV1.Quality?
-                    Blocked.Where(x=>x.RootId==spans[index].RootId).ToArray():[])).ToArray());
+                k,question,cut,Proof(k.ToString()),(k==StockRestrictionKindV1.Quality?Blocked:
+                    k==StockRestrictionKindV1.Recall?Recalled:[]).Where(x=>x.RootId==spans[index].RootId).ToArray())).ToArray());
         }
     }
 }

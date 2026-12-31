@@ -116,9 +116,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 Call("plan", new { clientPlanKey = Guid.NewGuid(), expectedActionRevision = "1", expectedClaimRevision = revision,
                     policyRef = (object?)null, manualSelection = manual }, action, expect: expect);
 
-            internal Task<JsonElement> Prepare(Guid action, JsonElement plan, int expect = 200) =>
+            internal Task<JsonElement> Prepare(Guid action, JsonElement plan, int expect = 200, RsvApproval? approval = null) =>
                 Call("prepare", new { planRef = plan.GetProperty("planRef"), expectedActionRevision = "1",
-                    manualSelectionApproval = (object?)null, reason = "隔离验收" }, action, expect: expect);
+                    manualSelectionApproval = approval, reason = "隔离验收" }, action, expect: expect);
 
             internal Task<JsonElement> Commit(Guid action, JsonElement prepared, Guid? key = null, int expect = 200) =>
                 Call("commit", prepared.GetProperty("nextCommand").GetProperty("body"), action, key, expect);
@@ -163,13 +163,19 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 { Mode = "REAL", Product = product, Quantity = quantity, Logical = logical };
             var inputs = new ReservationInputs(h, sales) { Legacy = legacy ? spans[0].RootId : null,
                 NextLegacy = nextLegacy ? spans[^1].RootId : null };
+            return new(ReservationHost(f, inputs, withControls), sales, inputs);
+        }
+
+        private static ServiceProvider ReservationHost(DecisionFixture f, ReservationInputs inputs, bool withControls)
+        {
+            var h = f.Purchase.H;
             var services = new ServiceCollection().AddSingleton(h.Db).AddSingleton(f.Authority)
                 .AddSingleton(new StockMovementService(h.Db, new WmsSequenceService(h.Db), owner: f.Authority))
                 .AddSingleton(ScopeFence(h)).AddSingleton<IReservationAuthorityV1>(inputs);
             IqcInspectionOwnerV1.Register(services);
             services.AddSingleton(f.Author);
             if (withControls) services.AddSingleton<IStockNonQualityRestrictionsV1>(inputs);
-            return new(services.BuildServiceProvider(), sales, inputs);
+            return services.BuildServiceProvider();
         }
 
         // 免检与采购共用物料和批号。库存行质量状态不同，按实际入库规则放在两个库位。
@@ -475,6 +481,112 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             a.Evidence.ReissuedDecisionTask = null;
             await api.Commit(last, await api.Prepare(last, await api.Plan(last)));
             Assert.Equal(94m, await Allocated());
+        }
+
+        // 人工选段的批准绑定动作和计划。每次都由另一人签发，状态由模拟来源给出。
+        private static RsvApproval ApproveManual(ReservationApi api, Guid action, JsonElement plan,
+            ReturnStockSpanV1[] spans, DateTimeOffset until)
+        {
+            var s = api.Sales;
+            var approval = new RsvApproval("approval-1", SimulatedReservationAuthority.Proof("approval"), "1", s.Tenant,
+                s.Source.Dimensions.SiteId, s.Source.PolicyDomainRef, action,
+                plan.GetProperty("planRef").GetProperty("digest").GetString()!, null,
+                RsvRules.Text(RsvRules.Qty(s.Quantity)), RsvRules.SpanDigest(spans),
+                plan.GetProperty("selectionPolicyRef").Deserialize<FulfilmentRefV1>(RmaJson)!, s.Selector, s.Scope,
+                s.Source.DemandRef, null, SimulatedReservationAuthority.Proof("approver"), s.Validity with { ValidTo = until }, null, null);
+            s.Approval = new(approval, Guid.NewGuid(), true, false, false);
+            return approval;
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp1066_R5_frozen_legacy_without_controls_always_has_a_successor()
+        {
+            await using var f = await InspectedBoxes();
+            await using var api = await PurchaseApi(f, "5", withControls: false, legacy: true);
+            var root = api.Controls.Legacy!.Value;
+            var action = await api.Create();
+            var plan = await api.Plan(action);
+            OnlyRoot(plan, root, 5);
+            Assert.DoesNotContain(plan.GetProperty("dependencies").EnumerateArray(), x => x.GetProperty("kind").GetString() == "IQC");
+            var frozen = await api.Prepare(action, plan);
+            api.Sales.Selector = "2";
+            var next = await Successor(api, action, frozen);
+            await api.Commit(next, await api.Prepare(next, await api.Plan(next)));
+
+            foreach (var (name, from) in new[] { ("REVOKED", 5m), ("EXPIRED", 10m) })
+            {
+                api.Sales.RequestNo = name;
+                api.Sales.Start = from;
+                ReturnStockSpanV1[] manual = [new(root, RsvRules.Text(from), RsvRules.Text(from + 5))];
+                action = await api.Create();
+                plan = await api.Plan(action, manual: manual);
+                var until = DateTimeOffset.UtcNow.AddSeconds(name == "EXPIRED" ? 20 : 3600);
+                frozen = await api.Prepare(action, plan, approval: ApproveManual(api, action, plan, manual, until));
+                if (name == "REVOKED") api.Sales.Approval = api.Sales.Approval! with { Revoked = true };
+                else if (until - DateTimeOffset.UtcNow is { Ticks: > 0 } wait) await Task.Delay(wait + TimeSpan.FromSeconds(1));
+                next = await Successor(api, action, frozen);
+                plan = await api.Plan(next, manual: manual);
+                await api.Commit(next, await api.Prepare(next, plan,
+                    approval: ApproveManual(api, next, plan, manual, DateTimeOffset.UtcNow.AddHours(1))));
+            }
+
+            api.Sales.RequestNo = "RECALL";
+            api.Sales.Start = 15;
+            action = await api.Create();
+            frozen = await api.Prepare(action, await api.Plan(action));
+            api.Sales.Recalled = [new(root, "15", "18")];
+            next = await Successor(api, action, frozen);
+            plan = await api.Plan(next);
+            Assert.Equal((18m, 23m), Assert.Single(plan.GetProperty("selectedSpans").Deserialize<ReturnStockSpanV1[]>(RmaJson)!
+                .Select(x => (RsvRules.Qty(x.From), RsvRules.Qty(x.To)))));
+            await api.Commit(next, await api.Prepare(next, plan));
+            Assert.Equal(20m, await f.Purchase.H.Db.Stocks.Where(x => x.Id == api.Sales.Rows[0]).SumAsync(x => x.AllocatedQty));
+            Assert.Equal(1, (await f.Author.DispositionAsync(f.Task.Id, default)).Uses);
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp1066_R5_short_control_gap_keeps_original_and_removed_source_ends_it()
+        {
+            await using var f = await InspectedBoxes();
+            await using var api = await PurchaseApi(f, "5", legacy: true);
+            var root = api.Controls.Legacy!.Value;
+            async Task<(Guid Action, JsonElement Prepared)> Freeze(string name, decimal start)
+            {
+                api.Sales.RequestNo = name;
+                api.Sales.Start = start;
+                var id = await api.Create();
+                var plan = await api.Plan(id);
+                OnlyRoot(plan, root, 5);
+                Assert.Contains(plan.GetProperty("dependencies").EnumerateArray(), x => x.GetProperty("kind").GetString() == "IQC");
+                return (id, await api.Prepare(id, plan));
+            }
+            async Task Gap(Guid id, JsonElement prepared)
+            {
+                api.Controls.Missing = StockRestrictionKindV1.Recall;
+                var temporary = await api.Commit(id, prepared, expect: 409);
+                Assert.Equal("CHECK_INPUT", temporary.GetProperty("recovery").GetProperty("action").GetString());
+                Assert.Equal(id, await api.Create());
+                api.Controls.Missing = null;
+            }
+
+            var (action, frozen) = await Freeze("GAP", 0);
+            await Gap(action, frozen);
+            await api.Commit(action, frozen);
+
+            // 暂缺期间另有真实变化。来源恢复后能比较，才登记确定拒绝。
+            (action, frozen) = await Freeze("BOTH", 5);
+            api.Sales.Selector = "2";
+            await Gap(action, frozen);
+            var next = await Successor(api, action, frozen);
+            await api.Commit(next, await api.Prepare(next, await api.Plan(next)));
+
+            // 宿主不再接入限制来源，不会自己恢复。
+            (action, frozen) = await Freeze("GONE", 10);
+            await using var gone = api with { Services = ReservationHost(f, api.Controls, false) };
+            next = await Successor(gone, action, frozen);
+            await gone.Commit(next, await gone.Prepare(next, await gone.Plan(next)));
+            Assert.Equal(15m, await f.Purchase.H.Db.Stocks.Where(x => x.Id == api.Sales.Rows[0]).SumAsync(x => x.AllocatedQty));
+            Assert.Equal(1, (await f.Author.DispositionAsync(f.Task.Id, default)).Uses);
         }
 
         [CurrentPermissionPostgresFact]

@@ -21,8 +21,15 @@ internal sealed class ReservationPurchaseQualityV1(CP6Context db, OperationsAcce
     internal bool Inspected(Guid root) => inspected?.Contains(root) == true;
     internal bool PurchaseRow(Guid row) => pools.Contains(row) || empty.Contains(row);
     internal bool Mixed(Guid row) => mixed.Contains(row);
-    // 外部限制来源暂时答不全。此时重算结果与冻结不同，不能当成确定变化。
-    internal bool Incomplete { get; set; }
+    // 冻结时有检验依据的行，限制来源仍接着却答不全，才是依据暂缺，重算的不同不能当成确定变化。
+    // 冻结时就没有依据的行，缺来源与变化无关。来源已不再接入的，也不会自己恢复。
+    private HashSet<string> relied = [];
+    internal bool Incomplete { get; private set; }
+    internal void Recheck(RsvPlan frozen)
+    {
+        relied = frozen.Dependencies.Where(x => x.Kind == "IQC").Select(x => x.Key).ToHashSet();
+        Incomplete = false;
+    }
     internal bool Unproven(Guid root) => Batch == null || Batch.Unknown.ContainsKey(root);
     private static OrderPriceCorrectionException Unknown() => new("STOCK_RESTRICTION_COVERAGE_UNKNOWN", 409);
 
@@ -89,7 +96,7 @@ internal sealed class ReservationPurchaseQualityV1(CP6Context db, OperationsAcce
         if (!pools.Contains(question.PoolId)) return await original.ReadAsync(db, reader, question, cut, ct);
         if (source != null && Batch == null) throw Unknown();
         var coverage = source == null ? [] : await source.ReadCoverage(db, reader, question, cut, Batch, ct);
-        Incomplete |= coverage.Length == 0;
+        Incomplete |= source != null && coverage.Length == 0 && relied.Contains(question.PoolId.ToString("D"));
         return coverage;
     }
 }

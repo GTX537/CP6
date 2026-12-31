@@ -37,10 +37,10 @@ internal sealed partial class ReservationSessionV1
     }
 
     // 按冻结输入重算。依据齐全而候选、原因、数量或批准与冻结时不同，再交也不会成功，答 true。
-    // 没权限、来源未核实和技术错误原样上抛。限制来源暂缺时交回原准入路径，两者都可重试。
+    // 没权限、来源未核实和技术错误原样上抛。冻结时用过的检验依据暂时读不到，交回原准入路径。两者都可重试。
     private async Task<bool> Superseded(RsvRequest r,RsvAction a,RsvPreparation p,CancellationToken token)
     {
-        quality.Incomplete=false;
+        quality.Recheck(p.Plan);
         try
         {
             var e=await Evidence(r.Reference,cmd.Step,true,token,r,p.Approval?.ApprovalRef);
