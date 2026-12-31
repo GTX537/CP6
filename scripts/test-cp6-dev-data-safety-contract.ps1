@@ -58,6 +58,10 @@ if ($pipeline.Contains('$(Pipeline.Workspace)\cp6-dev-evidence''') -or
 $guide = Read-Contract 'docs/devops/DEV-AUTOMATIC-DEPLOYMENT.md'
 $recovery = [regex]::Match($guide,'(?ms)^## 失败以后怎么办\s*(.*?)(?=^## )').Groups[1].Value
 if ([regex]::Matches($recovery,'(?m)^\|').Count -ne 7) { throw '恢复表应包含表头、分隔行和五种状态。' }
+Assert-Order $recovery @('怎么填参数','CP6 DEV CD','buildId=','Build.BuildId','Selected CI Run',
+    'Deploy CP6 DEV','System.StageAttempt','/timeline?api-version=7.1',
+    'Revalidate automatic freshness inside DEV lock','在 DEV 锁内检查 PostgreSQL、备份恢复、停旧应用并前滚',
+    'stop web api','已停未迁移','不明','Get-Cp6DevRecovery -Run','部署账户','Deploy agent identity')
 Assert-Order $recovery @('Get-Cp6DevRecovery','还没停旧应用','停了还没迁移','迁移了没有待验收清单','有待验收清单','已登记成功')
 foreach ($term in 'role-history.json','补写','本机记录','role-pending.json','role-success.json') {
     if (!$guide.Contains($term)) { throw "缺少独立副本处置说明 $term" }
@@ -120,8 +124,46 @@ try {
         $null = [IO.Directory]::CreateDirectory($path)
         function Test-Recovery($Attempt,$Stage,$Expected) {
             $result = Get-Cp6DevRecovery -BackupRoot $path -Run 123 -Attempt $Attempt -Stage $Stage
-            if ($result -cnotmatch $Expected) { throw "恢复判断不符，预期 $Expected，实际 $result" }
-            Write-Host $result
+            $safe = $result -replace '部署账户：[^。]+。','部署账户已隐去。'
+            if ($result -cnotmatch $Expected) { throw "恢复判断不符，预期 $Expected，实际 $safe" }
+            Write-Host $safe
+        }
+        function Test-AdminRecovery($Stage,$Row,$Fault = '') {
+            # 保留真实文件和目录。只在本次读取中提供另一账户的 Windows 所有者和访问规则。
+            $agent = [Security.Principal.SecurityIdentifier]::new('S-1-5-19')
+            function Get-Acl([string]$LiteralPath) {
+                $owner = $agent
+                if ($Fault -eq '不同所有者' -and (Split-Path -Leaf $LiteralPath) -eq 'role-manifests') {
+                    $owner = [Security.Principal.SecurityIdentifier]::new('S-1-5-20')
+                }
+                $acl = [Security.AccessControl.DirectorySecurity]::new()
+                $acl.SetOwner($owner)
+                $acl.SetAccessRuleProtection(($Fault -ne '开启继承'),$false)
+                $ids = @($owner.Value,'S-1-5-18','S-1-5-32-544')
+                if ($Fault -eq '额外授权' -and (Split-Path -Leaf $LiteralPath) -eq 'deployment-records') {
+                    $ids += [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+                }
+                foreach ($id in $ids) {
+                    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+                        [Security.Principal.SecurityIdentifier]::new($id),'FullControl','ContainerInherit, ObjectInherit','None','Allow'))
+                }
+                return $acl
+            }
+            $result = Get-Cp6DevRecovery -BackupRoot $path -Run 123 -Attempt 1 -Stage $Stage
+            if ($Fault) {
+                $reason = if ($Fault -eq '不同所有者') { '所有者不一致' } else { '访问控制不符' }
+                if (!$result.StartsWith('停下来，交用户决定。') -or !$result.Contains($reason) -or
+                    $result -match 'firstDevDatabase|两项均不勾') {
+                    throw "管理员查看时未阻断$Fault。"
+                }
+                Write-Host "通过 管理员查看时阻断$Fault"
+            } else {
+                $account = $agent.Translate([Security.Principal.NTAccount]).Value
+                if (!$result.StartsWith("第 $Row 行") -or !$result.Contains("部署账户：$account。")) {
+                    throw "管理员未能按代理所有者核实第 $Row 行并看到部署账户。"
+                }
+                Write-Host "通过 管理员查看代理原件第 $Row 行并核实部署账户"
+            }
         }
         $saved = @{}
         $identity = @{BUILD_BUILDID='123'; SYSTEM_STAGEATTEMPT='1'; CP6_GIT_SHA='a'*40; CP6_API_IMAGE='sha256:'+('1'*64); CP6_WEB_IMAGE='sha256:'+('2'*64)}
@@ -141,16 +183,24 @@ try {
                 $writing = $false
                 switch ($kind) {
                     Empty {
+                        Test-AdminRecovery 未停 1
+                        Test-AdminRecovery 已停未迁移 2
                         Test-Recovery 1 未停 '第 1 行.*记录 1.*续做首次'
                         Test-Recovery 1 已停未迁移 '第 2 行.*记录 1.*续做首次'
                         Test-Recovery 1 不明 '停下来，交用户决定.*停机'
                     }
-                    Migrating { Test-Recovery 1 不明 '第 3 行.*记录 2.*停下来，交用户决定' }
+                    Migrating {
+                        Test-AdminRecovery 不明 3
+                        Test-Recovery 1 不明 '第 3 行.*记录 2.*停下来，交用户决定'
+                    }
                     Pending {
+                        Test-AdminRecovery 不明 4
                         Test-Recovery 1 不明 '第 4 行.*记录 3.*续做首次.*resumeFirstDevDatabase'
                         Test-Recovery 1 未停 '停下来，交用户决定.*不符'
                     }
                     Success {
+                        Test-AdminRecovery 不明 5
+                        foreach ($fault in '额外授权','不同所有者','开启继承') { Test-AdminRecovery 不明 5 $fault }
                         Test-Recovery 1 不明 '第 5 行.*记录 4.*成功清单 1.*重发'
                         Test-Recovery 2 已停未迁移 '第 2 行.*记录 4.*重发'
                         Test-Recovery 2 不明 '停下来，交用户决定.*轮次'

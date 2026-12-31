@@ -482,6 +482,27 @@ function Assert-Cp6DevHistoryDirectory([IO.DirectoryInfo]$Directory, [switch]$Cr
     }
 }
 
+function Get-Cp6DevRecoveryOwner([IO.DirectoryInfo]$Records, [IO.DirectoryInfo]$Manifests) {
+    # 另开会话的管理员只查看。首次备份失败时可能仅有部署记录目录。
+    $owner = $null
+    foreach ($directory in $Records,$Manifests) {
+        Assert-Cp6DevDirectory $directory.FullName
+        $directory.Refresh()
+        if (!$directory.Exists) { continue }
+        $acl = Get-Acl -LiteralPath $directory.FullName
+        $sid = $acl.GetOwner([Security.Principal.SecurityIdentifier])
+        if ($owner -and !$owner.Equals($sid)) { throw 'DEV 部署记录与权限清单目录的所有者不一致。' }
+        $owner = $sid
+        $allowed = @($owner.Value,'S-1-5-18','S-1-5-32-544')
+        if (!$acl.AreAccessRulesProtected -or
+            ($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]) |
+                Where-Object { $_.AccessControlType -eq 'Allow' -and $_.IdentityReference.Value -notin $allowed })) {
+            throw 'DEV 历史目录访问控制不符，请管理员核查。'
+        }
+    }
+    if ($owner) { return $owner.Translate([Security.Principal.NTAccount]).Value }
+}
+
 function Read-Cp6DevHistory([string]$BackupRoot, [switch]$VerifyAll) {
     $history = [pscustomobject]@{
         Root=$BackupRoot
@@ -490,8 +511,13 @@ function Read-Cp6DevHistory([string]$BackupRoot, [switch]$VerifyAll) {
         Count=0; Digest=''; Approved=$null; Success=$null; Last=$null; Number=0; Head=''
         Summaries=[Collections.Generic.List[object]]::new()
     }
-    Assert-Cp6DevHistoryDirectory $history.Directory
-    Assert-Cp6DevHistoryDirectory $history.Records
+    if ($VerifyAll) {
+        $account = Get-Cp6DevRecoveryOwner $history.Records $history.Directory
+        $history | Add-Member -NotePropertyName DeploymentAccount -NotePropertyValue $account
+    } else {
+        Assert-Cp6DevHistoryDirectory $history.Directory
+        Assert-Cp6DevHistoryDirectory $history.Records
+    }
     # 两个目录交叉核对。即使末份与前一份权限完全相同，也不能静默退回。
     $files = [Collections.Generic.Dictionary[string,IO.FileInfo]]::new([StringComparer]::Ordinal)
     if ($history.Directory.Exists) {
@@ -619,7 +645,7 @@ function Get-Cp6DevRecovery {
         }
         return "$stop 本机记录缺失，无法证明首次目标和原件完整。"
     }
-    $basis = "依据运行 $($last.Run) 第 $($last.Attempt) 轮记录 $($history.Number)（$($last.Kind)）"
+    $basis = "部署账户：$($history.DeploymentAccount)。依据运行 $($last.Run) 第 $($last.Attempt) 轮记录 $($history.Number)（$($last.Kind)）"
     if ($history.Count) { $basis += "，成功清单 $($history.Count)" }
     $option = if ($history.Count) { '重发，两项均不勾' } else { '续做首次，只勾 resumeFirstDevDatabase' }
     $same = $last.Run -ceq $Run -and $last.Attempt -ceq $Attempt

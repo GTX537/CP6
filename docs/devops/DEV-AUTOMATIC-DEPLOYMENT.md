@@ -5,6 +5,8 @@
 ## 切换当天按顺序执行
 
 1. **用户本人确认窗口和权限。** 核对本次部署批准、Azure `cp6-dev` 的 Exclusive lock、专用非管理员代理、无旧任务排队和可用的同 SHA 成功 main 制品。核实 `cp6-dev-secrets` 中原迁移、运行、备份、RabbitMQ、JWT 五项锁定值可用。三个数据库值须不同，不要展开或抄到命令行。手动核准 Azure 流水线运行，自动开关和触发器保持原状。若存在未批准的排队任务，先不要启用代理。
+
+   从本次批准记录取发布窗口和完整的 40 位提交号（Git SHA）。在 Azure DevOps 项目中打开 **Pipelines → Environments → cp6-dev → Approvals and checks**，应有独占锁。到 **Project settings → Agent pools → CP6-Deploy** 对照登记的代理和任务队列，再到部署机 `services.msc` 查看对应代理服务的“登录身份”，应为登记的专用账户。由变量组管理员在 **Pipelines → Library** 核实上述五项的配置状态，只确认结果。缺少批准记录或任一项无法核实就停。
 2. **先离线核查自启风险。** 查上次关机前的全量清单、显式停止回执和之后的变更记录，按容器编号核对旧 DEV、私人根项目、演示站和 Tunnel 的最后状态与重启策略。对照 `deploy/lab/compose/compose.yaml`、根 `docker-compose.yml` 和 `deploy/demo/compose.yaml` 的 `restart`。采用 `unless-stopped` 的容器在引擎退出前若仍在运行，可能自行恢复并访问旧库。仅凭编排文件、引擎关闭或历史计数无法证明容器已显式停止。缺记录、记录过期、策略为 `always` 或有自启可能时，保持引擎和代理关闭，说明风险，请用户决定如何处理。不得为取证启动任何服务。
 3. **获准后由用户本人启动 Docker Desktop。** 引擎本来就在运行时也先执行下列只读核查。使用同一 PowerShell 7.4 以上会话，固定到部署代理的本机 Linux 管道，不切换全局上下文。先保存时间、端点、引擎编号，再取首份清单。逐项对照离线记录（含引擎编号），发现意外启动、编号不符、缺记录或命令失败，暂停并交用户决定，不自动停止、重启或改策略。不得为取证启动服务或把另一引擎的清单作为基线。
 
@@ -53,7 +55,7 @@ $before
 
 5. **登记引擎并选择运行方式。** 获授权的流水线管理员在 Azure 的 **Agent Readiness → Variables** 和 **DEV CD → Variables** 各登记一个非秘密变量 `CP6_DEV_DOCKER_ENGINE_ID`，两处都填首份清单的 `$engineId` 原值。只放在部署作业的变量组里，代理检查和镜像封装阶段都取不到。逐处与批准记录核对。重装或重置 Docker 后若编号变化，暂停两条流水线，保留旧记录。管理员核实新引擎的管道、数据盘、卷、容器归属和所有保护项目，用户另批后从第 2 步重取基线、同步登记两处并重跑就绪检查。不能确认原卷、历史和保护项时继续停，不能直接改号放行。
 
-   先执行 `Assert-DeployEngine`，用 `docker --host $endpoint compose version` 确认支持 raw env 和 `!reset`。用 `docker --host $endpoint image inspect postgres:18.7 --format '{{.Id}}'` 核对预置镜像，缺少时另获准后在同一端点准备并重核。核对 `docker --host $endpoint volume ls --filter name=cp6-dev_pg-data` 和容器清单。已有库时用 `docker --host $endpoint volume inspect --format '{{.Driver}} {{index .Labels "com.docker.compose.project"}} {{index .Labels "com.docker.compose.volume"}}' cp6-dev_pg-data` 核对 `local cp6-dev pg-data`，用 `docker --host $endpoint ps -a --no-trunc --filter volume=cp6-dev_pg-data` 核对唯一使用者。每条命令检查退出码，最后再执行 `Assert-DeployEngine`。任一不符即停。
+   先执行 `Assert-DeployEngine`，用 `docker --host $endpoint compose version` 查看版本，对照 Docker 的 [env_file 格式](https://docs.docker.com/reference/compose-file/services/#env_file)和[合并规则](https://docs.docker.com/reference/compose-file/merge/#reset-value)确认支持 raw env 和 `!reset`。用 `docker --host $endpoint image inspect postgres:18.7 --format '{{.Id}}'` 核对预置镜像，应返回 `sha256:` 加 64 位十六进制数，缺少时另获准后在同一端点准备并重核。查 `docker --host $endpoint volume ls --filter name=cp6-dev_pg-data` 中的精确卷名，再用 `docker --host $endpoint ps -a --no-trunc --filter label=com.docker.compose.project=cp6-dev --filter label=com.docker.compose.service=postgres --format '{{.ID}}'` 查数据库容器，包含已停止的。首次要求两者都没有。已有库时两者应各有一个，用 `docker --host $endpoint volume inspect --format '{{.Driver}} {{index .Labels "com.docker.compose.project"}} {{index .Labels "com.docker.compose.volume"}}' cp6-dev_pg-data` 核对 `local cp6-dev pg-data`，用 `docker --host $endpoint ps -a --no-trunc --filter volume=cp6-dev_pg-data` 核对唯一使用者就是刚查到的容器。每条命令的 `$LASTEXITCODE` 都应为 `0`，最后再执行 `Assert-DeployEngine`。任一不符即停。
 
    上轮中断、验收失败或副本缺失时，先按[失败以后怎么办](#失败以后怎么办)运行只读命令。只有输出允许选择选项、现场复核一致且用户批准新一轮后，才按下表操作。
 
@@ -64,7 +66,7 @@ $before
    | 重发，已有成功清单 | 不勾首次 | 两项均不勾 |
 
    自动触发只走重发。两项互斥。换选项须新开手动运行。续做不会建卷、清卷或重设角色，仍从第 1 步核对授权，使用新轮次重新备份、恢复核验。
-6. **核对容量和访问控制。** 管理员在 Docker Desktop 的磁盘映像位置设置中确认实际数据目录和虚拟磁盘可用容量。核实两条路径及其祖先均无重定向。按下列命令查看宿主各盘余量。按源库规模给转储和临时恢复副本分别预留含增长、索引、日志和安全余量的空间，同盘时相加。虚拟磁盘内部也必须放得下恢复副本。无法确认或不足则停止。
+6. **核对容量和访问控制。** 管理员在 Docker Desktop 的磁盘映像位置设置中确认实际数据目录和虚拟磁盘可用容量。下面的 `$data` 填该设置显示的现存本地目录绝对路径，勿填磁盘文件名。核实该目录、`C:\CP6Backups\cp6-dev-pg` 及其已有祖先均无重定向。由数据库管理员根据最近一次同库容量记录和转储大小估算两项预算，首次空库按本次初始化规模估算。转储预留增长和安全余量，临时恢复还要算上索引和日志。用下面的输出逐盘核对，备份盘能放下转储，数据盘能放下临时恢复副本，同盘时两项相加。虚拟磁盘内部也必须放得下恢复副本，可用内存至少 2048 MiB。无法确认或不足则停止。
 
 ```powershell
 $data = Read-Host '已核实的 Docker 磁盘映像所在目录绝对路径'
@@ -73,10 +75,12 @@ Get-PSDrive -Name (@('C', [IO.Path]::GetPathRoot($data).Substring(0,1)) | Sort-O
 Get-CimInstance Win32_OperatingSystem | Select-Object @{Name='可用内存MiB'; Expression={[math]::Floor($_.FreePhysicalMemory / 1024)}}
 ```
 
-   将该现存目录、转储和恢复各自的正整数 MiB 预算写入非秘密流水线变量 `CP6_DEV_DOCKER_DATA_PATH`、`CP6_DEV_DUMP_MIB`、`CP6_DEV_RESTORE_MIB`。按现场规模核定，不能套用开发演练阈值。确认目标和容量后，管理员仅在独立目录不存在时执行 `New-Item -ItemType Directory C:\CP6Backups\cp6-dev-pg`，限部署身份和授权管理员读写，用 `icacls C:\CP6Backups\cp6-dev-pg` 核对 ACL。转储未加密，由授权管理员按敏感数据留存，不能上传或自动删除。
+   在 **DEV CD → Variables** 填三项非秘密变量。`CP6_DEV_DOCKER_DATA_PATH` 照填 `$data`，`CP6_DEV_DUMP_MIB` 填转储预算，`CP6_DEV_RESTORE_MIB` 填恢复预算。两项预算都向上取整为 MiB，只填 1 至 9 位正整数，不带单位。确认目标和容量后，管理员仅在独立目录不存在时执行 `New-Item -ItemType Directory C:\CP6Backups\cp6-dev-pg`，限部署身份和授权管理员读写，用 `icacls C:\CP6Backups\cp6-dev-pg` 核对 ACL。转储未加密，由授权管理员按敏感数据留存，不能上传或自动删除。
 
-7. **执行获准的检查和发布。** 用户在 `services.msc` 启用登记代理并确认 Online。按第 5 步运行 Agent Readiness，核实引擎编号、身份、工具、镜像和目录。仅在单独获准的 DEV CD 中从 Run pipeline → Resources 选择同 SHA 成功 main 制品。锁内先核实目标、内存、两盘预算和证据路径，再启动数据库。检查连续三次独立登录、`backup-readiness.json` 和 `database-backup.json`，确认 `restoreVerified` 和 `temporaryDatabaseRemoved` 都为真。将证据中核实的本轮路径赋给 `$dumpPath`，用 `Get-FileHash -Algorithm SHA256 -LiteralPath $dumpPath` 对照旁文件和证据。
-8. **验收并复核保护项。** 执行 `Assert-DeployEngine`，核对 `docker --host $endpoint ps --filter label=com.docker.compose.project=cp6-dev`，命令失败即停。用 `Invoke-RestMethod` 请求 `http://127.0.0.1:19991/health/live` 和 `/health/ready`，均应为 Healthy。核对 `/health/release` 与 `http://127.0.0.1:18080/release.json` 的版本、SHA 和证据中两个镜像的构建及运行编号。确认管理员可登录，保持公网验证关闭。无论成功或失败，在原 PowerShell 会话执行下列复查，保存两份清单和引擎身份。原本缺失仍须缺失，原本停止仍须停止，编号、启动时间、重启次数和服务集合必须零变化。差异或无法取证均不通过，交用户决定。
+7. **执行获准的检查和发布。** 用户在 `services.msc` 启用第 1 步核实的代理，在代理池确认 Online。按第 5 步运行 Agent Readiness，须成功，日志里的 `Deploy agent identity` 和“部署引擎”应分别与第 1、3 步一致。在 **Pipelines → GTX537.CP6 → Runs** 找到 `main` 上成功且提交号与第 1 步完全相同的构建。打开摘要确认有 `cp6-dev-runtime`，从这个构建摘要网址的 `buildId=` 后记下数字，供选择上游制品时核对。仅在单独获准的 **CP6 DEV CD → Run pipeline** 中选择 `main`，在 **Resources → cp6ci** 选刚核实的构建，按第 5 步勾选。锁内先核实目标、内存、两盘预算和证据路径，再启动数据库。
+
+   打开本次 DEV 发布的运行摘要，在已发布的制品中找 `cp6-dev-evidence-attempt-<N>`。`<N>` 是下文[怎么填参数](#怎么填参数)第 2 步查到的部署轮次。`backup-readiness.json` 的 `status` 应为 `passed`，`samples` 最后一项的 `consecutiveSuccesses` 应为 `3`。`database-backup.json` 的 `restoreVerified` 和 `temporaryDatabaseRemoved` 都应为 `true`。从该文件的 `backupPath` 取本轮 `.dump` 的完整路径，确认位于 `C:\CP6Backups\cp6-dev-pg` 后执行 `$dumpPath = Read-Host '本轮转储完整路径'` 并粘贴路径。`Get-FileHash -Algorithm SHA256 -LiteralPath $dumpPath` 的 `Hash` 应与同名 `.dump.sha256` 旁文件的首段和 `sha256` 字段一致，忽略字母大小写。发布失败或缺件时按下文处理，不拿上轮证据代替。
+8. **验收并复核保护项。** 执行 `Assert-DeployEngine`，核对 `docker --host $endpoint ps --filter label=com.docker.compose.project=cp6-dev`，命令失败即停。用 `Invoke-RestMethod` 请求 `http://127.0.0.1:19991/health/live` 和同一地址的 `/health/ready`，两项 `status` 均应为 `Healthy`。同一地址的 `/health/release` 与 `http://127.0.0.1:18080/release.json` 的 `version`、`gitSha` 应分别等于本轮 `deployment.json` 的 `releaseVersion`、`gitSha`，完整提交号还须匹配第 1 步。逐项检查 `images.api` 和 `images.web`，各自的 `builtId` 与 `runningId` 应一致。确认管理员可登录，保持公网验证关闭。无论成功或失败，在原 PowerShell 会话执行下列复查，保存两份清单和引擎身份。原本缺失仍须缺失，原本停止仍须停止，编号、启动时间、重启次数和服务集合必须零变化。差异或无法取证均不通过，交用户决定。
 
 ```powershell
 $after = @(Get-ProtectedState @(Get-ContainerInventory))
@@ -89,14 +93,31 @@ if ($changes) { $changes; throw '保护项变化，暂停并交用户决定。' 
 
 ## 失败以后怎么办
 
-保留原卷、转储、旁文件、本轮日志和证据。确认发布已结束，无人继续写入。授权管理员先在部署机的仓库根目录用 PowerShell 7 运行下列只读命令。输入失败运行的 `Build.BuildId` 和 `System.StageAttempt`，不要填准备重跑的轮次。命令只读本机 `C:\CP6Backups\cp6-dev-pg` 下的 `deployment-records` 和 `role-manifests`，不连接数据库、不调用 Docker、不写文件。无需查副本或手算编号。
+保留原卷、转储、旁文件、本轮日志和证据。确认发布已结束，无人继续写入。即使没有生成证据目录，也可以先从 Azure 查下面三项。查的是出问题的那次发布，不填准备重跑的轮次。
+
+### 怎么填参数
+
+1. **运行编号（`-Run`）。** 在 Azure DevOps 项目中点 **Pipelines → CP6 DEV CD → Runs**，按失败时间和提交号找到那次 DEV 发布，打开运行摘要。确认页头是 `CP6 DEV CD`，从浏览器地址栏 `_build/results?buildId=` 后只抄连续数字，遇到 `&` 就停。这是本次发布的 `Build.BuildId`。不要抄 `dev-日期.序号`、上游 `GTX537.CP6` 构建编号或日志里的 `Selected CI Run`。有本轮 `deployment.json` 时应与 `cd.runId` 一致，`ci.runId` 属于上游。
+2. **部署轮次（`-Attempt`）。** 在同一运行点 **Stages → Deploy CP6 DEV**（`DeployDev`），从阶段的尝试记录中选中失败时间对应的那次，抄 `Attempt` 后的数字。这是 `System.StageAttempt`，首次为 `1`，同一阶段每重试一次加一。不要用作业、任务或上游构建的重试次数，也不要从运行显示名推算。
+
+   页面没标轮次时，在已登录的浏览器另开标签，保留摘要网址中 `/_build/` 前的完整项目地址，后面接 `/_apis/build/builds/运行编号/timeline?api-version=7.1`，把“运行编号”换成第 1 步的数字。在[运行时间线](https://learn.microsoft.com/en-us/rest/api/azure/devops/build/timeline/get?view=azure-devops-rest-7.1)的 `records` 里找 `type` 为 `Stage`、`name` 为 `Deploy CP6 DEV` 的同一项，核对开始、结束时间和结果，取该项的 `attempt`。若后来又重试过，查该项的 `previousAttempts`，将每条的 `timelineId` 接在 `/timeline` 后、`?` 前，中间加 `/`。在相应时间线按 `recordId` 找到 `id` 相同的阶段，核对失败时间后取该轮的 `attempt`。编号和轮次都应是无前导零的正整数。任一项找不到、对不上或阶段未运行，就停下交用户核实，不猜数字。
+3. **停机阶段（`-Stage`）。** 在刚选的那次尝试下点 **Backup, deploy, and verify cp6-dev**。先看 `Revalidate automatic freshness inside DEV lock`，再看“在 DEV 锁内检查 PostgreSQL、备份恢复、停旧应用并前滚”。后者按顺序执行备份恢复、启动基础服务、停机前复核、`stop web api`、停机后复核、写迁移开始记录、运行 `db-init`。按本轮完整日志选一个值。
+
+   - `未停`。前一个任务失败且后一个明确跳过，或后一个明确在停机前退出，例如报内存不足、备份恢复失败。仅仅没看到停止日志不算。
+   - `未停且无目标`。已证实未停，且首次切换失败后按切换步骤第 5 步复查，数据库容器和卷都没有，在部署机 `C:\CP6Backups\cp6-dev-pg` 下也确认没有 `deployment-records` 和 `role-manifests`。若只建成一部分或无法读取目录就停，不能选首次。
+   - `已停未迁移`。日志确认 Web、API 都已停止，且明确在停机后复核时退出，或明确未能新建迁移开始记录。对照下方原件附注，确认 `deployment-records` 中没有匹配本轮 `Run` 和 `Attempt` 的 `Migrating` 记录，且本轮未执行 `db-init`。只看到正在停止、只停了一个、写入结果不清楚都不算。
+   - `不明`。拿不准就填这个。不能区分停机前后时，命令会叫你停。**本轮**已有迁移开始、待验收或成功记录时也填 `不明`，由命令核实原件后判断。若只有**上轮**成功，本轮尚未开始迁移，仍按本轮停机日志填。后续 `Verify release identity and write evidence` 或 `Publish DEV deployment evidence` 失败，不能据此认定本轮还没迁移。
+
+### 运行只读命令
+
+授权的本机管理员可另开管理员 PowerShell 7.4 以上会话。在部署机上打开本次发布使用的仓库根目录，以能看到 `azure-pipelines-dev.yml` 和 `scripts\Cp6.DevPostgres.psm1` 为准。按上面三步依次填入。命令只读本机 `C:\CP6Backups\cp6-dev-pg` 下的 `deployment-records` 和 `role-manifests`，不连接数据库、不调用 Docker、不写文件。无需查副本或手算编号。
 
 ```powershell
 Import-Module .\scripts\Cp6.DevPostgres.psm1 -Force -ErrorAction Stop
-Get-Cp6DevRecovery -Run (Read-Host '运行编号') -Attempt (Read-Host '轮次') -Stage (Read-Host '停机前后有明确证据才填未停、已停未迁移或未停且无目标，其他情况填不明')
+Get-Cp6DevRecovery -Run (Read-Host 'DEV 发布运行编号') -Attempt (Read-Host 'DeployDev 阶段轮次') -Stage (Read-Host '未停、已停未迁移、未停且无目标或不明')
 ```
 
-已有迁移开始、待验收或成功记录时填 `不明`，由原件定行。仅当前两行有确证时补充停机阶段。日志证明本轮未发停止命令，填 `未停`。停止结果已核实且尚未写迁移开始记录，填 `已停未迁移`。首次还须有第 5 步的清单证明数据库容器和卷都没有，才可填 `未停且无目标`。缺少证据填 `不明`，不得为得到选项而猜测。两个目录不能证明停止命令是否发出，也不能证明目标不存在。
+有原件时，先把输出的“部署账户”与第 1 步登记的代理服务登录身份和 Agent Readiness 日志中的 `Deploy agent identity` 对照。三者须指向同一账户。命令按目录所有者识别部署账户，两个目录都存在时所有者须相同。目录须关闭继承，允许项仅限所有者、SYSTEM 和本机管理员组。只有首次尚无目标和历史目录时才没有账户可显示。查不到、对不上或发现额外授权就停，不为查看而改权限。
 
 先看命令给出的行号、运行、轮次、记录编号和选项，再核实下表的现场条件。命令失败、输出“停下来，交用户决定”、本机原件残缺、怀疑两处同时回退，或目标、权限、保护项有变化，均不选任何选项。保全两目录及访问控制、独立证据与停机日志，记录异常位置和已知影响，交用户决定。不要清卷、删记录、补签或启动旧版应用。
 
@@ -112,11 +133,11 @@ Get-Cp6DevRecovery -Run (Read-Host '运行编号') -Attempt (Read-Host '轮次')
 
 **只有迁移开始记录。** 授权管理员保全上述原件及源码 SHA 和镜像摘要。数据库管理员另获准后，用同一制品在隔离副本从可信备份前滚，核对四套迁移历史、对象和三角色权限。首次从空库迁移还要核对初始化内容。独立复核人确认差异与数据影响，由用户决定另案前滚及记录恢复方案。恢复到完整可验证的待验收或成功状态后才可重新进入，无可信依据就继续停机。
 
-**新版部分启动。** 引擎身份不符或无法确认时停止一切操作。仅在另获批准后，在原会话按项目和服务标签逐个核实运行中的 Web、API，跳过未启动的服务。先用 `Assert-DeployEngine` 和 `docker --host $endpoint ps --no-trunc --filter label=com.docker.compose.project=cp6-dev --filter "label=com.docker.compose.service=$service" --format '{{.ID}}'` 核实（`$service` 依次为 `web`、`api`）。命令失败、重复或归属不明即停。将已核实的唯一完整编号赋给 `$verifiedId`，再次执行 `Assert-DeployEngine` 后用 `docker --host $endpoint stop $verifiedId` 停止该服务，检查退出码并复核引擎和保护项。修复后前滚。任何人工恢复、数据处置、重新部署都须另行授权。
+**新版部分启动。** 引擎身份不符或无法确认时停止一切操作。仅在另获批准后，在原会话按项目和服务标签逐个核实运行中的 Web、API，跳过未启动的服务。先用 `Assert-DeployEngine` 和 `docker --host $endpoint ps --no-trunc --filter label=com.docker.compose.project=cp6-dev --filter "label=com.docker.compose.service=$service" --format '{{.ID}}'` 核实（查 Web 前设 `$service = 'web'`，查 API 前设 `$service = 'api'`）。命令失败、重复或归属不明即停。只有刚才的查询返回唯一一行 64 位完整编号且与本轮该服务一致时，才执行 `$verifiedId = Read-Host '粘贴该服务的完整容器编号'` 并粘贴这一行，再次执行 `Assert-DeployEngine` 后用 `docker --host $endpoint stop $verifiedId` 停止该服务，检查退出码并复核引擎和保护项。修复后前滚。任何人工恢复、数据处置、重新部署都须另行授权。
 
 ## 自动和手动模式
 
-Azure Pipeline 变量控制行为：
+在 **CP6 DEV CD → Variables** 查看两个开关，用本次批准记录核对现值。下表是初始值，不能据此改写现场值。切换时自动开关保持原状，公网验证须为 `false`。
 
 | 变量 | 初始值 | 作用 |
 | --- | --- | --- |
@@ -127,7 +148,7 @@ Azure Pipeline 变量控制行为：
 
 手动模式在 **Run pipeline → Resources** 中选择一个已成功的 `GTX537.CP6/main` Run。Pipeline 会通过 Azure REST 回读其 `completed/succeeded`、分支和完整 Git SHA。选择旧 Run 属回退操作，必须先把 `CP6_DEV_AUTO_DEPLOY_ENABLED` 设为 `false`，避免回退完成后又被新自动任务立即覆盖。
 
-发布身份固定为：
+以下三项由流水线自动生成。其中 `<完整 Git SHA>` 取第 7 步所选上游构建的完整提交号，与发布批准记录核对。
 
 - Release version：`0.0.0-dev.<完整 Git SHA>`；
 - API：`cp6-api:dev-<完整 Git SHA>`；
