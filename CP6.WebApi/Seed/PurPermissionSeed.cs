@@ -110,6 +110,10 @@ public static class PurPermissionSeed
         ]);
     }
 
+    public static void EnsurePrMovementActions(CP6Context db) =>
+        RegisterOwnerActions(db, "pur-pr", [("restructure", "拆分或合并采购申请"), ("cancel", "取消采购申请"),
+            ("source.read", "查看来源账"), ("history.read", "查看申请修订")]);
+
     private static void RegisterOwnerActions(CP6Context db, string menuKey, (string Code, string Name)[] definitions)
     {
         var menus = db.Sys_Menus.IgnoreQueryFilters().AsNoTracking().Where(m => m.MenuKey == menuKey)

@@ -23,13 +23,14 @@ public sealed partial class PurchaseRequestSourceOwner
             var revision = Sequence(head.Revision);
             var check = await Review(access,f,t);
             var blockers = check.Blockers.ToList();
-            if (head.Approval == "STALE" || expectedRevision.Length != 0 && expectedRevision != revision)
+            if (expectedRevision.Length != 0 && expectedRevision != revision)
                 blockers.Add("REVISION_CHANGED");
             return Element(new
             {
                 prId = pr, prNo = head.Number, businessRevision = revision, documentState = head.State, approval = head.Approval,
                 sourceKind = head.Kind, legalEntityKey = head.Legal, siteKey = head.Site, requestDate = f.Content.GetProperty("requestDate"),
                 rowVersion = RowVersion(f.Pr,f.Control.Version), canSubmit = blockers.Count == 0, blockers, check.Warnings,
+                cancelWork=await PendingWork(access,f.Grant,pr,head,f.Control.Version,t),
                 asOf = Now(clock.GetUtcNow()), check.Lines
             });
         }, ct);
@@ -40,11 +41,11 @@ public sealed partial class PurchaseRequestSourceOwner
             WITH chosen AS (
                 SELECT a.line_id,s.* FROM cp6_main_owner_v1.pr_assignments a
                 JOIN cp6_main_owner_v1.pr_shares s USING(tenant_id,grant_id)
-                WHERE a.tenant_id={Tenant} AND a.pr_id={pr} AND a.revision={revision}
+                WHERE a.tenant_id={Tenant} AND a.pr_id={pr} AND a.revision={revision} AND s.state<>'SUPERSEDED'
             ), totals AS (
                 SELECT s.root_id,sum(s.quantity) AS qty,bool_and(s.uom=r.uom) AS units
                 FROM cp6_main_owner_v1.pr_shares s JOIN cp6_main_owner_v1.pr_roots r USING(tenant_id,root_id)
-                WHERE s.tenant_id={Tenant} AND s.root_id IN (SELECT root_id FROM chosen) GROUP BY s.root_id
+                WHERE s.tenant_id={Tenant} AND s.state<>'SUPERSEDED' AND s.root_id IN (SELECT root_id FROM chosen) GROUP BY s.root_id
             )
             SELECT s.line_id AS "Line",s.grant_id AS "Grant",s.state AS "State",s.quantity AS "Quantity",s.uom AS "Uom",
                 r.owner AS "RootOwner",r.root_key AS "RootKey",r.generation AS "Generation",r.source_ref::text AS "Source",
@@ -76,29 +77,46 @@ public sealed partial class PurchaseRequestSourceOwner
         return bindings.ToLookup(x => Guid.Parse(x.GrantRef.Id));
     }
 
-    private sealed record PlanReview(JsonElement Estimate, string? Issue);
+    private sealed record PlanReview(Dictionary<PrNativeRef,PrPlanIntakeCommand> Requests,string? Issue);
+    private sealed record PlanOrigin(Guid Root,string Source,string RootKey,string Generation,byte[]? Body);
 
-    private async Task<PlanReview> CheckPlanRegistry(Access access, Grant grant, Guid pr, CancellationToken ct)
+    // 只核本版仍在使用的计划根。拆合通过原根回找真实的计划建单，不以新申请号伪造计划接入。
+    private async Task<PlanReview?> CheckPlanRegistry(Access access, Grant grant, Guid pr, CancellationToken ct,Guid[]? onlyGrants=null)
     {
-        var raw = await db.Database.SqlQuery<byte[]>($"""
-            SELECT request_bytes AS "Value" FROM cp6_main_owner_v1.pr_slots
-            WHERE tenant_id={Tenant} AND pr_id={pr} AND source_kind='PLAN'
-            """).SingleAsync(ct);
-        using var doc = JsonDocument.Parse(raw);
-        var request = PlanRequest(doc.RootElement);
-        try
+        var origins=await db.Database.SqlQuery<PlanOrigin>($"""
+            SELECT DISTINCT r.root_id AS "Root",r.source_ref::text AS "Source",r.root_key AS "RootKey",
+              r.generation AS "Generation",p.request_bytes AS "Body"
+            FROM cp6_main_owner_v1.pr_heads h JOIN cp6_main_owner_v1.pr_assignments x USING(tenant_id,pr_id)
+            JOIN cp6_main_owner_v1.pr_shares s USING(tenant_id,grant_id)
+            JOIN cp6_main_owner_v1.pr_roots r USING(tenant_id,root_id)
+            LEFT JOIN cp6_main_owner_v1.pr_slots p ON p.tenant_id=h.tenant_id AND p.source_kind='PLAN'
+              AND p.natural_key->'sourceAllocationRef'=r.source_ref
+            WHERE h.tenant_id={Tenant} AND h.pr_id={pr} AND x.revision=h.business_revision
+              AND s.state NOT IN ('SUPERSEDED','RETURNED') AND r.owner<>{Owner}
+              AND (CAST({onlyGrants} AS uuid[]) IS NULL OR s.grant_id=ANY(CAST({onlyGrants} AS uuid[])))
+            ORDER BY "Root"
+            """).ToArrayAsync(ct);
+        if (origins.Length==0) return null;
+        var originals=new Dictionary<PrNativeRef,PrPlanIntakeCommand>();
+        foreach (var row in origins)
         {
-            ValidateRegistry(await Registry(access, grant, request.SourceAllocationRef, ct), request);
-            return new(request.Estimate,null);
+            if (row.Body==null) return new(originals,"SOURCE_UNREGISTERED");
+            var request=PlanRequest(JsonSerializer.Deserialize<JsonElement>(row.Body));
+            if (request.SourceAllocationRef!=ReadRef(row.Source) || request.SourceAllocationRootKey!=row.RootKey ||
+                request.AllocationGeneration!=row.Generation || !originals.TryAdd(request.SourceAllocationRef,request))
+                return new(originals,"SOURCE_VERSION_CHANGED");
+            try { ValidateRegistry(await Registry(access,grant,request.SourceAllocationRef,ct),request); }
+            catch (OrderPriceCorrectionException e) when (e.Message=="OWNER_PROTOCOL_NOT_READY") { return new(originals,"SOURCE_UNREGISTERED"); }
+            catch (OrderPriceCorrectionException e) when (e.Message=="OWNER_CONTEXT_CHANGED") { return new(originals,"SOURCE_VERSION_CHANGED"); }
         }
-        catch (OrderPriceCorrectionException e) when (e.Message == "OWNER_PROTOCOL_NOT_READY") { return new(request.Estimate,"SOURCE_UNREGISTERED"); }
-        catch (OrderPriceCorrectionException e) when (e.Message == "OWNER_CONTEXT_CHANGED") { return new(request.Estimate,"SOURCE_VERSION_CHANGED"); }
+        return new(originals,null);
     }
 
     private static string Qty(decimal value) => value.ToString("F8", CultureInfo.InvariantCulture);
 
     private static object ReadinessLine(CurrentLine row, JsonElement frozen, CurrentLeaf[] leaves,
-        ILookup<Guid, PoExecution> executions, Grant grant, SourceReview review, string revision, bool revising)
+        ILookup<Guid, PoExecution> executions, Grant grant, SourceReview review, string revision, bool revising,
+        List<string>? approvedWarnings=null)
     {
         using var doc = JsonDocument.Parse(row.Body);
         var line = Parse<PrDraftLine>(doc.RootElement);
@@ -129,14 +147,27 @@ public sealed partial class PurchaseRequestSourceOwner
         else
         {
             var manual = leaves.All(l => l.RootOwner == Owner);
-            if (manual && CheckManualSource(grant, byGrant, shares, review) is { } manualIssue)
+            var manualLeaves=leaves.Where(l=>l.RootOwner==Owner).ToDictionary(l=>l.Grant);
+            var manualShares=shares.Where(x=>x.GetProperty("rootOwner").GetString()==Owner).ToArray();
+            var plans=leaves.Where(l=>l.RootOwner!=Owner).ToArray();
+            if (plans.Any(l=>review.Plan==null || !review.Plan.Requests.TryGetValue(ReadRef(l.Source)!,out var request)
+                || request.SourceAuthorizationRef!=ReadRef(l.Authorization) || request.TechnicalBasis!=line.TechnicalBasis ||
+                shares.Single(s=>s.GetProperty("grantRef").GetProperty("id").GetGuid()==l.Grant)
+                    .GetProperty("sourceBusinessVersion").GetString()!=request.PlannedOrderBusinessVersion))
+                blockers.Add("SOURCE_VERSION_CHANGED");
+            if (manualLeaves.Count!=0 && CheckManualSource(grant, manualLeaves, manualShares, review) is { } manualIssue)
                 blockers.Add(manualIssue);
             else if (!revising && SelectionIssue(line,manual,review) is { } issue)
             {
-                blockers.Add(issue);
-                // 兼容原只读合同：仅剩过期登记且没有任何可用替代项。
-                if (manual && issue=="ESTIMATE_STALE" && !review.Current.Any(o=>o.Disclosed && o.Availability=="AVAILABLE"))
-                    blockers.Add("SOURCE_UNREGISTERED");
+                // 批准后的估价和建议仅供参考。新稿、驳回重送与批准应用仍核现行选项。
+                if (approvedWarnings!=null && issue is "ESTIMATE_STALE" or "SUPPLIER_STALE")
+                    approvedWarnings.Add(issue);
+                else
+                {
+                    blockers.Add(issue);
+                    if (manual && issue=="ESTIMATE_STALE" && !review.Current.Any(o=>o.Disclosed && o.Availability=="AVAILABLE"))
+                        blockers.Add("SOURCE_UNREGISTERED");
+                }
             }
             if (leaves.Any(s => s.State == "UNKNOWN")) blockers.Add("SHARE_UNKNOWN");
             if (leaves.Any(s => s.State == "BLOCKED")) blockers.Add("SHARE_BLOCKED");
@@ -212,7 +243,8 @@ public sealed partial class PurchaseRequestSourceOwner
     {
         // 计划原估价由计划登记证明。经人工选项替换的估价与建议必须仍在本版同一有效选项中。
         if (!manual && review.Plan is { } plan && line.SuggestedSupplierRef==null
-            && JsonElement.DeepEquals(plan.Estimate,line.Estimate)) return null;
+            && plan.Requests.Values.Any(p=>p.ItemKey==line.ItemKey && p.UomCode==line.UomCode &&
+                p.TechnicalBasis==line.TechnicalBasis && JsonElement.DeepEquals(p.Estimate,line.Estimate))) return null;
         var candidates = review.Current.Where(o=>o.Disclosed && MatchesBasis(o,line)).ToArray();
         var available = candidates.Where(o=>o.Availability=="AVAILABLE").ToArray();
         if (available.Length==0 && !candidates.Any(o=>o.Availability=="STALE")) return "SOURCE_POLICY_MISMATCH";

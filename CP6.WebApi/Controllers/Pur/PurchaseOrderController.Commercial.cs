@@ -119,7 +119,7 @@ public partial class PurchaseOrderController
     private static JsonResult Failure(int status, string code) => new(new
     {
         code,
-        message = status switch
+        message = code=="PR_SHARE_SUPERSEDED" ? "申请已拆分或合并，请改用新申请" : status switch
         {
             400 => "请核对订单字段和原命令键。",
             401 => "请重新验证身份。",

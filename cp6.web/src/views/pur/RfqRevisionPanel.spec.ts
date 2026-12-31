@@ -132,6 +132,12 @@ it.each(['编辑字段','取消编辑','新建询价','刷新列表','切换对�
   if(action==='折叠面板') await button(p,'toggle').trigger('click')
   await flushPromises();expect(rfqPending.value).toHaveLength(0)
 })
+it('已拆合份额不能在新询价中继续使用',async()=>{
+  const p=panel();await show(p);await draft(p)
+  api.send.mockRejectedValue({response:{status:422,data:{code:'PR_SHARE_SUPERSEDED'}}})
+  await p.get('form').trigger('submit');await flushPromises()
+  expect(p.text()).toContain('申请已拆分或合并，请改用新申请')
+})
 it('已记录的业务拒绝显示原决定，写入前拒绝显示业务原因，换身份清除待核命令',async()=>{
   const p=panel();await show(p);await draft(p)
   api.send.mockRejectedValue({response:{status:422,data:{code:'RFQ_SOURCE_INVALID'}}})

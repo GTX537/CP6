@@ -77,7 +77,8 @@ public sealed partial class RfqRevisionOwner
                 Require(mapped.Provider == "PR_OBSERVATION" && link.Responsibility.SourceType == "PR", "RFQ_SOURCE_INVALID");
                 Require(link.LinkId == null || old?.SourceLinks.Any(s => s.LinkId == link.LinkId) == true, "RFQ_SOURCE_INVALID");
                 var source = RfqSourceObservation.Read(mapped.Body);
-                var actual = await pr.RfqLeaf(db.Database.CurrentTransaction!.GetDbTransaction(), source.PrId, source.GrantId, source.PrRevision, false, null, ct);
+                var actual = await pr.RfqLeaf(db.Database.CurrentTransaction!.GetDbTransaction(), source.PrId, source.GrantId,
+                    source.PrRevision, false, null, ct, newReference: old?.SourceLinks.Contains(link) != true);
                 a.Pin(actual.Expires);
                 Require(source.Responsibility == link.Responsibility && link.SourceBusinessVersion == source.PrRevision.ToString(CultureInfo.InvariantCulture)
                     && actual.Legal == site.Legal && actual.Site == site.Site && actual.Item == l.ItemKey && actual.Share.UomCode == link.UomCode
