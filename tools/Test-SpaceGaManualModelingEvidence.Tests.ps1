@@ -1,13 +1,11 @@
 param([string]$ExportValidManifestPath)
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'SpaceGaHistoricalTestFixture.ps1')
 $validator = Join-Path $PSScriptRoot 'Test-SpaceGaManualModelingEvidence.ps1'
 $repo = Split-Path -Parent $PSScriptRoot
+$testedCommit = Get-SpaceGaTestCommit $repo
 $hostExecutable = (Get-Process -Id $PID).Path
-$tempDirectory = Join-Path $PSScriptRoot (
-    'test-fixtures\space-ga-manual-modeling\.tmp-' +
-    [Guid]::NewGuid().ToString('N'))
-[void](New-Item -ItemType Directory -Path $tempDirectory -Force)
 $passed = 0
 
 function Get-TestGitBlobSha256([string]$BlobOid) {
@@ -38,8 +36,7 @@ function Get-TestGitBlobSha256([string]$BlobOid) {
     }
 }
 
-function New-ValidManualModelingManifest {
-    $head = (& git -C $repo rev-parse HEAD).Trim()
+function Get-ManualModelingTestSources {
     $sourcePaths = @(
         'CP6.Space.IntegrationTests/SpaceVersionCloneSqlServerTests.cs',
         'CP6.Space.IntegrationTests/SpaceDesignSceneSqlServerTests.cs',
@@ -49,14 +46,14 @@ function New-ValidManualModelingManifest {
         'cp6.web/src/modules/space-design/layout/layoutCreate.spec.ts',
         'cp6.web/src/modules/space-design/coding/DesignLocationCodingPanel.spec.ts',
         'cp6.web/src/modules/space-design/templates/DesignWarehouseTemplatePanel.spec.ts')
-    $sources = @($sourcePaths | ForEach-Object {
-        $oid = (& git -C $repo rev-parse "$head`:$($_)").Trim()
-        [pscustomobject]@{
-            path = $_
-            sha256 = Get-TestGitBlobSha256 $oid
-            gitBlobOid = $oid
-        }
-    })
+    foreach ($source in (Get-SpaceGaTestSources $repo $testedCommit $sourcePaths)) {
+        $source | Add-Member -NotePropertyName sha256 -NotePropertyValue (
+            Get-TestGitBlobSha256 $source.gitBlobOid) -PassThru
+    }
+}
+
+$testedSources = @(Get-ManualModelingTestSources)
+function New-ValidManualModelingManifest {
     $executedAt = [DateTimeOffset]::UtcNow.AddMinutes(-10)
     return [pscustomobject]@{
         schemaVersion = 1
@@ -66,7 +63,7 @@ function New-ValidManualModelingManifest {
         conclusion = 'Pass'
         ownerName = 'Zhang Wei'
         executedAtUtc = $executedAt.ToString('yyyy-MM-ddTHH:mm:ssZ')
-        applicationCommitSha = $head
+        applicationCommitSha = $testedCommit
         environment = [pscustomobject]@{
             mode = 'ControlledSelfReview'
             databaseEngine = 'SQLServer'
@@ -130,7 +127,7 @@ function New-ValidManualModelingManifest {
                 locations = 8
             }
         }
-        sources = $sources
+        sources = @($testedSources | ForEach-Object { $_.PSObject.Copy() })
         selfReview = [pscustomobject]@{
             acceptedBy = 'Zhang Wei'
             acceptedAtUtc = $executedAt.AddMinutes(5).ToString(
@@ -146,7 +143,6 @@ if (![string]::IsNullOrWhiteSpace($ExportValidManifestPath)) {
     [void](New-Item -ItemType Directory -Path (Split-Path -Parent $exportPath) -Force)
     New-ValidManualModelingManifest | ConvertTo-Json -Depth 100 |
         Set-Content -LiteralPath $exportPath -Encoding UTF8
-    [System.IO.Directory]::Delete($tempDirectory, $true)
     exit 0
 }
 
@@ -199,6 +195,9 @@ function Invoke-ManualModelingCase {
     $global:LASTEXITCODE = 0
 }
 
+$tempDirectory = Join-Path $PSScriptRoot (
+    'test-fixtures/.tmp-manual-modeling-' + [Guid]::NewGuid().ToString('N'))
+[void](New-Item -ItemType Directory -Path $tempDirectory)
 try {
     $valid = New-ManualModelingTestManifest 'valid' { param($manifest) }
     Invoke-ManualModelingCase -Name 'valid manual-modeling evidence' `
@@ -265,6 +264,36 @@ try {
     Invoke-ManualModelingCase -Name 'source content is attested' -ManifestPath $source `
         -ShouldPass $false -ExpectedError 'SPACE_GA_MANUAL_MODELING_SOURCE_SHA_MISMATCH'
 
+    $missing = New-ManualModelingTestManifest 'missing-source' {
+        # 该祖先早于版本克隆测试的引入，提交有效但源码不存在。
+        param($manifest); $manifest.applicationCommitSha = '448ab7a3835cff4c26f3396d085a8fca410389b1'
+    }
+    Invoke-ManualModelingCase -Name '历史提交缺少源码' -ManifestPath $missing `
+        -ShouldPass $false -ExpectedError 'SPACE_GA_MANUAL_MODELING_SOURCE_MISSING'
+
+    $incomplete = New-ManualModelingTestManifest 'incomplete-sources' {
+        param($manifest); $manifest.sources = @($manifest.sources[0..6])
+    }
+    Invoke-ManualModelingCase -Name '缺少一份前端源码' -ManifestPath $incomplete `
+        -ShouldPass $false -ExpectedError 'SPACE_GA_MANUAL_MODELING_SOURCE_SET_INVALID'
+
+    $wrongBlob = New-ManualModelingTestManifest 'wrong-blob' {
+        param($manifest); $manifest.sources[0].gitBlobOid = $manifest.sources[1].gitBlobOid
+    }
+    Invoke-ManualModelingCase -Name '路径与源码对象不匹配' -ManifestPath $wrongBlob `
+        -ShouldPass $false -ExpectedError 'SPACE_GA_MANUAL_MODELING_SOURCE_BLOB_MISMATCH'
+
+    $wrongClass = New-ManualModelingTestManifest 'wrong-class' {
+        param($manifest); $manifest.sqlServer.testClasses[0] = 'CP6.Space.IntegrationTests.SpaceVersionClonePostgreSqlTests'
+    }
+    Invoke-ManualModelingCase -Name '历史合同拒绝替换测试类型' -ManifestPath $wrongClass `
+        -ShouldPass $false -ExpectedError 'SPACE_GA_MANUAL_MODELING_SQL_CLASSES_INVALID'
+
+    $uppercase = New-ManualModelingTestManifest 'uppercase-digest' {
+        param($manifest); $manifest.sources[0].sha256 = $manifest.sources[0].sha256.ToUpperInvariant()
+    }
+    Invoke-ManualModelingCase -Name '摘要按十六进制值比较' -ManifestPath $uppercase -ShouldPass $true
+
     $review = New-ManualModelingTestManifest 'review' {
         param($manifest); $manifest.selfReview.acceptedAtUtc = '2020-01-01T00:00:00Z'
     }
@@ -280,10 +309,5 @@ try {
 finally {
     if (Test-Path -LiteralPath $tempDirectory) {
         [System.IO.Directory]::Delete($tempDirectory, $true)
-    }
-    $parent = Split-Path -Parent $tempDirectory
-    if ((Test-Path -LiteralPath $parent -PathType Container) -and
-        @(Get-ChildItem -LiteralPath $parent -Force).Count -eq 0) {
-        [System.IO.Directory]::Delete($parent)
     }
 }

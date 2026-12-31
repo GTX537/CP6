@@ -1,31 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$repo = Split-Path -Parent $PSScriptRoot
-$validator = Join-Path $PSScriptRoot 'Test-SpaceGaEvidence.ps1'
-$baseManifestPath = Join-Path $repo (
-    'docs\space\acceptance\v1.3-ga\ga-evidence-index.json')
-$candidateReference = (
-    'docs/space/acceptance/v1.3-ga/' +
-    'authorized-golden-cad-candidates-v1.0.0.json')
-$candidatePath = Join-Path $repo $candidateReference
-$candidateSha256 = (Get-FileHash -LiteralPath $candidatePath `
-    -Algorithm SHA256).Hash.ToLowerInvariant()
-$fixtureReference = 'tools/test-fixtures/space-ga-evidence/attestation-fixture.txt'
-$fixturePath = Join-Path $repo $fixtureReference
-$fixtureSha256 = (Get-FileHash -LiteralPath $fixturePath -Algorithm SHA256).Hash.ToLowerInvariant()
-$goldenCadTestSuite = Join-Path $PSScriptRoot (
-    'Test-SpaceGaGoldenCadEvidence.Tests.ps1')
-$kickoffTestSuite = Join-Path $PSScriptRoot (
-    'Test-SpaceGaKickoffEvidence.Tests.ps1')
-$releaseRehearsalTestSuite = Join-Path $PSScriptRoot (
-    'Test-SpaceGaReleaseRehearsalEvidence.Tests.ps1')
-$baselineGovernanceTestSuite = Join-Path $PSScriptRoot (
-    'Test-SpaceGaBaselineGovernanceEvidence.Tests.ps1')
-$manualModelingTestSuite = Join-Path $PSScriptRoot (
-    'Test-SpaceGaManualModelingEvidence.Tests.ps1')
-$cadStartTestSuite = Join-Path $PSScriptRoot (
-    'Test-SpaceGaCadStartEvidence.Tests.ps1')
-$threePathTestSuite = Join-Path $PSScriptRoot (
-    'Test-SpaceGaThreePathEvidence.Tests.ps1')
+. (Join-Path $PSScriptRoot 'SpaceGaHistoricalTestFixture.ps1')
 $hostExecutable = (Get-Process -Id $PID).Path
 $tempDirectory = Join-Path (
     [System.IO.Path]::GetTempPath()) (
@@ -365,6 +339,37 @@ function Invoke-ValidatorCase {
 }
 
 try {
+    # 在收录原索引的历史场景中验证所有正反例，现行证据仍由工作流独立检查。
+    $commit = Get-SpaceGaTestCommit (Split-Path -Parent $PSScriptRoot)
+    $repo = New-SpaceGaHistoricalTestFixture -Parent $tempDirectory -Commit $commit
+    $fixtureTools = Join-Path $repo 'tools'
+    $validator = Join-Path $fixtureTools 'Test-SpaceGaEvidence.ps1'
+    $baseManifestPath = Join-Path $repo (
+        'docs\space\acceptance\v1.3-ga\ga-evidence-index.json')
+    $candidateReference = (
+        'docs/space/acceptance/v1.3-ga/' +
+        'authorized-golden-cad-candidates-v1.0.0.json')
+    $candidatePath = Join-Path $repo $candidateReference
+    $candidateSha256 = (Get-FileHash -LiteralPath $candidatePath `
+        -Algorithm SHA256).Hash.ToLowerInvariant()
+    $fixtureReference = 'tools/test-fixtures/space-ga-evidence/attestation-fixture.txt'
+    $fixturePath = Join-Path $repo $fixtureReference
+    $fixtureSha256 = (Get-FileHash -LiteralPath $fixturePath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $goldenCadTestSuite = Join-Path $fixtureTools (
+        'Test-SpaceGaGoldenCadEvidence.Tests.ps1')
+    $kickoffTestSuite = Join-Path $fixtureTools (
+        'Test-SpaceGaKickoffEvidence.Tests.ps1')
+    $releaseRehearsalTestSuite = Join-Path $fixtureTools (
+        'Test-SpaceGaReleaseRehearsalEvidence.Tests.ps1')
+    $baselineGovernanceTestSuite = Join-Path $fixtureTools (
+        'Test-SpaceGaBaselineGovernanceEvidence.Tests.ps1')
+    $manualModelingTestSuite = Join-Path $fixtureTools (
+        'Test-SpaceGaManualModelingEvidence.Tests.ps1')
+    $cadStartTestSuite = Join-Path $fixtureTools (
+        'Test-SpaceGaCadStartEvidence.Tests.ps1')
+    $threePathTestSuite = Join-Path $fixtureTools (
+        'Test-SpaceGaThreePathEvidence.Tests.ps1')
+
     $baselineAcceptanceReference = (
         'docs/space/acceptance/v1.3-ga/.tmp-' +
         [Guid]::NewGuid().ToString('N') + '/baseline-governance-evidence.json')
@@ -488,38 +493,9 @@ try {
     }
     $rehearsalAcceptance = Get-Content -LiteralPath $rehearsalAcceptancePath -Raw |
         ConvertFrom-Json
-    $rehearsalAcceptance.applicationCommitSha =
-        (& git -C $repo rev-parse HEAD | Out-String).Trim()
-    $cadAcceptance = Get-Content -LiteralPath (Join-Path $repo (
-        'docs/space/acceptance/v1.3-ga/' +
-        'cad-start-formal-evidence-v1.0.0.json')) -Raw | ConvertFrom-Json
-    $threePathAcceptanceBaseline = Get-Content -LiteralPath (Join-Path $repo (
-        'docs/space/acceptance/v1.3-ga/' +
-        'three-path-formal-evidence-v1.0.0.json')) -Raw | ConvertFrom-Json
-    $rehearsalAcceptance.sourceSetSha256 = $cadAcceptance.sourceSetSha256
-    $rehearsalAcceptance.goldenDatasetSha256 =
-        $cadAcceptance.goldenDatasetSha256
-    $rehearsalAcceptance.workerEnvironmentSha256 =
-        $threePathAcceptanceBaseline.workerEnvironmentSha256
-    $rehearsalSourcePaths = @(
-        'CP6.Space.Infrastructure/SpacePublishOrchestrator.cs',
-        'CP6.Space.Infrastructure/SpacePublishOrchestrator.Execution.cs',
-        'CP6.Space.Infrastructure/Cp6SpaceWmsAdapter.cs',
-        'CP6.WebApi/Middleware/SpaceExecutionContextMiddleware.cs',
-        'CP6.Space.IntegrationTests/SpacePublishOrchestratorSqlServerTests.cs',
-        'CP6.Space.IntegrationTests/Cp6SpaceWmsAdapterSqlServerTests.cs',
-        'CP6.Space.IntegrationTests/SpaceDesignSceneSqlServerTests.cs',
-        'CP6.Space.IntegrationTests/SpaceReleaseRehearsalRecoverySqlServerTests.cs',
-        'CP6.Tests/Space/SpaceReleaseRehearsalHttpSecurityTests.cs',
-        'tools/Invoke-SpaceGaReleaseRehearsal.ps1')
-    $rehearsalAcceptance | Add-Member -NotePropertyName sources `
-        -NotePropertyValue @($rehearsalSourcePaths | ForEach-Object {
-            [pscustomobject]@{
-                path = $_
-                gitBlobOid = (& git -C $repo rev-parse "HEAD`:$($_)" |
-                    Out-String).Trim()
-            }
-        }) -Force
+    if ($rehearsalAcceptance.applicationCommitSha -cne $commit) {
+        throw '演练样本与历史自测场景的提交不一致。'
+    }
     foreach ($evidence in @(
         $rehearsalAcceptance.evidence.execution,
         $rehearsalAcceptance.evidence.publishWms,
@@ -1624,37 +1600,5 @@ try {
 finally {
     if (Test-Path -LiteralPath $tempDirectory) {
         [System.IO.Directory]::Delete($tempDirectory, $true)
-    }
-    if ($null -ne $rehearsalAcceptanceDirectory -and
-        (Test-Path -LiteralPath $rehearsalAcceptanceDirectory)) {
-        [System.IO.Directory]::Delete($rehearsalAcceptanceDirectory, $true)
-    }
-    if ($null -ne $goldenAcceptanceDirectory -and
-        (Test-Path -LiteralPath $goldenAcceptanceDirectory)) {
-        [System.IO.Directory]::Delete($goldenAcceptanceDirectory, $true)
-    }
-    if ($null -ne $kickoffAcceptanceDirectory -and
-        (Test-Path -LiteralPath $kickoffAcceptanceDirectory)) {
-        [System.IO.Directory]::Delete($kickoffAcceptanceDirectory, $true)
-    }
-    if ($null -ne $threePathAcceptanceDirectory -and
-        (Test-Path -LiteralPath $threePathAcceptanceDirectory)) {
-        [System.IO.Directory]::Delete($threePathAcceptanceDirectory, $true)
-    }
-    if ($null -ne $baselineAcceptanceDirectory -and
-        (Test-Path -LiteralPath $baselineAcceptanceDirectory)) {
-        [System.IO.Directory]::Delete($baselineAcceptanceDirectory, $true)
-    }
-    if ($null -ne $manualModelingAcceptanceDirectory -and
-        (Test-Path -LiteralPath $manualModelingAcceptanceDirectory)) {
-        [System.IO.Directory]::Delete(
-            $manualModelingAcceptanceDirectory,
-            $true)
-    }
-    if ($null -ne $cadStartAcceptanceDirectory -and
-        (Test-Path -LiteralPath $cadStartAcceptanceDirectory)) {
-        [System.IO.Directory]::Delete(
-            $cadStartAcceptanceDirectory,
-            $true)
     }
 }

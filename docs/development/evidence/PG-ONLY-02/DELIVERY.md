@@ -964,3 +964,33 @@ DEV-2 按本机专项派工单第 59–92 行执行。开工头 `020948a83f46606
 |SpaceSqlServerTests|`Published_version_cannot_be_mutated_through_the_context`（631）|已发布版本不可经上下文修改|space-base|
 |SpaceSqlServerTests|`Common_elements_and_attributes_persist_with_tenant_isolation`（670）|通用元素及属性按租户隔离|space-base|
 |SpaceSqlServerTests|`Rack_levels_persist_independent_specifications_with_tenant_isolation`（814）|货架层规格独立持久化且按租户隔离|space-base|
+
+## PG-ONLY-02D R1 空间 GA 自测取源
+
+本轮只修复旧源码改名后自测无法生成样本的问题。开工提交 `408db9f04e97acfc49c4523a3d5024f06f574e74`，本地 `origin/main` 为 `10614f81620b4bdb058496cd5c1eeb359e7d93f7`。证据根为 `D:/CP6-test-artifacts/PG-ONLY-02/d-r1-20261231T122045Z/`。下文脚本均在 `tools/`，行号按本次候选。
+
+### 故障和取源约束
+
+- `red-paths.log` 逐个核实版本克隆、设计场景、发布编排、WMS 适配器四个旧测试路径。主线能取到四个对象，候选四次返回 128，四个 PostgreSQL 新名均存在。未改候选的手工自测在取版本克隆对象时退出 1，总自测在导出手工样本时退出 1，见 `red-manual.log`、`red-total.log`。原导出在失败前创建空目录，现场保留。新导出无需临时目录。
+- `source-audit.log` 核实了改名前祖先 `0217889dd9578603237e06f876db25759b7ae414` 的 8 份手工、10 份演练源码，但该版本已有 Viewer 和演练源码漂移。总自测选用首次收录完整 WP8 索引的祖先 `b21655c4323e75a7c55e02609fa3d7ca15996a70`。该版本与现行索引为同一 Git 对象，13 份 Viewer 和 10 份演练源码均匹配原件。逐文件路径、类名、blob 和原始字节 SHA-256 见同一日志。只模拟历史 SQL Server 合同。
+- `SpaceGaHistoricalTestFixture.ps1` 第 2–29 行验证祖先、文件类型、精确路径与测试类。第 32–90 行在本次自测临时目录中创建独立裸 Git 视图，只借读本机对象，固定场景 HEAD。从同一版本导出验收输入，校验器及样本生成脚本使用本次受测文件。不改真实工作区 Git 目标、索引或环境，不检出额外工作树，不登记仓库。总自测的相对引用、导出和回收均位于其独占目录。
+- `Test-SpaceGaManualModelingEvidence.Tests.ps1` 第 7–55、66、130 行按提交与路径定位 blob，直接对同一对象的字节计算摘要，各例复制条目后再变更。`Test-SpaceGaReleaseRehearsalEvidence.Tests.ps1` 第 86–121 行从指定版本取 CAD、三路径基线和十份源码。演练合同的逐文件标识仍为路径及 Git blob，未给正式格式加字段。
+- `Test-SpaceGaEvidence.Tests.ps1` 第 341–371、421–430、486–510 行在历史场景内调用导出并核对提交。第 618–637、1509–1512 行保留原索引、WP1、WP8 正例。总自测仍调用正式校验器，未启用夹具豁免。演练自测第 185–188 行保留正式模式拒绝合成证据，第 252–286 行的四个新增用例全部关闭夹具豁免。使用 `b619ddb90c4e08e9704744c35fb278b273718166` 与其父提交，十份中仅 `SpacePublishOrchestratorSqlServerTests.cs` 改变，必须同时出现 `SPACE_GA_REHEARSAL_SOURCE_HEAD_DRIFT` 和该路径。
+
+### 验收对照
+
+每步均经本机重任务锁串行执行。日志首末行记录命令、开工头、时刻及退出码，`inputs.txt` 对照实际脚本内容，`case-map.txt` 逐行列出正反例。反例要求子进程非零退出并命中原指定错误，套件通过时退出 0。
+
+|范围|正例|反例|结果与原件|
+|---|---:|---:|---|
+|手工建模|2|15|17 项通过，退出 0。原 12 项保留，新增大写摘要、历史缺源、缺件、错对象、错类型。见 `manual.log` 和脚本第 203–301 行。|
+|发布演练证据|2|13|15 项通过，退出 0。原 11 项保留，新增十份一致、错对象、缺件、测试代码漂移。见 `rehearsal.log`。|
+|总自测|9|44|53 项通过，退出 0。原断言全部保留，见 `total.log`。|
+|样本生成边界|—|—|两份手工测试的命名空间、同一索引对象与两份清单在候选上缺源即拒绝，见 `fixture-probe.log`。|
+|现行正式证据|—|—|退出 1，未通过。见 `red-current.log`、`current.log` 和 `source-audit.log`。|
+
+### 现行证据与原 AC 出口
+
+`.github/workflows/space-ga-evidence.yml` 第 4–5、15–30、44–46 行仅手动触发，检出完整历史，先验现行证据。按本地 `origin/main` 逐对象对照正式清单，已有 1 份 Viewer 和 7 份演练源码内容变化。候选为同一 Viewer 文件变化，演练 4 份变化、3 份旧路径缺失。开工与修订后，两次实际检查均按原合同拒绝这 8 处漂移。主线只做对象对照，未在主线执行脚本。正式验证器、历史材料、审批、工作流均未改，历史夹具通过不能解除当前拒绝。
+
+三套自测合计 13 个正例、72 个反例。沿用前文 173 项业务结果，不重复计数。第 919–966 行所列 27 项仍未计入，P46 恢复 1 项及正式发布脚本迁移交 03A，P47 公共选择 4 项、P48 生成器 8 项和原主类 14 项、P49 公共门维持原出口。专项无单独的任务定义依赖边。未触碰 02E1，未构建、起库、接触真实服务或执行签发、备份、恢复、发布。离线脚本无 HTTP 宿主入口、业务身份、授权、审计或数据库锁变化。现行原件的重新验收及远端采用交主总控另行安排。
