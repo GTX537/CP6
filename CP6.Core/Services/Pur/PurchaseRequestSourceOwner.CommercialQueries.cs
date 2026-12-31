@@ -55,8 +55,8 @@ public sealed partial class PurchaseRequestSourceOwner
                 if (r.Issue==null) a.RequireUntil(r.Until);
                 candidates.Add(Candidate(r,false));
             }
-            catch (OrderPriceCorrectionException e) when (e.Status==404)
-            { /* 无权读取某一组原件，不向其他候选泄露该组。 */ }
+            catch (OrderPriceCorrectionException e) when (BadCandidate(e))
+            { CountSkippedChoice(); }
         }
         var hash=Fingerprint(new { source.Authorization,source.LedgerDigest,query=query with { Cursor=null },candidates });
         var protector=protection.CreateProtector("CP6.Pr.CommercialPage.v1");

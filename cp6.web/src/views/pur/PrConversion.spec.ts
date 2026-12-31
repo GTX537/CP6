@@ -161,7 +161,39 @@ it('预览未回包卸载，同身份只查回，其他身份看不到，页面�
   window.dispatchEvent(new Event(AUTH_EVENT))
   await flushPromises()
   expect(next.text()).not.toContain(detail.supplierKey)
-  expect(saved()).toBe(key)
+  expect(saved()).toBeUndefined()
+})
+it('丁二 同身份续期和等值刷新保留选择，换人作废并提示',async()=>{
+  const p=open()
+  await choose(p)
+  window.dispatchEvent(new Event(AUTH_EVENT))
+  await p.setProps({lines:structuredClone(props.lines)})
+  expect(p.find('[data-test="conversion-preview"]').exists()).toBe(true)
+  newEpoch()
+  await flushPromises()
+  expect(p.find('[data-test="conversion-preview"]').exists()).toBe(false)
+  expect(p.text()).toContain('已清除')
+})
+it.each([['SOURCE_POLICY_MISMATCH','采购负责人'],['SOURCE_UNREGISTERED','来源负责人'],
+  ['SOURCE_VERSION_CHANGED','计划负责人'],['SOURCE_VERIFICATION_RESTRICTED','申请人'],
+  ['FIELD_INVALID','数量'],['COMMERCIAL_ORIGINAL_UNAVAILABLE','商业依据负责人']])('丁二 来源拒绝 %s 给出办理方向',async(code,reason)=>{
+  const p=open()
+  http.post.mockRejectedValueOnce({response:{status:422,data:{code}}})
+  await click(p,'commercial-search')
+  expect(p.text()).toContain(reason)
+})
+it('丁二 未明后读权已失，可再次核实后放弃无效果的预览',async()=>{
+  const p=open()
+  await choose(p)
+  http.post.mockRejectedValueOnce(new Error('断线'))
+  await click(p,'conversion-preview')
+  const denied={response:{status:404,data:{code:'NOT_FOUND'}}}
+  http.post.mockRejectedValueOnce(denied).mockRejectedValueOnce(denied)
+  await click(p,'conversion-check')
+  expect(saved()).toBeDefined()
+  await click(p,'conversion-end')
+  expect(saved()).toBeUndefined()
+  expect(writes()).toHaveLength(1)
 })
 it('两侧同缺与单侧缺失均拒绝，逐个移除服务端返回的必需叶子',async()=>{
   function paths(value:unknown,prefix:string[]=[]):string[][]{
@@ -278,18 +310,18 @@ it('页面锁、存储和查回分别失败时，不发送新稿，不清未明�
   expect(p.find('[data-test="conversion-end"]').exists()).toBe(true)
   expect(writes()).toHaveLength(1)
 })
-it('预览回包与当前身份不符时不采用，错误回包也不清原稿',async()=>{
+it('换身份清掉旧存档，迟到的预览回包不再采用',async()=>{
   const p=open()
   await choose(p)
   let finish!:(v:ConversionPreview)=>void
   http.post.mockImplementationOnce(()=>new Promise(r=>{finish=r}))
   await click(p,'conversion-preview')
-  const key=saved()
+  expect(saved()).toBeDefined()
   const result=await response(writes()[0]![1])
   newEpoch()
   window.dispatchEvent(new Event(AUTH_EVENT))
   finish(result)
   await flushPromises()
-  expect(saved()).toBe(key)
+  expect(saved()).toBeUndefined()
   expect(p.find('[data-test="conversion-result"]').exists()).toBe(false)
 })

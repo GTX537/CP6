@@ -36,7 +36,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
         // 只写采购单来源登记的隔离签发原件。申请、审批、查价、分组和定价全部走产品代码。
         internal async Task<JsonElement> Issue(int line=0,string payment="30天",string kind="PRICE_VERSION",
-            string? missing=null,int generation=1,Guid? id=null,int days=20,int? deliveryOffset=null)
+            string? missing=null,int generation=1,Guid? id=null,int days=20,int? deliveryOffset=null,
+            string freight="SUPPLIER",bool malformed=false)
         {
             var resolution=id??Guid.NewGuid();
             var search=Search(line);
@@ -53,7 +54,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var rounding=new RfqRounding(4,"HALF_EVEN",new("FIN","ROUND","2"));
             var terms=new RfqTerms("ALL_UNITS","PER_ALLOCATION","CNY","EA","EA","1.000000",
                 [new("1","0.000000",null,"12.30450000")],null,null,new("INCLUDED","T1",new("FIN","TAX","3")),[],
-                new(null,null,new DateOnly(2026,12,14).AddDays(deliveryOffset??line),null,"SPECIFIED_DATE",new DateOnly(2026,12,1),null,"SUPPLIER"),
+                new(null,null,new DateOnly(2026,12,14).AddDays(deliveryOffset??line),null,"SPECIFIED_DATE",new DateOnly(2026,12,1),null,freight),
                 new("END_AT",from,until,null,null),null,new(kind,basis.Id,basis.Version));
             var offer=Element(new { basisRef=basis,group,buyerKey=H.User,orderKind="STANDARD",itemKey=tech.ItemKey,
                 technicalBasis=tech,terms,toQuoteUom=ratio,toThresholdUom=ratio,rounding,currencyRef=new PrNativeRef("FIN","CNY","3"),
@@ -84,6 +85,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 quantity=search.GetProperty("quantity"),uomCode="EA",subject=H.User,validFrom=from,validUntil=until,
                 group.SupplierKey,buyerKey=H.User,orderKind="STANDARD",
                 selectionAuthorityRef=new PrNativeRef("Main Procurement Policy",Approval.Data.Policy.ToString("D"),"v1") });
+            if(malformed)
+            {
+                var invalid=JsonNode.Parse(Text(body))!.AsObject();
+                invalid["proofs"]="非清单";
+                body=Element(invalid);
+            }
             await Register(selection,body,generation);
             return Element(new { commercialResolutionId=resolution,selectionRef=selection });
         }
@@ -114,6 +121,39 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         RevisionValue(await x.Receive(raw));
         Assert.Equal("APPLIED",(await x.Apply(raw)).GetProperty("application").GetString());
         return new(h,x,await x.Owner.Revision(x.Pr,"1",default));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP07_02f_dates_stay_on_lines_but_freight_still_splits()
+    {
+        await using var h=await Seed();
+        var c=await ConversionReady(h);
+        var first=await c.Issue();
+        var same=RevisionValue(await c.Api.ConversionPreview(c.Pr,c.Intent(first,await c.Issue(1)),default));
+        Assert.Equal(2,Assert.Single(same.GetProperty("groups").EnumerateArray()).GetProperty("allocations").GetArrayLength());
+        var bytes=await h.Db.Database.SqlQuery<byte[]>($"""
+            SELECT evidence_bytes AS "Value" FROM cp6_main_owner_v1.pr_conversion_previews WHERE tenant_id={h.Tenant}
+            """).SingleAsync();
+        var payload=JsonSerializer.Deserialize<JsonElement>(JsonSerializer.Deserialize<JsonElement>(bytes)
+            .GetProperty("groups")[0].GetProperty("targetCommercialPayloadCanonicalBytesBase64").GetBytesFromBase64());
+        Assert.Equal(2,payload.GetProperty("lines").EnumerateArray().Select(l=>
+            l.GetProperty("supplierDelivery").GetProperty("promisedDate").GetString()).Distinct().Count());
+        var different=RevisionValue(await c.Api.ConversionPreview(c.Pr,c.Intent(first,await c.Issue(1,freight:"BUYER")),default));
+        Assert.Equal(2,different.GetProperty("groups").GetArrayLength());
+        await c.Clean();
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP07_02f_bad_selection_does_not_hide_good_sibling()
+    {
+        await using var h=await Seed();
+        var c=await ConversionReady(h);
+        await c.Issue(malformed:true);
+        var good=await c.Issue();
+        var page=RevisionValue(await c.Api.CommercialSearch(c.Pr,c.Search(),default));
+        Assert.Equal(good.GetProperty("commercialResolutionId").GetGuid(),
+            Assert.Single(page.GetProperty("items").EnumerateArray()).GetProperty("commercialResolutionId").GetGuid());
+        await c.Clean();
     }
 
     [CurrentPermissionPostgresFact]

@@ -23,6 +23,7 @@ export const FIN_RATE_RECOVERY_PREFIX = 'cp6-fin-rate-command:'
 export const PR_CHANGE_RECOVERY_PREFIX = 'cp6.pr.change.v1/'
 export const PR_APPROVAL_RECOVERY_PREFIX = 'cp6.pr.approval.v1/'
 export const PR_MOVEMENT_RECOVERY_PREFIX = 'cp6.pr.movement.v1/'
+export const PR_CONVERSION_RECOVERY_PREFIX = 'cp6.pr.conversion.v1/'
 export const FIN_PERIOD_RECOVERY_KEY = 'cp6-fin-period-command-v1'
 const profileKeys = ['cp6_authed', 'cp6_mustChangePwd', 'cp6_isPlatformAdmin', 'userName', 'nickName', 'menus']
 
@@ -168,7 +169,8 @@ export function newEpoch(): string {
   // 退出后旧登录周期不能续办，清除该身份在各申请下暂存的原文。
   if (localStorage.getItem(AUTH_EPOCH)) {
     const stamp = identityStamp() + '/'
-    const previous = [PR_CHANGE_RECOVERY_PREFIX + stamp, PR_APPROVAL_RECOVERY_PREFIX + stamp, PR_MOVEMENT_RECOVERY_PREFIX + stamp]
+    const previous = [PR_CHANGE_RECOVERY_PREFIX + stamp, PR_APPROVAL_RECOVERY_PREFIX + stamp,
+      PR_MOVEMENT_RECOVERY_PREFIX + stamp, PR_CONVERSION_RECOVERY_PREFIX + stamp]
     for (const key of Object.keys(localStorage)) {
       if (previous.some(prefix => key.startsWith(prefix))) localStorage.removeItem(key)
     }

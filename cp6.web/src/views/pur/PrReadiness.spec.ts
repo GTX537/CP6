@@ -6,7 +6,7 @@ import { createI18n } from 'vue-i18n'
 import { reactive } from 'vue'
 import ElementPlus from 'element-plus'
 import { usePermissionStore } from '@/stores/permission'
-import { AUTH_EVENT } from '@/auth/identity'
+import { AUTH_EVENT, newEpoch } from '@/auth/identity'
 import PrView from './PrView.vue'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), list: vi.fn(), oldDetail: vi.fn() }))
@@ -55,6 +55,17 @@ beforeEach(() => {
 })
 
 describe('登记采购申请只读核对', () => {
+  it('丁二 取消中的单据不提示已批准可用，续期不卸载当前申请', async () => {
+    api.get.mockResolvedValue({...sample(),approval:'APPLIED',documentState:'CANCEL_PENDING'})
+    const {page}=open()
+    await flushPromises()
+    expect(page.text()).toContain('撤销中')
+    expect(page.text()).not.toContain('当前版本已批准')
+    const n=api.get.mock.calls.length
+    window.dispatchEvent(new Event(AUTH_EVENT))
+    await flushPromises()
+    expect(api.get.mock.calls).toHaveLength(n)
+  })
   it('丁一 旧转单权限不能选价，批准后须同时具备准备和商业读取权限', async () => {
     // 每次重装权限会先清空旧读数再重读，三次都核同一份批准稿。
     api.get.mockResolvedValue({ ...sample(), documentState:'APPROVED', approval:'APPLIED', rowVersion:'AAAAAAAAAAI=' })
@@ -184,7 +195,7 @@ describe('登记采购申请只读核对', () => {
     await flushPromises()
     expect(page.text()).toContain('轴承')
     api.get.mockImplementationOnce(() => new Promise(() => {}))
-    window.dispatchEvent(new Event(AUTH_EVENT))
+    newEpoch()
     await flushPromises()
     expect(page.text()).not.toContain('轴承')
   })

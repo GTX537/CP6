@@ -19,7 +19,8 @@
       </p>
       <p v-if="report.documentState==='SUPERSEDED_BY_MERGE'" class="notice">{{ t('已合并，请从来源账打开新申请。') }}</p>
       <div v-else class="notice" role="status">
-        <strong>{{ t(report.approval==='APPLIED' ? '当前版本已批准，请核对可用份额和商业依据。' : report.canSubmit ? '可校验送审' : '尚不能送审') }}</strong>
+        <strong>{{ t(report.documentState==='CANCEL_PENDING' ? '撤销中，请核对取消待办。' :
+          report.documentState==='APPROVED' && report.approval==='APPLIED' ? '当前版本已批准，请核对可用份额和商业依据。' : report.canSubmit ? '可校验送审' : '尚不能送审') }}</strong>
         <ul><li v-for="code in report.blockers.filter(x=>report?.approval!=='APPLIED' || !['DOCUMENT_NOT_DRAFT','APPROVAL_NOT_READY'].includes(x))"
           :key="code">{{ reason(code) }}</li></ul>
         <p v-for="code in report.warnings" :key="code">{{ warning(code) }}</p>
@@ -227,10 +228,12 @@ async function load() {
     if (current()) loading.value = false
   }
 }
-function changed() { clear(); void load() }
-watch([() => props.prId, readable], changed, { immediate: true, flush: 'sync' })
+let loadedStamp = ''
+function changed() { loadedStamp = identityStamp(); clear(); void load() }
+function loginChanged() { if (loadedStamp !== identityStamp() || !readable.value) changed() }
+watch([() => props.prId, readable, () => perm.has('pur-pr:source.read')], changed, { immediate: true })
 onMounted(() => {
-  window.addEventListener(AUTH_EVENT, changed)
+  window.addEventListener(AUTH_EVENT, loginChanged)
   window.addEventListener('cp6-workspace-authority-changed', changed)
 })
 onDeactivated(() => { active = false; clear() })
@@ -238,7 +241,7 @@ onActivated(() => { if (!active) { active = true; changed() } })
 onBeforeUnmount(() => {
   active = false
   clear()
-  window.removeEventListener(AUTH_EVENT, changed)
+  window.removeEventListener(AUTH_EVENT, loginChanged)
   window.removeEventListener('cp6-workspace-authority-changed', changed)
 })
 </script>

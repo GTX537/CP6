@@ -16,9 +16,8 @@ public sealed partial class PurchaseRequestSourceOwner
         if (result.Issue!=null) return "blocked/"+row.Input.GrantRef.Id;
         var offer=result.Offer!;
         return Fingerprint(new { s.LegalEntityKey,offer.Group,offer.SupplierRef,offer.BuyerKey,offer.OrderKind,
-            offer.CurrencyRef,offer.Terms.Tax,offer.Rounding,offer.Terms.Delivery,offer.TechnicalBasis.Purpose,
-            offer.TechnicalBasis.Result,offer.Terms.BillingMode,offer.Terms.QuantityBasis,
-            required=row.Source.Line.GetProperty("requiredDate"),constraint=row.Source.Line.GetProperty("requiredDateConstraint") });
+            offer.CurrencyRef,offer.Terms.Tax,offer.Rounding,delivery=offer.Terms.Delivery with { PromisedDate=null },
+            offer.TechnicalBasis.Purpose,offer.TechnicalBasis.Result,offer.Terms.BillingMode,offer.Terms.QuantityBasis });
     }
 
     private static object TargetLine(ResolvedAllocation row)

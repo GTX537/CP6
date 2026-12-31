@@ -47,6 +47,9 @@
       </div>
       <div v-if="shown">
         <p>{{ t('预览有效至') }} {{ shown.expiresAt }} · {{ t('确认后需重新送审') }}</p>
+        <p v-if="draft?.lines.some(l=>l.targets.some(t=>t.allocations.some(a=>!a.quantity.endsWith('00'))))" role="status">
+          {{ t('拆合后有份额超过采购单的六位小数精度，不能直接转单。请调整数量或联系计量负责人。') }}
+        </p>
         <div v-for="h in shown.headProjections" :key="h.targetHeadKey">
           <strong>{{ h.resultPrNo ?? t('新申请，确认时分配编号') }}</strong>
           <p v-for="l in h.projectedLines" :key="l.lineNo">{{ l.lineNo }} · {{ l.itemKey }} · {{ l.quantity }} {{ l.uomCode }} · {{ l.requiredDate }}</p>

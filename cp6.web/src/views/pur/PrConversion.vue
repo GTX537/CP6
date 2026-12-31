@@ -72,7 +72,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { usePermissionStore } from '@/stores/permission'
-import { AUTH_EVENT, identityStamp } from '@/auth/identity'
+import { AUTH_EVENT, identityStamp, PR_CONVERSION_RECOVERY_PREFIX as prefix } from '@/auth/identity'
+import { messages as movementReasons } from './prMovementReasons'
 import { prConversion as api, type Candidate, type CandidatePage, type CommercialDetail, type GrantInput,
   type ConversionPreview, type PreviewInput, type Check } from '@/api/pur/prConversion'
 import { same, uuid } from './prRevision'
@@ -111,7 +112,7 @@ const splitReasons=computed(()=>{
   compare(groups.map(x=>uuid(x.buyerKey)),'买方不同')
   compare(groups.map(x=>x.orderKind),'订单类别不同')
   compare(terms.map(x=>x.currencyCode),'币种不同')
-  compare(terms.map(x=>x.deliverySummary),'付款或交付条件不同')
+  compare(terms.map(x=>x.deliverySummary.replace(/^\d{4}-\d{2}-\d{2} · /,'')),'付款或交付条件不同')
   return reasons.length?reasons:['各组的定价、税、交付或技术条件不兼容，请核对各行商业依据。']
 })
 watch(shown,(preview,_,cleanup)=>{
@@ -124,6 +125,10 @@ watch(shown,(preview,_,cleanup)=>{
 },{flush:'sync'})
 const kindName={PRICE_VERSION:'正式价格',RFQ_QUOTE:'询价报价',AUTHORIZED_EXCEPTION:'授权例外'}
 const messages:Record<string,string>={
+  ...movementReasons,
+  SOURCE_UNREGISTERED:'来源未登记或登记已失效，请联系来源负责人核实。',
+  SOURCE_VERSION_CHANGED:'来源版本已变更，请联系计划负责人核对原始分配。',
+  COMMERCIAL_ORIGINAL_UNAVAILABLE:'商业原件缺失或格式异常，请联系商业依据负责人补齐原件。',
   COMMERCIAL_BASIS_UNRESOLVED:'请采购员补齐有效报价或价格版本，并请财务核对币种、税和舍入政策后重新选用。',
   DELIVERY_UNPROVEN:'请采购员核对交付日期和硬交期要求。',TECHNICAL_BASIS_UNRESOLVED:'请技术负责人补齐当前用途和版本依据。',
   QUANTITY_NOT_EXACT:'数量不能精确换算，请联系计量负责人。',CURSOR_EXPIRED:'候选已变化，请从第一页重新搜索。',
@@ -149,7 +154,8 @@ function grant():GrantInput{
   return {prLineId,grantRef,quantity,uomCode}
 }
 let generation=0
-const prefix='cp6.pr.conversion.v1/'
+let activeStamp=''
+const unreadable=ref(false)
 const key=(stamp:string)=>prefix+stamp+'/'+uuid(props.prId)
 function read(stamp:string){
   try{
@@ -167,10 +173,12 @@ function switchLine(){clearSearch();amount.value=current.value?.quantity??'';key
 function remove(id:string){chosen.value=chosen.value.filter(x=>uuid(x.grant.grantRef.id)!==uuid(id));shown.value=undefined}
 function editAmount(){clearSearch();remove(selected.value)}
 function reset(){
+  const hadSelection=chosen.value.length>0 || !!shown.value
   chosen.value=[];selected.value=options.value[0]?.grantRef.id??'';switchLine()
-  retry.value=false;canEnd.value=false;pending.value=undefined
+  retry.value=false;canEnd.value=false;pending.value=undefined;unreadable.value=false
+  if(hadSelection) notice.value='身份、权限或申请已变化，已清除原选择，请重新核对。'
   if(!allowed.value) return
-  try {pending.value=read(identityStamp())} catch {notice.value=unavailable;return}
+  try {activeStamp=identityStamp();pending.value=read(activeStamp)} catch {notice.value=unavailable;return}
   if(pending.value) void recover()
 }
 type Live=()=>boolean
@@ -188,7 +196,7 @@ async function run(work:(live:Live,stamp:string,pr:string)=>Promise<void>){
     const status=err.response?.status
     if(status===403 || status===404){chosen.value=[];page.value=undefined;detail.value=undefined;shown.value=undefined}
     notice.value=err.message==='STORAGE'?unavailable:messages[err.response?.data?.code??'']??
-      (pending.value?unknown:'查询失败，请核对权限和网络后再试。')
+      (pending.value?unknown:status?'无法核实申请或商业依据，请联系采购负责人核对。':'查询中断，请检查网络后重试。')
   }finally{if(n===generation) busy.value=false}
 }
 function search(next:boolean){
@@ -292,16 +300,29 @@ function outcome(answer:Check){
   if(answer.state==='REJECTED') return 'REJECTED'
   if(answer.state==='RECORDED' && ['PREVIEW_EXPIRED','PREVIEW_ALREADY_CONSUMED','PREVIEW_MISMATCH','VERSION_CHANGED',
     'PR_APPROVAL_REQUIRED','WHOLE_GRANT_REQUIRED','SOURCE_VERSION_CONFLICT','INTENT_PAYLOAD_CONFLICT',
-    'COMMERCIAL_SELECTION_MISMATCH'].includes(answer.code)) return 'STALE'
+    'COMMERCIAL_SELECTION_MISMATCH','SOURCE_POLICY_MISMATCH','SOURCE_UNREGISTERED','SOURCE_VERSION_CHANGED',
+    'SOURCE_VERIFICATION_RESTRICTED','FIELD_INVALID','COMMERCIAL_BASIS_UNRESOLVED'].includes(answer.code)) return 'STALE'
   return ''
+}
+function denied(e:unknown){
+  const status=(e as {response?:{status?:number}})?.response?.status
+  return status===403 || status===404
 }
 function recover(){
   const p=pending.value
   if(!p) return
-  retry.value=false;canEnd.value=false
+  retry.value=false;canEnd.value=false;unreadable.value=false
   void run(async(live,stamp,pr)=>{
     if(p.stamp!==stamp || !same(read(stamp),p)){reset();return}
-    const answer=await api.check(pr,p.body)
+    let answer:Check
+    try {answer=await api.check(pr,p.body)}
+    catch(e){
+      if(!live() || !denied(e)) throw e
+      chosen.value=[];detail.value=undefined;page.value=undefined;shown.value=undefined
+      unreadable.value=true;canEnd.value=true
+      notice.value='原预览不可读，无法判断是否登记。预览不会占用或建单，可再次核对后结束本机旧稿。'
+      return
+    }
     if(!live()) return
     const state=outcome(answer)
     if(state==='FOUND'){
@@ -320,7 +341,13 @@ function end(){
   if(!p || !canEnd.value) return
   void run(async(live,stamp,pr)=>lock(stamp,live,async()=>{
     if(!same(read(stamp),p)){reset();return}
-    const answer=await api.check(pr,p.body)
+    let answer:Check
+    try {answer=await api.check(pr,p.body)}
+    catch(e){
+      if(!live() || !unreadable.value || !denied(e)) throw e
+      clearSaved(p);clearSearch();notice.value='仅结束本机预览，未变更服务端原件。'
+      return
+    }
     if(!live()) return
     const state=outcome(answer)
     if(state==='FOUND'){
@@ -330,10 +357,14 @@ function end(){
     }else notice.value=mismatch
   }))
 }
-function storage(e:StorageEvent){if(!e.key || e.key.startsWith(prefix)) reset()}
-watch([()=>props.prId,()=>props.revision,()=>props.rowVersion,()=>props.site,()=>props.approved,options,allowed],reset,{immediate:true,flush:'sync'})
-onMounted(()=>{window.addEventListener(AUTH_EVENT,reset);window.addEventListener('storage',storage)})
-onBeforeUnmount(()=>{generation++;window.removeEventListener(AUTH_EVENT,reset);window.removeEventListener('storage',storage)})
+function loginChanged(){
+  try {if(activeStamp!==identityStamp() || !allowed.value) reset()} catch {reset()}
+}
+function storage(e:StorageEvent){if(!e.key || e.key===key(activeStamp)) reset();else loginChanged()}
+watch([()=>uuid(props.prId),()=>props.revision,()=>props.rowVersion,()=>props.site,()=>props.approved,
+  ()=>JSON.stringify(options.value),allowed],reset,{immediate:true})
+onMounted(()=>{window.addEventListener(AUTH_EVENT,loginChanged);window.addEventListener('storage',storage)})
+onBeforeUnmount(()=>{generation++;window.removeEventListener(AUTH_EVENT,loginChanged);window.removeEventListener('storage',storage)})
 </script>
 
 <style scoped>

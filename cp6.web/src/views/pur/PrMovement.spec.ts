@@ -127,13 +127,14 @@ it('回执按值核对标识，缺失相同字段、空值或另一目标均不�
     expect(matchMovement(p,answer)).toBe(false)
   }
 })
-it('拆分按钮读完整修订，按每个有效份额预览，改数量立即作废旧预览',async()=>{
+it.each([['2.00000000','1.00000000',false],['1.99999999','1.00000001',true]] as const)(
+  '拆分按钮读完整修订，按每个有效份额预览，提示六位精度并在改量后作废 %s',async(retained,moved,warn)=>{
   const p=page()
   await flushPromises()
   await p.get('[data-test="split"]').trigger('click')
   await vi.waitFor(()=>expect(p.findAll('[data-test="retained"]')).toHaveLength(2))
-  for(const input of p.findAll('[data-test="retained"]')) await input.setValue('2')
-  for(const input of p.findAll('[data-test="new"]')) await input.setValue('1')
+  for(const input of p.findAll('[data-test="retained"]')) await input.setValue(retained)
+  for(const input of p.findAll('[data-test="new"]')) await input.setValue(moved)
   await p.get('[data-test="move-reason"]').setValue('分两次交付')
   api.post.mockImplementationOnce(async (_:string,i:import('./prMovement').Intent)=>{
     const b={free:'3.00000000',protected:'0.00000000',executed:'0.00000000',unknown:'0.00000000',returned:'0.00000000',blocked:'0.00000000'}
@@ -143,13 +144,14 @@ it('拆分按钮读完整修订，按每个有效份额预览，改数量立即�
       conservation:v.lines.map(l=>({...l.sourceShares[0],authorized:l.quantity,balanced:true,before:b,after:b})),
       headProjections:i.targetHeads.map((t,n)=>({targetHeadKey:t.targetHeadKey,resultPrId:n?null:v.prId,resultPrNo:n?null:v.prNo,
         projectedHeader:{legalEntityKey,siteKey,requesterRef,departmentRef,requestDate,remarks},newRevisionProjection:null,
-        projectedLines:v.lines.map(l=>({...l,quantity:n?'1.00000000':'2.00000000',sourceShares:l.sourceShares.map(s=>({...s,
-          quantity:n?'1.00000000':'2.00000000',canonicalQuantity:n?'1.00000000':'2.00000000'}))}))}))}
+        projectedLines:v.lines.map(l=>({...l,quantity:n?moved:retained,sourceShares:l.sourceShares.map(s=>({...s,
+          quantity:n?moved:retained,canonicalQuantity:n?moved:retained}))}))}))}
   })
   await p.get('[data-test="move-preview"]').trigger('click')
   await vi.waitFor(()=>expect(p.find('[data-test="move-confirm"]').exists()).toBe(true))
   expect(api.post).toHaveBeenCalledTimes(1)
   expect(api.post.mock.calls[0]![1].lines).toHaveLength(2)
+  expect(p.text().includes('六位小数')).toBe(warn)
   await p.get('[data-test="retained"]').setValue('1.25')
   expect(p.find('[data-test="move-confirm"]').exists()).toBe(false)
 })

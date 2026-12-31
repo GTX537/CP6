@@ -13,7 +13,7 @@ export const messages:Record<string,string>={
   DOCUMENT_NOT_MOVABLE:'当前状态不能取消，请刷新申请，先结束在途审批或核对原取消待办。',
   PREVIEW_EXPIRED:'预览已到期，请重新预览。',PREVIEW_ALREADY_CONSUMED:'预览已经使用，请刷新并核对原申请。',
   PREVIEW_MISMATCH:'预览依据有变化，请重新预览。',APPROVAL_AUTHORITY_CHANGED:'审批依据已变化，请刷新后重新预览。',
-  DATE_UNKNOWN:'交期约束未知，请核实要求日期后修订申请。',
+  DATE_UNKNOWN:'交期约束未知，请联系计划负责人核实要求日期。',
   TECHNICAL_BASIS_BLOCKED:'技术依据已阻断，请联系技术负责人解除阻断。',
   TECHNICAL_BASIS_MISSING:'缺少物料技术依据，请联系技术负责人补齐。',
   SOURCE_UNPROVEN:'份额证据不完整，请联系来源负责人。',SOURCE_RETURN_UNCONFIRMED:'请等待原来源负责人确认返还。',

@@ -56,13 +56,26 @@ public sealed partial class PurchaseRequestSourceOwner
         var result=new List<IssuedChoice>();
         foreach (var r in rows)
         {
-            var doc=ReadCommercial<SelectionDocument>(r.Body);
-            Need(MatchesDocument(a,f,r,doc),"NOT_FOUND",404);
-            a.RequireUntil(r.Until!.Value);
-            result.Add(new(doc,r.Body));
+            try
+            {
+                var doc=ReadCommercial<SelectionDocument>(r.Body);
+                Need(MatchesDocument(a,f,r,doc),"NOT_FOUND",404);
+                Key(doc.BasisRef.Id);
+                foreach(var proof in doc.Proofs) Key(proof.Id);
+                a.RequireUntil(r.Until!.Value);
+                result.Add(new(doc,r.Body));
+            }
+            catch(OrderPriceCorrectionException e) when(ids==null && BadCandidate(e))
+            { CountSkippedChoice(); }
         }
         return result.ToArray();
     }
+
+    private static readonly System.Diagnostics.Metrics.Counter<long> SkippedChoices=
+        new System.Diagnostics.Metrics.Meter("CP6.Pur.Pr").CreateCounter<long>("pr.commercial.skipped");
+    private static void CountSkippedChoice()=>SkippedChoices.Add(1);
+    private static bool BadCandidate(OrderPriceCorrectionException e) =>
+        e.Status==404 || e.Message is "COMMERCIAL_ORIGINAL_UNAVAILABLE" or "FIELD_INVALID";
 
     private bool MatchesDocument(Access a,Frame f,EvidenceRecord r,SelectionDocument doc) =>
         doc.TenantId==Tenant && doc.Subject==a.Actor.UserId && doc.EnvironmentId==a.Environment &&
