@@ -128,9 +128,8 @@ public sealed class ErpRequestHandler(IDbContextFactory<ErpIntegrationContext> f
                 if (command.BusinessPartner is not null)
                 {
                     if (scopedPartner) await RejectLegacyPartnerWriteAsync(db, command.AccountId, ct);
-                    var partnerQuery = db.Database.IsNpgsql()
-                        ? db.BusinessPartners.FromSqlInterpolated($"""SELECT * FROM public."T_WebBusinessPartner" WHERE "TenantId"={command.TenantId} AND "CrmAccountId"={command.AccountId} FOR UPDATE""")
-                        : db.BusinessPartners.FromSqlInterpolated($"SELECT * FROM dbo.T_WebBusinessPartner WITH (UPDLOCK,HOLDLOCK) WHERE TenantId={command.TenantId} AND CrmAccountId={command.AccountId}");
+                    var partnerQuery = db.BusinessPartners.FromSqlInterpolated(
+                        $"""SELECT * FROM public."T_WebBusinessPartner" WHERE "TenantId"={command.TenantId} AND "CrmAccountId"={command.AccountId} FOR UPDATE""");
                     var partner = await partnerQuery.SingleOrDefaultAsync(ct);
                     ErpQuotationOrderFactory.RequireBusinessPartner(partner, command.AccountId, allowPreRegistered: true);
                     var service = new BusinessPartnerService(db);
@@ -337,7 +336,7 @@ public sealed class ErpRequestHandler(IDbContextFactory<ErpIntegrationContext> f
         => ErpSqlLock.AcquireAsync(queue, "c03:message:" + ErpEventContracts.Hash(Encoding.UTF8.GetBytes(c.MessageId)), ct);
     private static void RequireSql(ErpIntegrationContext queue)
     {
-        if (!(queue.Database.IsSqlServer() || queue.Database.IsNpgsql()))
+        if (!queue.Database.IsNpgsql())
             throw new InvalidOperationException("C03_REQUIRES_REAL_SQL_SERVER");
     }
     private static Cp6InboxProcessingResult Invalid(string digest) => new(Cp6InboxDisposition.Invalid, "C03_EVENT_INVALID", digest);

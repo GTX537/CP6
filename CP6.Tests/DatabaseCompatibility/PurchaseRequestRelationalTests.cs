@@ -24,6 +24,7 @@ public sealed class PurchaseRequestRelationalTests(CoreBusinessRelationalFixture
     [CoreBusinessFact]
     public async Task Purchase_request_creation_persists_an_implicit_uuid_v4()
     {
+        Assert.Equal(DatabaseProvider.PostgreSql, fixture.Database.Provider);
         var tenant = Guid.NewGuid();
         string number;
         await using (var db = fixture.CreateContext(tenant))
@@ -130,9 +131,7 @@ public sealed class PurchaseRequestRelationalTests(CoreBusinessRelationalFixture
             {
                 originalToken = (await before.PurchaseRequests.AsNoTracking().SingleAsync(row => row.PrNo == scope.PrNo)).RowVersion!.ToArray();
                 originalHistory = await before.Wf_FlowHistories.CountAsync(row => row.InstanceId == submitted.Instance);
-                var ddl = fixture.Database.Provider == DatabaseProvider.PostgreSql
-                    ? $"ALTER TABLE \"Pur_PurchaseRequest\" ADD CONSTRAINT \"{constraint}\" CHECK (\"TenantId\" <> '{scope.Tenant:D}'::uuid OR \"PrNo\" <> '{scope.PrNo}' OR \"Status\" <> 2) NOT VALID"
-                    : $"ALTER TABLE [dbo].[Pur_PurchaseRequest] WITH NOCHECK ADD CONSTRAINT [{constraint}] CHECK ([TenantId] <> '{scope.Tenant:D}' OR [PrNo] <> '{scope.PrNo}' OR [Status] <> 2)";
+                var ddl = $"ALTER TABLE \"Pur_PurchaseRequest\" ADD CONSTRAINT \"{constraint}\" CHECK (\"TenantId\" <> '{scope.Tenant:D}'::uuid OR \"PrNo\" <> '{scope.PrNo}' OR \"Status\" <> 2) NOT VALID";
                 await before.Database.ExecuteSqlRawAsync(ddl);
                 installed = true;
             }
@@ -144,8 +143,7 @@ public sealed class PurchaseRequestRelationalTests(CoreBusinessRelationalFixture
                 Assert.Equal(DatabaseFailureKind.CheckConstraint, failure.Kind);
                 Assert.Equal(constraint, failure.ConstraintName);
                 Assert.False(failure.CanRetryTransaction);
-                if (fixture.Database.Provider == DatabaseProvider.PostgreSql) Assert.Equal("23514", failure.SqlState);
-                else Assert.Equal(547, failure.DatabaseErrorCode);
+                Assert.Equal("23514", failure.SqlState);
                 await transaction.RollbackAsync();
                 output.WriteLine($"Actual native callback failure: provider={fixture.Database.Provider}; constraint={constraint}; kind={failure.Kind}.");
             }
@@ -163,14 +161,12 @@ public sealed class PurchaseRequestRelationalTests(CoreBusinessRelationalFixture
             if (installed)
             {
                 await using var cleanup = fixture.CreateContext(scope.Tenant);
-                await cleanup.Database.ExecuteSqlRawAsync(fixture.Database.Provider == DatabaseProvider.PostgreSql
-                    ? $"ALTER TABLE \"Pur_PurchaseRequest\" DROP CONSTRAINT \"{constraint}\""
-                    : $"ALTER TABLE [dbo].[Pur_PurchaseRequest] DROP CONSTRAINT [{constraint}]");
+                var drop = $"ALTER TABLE \"Pur_PurchaseRequest\" DROP CONSTRAINT \"{constraint}\"";
+                await cleanup.Database.ExecuteSqlRawAsync(drop);
                 await using var native = new DatabaseConnectionFactory(fixture.Database).Create(fixture.ConnectionString);
                 await native.OpenAsync();
-                Assert.Equal(0, await native.QuerySingleAsync<int>(fixture.Database.Provider == DatabaseProvider.PostgreSql
-                    ? "SELECT COUNT(*)::int FROM pg_constraint WHERE conname=@constraint"
-                    : "SELECT COUNT(*) FROM sys.check_constraints WHERE name=@constraint", new { constraint }));
+                Assert.Equal(0, await native.QuerySingleAsync<int>(
+                    "SELECT COUNT(*)::int FROM pg_constraint WHERE conname=@constraint", new { constraint }));
             }
             await RemoveBindingAsync(scope);
         }
@@ -288,6 +284,7 @@ public sealed class PurchaseRequestRelationalTests(CoreBusinessRelationalFixture
 
     private async Task<Scope> SeedAsync()
     {
+        Assert.Equal(DatabaseProvider.PostgreSql, fixture.Database.Provider);
         var tenant = Guid.NewGuid();
         var scope = new Scope(tenant, Guid.NewGuid(), Guid.NewGuid(), "w4pr" + Guid.NewGuid().ToString("N")[..16],
             "buyer-" + Guid.NewGuid().ToString("N")[..8], "wp4-pr-" + Guid.NewGuid().ToString("N"), Guid.NewGuid());
@@ -338,8 +335,8 @@ public sealed class PurchaseRequestRelationalTests(CoreBusinessRelationalFixture
     }
 
     private static UserPermissionContext Permission(Scope scope) => new() { UserId = scope.Actor, UserName = scope.ActorName, DataScopes = { ["pur-pr"] = 5 } };
-    private async Task<int> SessionAsync(DbConnection connection, CancellationToken token) => await connection.QuerySingleAsync<int>(new CommandDefinition(
-        fixture.Database.Provider == DatabaseProvider.PostgreSql ? "SELECT pg_backend_pid()" : "SELECT @@SPID", cancellationToken: token));
+    private static async Task<int> SessionAsync(DbConnection connection, CancellationToken token) => await connection.QuerySingleAsync<int>(new CommandDefinition(
+        "SELECT pg_backend_pid()", cancellationToken: token));
 
     private async Task<bool> ObserveBlockingOrCompletionAsync(int blocker, int waiter, Task competing, CancellationToken token)
     {
@@ -347,12 +344,11 @@ public sealed class PurchaseRequestRelationalTests(CoreBusinessRelationalFixture
         await observer.OpenAsync(token);
         while (!competing.IsCompleted)
         {
-            var blocked = await observer.QuerySingleAsync<bool>(new CommandDefinition(fixture.Database.Provider == DatabaseProvider.PostgreSql
-                ? "SELECT @blocker = ANY(pg_blocking_pids(@waiter))"
-                : "SELECT CAST(CASE WHEN EXISTS(SELECT 1 FROM sys.dm_exec_requests WHERE session_id=@waiter AND blocking_session_id=@blocker) THEN 1 ELSE 0 END AS bit)",
+            var blocked = await observer.QuerySingleAsync<bool>(new CommandDefinition(
+                "SELECT @blocker = ANY(pg_blocking_pids(@waiter))",
                 new { blocker, waiter }, commandTimeout: 5, cancellationToken: token));
             if (blocked) return true;
-            await Task.Delay(20, token); // Poll a real session blocking relationship; elapsed time alone never proves the lock.
+            await Task.Delay(20, token); // 只认数据库报告的阻塞关系，不用经过时长推断持锁。
         }
         return false;
     }

@@ -40,7 +40,7 @@ public sealed class ErpInboxReplayService(IDbContextFactory<ErpIntegrationContex
         string actor, CancellationToken ct)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
-        if (!(db.Database.IsSqlServer() || db.Database.IsNpgsql()))
+        if (!db.Database.IsNpgsql())
             throw new InvalidOperationException("C03_REQUIRES_REAL_SQL_SERVER");
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         await using var business = await DatabaseSharedContext.CreateAsync<CP6Context>(db, DatabaseContextKind.Core,
