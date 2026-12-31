@@ -434,3 +434,533 @@ task-definitions.json 没有该清理专项的独立依赖边。按派工单划�
 |P18、P20 报价工厂、P21|等待 WP04-12c2 合入后由主总控另派。OrderService.cs:139、ErpQuotationOrderFactory.cs:23、46–59、DocNumber.cs:31、52–80 保持原状。仍须核普通、欠交、CRM 和正式报价多行建单、伙伴不可见、跨入口 ORD 唯一和外层回滚。本次 ERP 单据样本不抵扣这一组|约 2–4 小时|
 |旧脚本和 ERP 共用夹具|P06 的旧广筛迁移、其余调用 ErpScenario.RegisterPartnerAsync 的旧场景和旧配置选择器由后续脚本及 ERP 夹具批次复核。只实跑本段所列的四条 ERP 独立关系用例，未改 03A 共用入口|约 1–3 小时，按后续实际消费者重估|
 |PG-ONLY-R2 已知发布阻塞|PG-ONLY-01/DELIVERY.md 第 157–169 行的移动部分完成、补货、来源范围、功能开关审批四个业务效果仍未接通。另有 Bug163 的 LPN 创建与标签命令加入或保留调用方本地及环境事务四项，以及 LPN 失败保留本地回滚与环境中止两项。原断言和登记数全部保留，不能用拒绝替代成功。发布前须由相应 Owner 和 PG-ONLY-R2 解决|按业务路径裁定后另估，本批未解除发布阻塞|
+
+## PG-ONLY-02D 空间集成测试与受管 PostgreSQL
+
+DEV-2 按本机专项派工单第 59–92 行执行。开工头 `020948a83f46606a58a2ed507ba8dabf98aeea32` 含 02B 候选和已接合的 02A、02C。专项未在 task-definitions.json 单列。仅交本机测试候选，不代表独立复核、远端采用或演练放行。证据目录为 `D:/CP6-test-artifacts/PG-ONLY-02/d-20261231T065108Z/`。
+
+### 基线与核对办法
+
+- files.json、inventory.json 和 cases.json 冻结派工表 44 个文件、原行、类、分部、注解、集合、方法与参数。旧门标注为 34 个文件共 156 处。开工程序集实际发现 Space 195 条及 CP6.Tests 5 条，共 195 个方法、200 行。open.log、open-core.log 和 opening-discovery.json 逐条对应，无额外参数行。此数含暂留范围，不等于本批通过数。
+- 原结构检查 PostgreSqlOnlySourceTests.Migrated_runtime_sources_do_not_use_legacy_database 在开工版本纳入候选 34 件后失败，red-source.log 第 6–80 行共 75 处命中。随后按各段实际改动路径收紧检查，未给已迁出的文件添加例外。依赖原 SpaceSqlServerCollection.Name 的类仍共用同一个禁并行集合。仅未选空间业务库时跳过业务 Fact。显式选择须为 PostgreSql，不可与迁移库混用。原受管夹具核专用角色、回环、库名、归属和迁移历史，再应用 Core 与 Space。用例仅释放自己的上下文，不再逐例建删库。
+- 保留主类和分部、先前仅 PostgreSQL 的反例、模型或内存用例及独立迁移用例。只改现用登记的 Filter、CaseCommand、RequiredCaseNames、SourceDefinitions 和整组迁完后的 ProviderEligibility。已登记的名称一对一替换，ExpectedCases、历史 SourceEvidence 及无关项保持原值。checks 文件核验筛选、命令、所需名称集合和条数，discovery 文件核验实际发现。旧历史登记不以现用迁移冒充。
+- 逐项表中每个现方法以表头的现类名为准。除单列的 CP6.Tests 外，项目和命名空间均为 `CP6.Space.IntegrationTests`。分组名对应同名 .filter、.log 和 .trx，过滤条件是 `FullyQualifiedName=命名空间.现类.现方法` 的精确并集。p 后为派工表编号，s、c、m、p 分别表示受管空间业务库、Core 报表库、独立迁移库、无外部数据库。参数行按实际显示名逐行计数。每次只跑一组，每组最多四行。
+- 十项目 Release 使用 target.slnx、/m:2、已还原依赖，逐步经 heavy-guard，单独关闭编译服务。开工 red-build.log 为 341 个警告、0 错误。第一段 green1-build.log 中 CAD 解析并发的两处局部变量未接回受管连接，编译失败，未运行候选测试。更正后 correct1-build.log 为 266 个警告、0 错误。克隆末表约束的两处 EF1002 提示涉及测试内随机生成的 Guid 和固定前缀，不接外部标识。测试使用 --no-build、--jobs 1，底层 VSTest MaxCpuCount=1，按 TRX、退出码和实跑名核对。
+
+### 本轮验收结论
+
+34 个表内文件迁出旧实现，另新增业务 Fact、扩展作业授权夹具及共用结构检查，同步当前筛选。按原始显示名、参数、TRX 和返回码核对。final-results.json 留存每条最终采用的分组，initial2.json、initial3.json 保留修正前结果。源代码检查、故障对照、反例进程和复用证据均不叠加到下表。
+
+|范围|发现并实跑|最终通过|失败|跳过|其中隔离 PostgreSQL|
+|---|---:|---:|---:|---:|---:|
+|P29–35|77|77|0|0|69|
+|P36–41|40|40|0|0|37|
+|P42–46 普通用例|54|54|0|0|44|
+|P43 保留的旧恢复选择反例|2|2|0|0|0|
+|合计|173|173|0|0|150|
+
+最终仍发现 200 条，其中 141 条全名发生变化，参数值、分部归属和发现行数保持一致。其余 27 条本轮未执行，分组见剩余出口。现用清单 62 项中 9 项涉及迁名，共 148 行，135 行改名、13 行同名，逐名核实均在通过集合内。其余 53 项逐对象无差异，包括 wms-business 25、oidc-provider 27 和 identity-provider 28。它们未在本轮重跑。历史来源、原计数和离线证据未改。
+
+|登记项|原数与现数|名称变化|现归属|
+|---|---:|---:|---|
+|space-ai|13|13|受管空间库|
+|space-ai-caller-pg|1|1|仅 PostgreSQL 调用方未决改动|
+|space-capacity-file|13|10|受管空间库|
+|space-clone|23|23|主类和两个分部|
+|space-design-publish|41|41|设计、验证、发布和 WMS|
+|space-jobs-generation-retention|23|17|作业、生成和保留|
+|space-cad-assets-collaboration|25|25|CAD、资产和协作|
+|space-mapping|4|4|CAD 和 Excel 映射|
+|reports-core-space|5|1|独立受管 Core 报表库|
+
+第一至三段的 map、groups、checks、discovery、results 文件分别记录文件与方法映射、执行分组、登记对照、逐名发现和采用结果。checks3.json 对应上述最终清单，final-scope.json 记录变更字段及实际路径。各阶段的失败原件均保留。只对输入已变化或失败的用例补验。
+
+### 真实数据库、事务与授权
+
+- 第一段 ee62dbc79。空间 69 行、独立内存或模型 8 行，共 24 组 77 行。source1 通过。p30-s04.trx 第 20–21 行用三个物理会话核实阻塞、40001 传回、调用方 Added 未丢、重放及运行锁各读一次。p33-s01 和 p35-s01 的 TRX 第 13–14、22–23 行均记录两次真实 40001。楼层、CAD 的受控 40P01 在保存拦截器注入，保留取消、未知错误和耗尽断言，按事务标识确认整笔重试。两类证据分开。p32-s01 第 13 行为真实末表约束 23514。约束按本例租户、版本、随机名称隔离，在 finally 中撤销并反查，未留下业务迁移。
+- p33-s01 验证调用方持有事务时楼层操作被拒，原事务与保存点仍在，保存后回退即不可见，释放后能再写，第二个连接在外层提交前不可见，外层回滚后两次写入均不留存。p34-s01 在驱动确认提交的回调中主动关闭写入连接，再抛出指定的回包丢失异常。新上下文从库中读到唯一映射，同键同体返回首次版本并标为重放，版本和幂等记录各一行。这是实际 PostgreSQL 提交加受控故障，并非外部网络事故。
+- 第二段 02bbbcd3b。独立迁移 1 行、空间 36 行、独立模型及内存 3 行。green2-build.log 第 700–703 行为 343 个警告、0 错误。p38-m01.trx 第 21、24、27 行核未迁时 0/9、迁后与终检 9/0。首验 39 通过、1 失败。p38-s02.log 第 6 行及开工程序集 opening2-1.log 第 9 行都缺预期的真实 40001。直接指定开工 DLL 时 VSTest 忽略项目级参数，未调用编译。验证服务在 SpaceValidationInfrastructure.cs 第 147–170 行先读配置和快照、后开事务取锁。原夹具把第一笔挡在取配置阶段，第二笔可先完成。改由 ValidationSaveGate 在第一笔持锁并准备写运行时暂停，等第二笔建立 Serializable 快照再放行。correct2-build.log 第 60–63 行为 23 个警告、0 错误。p38-race.trx 第 13–14 行实见 40001，先写方新建，等待方复用，检查最终仅一个作业和一个运行。source2fix 通过。其他 39 条没有改动判据或运行输入，按原件复用，最终 40 行全部通过。
+- 02C 交接的 9 条先用开工程序集对照。base-validation 中两条分别预期 Blocked、Passed，实为 Queued。base-Preview 三条、base-Orchestrator 四条均被 Validating 版本拒绝预览。SpaceValidationJobProcessor 在 SpaceValidationInfrastructure.cs 第 576–600 行开始与完成时均需主库授权，SpaceArtifactWriteTransaction.cs 第 54–61 行拒绝缺失授权。p38-s01 在原领取内先做无授权反例，核 JobProcessorUnavailable、校验仍在排队、作业仍在运行，再接入同租户授权完成原断言。未将拒绝改成成功。
+- 权限入口为测试进程直接构造服务或处理器。无 HTTP、认证前恢复、浏览器会话、路由、IAM 管理或控制器强制审计变更。没有新增数据库角色、授权、函数或触发器。隔离库管理身份的结果不代表普通角色授权验收。WebApi 的 SpaceArtifactWriteAuthority 为内部类型，空间测试项目没有引用宿主，不扩程序集可见性或包。沿用 SpaceWorkerWriteAuthority 显式准备隔离租户，复用正式 DatabaseSharedContext、AuthenticationCompletionGateV1 及 PermissionAggregator 的 PostgreSqlPermissionReader 分支。校验及克隆仅核当前租户，生成还核原申请人、启用菜单、角色动作。实际读取 Sys_Tenants、Sys_Users、Sys_Roles、Sys_UserRoles、Sys_Menus、Sys_MenuActions、Sys_RoleActions 等，准备数据只写本轮隔离库。
+- 作业元数据按原事务先取得认证根，读租户，再按租户及作业号锁 Space_Job，常规使用 FOR SHARE，完成使用 FOR UPDATE。两者均需相应 UPDATE 权限。使用数据库时间复核领取、期限及提交条件。设计写有额外 cp6_space_gate_v1.heads 和 job_inputs 的版本、绑定、申请人及输入核对。版本校验先读配置与快照，进入可串行化事务取版本资源锁，再读版本、冻结状态及依赖，决定复用或共同保存作业和运行。事务内临时冲突最多按原界限重试，调用方未决事务不被接管。扫描租户暂停或期满保持隔离，租户恢复后按原领取继续。旧入口、已发布历史和禁用路径不被借作重试后备。
+
+### 选择和回收边界
+
+- negative-results.json 逐项关联同名 negative-*.trx。未选业务库的 negative-none 只发现一条并提示需指定受管库，跳过一条，不计入任何通过数。unsupported、missing、wrong-role、wrong-db、wrong-owner、mixed、nonempty 分别为不支持的提供程序、缺连接、WP6 错用途、WP5 错库、同前缀的错误实际归属、业务与迁移混选、迁移库有异物。七次各精确发现一条并失败，逐项核对拒绝原因。未把失败进程算作成功用例。有效选择见各业务组的 WP5 归属与 Core 403、Space 9 个迁移、待应用 0 记录。独立迁移库使用不同归属。只在本机隔离实例内构造数据，未连接真实库、旧库、DEV 或启动容器。
+
+### 第三段复验及权限
+
+第三段 51f0e71b9。green3-build.log 第 700–703 行为 343 个警告、0 错误。18 组先验 54 行，50 成功、4 失败。另跑原选择反例两行。仅集中修正受影响的三个测试文件。correct3-build.log 第 60–63 行为 23 个警告、0 错误，编译服务在同一步退出。本段三组补验共五行，含与超时用例共用重试分支的篡改拒绝原例。其余 49 行用初验的单条成功记录，不把失败组整体记绿。source3fix 复验通过。
+
+|入口及原件|原因、补验和边界|
+|---|---|
+|p43-s01 第 6、23 行，opening3-1 第 9 行，p43-gate|开工版与候选均在入队提交时报 23514、SPACE_WRITE_GATE_UNAVAILABLE。旧夹具随机生成版本号。按 SpaceFrozenWriteGateV1 迁移第 62–69、110–139 行准备真实版本和编辑来源，核 job_inputs 恰为导入和场景作业，文件扫描保持排队，原 18 个步骤和两次领取断言保留。步骤执行器仍为记录型测试实现。p43-s01.trx 第 13 行另见真实 23505 及作业尝试号约束。|
+|p44-s01 第 8、16 行，p44-alone 第 8 行，p44-lease|补齐验证授权后，原超时装饰器在重试时仍走无租约的公开写入路径。单独复跑重现。第一次继续注入超时，第二次重新构造编排器并使用正式 Cp6SpaceWmsAdapter，由 SpacePublishOrchestrator.Execution.cs 第 704–708 行传递重新领取的租约。两次尝试后激活目标版本并核审计和指标。另一例对已篡改批次仍在应用前拒绝，发布指针和库位保持原状。|
+|p44-s01 其余两条及 p44-s02|校验、发布、历史重发执行器和其内层克隆使用同一隔离租户，载入实际租户状态。成功激活、部分执行转对账、历史重发新建尝试且不改原历史、三条预览断言通过。部分结果和首次超时为受控适配器行为。02C 交接的九条均已逐条复验。|
+|p45-s01 第 7、23 行，opening3-2 和 opening3-3 第 9 行，p45-lease|开工版与候选直接调用 ApplyBatchAsync 写新批次均被 SPACE_WMS_PUBLISH_LEASE_REQUIRED 拒绝。通过 SpaceJobCoordinator、EfSpaceJobQueue、EfSpaceJobLeaseStore 真正入队、领取和结束。直测用强类型委托反射绑定编排器使用的内部 ApplyPublishBatchAsync，不扩大产品可见性。无租约、对象错配及领取代次错配均拒绝，库位和操作表无写入。有效租约验证实际应用、公开入口重放、部分成功、唯一约束和库存货主筛选。该直测只准备发布作业及批次，完整发布尝试由 P44 覆盖。|
+|P45 Core 及 P46 资产|Core 5 条用独立 WP5 报表库和每例独立租户，保留行版本、两个空码、非空唯一、两阶段换码与楼层筛选。控制塔外部查询和采纳目录各保留原桩或模拟器。资产与货架继续按指定约束名和 23514 核验跨租户归属。|
+
+发布写入依次核隔离与已提交重放、进入可串行化事务、取得认证根、共享 Core 与 Space 事务。SpacePublishEffectAuthority.cs 第 51–90 行按租户、作业、发布对象及领取代次锁 Space_Job，读 Sys_Tenants，以库时核租约。Cp6SpaceWmsAdapter.cs 第 243–324 行在写 WmsBins 和 SpaceWmsOperations 后、提交前重核。错误对象、无效代次、撤销或过期没有独立提交。新增的是测试装配，对生产角色没有新授权。无租约的新写入仍由第 257–258 行拒绝。
+
+### 第一段 容量、原子应用、文件、克隆和 CAD
+
+#### P29　SpaceAiCapacityPersistenceTests（类名不变）
+
+原文件 CP6.Space.IntegrationTests/SpaceAiCapacityPersistenceTests.cs。文件名不变。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`Ef_model_and_registration_freeze_capacity_boundaries`（22）|容量模型与服务注册边界一致|同名|独立精确筛选|p29-p01，1 通过|
+|`Three_concurrent_slots_succeed_and_fourth_is_rejected`（76）|并发三槽成功，第四槽拒绝|同名|space-capacity-file|p29-s01，1 通过|
+|`Budget_is_atomic_idempotent_and_usage_charges_once`（184）|预算原子扣减，同键只计费一次|同名|space-capacity-file|p29-s01，1 通过|
+|`Expired_unsent_budget_releases_but_monthly_charge_remains`（303）|释放未发送的过期预算，保留月累计|同名|space-capacity-file|p29-s01，1 通过|
+
+#### P29　SpaceAiRetentionTests（类名不变）
+
+原文件 CP6.Space.IntegrationTests/SpaceAiRetentionTests.cs。文件名不变。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`Cleanup_purges_payloads_but_preserves_audit_identity`（20）|清理载荷，保留审计标识|同名|独立精确筛选|p29-p01，1 通过|
+|`Cleanup_skips_retention_holds_and_published_history`（83）|保留已发布历史和持有中的数据，两组参数独立验证|同名|独立精确筛选|p29-p01，2 通过|
+|`SqlServer_migration_and_cleanup_are_retry_safe`（136）|受管迁移后重复清理，第二次各计数为零|`PostgreSql_migration_and_cleanup_are_retry_safe`|space-jobs-generation-retention|p29-s01，1 通过|
+|`SqlServer_tenant_lock_rejects_concurrent_cleanup`（179）|同租户事务锁竞争，第二个清理请求报忙|`PostgreSql_tenant_lock_rejects_concurrent_cleanup`|space-jobs-generation-retention|p29-s02，1 通过|
+
+#### P30　SpaceAiAtomicApplySqlServerTests → SpaceAiAtomicApplyPostgreSqlTests
+
+原文件 CP6.Space.IntegrationTests/SpaceAiAtomicApplySqlServerTests.cs。现用 CP6.Space.IntegrationTests/SpaceAiAtomicApplyPostgreSqlTests.cs。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`Commit_without_write_authority_keeps_the_draft_and_job_unchanged`（22）|缺写入授权时草稿和作业不变|同名|独立精确筛选|p30-s01，1 通过|
+|`Apply_is_idempotent_and_commits_one_atomic_revision`（57）|同键原子应用仅推进一次修订|同名|space-ai|p30-s01，1 通过|
+|`Draft_change_marks_run_stale_without_apply_writes`（123）|草稿已变时原运行过期且不写入|同名|space-ai|p30-s01，1 通过|
+|`Commit_fault_rolls_back_then_reuses_plan_on_retry`（163）|提交故障整笔回滚，重试沿用同一方案|同名|space-ai|p30-s01，1 通过|
+|`Concurrent_same_key_creates_one_apply_job_and_replays`（216）|同键并发仅一份作业，重放命中|同名|space-ai|p30-s02，1 通过|
+|`Queued_apply_cancels_idempotently_without_draft_writes`（278）|排队时幂等取消，不写草稿|同名|space-ai|p30-s02，1 通过|
+|`Concurrent_cancel_same_key_replays_after_row_version_changes`（322）|行版本已变时并发取消仍按同键重放|同名|space-ai|p30-s02，1 通过|
+|`Running_apply_acknowledges_cancel_at_worker_safe_point`（378）|运行中取消在安全点生效|同名|space-ai|p30-s02，1 通过|
+|`Resource_failure_retries_same_apply_job_and_frozen_run`（419）|资源故障重试原作业和冻结运行|同名|space-ai|p30-s03，1 通过|
+|`Failed_recovery_retires_current_run_before_replacement`（462）|恢复失败时先停止旧运行再替换|同名|space-ai|p30-s03，1 通过|
+|`Reconcile_repairs_run_from_authoritative_committed_batch`（515）|依据已提交的权威批次修复未决状态|同名|space-ai|p30-s03，1 通过|
+|`Stale_recovery_creates_new_run_and_obsoletes_old_proposals`（580）|过期恢复新建运行并使旧提议失效|同名|space-ai|p30-s03，1 通过|
+|`Apply_materializes_hierarchy_rack_derivation_and_element`（623）|层级、货架派生和元素共同落库|同名|space-ai|p30-s04，1 通过|
+|`Apply_updates_existing_baseline_and_reconciles_rack_derivation`（725）|更新既有基线并核对货架派生|同名|space-ai|p30-s04，1 通过|
+|`External_principal_is_denied_before_generation_data_access`（951）|外部申请人在读取生成数据前被拒|同名|独立精确筛选|p30-p01，1 通过|
+
+#### P30　SpaceAiAtomicApplySqlServerTests → SpaceAiAtomicApplyPostgreSqlTests
+
+原文件 CP6.Space.IntegrationTests/SpaceAiCallerPendingPostgreSqlTests.cs。文件名不变。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`PostgreSql_cancel_contention_preserves_pending_caller_changes_without_retry`（17）|真实 40001 传回调用方，待保存改动不丢且不擅自重试|同名|space-ai-caller-pg|p30-s04，1 通过|
+
+#### P31　SpaceFileSafetySqlServerTests → SpaceFileSafetyPostgreSqlTests
+
+原文件 CP6.Space.IntegrationTests/SpaceFileSafetySqlServerTests.cs。现用 CP6.Space.IntegrationTests/SpaceFileSafetyPostgreSqlTests.cs。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`Clean_scan_commits_file_job_and_attempt_atomically`（19）|暂停租户先拒绝，恢复后文件、作业、尝试原子提交|同名|space-capacity-file|p31-s01，1 通过|
+|`Scanner_outage_returns_file_to_quarantine_and_schedules_retry`（84）|过期租户先拒绝，扫描不可用则隔离并安排重试|同名|space-capacity-file|p31-s01，1 通过|
+|`Ready_underlay_attachment_is_revisioned_and_idempotent`（135）|就绪底图附件有修订且重放幂等|同名|space-capacity-file|p31-s01，1 通过|
+|`Underlay_calibration_is_audited_revisioned_and_idempotent`（307）|校准保留审计和修订，重放不重复|同名|space-capacity-file|p31-s01，1 通过|
+|`Scan_and_retention_stores_do_not_cross_tenants`（513）|扫描和保留服务均不可跨租户|同名|space-capacity-file|p31-s02，1 通过|
+|`Concurrent_source_reference_and_expiration_never_delete_a_referenced_file`（557）|引用与到期并发时不删除被引用文件|同名|space-capacity-file|p31-s02，1 通过|
+|`Unused_source_is_logically_removed_idempotently_and_file_is_retained`（652）|无用来源幂等逻辑删除，文件仍保留|同名|space-capacity-file|p31-s02，1 通过|
+|`Active_job_blocks_source_removal_but_terminal_job_is_retained_as_audit`（723）|活动作业阻断移除，终态作业保留审计|同名|space-capacity-file|p31-s02，1 通过|
+|`Active_design_revision_blocks_source_removal`（815）|设计修订占用时拒绝移除|同名|space-capacity-file|p31-s03，1 通过|
+|`Tombstone_survives_object_failure_and_can_be_completed_later`（879）|对象操作失败仍保留墓碑，可续办|同名|space-capacity-file|p31-s03，1 通过|
+
+#### P32　SpaceVersionCloneSqlServerTests → SpaceVersionClonePostgreSqlTests
+
+原文件 CP6.Space.IntegrationTests/SpaceVersionCloneRelationalEdgeTests.cs。文件名不变。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`Native_last_table_failure_rolls_back_snapshot_and_scheduled_retry_succeeds`（21）|缺授权不写，末表 23514 后十二表全空，重试成功且临时映射清空|同名|space-clone|p32-s01，1 通过|
+|`Concurrent_same_operation_returns_one_reservation_and_job`（151）|同操作并发仅产生一份预留和一份作业|同名|space-clone|p32-s01，1 通过|
+
+#### P33　SpaceVersionCloneSqlServerTests → SpaceVersionClonePostgreSqlTests
+
+原文件 CP6.Space.IntegrationTests/SpaceVersionCloneSqlServerTests.FloorRecoveryTests.cs。现用 CP6.Space.IntegrationTests/SpaceVersionClonePostgreSqlTests.FloorRecoveryTests.cs。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`Design_v1_floor_waiter_recovers_native_conflict_as_revision_conflict`（16）|真实 40001 后异键返回版本冲突|同名|space-clone|p33-s01，1 通过|
+|`Design_v1_floor_waiter_recovers_native_conflict_and_replays_same_key`（20）|真实 40001 后同键重放原楼层|同名|space-clone|p33-s01，1 通过|
+|`Design_v1_floor_creation_preserves_unsaved_caller_changes`（99）|楼层创建保留调用方未保存改动|同名|space-clone|p33-s01，1 通过|
+|`Design_v1_floor_creation_preserves_caller_owned_transaction`（118）|楼层创建不接管调用方事务，回退到原保存点后可继续写，另一连接看不到未提交行|同名|space-clone|p33-s01，1 通过|
+|`Design_v1_floor_creation_unknown_failure_is_not_retried`（139）|未知故障原样抛出且仅尝试一次|同名|space-clone|p33-s02，1 通过|
+|`Design_v1_floor_creation_recovery_honors_cancellation`（142）|取消后不继续重试，不留楼层或原键|同名|space-clone|p33-s02，1 通过|
+|`Design_v1_floor_creation_recovery_is_bounded_and_rolls_back`（145）|40P01 达上限，三笔不同事务均回滚|同名|space-clone|p33-s02，1 通过|
+
+#### P33　SpaceVersionCloneSqlServerTests → SpaceVersionClonePostgreSqlTests
+
+原文件 CP6.Space.IntegrationTests/SpaceVersionCloneSqlServerTests.cs。现用 CP6.Space.IntegrationTests/SpaceVersionClonePostgreSqlTests.cs。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`Warehouse_template_catalog_is_internal_scoped_and_preview_only`（23）|仓库模板目录仅内部可见，预览不写|同名|独立精确筛选|p33-p01，1 通过|
+|`Draft_summary_reports_provenance_audit_times_and_open_blocking_count`（83）|草稿摘要保留来源、审计时间和未结阻断数|同名|space-clone|p33-s02，1 通过|
+|`Queued_clone_cancellation_releases_the_reserved_draft`（169）|取消排队克隆释放草稿预留|同名|独立精确筛选|p33-p01，1 通过|
+|`Published_snapshot_rows_are_immutable_in_the_context`（208）|已发布快照行不可改|同名|独立精确筛选|p33-p01，1 通过|
+|`Migration_creates_clone_snapshot_tables_and_column`（243）|迁移生成快照表和指定列|同名|space-clone|p33-s03，1 通过|
+|`Blank_mode_creates_an_idempotent_editable_draft_without_published_base`（322）|空白模式无发布基线，幂等创建可编辑草稿|同名|space-clone|p33-s03，1 通过|
+|`System_template_mode_initializes_every_floor_and_persists_provenance`（376）|系统模板初始化全部楼层并保留来源|同名|space-clone|p33-s03，1 通过|
+|`Tenant_template_mode_uses_only_the_current_tenant_template_scope`（469）|租户模板只使用当前租户范围|同名|space-clone|p33-s03，1 通过|
+|`Design_v1_blank_create_supports_replay_and_rejects_a_base_version`（553）|空白创建支持重放且拒绝指定基线|同名|space-clone|p33-s04，1 通过|
+|`Design_v1_floor_creation_is_explicit_idempotent_and_listed`（601）|显式创建楼层后可查询，同键幂等|同名|space-clone|p33-s04，1 通过|
+|`Design_v1_floor_creation_fails_closed_on_stale_or_duplicate_input`（669）|过期或重复输入拒绝|同名|space-clone|p33-s04，1 通过|
+|`Design_v1_floor_endpoints_reject_external_principals`（728）|外部主体不得操作楼层|同名|space-clone|p33-s04，1 通过|
+|`Design_v1_concurrent_floor_initialization_allows_one_revision_winner`（788）|并发初始化仅一方推进修订|同名|space-clone|p33-s05，1 通过|
+|`Empty_published_warehouse_clones_to_an_empty_draft`（875）|空仓发布版克隆为空草稿|同名|space-clone|p33-s05，1 通过|
+|`Clone_remaps_row_ids_and_preserves_logical_identity`（910）|重映射物理行，保留逻辑标识|同名|space-clone|p33-s05，1 通过|
+|`Duplicate_operation_returns_the_same_reservation_and_job`（1070）|重复操作沿用同一预留和作业|同名|space-clone|p33-s05，1 通过|
+|`Planning_scenario_clones_pinned_history_without_taking_production_pointers`（1100）|规划场景固定历史版本，不抢生产指针|同名|space-clone|p33-s06，1 通过|
+
+#### P34　SpaceCadMappingProfileSqlServerTests → SpaceCadMappingProfilePostgreSqlTests
+
+原文件 CP6.Space.IntegrationTests/SpaceCadMappingProfileSqlServerTests.cs。现用 CP6.Space.IntegrationTests/SpaceCadMappingProfilePostgreSqlTests.cs。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`Sql_migration_persists_rowversion_versions_and_tenant_scope`（18）|映射版本和行版本持久化，按租户隔离，提交后断开连接，用原号原文重放唯一结果|同名|space-mapping|p34-s01，1 通过|
+|`Concurrent_same_key_create_returns_one_profile_and_replay`（78）|并发同键只建一个映射，另一个重放|同名|space-mapping|p34-s01，1 通过|
+
+#### P34　SpaceCadParseSqlServerTests → SpaceCadParsePostgreSqlTests
+
+原文件 CP6.Space.IntegrationTests/SpaceCadParseSqlServerTests.cs。现用 CP6.Space.IntegrationTests/SpaceCadParsePostgreSqlTests.cs。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`Sql_start_cancel_and_retry_preserve_one_idempotent_lineage`（21）|启动、取消和重试保持同一幂等链|同名|space-cad-assets-collaboration|p34-s01，1 通过|
+
+#### P35　SpaceCadProviderSqlServerTests → SpaceCadProviderPostgreSqlTests
+
+原文件 CP6.Space.IntegrationTests/SpaceCadProviderSqlServerTests.RecoveryTests.cs。现用 CP6.Space.IntegrationTests/SpaceCadProviderPostgreSqlTests.RecoveryTests.cs。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`Replace_waiter_recovers_native_serialization_conflict`（17）|真实序列化冲突后异键报版本冲突|同名|space-cad-assets-collaboration|p35-s01，1 通过|
+|`Replace_waiter_replays_same_key_after_native_serialization_conflict`（21）|真实序列化冲突后同键重放|同名|space-cad-assets-collaboration|p35-s01，1 通过|
+|`Replace_serialization_failure_retries_the_whole_transaction`（90）|受控 40001 从新事务重做全部保存|同名|space-cad-assets-collaboration|p35-s01，1 通过|
+|`Replace_deadlock_retries_the_whole_transaction`（94）|受控 40P01 从新事务重做全部保存|同名|space-cad-assets-collaboration|p35-s01，1 通过|
+|`Replace_unknown_unique_constraint_is_not_retried`（98）|无关唯一约束原样抛出，不重试|同名|space-cad-assets-collaboration|p35-s02，1 通过|
+|`Replace_recovery_is_bounded_and_rolls_back`（102）|末次保存受控 40P01，重试有界且历史回滚|同名|space-cad-assets-collaboration|p35-s02，1 通过|
+|`Replace_recovery_honors_cancellation`（106）|取消后停止保存并回滚|同名|space-cad-assets-collaboration|p35-s02，1 通过|
+|`Replace_preserves_caller_pending_changes`（161）|保留调用方待保存改动|同名|space-cad-assets-collaboration|p35-s02，1 通过|
+|`Replace_preserves_caller_transaction`（185）|保留调用方显式事务|同名|space-cad-assets-collaboration|p35-s03，1 通过|
+|`Replace_preserves_caller_ambient_transaction`（207）|保留调用方环境事务|同名|space-cad-assets-collaboration|p35-s03，1 通过|
+
+#### P35　SpaceCadProviderSqlServerTests → SpaceCadProviderPostgreSqlTests
+
+原文件 CP6.Space.IntegrationTests/SpaceCadProviderSqlServerTests.cs。现用 CP6.Space.IntegrationTests/SpaceCadProviderPostgreSqlTests.cs。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`Concurrent_replace_preserves_one_current_revision_and_immutable_evidence`（23）|并发替换仅一份当前修订，证据不可改|同名|space-cad-assets-collaboration|p35-s03，1 通过|
+|`Legacy_certification_without_qualification_is_fail_closed`（124）|旧认证缺资格时拒绝|同名|space-cad-assets-collaboration|p35-s03，1 通过|
+|`Legacy_certification_without_provider_version_is_fail_closed`（192）|旧认证缺提供者版本时拒绝|同名|space-cad-assets-collaboration|p35-s04，1 通过|
+
+### 第二段 编辑、设计、验证、Excel 和生成
+
+#### P36　SpaceEditLeaseSqlServerTests → SpaceEditLeasePostgreSqlTests
+
+原文件 CP6.Space.IntegrationTests/SpaceEditLeaseSqlServerTests.cs。现用 CP6.Space.IntegrationTests/SpaceEditLeasePostgreSqlTests.cs。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`Lifecycle_uses_database_time_and_fences_browser_sessions`（15）|租约按数据库时钟并绑定浏览器会话|同名|space-design-publish|p36-s01，1 通过|
+|`Concurrent_acquire_preserves_one_floor_slot`（108）|并发取得同楼层租约仅留一槽|同名|space-design-publish|p36-s01，1 通过|
+|`Expired_lease_can_be_reacquired_using_database_time`（169）|数据库时间已到期可重新领取|同名|space-design-publish|p36-s01，1 通过|
+|`Renew_and_takeover_compete_without_deadlock_or_duplicate_slot`（231）|续租与接管竞争，无死锁或重复槽位|同名|space-design-publish|p36-s01，1 通过|
+|`Sql_takeover_audit_is_immutable_for_async_update_and_delete`（331）|接管审计不可异步修改或删除|同名|space-design-publish|p36-s02，1 通过|
+
+#### P37　SpaceDesignSceneSqlServerTests → SpaceDesignScenePostgreSqlTests
+
+原文件 CP6.Space.IntegrationTests/SpaceDesignSceneSqlServerTests.cs。现用 CP6.Space.IntegrationTests/SpaceDesignScenePostgreSqlTests.cs。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`Published_viewer_scene_uses_only_current_published_pointer`（22）|查看场景只读当前发布指针|同名|space-design-publish|p37-s01，1 通过|
+|`Scene_uses_revision_authority_without_runtime_overlay`（79）|场景采用修订权威，不叠加运行态|同名|space-design-publish|p37-s01，1 通过|
+|`Element_commands_update_delete_replay_and_audit_atomically`（408）|元素更新、删除、重放与审计原子完成|同名|space-design-publish|p37-s01，1 通过|
+|`Element_group_merge_and_saved_compensation_are_atomic`（689）|元素组合并和已保存补偿原子完成|同名|space-design-publish|p37-s01，1 通过|
+|`Element_group_split_compensation_and_redo_keep_new_identities_atomic`（879）|元素组拆分、补偿、重做保持新标识|同名|space-design-publish|p37-s02，1 通过|
+|`Element_polygon_redraw_and_saved_compensation_keep_identity_atomic`（1149）|多边形重绘和补偿保持标识|同名|space-design-publish|p37-s02，1 通过|
+|`Create_element_accepts_null_content_hash_and_stale_fence_is_zero_write`（1340）|允许空内容摘要，过期版本零写入|同名|space-design-publish|p37-s02，1 通过|
+|`Manual_correction_lock_persists_and_fences_CAD_changesets`（1491）|人工纠正锁持久化并拦截 CAD 变更|同名|space-design-publish|p37-s02，1 通过|
+|`Mixed_editor_batches_array_and_saved_compensation_are_atomic`（1699）|混合编辑、阵列和已保存补偿原子完成|同名|space-design-publish|p37-s03，1 通过|
+|`Tenant_warehouse_template_is_idempotent_isolated_and_applyable`（2177）|租户仓库模板幂等、隔离且可应用|同名|space-design-publish|p37-s03，1 通过|
+|`Warehouse_template_floor_apply_is_leased_atomic_and_replayable`（2332）|模板楼层应用有租约，原子且可重放|同名|space-design-publish|p37-s03，1 通过|
+|`Layout_commands_create_coded_warehouse_atomically`（2464）|布局命令原子创建已编码仓库|同名|space-design-publish|p37-s03，1 通过|
+|`Location_coding_previews_without_writes_and_applies_with_fences`（2939）|编码预览零写，应用时复核版本条件|同名|space-design-publish|p37-s04，1 通过|
+
+#### P38　SpaceDesignV1SqlServerTests → SpaceDesignV1PostgreSqlTests
+
+原文件 CP6.Space.IntegrationTests/SpaceDesignV1SqlServerTests.cs。现用 CP6.Space.IntegrationTests/SpaceDesignV1PostgreSqlTests.cs。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`Migration_creates_the_idempotency_table_and_indexes`（20）|独立空库迁移创建幂等表、两个索引和 PostgreSQL 基线|同名|独立精确筛选|p38-m01，1 通过|
+|`Idempotency_key_is_unique_per_tenant_principal_and_operation`（53）|幂等键按租户、主体与操作唯一|同名|space-design-publish|p38-s01，1 通过|
+
+#### P38　SpaceValidationSqlServerTests → SpaceValidationPostgreSqlTests
+
+原文件 CP6.Space.IntegrationTests/SpaceValidationSqlServerTests.cs。现用 CP6.Space.IntegrationTests/SpaceValidationPostgreSqlTests.cs。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`Validation_job_passes_reuses_and_preserves_ai_category`（19）|校验通过后可复用，保留 AI 分类，缺授权先拒且不改运行和作业|同名|space-design-publish|p38-s01，1 通过|
+|`Concurrent_same_input_reuses_one_run_and_one_job`（159）|并发相同输入只创建一个运行和作业|同名|space-design-publish|p38-s01，1 通过|
+|`Incomplete_rack_blocks_version_and_emits_unified_issue`（230）|不完整货架阻断版本并生成统一问题，缺授权先拒且不改运行和作业|同名|space-design-publish|p38-s01，1 通过|
+|`Concurrent_waiter_recovers_native_conflict_and_reuses_validation`（293）|真实 40001 后复用既有校验|同名|space-design-publish|p38-race，1 通过|
+|`Validation_request_preserves_unsaved_caller_changes`（347）|校验请求保留未保存改动|同名|space-design-publish|p38-s02，1 通过|
+|`Validation_request_preserves_caller_owned_transaction`（369）|校验请求保留调用方事务|同名|space-design-publish|p38-s02，1 通过|
+|`Validation_unknown_failure_is_not_retried`（392）|未知故障不重试|同名|space-design-publish|p38-s02，1 通过|
+|`Validation_recovery_honors_cancellation`（395）|取消时停止校验重试|同名|space-design-publish|p38-s03，1 通过|
+|`Validation_recovery_is_bounded_and_rolls_back`（398）|受控 40P01 有界重试，不留运行、作业和版本改动|同名|space-design-publish|p38-s03，1 通过|
+
+#### P39　SpaceExcelCadCompensationSqlServerTests → SpaceExcelCadCompensationPostgreSqlTests
+
+原文件 CP6.Space.IntegrationTests/SpaceExcelCadCompensationSqlServerTests.cs。现用 CP6.Space.IntegrationTests/SpaceExcelCadCompensationPostgreSqlTests.cs。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`Sealed_apply_history_undoes_and_redoes_atomically_in_sql_server`（23）|已封存应用历史原子撤销和重做|`Sealed_apply_history_undoes_and_redoes_atomically_in_postgresql`|space-cad-assets-collaboration|p39-s01，1 通过|
+
+#### P40　SpaceExcelMappingSqlServerTests → SpaceExcelMappingPostgreSqlTests
+
+原文件 CP6.Space.IntegrationTests/SpaceExcelMappingSqlServerTests.cs。现用 CP6.Space.IntegrationTests/SpaceExcelMappingPostgreSqlTests.cs。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`Sql_migration_persists_rowversion_append_only_versions_and_tenant_scope`（21）|行版本、只追加的映射历史及租户隔离|同名|space-mapping|p40-s01，1 通过|
+|`Concurrent_same_key_create_returns_one_profile_and_replay`（85）|同键并发只建一个映射，另一个重放|同名|space-mapping|p40-s01，1 通过|
+
+#### P40　SpaceExcelPreflightSqlServerTests → SpaceExcelPreflightPostgreSqlTests
+
+原文件 CP6.Space.IntegrationTests/SpaceExcelPreflightSqlServerTests.cs。现用 CP6.Space.IntegrationTests/SpaceExcelPreflightPostgreSqlTests.cs。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`Sql_start_atomically_pins_source_job_and_idempotency`（20）|启动时原子固定来源、作业和原键|同名|space-cad-assets-collaboration|p40-s01，1 通过|
+
+#### P41　SpaceGenerationPersistenceTests（类名不变）
+
+原文件 CP6.Space.IntegrationTests/SpaceGenerationPersistenceTests.cs。文件名不变。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`Generation_records_are_hidden_from_other_tenants`（27）|其他租户不可见生成记录|同名|独立精确筛选|p41-p01，1 通过|
+|`Proposal_decisions_are_append_only`（71）|提议决定只能追加|同名|独立精确筛选|p41-p01，1 通过|
+|`Ef_model_freezes_generation_tables_keys_and_guards`（115）|模型表、键和保护条件一致|同名|独立精确筛选|p41-p01，1 通过|
+|`Decision_service_accepts_once_completes_review_and_replays`（229）|决定只接受一次，完成审核并支持重放|同名|space-jobs-generation-retention|p41-s01，1 通过|
+|`Modified_values_materialize_once_for_a_same_source_rerun`（294）|同来源重跑只落一次修改值|同名|space-jobs-generation-retention|p41-s01，1 通过|
+|`Migration_creates_tables_and_enforces_charge_and_run_deduplication`（397）|迁移建表后费用及运行均去重|同名|space-jobs-generation-retention|p41-s01，1 通过|
+
+#### P41　SpaceRackGenerationProfileSqlServerTests → SpaceRackGenerationProfilePostgreSqlTests
+
+原文件 CP6.Space.IntegrationTests/SpaceRackGenerationProfileSqlServerTests.cs。现用 CP6.Space.IntegrationTests/SpaceRackGenerationProfilePostgreSqlTests.cs。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`Store_is_migrated_idempotent_immutable_and_tenant_scoped`（19）|货架生成配置幂等、不可改、隔离，错误归属命中指定 23514|同名|space-cad-assets-collaboration|p41-s01，1 通过|
+
+### 第三段 授权、作业、发布、WMS 与资产库
+
+#### P42　SpaceExternalGrantSqlServerTests → SpaceExternalGrantPostgreSqlTests
+
+原文件 CP6.Space.IntegrationTests/SpaceExternalGrantSqlServerTests.cs。现用 CP6.Space.IntegrationTests/SpaceExternalGrantPostgreSqlTests.cs。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`Sql_constraints_enforce_grant_scope_uniqueness_validity_and_tenant_fk`（20）|授权范围唯一、有效期和租户外键生效|同名|space-cad-assets-collaboration|p42-s01，1 通过|
+|`Grant_update_can_replace_the_same_scopes_atomically`（126）|更新授权原子替换相同范围|同名|space-cad-assets-collaboration|p42-s01，1 通过|
+|`Sql_access_scope_revalidates_expiry_and_policy_on_every_request`（208）|每次请求重核过期和政策|同名|space-cad-assets-collaboration|p42-s01，1 通过|
+
+#### P42　SpaceExternalOrganizationSqlServerTests → SpaceExternalOrganizationPostgreSqlTests
+
+原文件 CP6.Space.IntegrationTests/SpaceExternalOrganizationSqlServerTests.cs。现用 CP6.Space.IntegrationTests/SpaceExternalOrganizationPostgreSqlTests.cs。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`Sql_constraints_enforce_type_scoped_code_current_member_and_tenant_fk`（18）|组织码按类型唯一，当前成员和租户外键受限|同名|space-cad-assets-collaboration|p42-s01，1 通过|
+
+#### P42　SpaceExternalTenantIsolationTests（类名不变）
+
+原文件 CP6.Space.IntegrationTests/SpaceExternalTenantIsolationTests.cs。文件名不变。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`Collaboration_graph_filters_same_business_ids_in_memory`（18）|内存协作图按租户隔离相同业务键|同名|独立精确筛选|p42-p01，1 通过|
+|`Collaboration_graph_filters_same_business_ids_in_sql_server`（32）|PostgreSQL 协作图按租户隔离相同业务键|`Collaboration_graph_filters_same_business_ids_in_postgresql`|space-cad-assets-collaboration|p42-s02，1 通过|
+
+#### P42　SpaceFieldPolicySqlServerTests → SpaceFieldPolicyPostgreSqlTests
+
+原文件 CP6.Space.IntegrationTests/SpaceFieldPolicySqlServerTests.cs。现用 CP6.Space.IntegrationTests/SpaceFieldPolicyPostgreSqlTests.cs。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`Policy_update_can_replace_the_same_field_under_filtered_index`（19）|部分索引下可替换同一字段|同名|space-cad-assets-collaboration|p42-s02，1 通过|
+|`Policy_constraints_enforce_current_uniqueness_and_tenant_fk`（54）|当前政策唯一及租户外键生效|同名|space-cad-assets-collaboration|p42-s02，1 通过|
+
+#### P43　SpaceJobProcessorPersistenceTests（类名不变）
+
+原文件 CP6.Space.IntegrationTests/SpaceJobProcessorPersistenceTests.cs。文件名不变。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`Default_registration_exposes_twelve_explicit_processors`（22）|默认注册仅含十二个显式处理器|同名|独立精确筛选|p43-p01，1 通过|
+|`Filtered_runner_persists_only_import_and_build_scene_steps`（105）|按过滤条件仅持久化导入和场景步骤，版本门恰好绑定导入和场景两条作业|同名|space-jobs-generation-retention|p43-gate，1 通过|
+|`Retry_reuses_only_matching_successful_checkpoints`（203）|重试只复用匹配的成功检查点|同名|space-jobs-generation-retention|p43-s01，1 通过|
+|`Explicit_retry_reuses_matching_checkpoints_from_retry_lineage`（311）|显式重试只沿重试链复用匹配检查点|同名|space-jobs-generation-retention|p43-s01，1 通过|
+
+#### P43　SpaceJobSqlServerTests → SpaceJobPostgreSqlTests
+
+原文件 CP6.Space.IntegrationTests/SpaceJobSqlServerTests.ClaimRecoveryTests.cs。现用 CP6.Space.IntegrationTests/SpaceJobPostgreSqlTests.ClaimRecoveryTests.cs。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`Claim_waiter_recovers_native_attempt_number_conflict`（16）|真实 23505 后仅一个领取尝试|同名|space-jobs-generation-retention|p43-s01，1 通过|
+|`Claim_unknown_unique_constraint_is_not_retried`（73）|未知唯一冲突不重试|同名|space-jobs-generation-retention|p43-s02，1 通过|
+|`Claim_attempt_number_recovery_is_bounded_and_rolls_back`（76）|尝试号冲突有界重试且回滚|同名|space-jobs-generation-retention|p43-s02，1 通过|
+|`Claim_attempt_number_recovery_honors_cancellation`（79）|尝试号冲突遵守取消|同名|space-jobs-generation-retention|p43-s02，1 通过|
+|`Claim_serialization_failure_retries_the_whole_transaction`（82）|40001 后新事务整笔重试|同名|space-jobs-generation-retention|p43-s02，1 通过|
+|`Claim_deadlock_retries_the_whole_transaction`（85）|40P01 后新事务整笔重试|同名|space-jobs-generation-retention|p43-s03，1 通过|
+
+#### P43　SpaceJobSqlServerTests → SpaceJobPostgreSqlTests
+
+原文件 CP6.Space.IntegrationTests/SpaceJobSqlServerTests.cs。现用 CP6.Space.IntegrationTests/SpaceJobPostgreSqlTests.cs。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`Two_workers_competing_for_one_job_create_one_attempt`（22）|两工人竞争只创建一次尝试|同名|space-jobs-generation-retention|p43-s03，1 通过|
+|`Expired_lease_takeover_abandons_old_attempt_and_fences_old_worker`（70）|过期接管废弃旧尝试，旧工人不得继续|同名|space-jobs-generation-retention|p43-s03，1 通过|
+|`Successful_checkpoint_is_reused_only_for_matching_input_and_processor`（133）|成功检查点需输入和处理器匹配|同名|space-jobs-generation-retention|p43-s03，1 通过|
+|`Cancellation_is_observed_at_safe_checkpoint_without_losing_lease`（184）|在安全点感知取消且不丢租约|同名|space-jobs-generation-retention|p43-s04，1 通过|
+|`Final_expired_attempt_is_deadlettered_instead_of_claimed_again`（233）|最后一次过期转死信，不再领取|同名|space-jobs-generation-retention|p43-s04，1 通过|
+|`Active_business_key_is_unique_and_tenant_scoped`（272）|活跃业务键在租户内唯一|同名|space-jobs-generation-retention|p43-s04，1 通过|
+|`Concurrent_duplicate_delivery_returns_one_active_job`（308）|重复并发投递只生成一个活动作业|同名|space-jobs-generation-retention|p43-s04，1 通过|
+|`Attempt_foreign_key_and_query_filter_reject_cross_tenant_job_access`（355）|跨租户查询不可见，外键报 23503|同名|space-jobs-generation-retention|p43-s05，1 通过|
+|`Progress_query_returns_attempts_and_open_issue_counts`（404）|进度含尝试和未结问题数|同名|space-jobs-generation-retention|p43-s05，1 通过|
+
+#### P44　SpacePublishOrchestratorSqlServerTests → SpacePublishOrchestratorPostgreSqlTests
+
+原文件 CP6.Space.IntegrationTests/SpacePublishOrchestratorSqlServerTests.cs。现用 CP6.Space.IntegrationTests/SpacePublishOrchestratorPostgreSqlTests.cs。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`Wms_timeout_keeps_production_and_automatic_retry_completes`（24）|WMS 超时保留生产版本，自动重试可完成|同名|space-design-publish|p44-lease，1 通过|
+|`Wms_retry_rejects_tampered_persisted_mutation_before_applying`（28）|重试在应用前拒绝已篡改的持久化变更|同名|space-design-publish|p44-lease，1 通过|
+|`Success_activates_runtime_and_partial_requires_reconciliation`（215）|成功激活运行态，部分成功须对账|同名|space-design-publish|p44-s01，1 通过|
+|`Historical_version_is_republished_as_new_attempt_without_rewriting_history`（443）|重发历史版本创建新尝试，不重写原历史|同名|space-design-publish|p44-s01，1 通过|
+
+#### P44　SpacePublishPreviewSqlServerTests → SpacePublishPreviewPostgreSqlTests
+
+原文件 CP6.Space.IntegrationTests/SpacePublishPreviewSqlServerTests.cs。现用 CP6.Space.IntegrationTests/SpacePublishPreviewPostgreSqlTests.cs。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`Preview_is_deterministic_filterable_and_tenant_scoped`（17）|预览稳定，可过滤且租户隔离|同名|space-design-publish|p44-s02，1 通过|
+|`Adopted_location_create_is_wms_noop_in_publish_preview`（213）|已采纳库位的创建对 WMS 无副作用|同名|space-design-publish|p44-s02，1 通过|
+|`Blocked_rename_preview_exposes_wms_impact`（287）|改名受阻时预览包含 WMS 影响|同名|space-design-publish|p44-s02，1 通过|
+
+#### P45　Cp6SpaceWmsAdapterSqlServerTests → Cp6SpaceWmsAdapterPostgreSqlTests
+
+原文件 CP6.Space.IntegrationTests/Cp6SpaceWmsAdapterSqlServerTests.cs。现用 CP6.Space.IntegrationTests/Cp6SpaceWmsAdapterPostgreSqlTests.cs。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`Migration_adapter_and_transaction_contracts_close`（23）|迁移、适配与事务合同一致，无租约、错对象和错领取代次均拒绝且零写入|同名|space-design-publish|p45-lease，1 通过|
+|`Inventory_spatial_filter_joins_container_to_its_unique_stock_owner`（138）|库存空间筛选只关联唯一货主|同名|space-design-publish|p45-lease，1 通过|
+|`Abc_query_translates_and_enforces_warehouse_and_half_open_window`（201）|ABC 查询限定仓库和半开时间窗|同名|space-design-publish|p45-s01，1 通过|
+
+#### P45　SpaceWmsAdoptionServiceTests（类名不变）
+
+原文件 CP6.Space.IntegrationTests/SpaceWmsAdoptionServiceTests.cs。文件名不变。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`Refresh_and_bind_preserve_wms_identity_and_code`（26）|刷新绑定保留 WMS 标识及编码|同名|独立精确筛选|p45-p01，1 通过|
+|`Place_uses_wms_identity_and_rack_level_dimensions`（87）|放置使用 WMS 标识和层尺寸|同名|独立精确筛选|p45-p01，1 通过|
+|`Batch_binding_conflict_has_no_side_effect`（127）|批量绑定冲突无副作用|同名|独立精确筛选|p45-p01，1 通过|
+|`Refresh_tracks_code_drift_then_missing_as_blocking_issues`（175）|刷新区分编码漂移与缺失|同名|独立精确筛选|p45-p01，1 通过|
+|`Ready_version_rejects_binding_without_side_effect`（239）|就绪版本拒绝绑定且无副作用|同名|独立精确筛选|p45-p02，1 通过|
+|`Inactive_wms_location_is_blocking_and_cannot_be_bound`（276）|无效库位阻断且不可绑定|同名|独立精确筛选|p45-p02，1 通过|
+|`Retired_geometry_cannot_be_adopted`（309）|已退役几何不可采纳|同名|独立精确筛选|p45-p02，1 通过|
+|`Unavailable_wms_fails_closed_without_catalog_writes`（344）|WMS 不可用时不改目录|同名|独立精确筛选|p45-p02，1 通过|
+|`SqlServer_refresh_and_bind_persist_rowversion_and_identity`（359）|刷新和绑定持久化行版本及标识|`PostgreSql_refresh_and_bind_persist_rowversion_and_identity`|space-design-publish|p45-s01，1 通过|
+|`SqlServer_place_uses_wms_identity_and_level_dimensions`（392）|真实库放置使用 WMS 标识及层尺寸|`PostgreSql_place_uses_wms_identity_and_level_dimensions`|space-design-publish|p45-s02，1 通过|
+|`SqlServer_batch_conflict_is_atomic`（429）|真实库批量冲突整笔回滚|`PostgreSql_batch_conflict_is_atomic`|space-design-publish|p45-s02，1 通过|
+
+#### P45　SpaceSqlIntegrationTests（类名不变）
+
+原文件 CP6.Tests/SpaceSqlIntegrationTests.cs。文件名不变。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`AnalyticsControlTower_TranslatesNullableFloorFilter_OnSqlServer`（70）|可空楼层筛选可翻译并只返回目标楼层|`AnalyticsControlTower_TranslatesNullableFloorFilter_OnPostgreSql`|reports-core-space|p45-c01，1 通过|
+|`UniqueIndex_SameNonNullCode_SecondInsertThrows`（139）|相同非空码第二次写入触发 23505|同名|reports-core-space|p45-c01，1 通过|
+|`UniqueIndex_TwoNullCodes_BothCoexist`（161）|两个空码允许共存|同名|reports-core-space|p45-c01，1 通过|
+|`TwoPhaseReorder_SwapCodes_NullIntermediate_Succeeds`（178）|经空码中转交换两行编码|同名|reports-core-space|p45-c01，1 通过|
+|`RowVersion_ConcurrentUpdate_SecondThrows`（215）|行版本变更后陈旧写抛并发异常|同名|reports-core-space|p45-c02，1 通过|
+
+#### P46　SpaceAssetLibrarySqlServerTests → SpaceAssetLibraryPostgreSqlTests
+
+原文件 CP6.Space.IntegrationTests/SpaceAssetLibrarySqlServerTests.cs。现用 CP6.Space.IntegrationTests/SpaceAssetLibraryPostgreSqlTests.cs。
+
+|原方法及开工行|判据|现方法|登记筛选|本轮分组与结果|
+|---|---|---|---|---|
+|`Library_is_scope_aware_idempotent_and_cross_tenant_safe`（25）|资产库按范围隔离、幂等，跨租户归属命中指定 23514|同名|space-cad-assets-collaboration|p46-s01，1 通过|
+
+### 保留项、复用与剩余出口
+
+以下行号为本轮未改动文件的开工行。所有空间集成测试文件均相对 CP6.Space.IntegrationTests。专用恢复与共享夹具未纳入本批结构检查，旧门仍有 14 个标注，分别是专用恢复 1 个和 SpaceSqlServerTests 的 13 个。已迁出的 34 件均未保留旧库实现。
+
+|归属与文件|已核情况及剩余动作|本轮未跑行数|
+|---|---|---:|
+|P43 SpaceLegacyRecoverySelectionTests.cs 第 14–60 行|原类及方法 Selected_Space_provider_does_not_enable_legacy_backup_restore 保留。p43-selection 精确筛选两行 SqlServer、PostgreSql，仅反射核原 Fact 在选业务或历史库时不触发专用恢复。不构造恢复类，不连接旧库。|0|
+|P46 SpaceReleaseRehearsalRecoverySqlServerTests.cs 第 14–64、121–154 行|原 Checksum_backup_restore_preserves_published_and_wms_state 与原件保留。等待 03A 等价隔离演练、校验和、恢复后发布指针与 WMS 状态对照。不可按选择测试报演练通过。|1|
+|P47 Bug150RelationalFixture.cs 第 7、49、120、149–164 行，SpaceRelationalFixture.cs 第 11、40、127、156–174、217 行，OwnedFixtureSelectionTests.cs 第 18–69 行|按裁定只增受管 PostgreSQL 选择。旧公共分支、Bug150 独立归属及旧 Fact 矩阵留末批。新入口反例另见上文。|4|
+|P48 SpaceMigrationSqlGenerationTests.cs 第 28–29 行及 SpaceMigrationTestDatabase.cs 第 49、117–129 行|旧枚举拒绝及历史停用提示保留，交 02E 同窗。8 条生成器用例有 02C sqlgen 通过原件，本轮不重复。|8|
+|P48 SpaceSqlServerTests.cs 第 6、466、520、907、993–1059 行|保留主类、13 条业务与 1 条独立迁移。普通筛选 space-base、旧链负控和历史专测交末批。|14|
+|P49 SpaceSqlServerCollection.cs 第 3–6 行和 SqlServerFactAttribute.cs 第 3–24 行|集合名、DisableParallelization、夹具生命周期和旧 Fact 均保留。最后消费者及演练退出后才可收口。|0|
+
+- 03A 需接手 tools/Invoke-SpaceGaReleaseRehearsal.ps1 第 205–210、250–253 行和 tools/Test-SpaceGaManualModelingEvidence.ps1 第 173–175、245–246 行等旧类名、文件名及配套证据测试。它们在迁名前即与历史发布合同关联，本轮未获授权改发布脚本。现用筛选从 checks3.json 按类及方法交接，不把旧脚本直接视作可用。清单原有已失效的历史专项如旧设计幂等、资产和保留脚本未重指到普通业务用例。历史档案和发布合同未改。
+- 直接服务回归复用 02C 及其 R1 的原件。对比 R1 开工头 9befa0f44 至本轮开工头，空间 Application、Domain、Infrastructure 无代码差异。本轮也未改产品。reuse.json 摘取 `D:/CP6-test-artifacts/PG-ONLY-02/c-20261231T044604Z/reuse-c.json` 中 backfill、gen、principal、parse、prepare、lease、match、sqlgen、wiring、erp-root、erp-confirm、erp-compensate、erp-underlay、erp-lease、erp-takeover、erp-design、erp-clone、erp-worker-host 共 18 组 93 行，原执行见同级 c-20261231T014424Z。仅复用原验证范围，不与本轮去重结果相加。SpaceFrozenWriteGateAiPostgreSqlTests 按主控指定沿用已补跑结果。未运行全仓、其他席位、Actions、真实环境或发布流程。
+- 本机 PostgreSQL 18 回环端口 55471。pg-stop 返回 0，确认实例标记消失后只回收本轮 pgdata，357673555 字节。closed.txt 记录完整路径和回收时间。日志、TRX、摘要和开工对照保留。共 98 次逐步取锁，以 lock-waits.json 统计工具报告的等待 5835 秒，最长一次 401 秒。最长构建约 201 秒，最长测试约 95 秒，均在限制内。编译修正一次、测试夹具修正两次，未增加返工轮次。
+- 已验部分约 0.75 有效小时，精确工时和最终提交见本轮派工目录 RECEIPT.md。余下公共夹具、旧门和 27 行重新验收预计 1–2 有效小时，03A 专用恢复及配套脚本另估 2–4 小时，需按届时合同、02E 协同和排锁实测重估。均留在原专项预算中，不在此登记工时或批准扩时。独立复核、远端采用、席位与分支处置交本机主总控。
+
+### 末批逐项清单
+
+以上 27 行本轮均未执行，原类和原方法不变。P46 等 03A 的替代方案，P47、P48 等末批。表中独立项均可按空间集成项目的原类及方法全名定位。这里只列发现和判据，不据此宣称演练成功。
+
+|原类|原方法与行号|判据|原筛选|
+|---|---|---|---|
+|SpaceReleaseRehearsalRecoverySqlServerTests|`Checksum_backup_restore_preserves_published_and_wms_state`（15）|旧备份校验与恢复后发布、WMS 状态一致|独立定位|
+|OwnedFixtureSelectionTests|`Space_role_without_business_aliases_rejects_before_connection_and_does_not_select_history`（13）|业务用途缺输入时连接前拒绝，不激活历史|独立定位|
+|OwnedFixtureSelectionTests|`History_role_without_history_aliases_rejects_before_connection_and_does_not_select_business`（25）|历史用途缺输入时拒绝，不激活业务|独立定位|
+|OwnedFixtureSelectionTests|`Other_valid_role_does_not_activate_space_discovery_or_migration_validation`（40）|其他合法用途不激活任一空间入口|独立定位|
+|OwnedFixtureSelectionTests|`No_wp6_scope_preserves_unselected_legacy_behavior`（50）|未选 WP6 时维持旧门行为|独立定位|
+|SpaceMigrationSqlGenerationTests|`All_PostgreSql_profiles_register_the_common_migration_generator`（18）|Core、Space、IdentityPriority、ErpIntegration 四种生成器配置|独立定位|
+|SpaceMigrationSqlGenerationTests|`Retired_provider_cannot_select_a_migration_generator`（25）|停用提供程序不得选迁移生成器|独立定位|
+|SpaceMigrationSqlGenerationTests|`Unrelated_operations_keep_the_original_PostgreSql_SQL`（33）|无关操作保持原 PostgreSQL SQL|独立定位|
+|SpaceMigrationSqlGenerationTests|`Exact_Core_creates_become_one_guarded_install_without_mutating_source_operations`（48）|Core 前置操作归并，输入不变|独立定位|
+|SpaceMigrationSqlGenerationTests|`Space_table_prerequisites_precede_the_first_dependent_column`（74）|表前置条件早于首个依赖列|独立定位|
+|SpaceSqlServerTests|`Migration_creates_only_design_tables_and_separate_history`（22）|仅设计表和独立迁移历史|space-history-migration-creates-only-design-tables-and-separate-history|
+|SpaceSqlServerTests|`Personnel_source_event_identity_is_unique_per_tenant_site_source`（52）|人员事件标识按租户、站点和来源唯一|space-base|
+|SpaceSqlServerTests|`Personnel_runtime_queries_translate_and_return_utc_timestamps`（96）|人员查询可翻译并返回 UTC 时间|space-base|
+|SpaceSqlServerTests|`Device_mapping_and_event_ledger_persist_with_rowversion_and_identity`（169）|设备映射和事件保留行版本与身份|space-base|
+|SpaceSqlServerTests|`File_hash_deduplication_is_enforced_per_tenant`（314）|文件摘要按租户去重|space-base|
+|SpaceSqlServerTests|`Same_file_can_feed_multiple_versions_and_source_hash_lookup`（358）|同文件供多版本使用，支持按摘要查来源|space-base|
+|SpaceSqlServerTests|`Composite_foreign_keys_reject_cross_tenant_source_lineage`（421）|复合外键禁止跨租户来源谱系|space-base|
+|SpaceSqlServerTests|`Database_restricts_physical_delete_of_a_referenced_file`（494）|被引用文件不得物理删除|space-base|
+|SpaceSqlServerTests|`Tenant_site_and_version_number_constraints_are_enforced`（533）|租户、站点和版本号约束|space-base|
+|SpaceSqlServerTests|`Same_site_id_is_isolated_between_tenants`（568）|相同站点号跨租户隔离|space-base|
+|SpaceSqlServerTests|`RowVersion_rejects_the_second_concurrent_model_update`（599）|行版本拒绝第二次并发更新|space-base|
+|SpaceSqlServerTests|`Published_version_cannot_be_mutated_through_the_context`（631）|已发布版本不可经上下文修改|space-base|
+|SpaceSqlServerTests|`Common_elements_and_attributes_persist_with_tenant_isolation`（670）|通用元素及属性按租户隔离|space-base|
+|SpaceSqlServerTests|`Rack_levels_persist_independent_specifications_with_tenant_isolation`（814）|货架层规格独立持久化且按租户隔离|space-base|
