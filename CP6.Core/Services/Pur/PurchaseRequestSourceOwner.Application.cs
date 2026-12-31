@@ -109,7 +109,7 @@ public sealed partial class PurchaseRequestSourceOwner
             if (policyIssue==null)
             {
                 options=await Options(f.Grant,t);
-                if (f.Head.Kind=="PLAN") plan=await CheckPlanRegistry(a,f.Grant,f.Pr,t);
+                if (f.Head.Kind!="MANUAL") plan=await CheckPlanRegistry(a,f.Grant,f.Pr,t);
             }
         }
         await LockApplication(row.Stream,t);

@@ -40,6 +40,17 @@ describe('来源订单回执与共享恢复记录',()=>{
     expect(matchesPoReceipt(intent(),{...reply(),resource:{...reply().resource,[name]:''}})).toBe(false)
     expect(matchesPoReceipt(intent(),{...reply(),resource:Object.create(reply().resource)})).toBe(false)
   })
+  it('授权采购占用旧份额时提示改用新申请',async()=>{
+    vi.mocked(commercialOrders.send).mockRejectedValueOnce({response:{status:422,data:{code:'PR_SHARE_SUPERSEDED'}}})
+    const panel=mount(PurchaseOrderCommercialPanel)
+    await panel.get('button').trigger('click');await flushPromises()
+    const form=panel.findAll('form')[1]!
+    await form.get('input').setValue(group)
+    await form.findAll('input')[1]!.setValue('模拟摘要')
+    await form.trigger('submit')
+    await vi.waitFor(()=>expect(panel.text()).toContain('申请已拆分或合并，请改用新申请'))
+    panel.unmount()
+  })
   it('折叠、重开后丢弃迟到的创建回包，按原键查回成功',async()=>{
     let resolve!:(value:unknown)=>void
     vi.mocked(commercialOrders.send).mockImplementation(()=>new Promise(r=>{resolve=r}))

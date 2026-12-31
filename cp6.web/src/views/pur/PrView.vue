@@ -58,6 +58,9 @@
           <el-descriptions-item :label="t('申请日期')">{{ (detail.requestDate || '').slice(0, 10) }}</el-descriptions-item>
           <el-descriptions-item :label="t('来源')">{{ t(PR_SOURCE_LABEL[detail.source!] || detail.source || '') }}</el-descriptions-item>
           <el-descriptions-item :label="t('来源单号')">{{ detail.sourceRefNo || '—' }}</el-descriptions-item>
+          <el-descriptions-item v-if="detail.source === 'shortage' || detail.source === 'workorder'" :label="t('来源份额')" :span="2">
+            {{ t('旧来源单号不能证明可用份额。请联系来源负责人补齐原始分配和授权后再办理拆合。') }}
+          </el-descriptions-item>
           <el-descriptions-item :label="t('状态')"><el-tag :type="PR_STATUS_TAG[detail.status!] || 'info'" size="small">{{ t(PR_STATUS_LABEL[detail.status!] || '') }}</el-tag></el-descriptions-item>
           <el-descriptions-item :label="t('备注')" :span="3">{{ detail.remarks || '—' }}</el-descriptions-item>
         </el-descriptions>

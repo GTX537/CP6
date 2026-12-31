@@ -212,13 +212,7 @@ public sealed partial class PurchaseRequestSourceOwner
         string? remarks, PrPlanIntakeCommand? plan, CancellationToken ct)
     {
         var pr = Guid.NewGuid();
-        var day = DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture);
-        var seq = (await db.Database.SqlQuery<long>($"""
-            INSERT INTO cp6_main_owner_v1.pr_numbers AS n(tenant_id,business_date,last_number) VALUES({Tenant},{day},1)
-            ON CONFLICT(tenant_id,business_date) DO UPDATE SET last_number=n.last_number+1 RETURNING last_number AS "Value"
-            """).ToArrayAsync(ct)).Single();
-        var number = FormattableString.Invariant($"PR3-{day:yyyyMMdd}-{seq:D4}");
-        Need(number.Length <= 20, "NUMBER_RANGE_EXHAUSTED", 503);
+        var number = await AllocateNumber(date,ct);
         var revision = Canonical(Element(new { scope = new { environmentId = a.Environment, tenantId = Tenant }, prId = pr,
             businessRevision = "1", legalEntityKey = scope.Legal, siteKey = scope.Site, requesterRef = requester, departmentRef = department,
             requestDate = date, remarks, lines = lines.Select((l, i) => FrozenLine(l,i+1,plan)) }));
@@ -259,5 +253,17 @@ public sealed partial class PurchaseRequestSourceOwner
                 actor = a.Actor.UserId, effectiveActor = a.Actor.UserId, pr, command, kind, recordedAt, inputDigest = Digest(canonical) }, ct);
         Need(scope.Until > clock.GetUtcNow(), "NOT_AUTHORIZED", 403);
         return result;
+    }
+
+    private async Task<string> AllocateNumber(string date,CancellationToken ct)
+    {
+        var day = DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var seq = (await db.Database.SqlQuery<long>($"""
+            INSERT INTO cp6_main_owner_v1.pr_numbers AS n(tenant_id,business_date,last_number) VALUES({Tenant},{day},1)
+            ON CONFLICT(tenant_id,business_date) DO UPDATE SET last_number=n.last_number+1 RETURNING last_number AS "Value"
+            """).ToArrayAsync(ct)).Single();
+        var number = FormattableString.Invariant($"PR3-{day:yyyyMMdd}-{seq:D4}");
+        Need(number.Length <= 20, "NUMBER_RANGE_EXHAUSTED", 503);
+        return number;
     }
 }
