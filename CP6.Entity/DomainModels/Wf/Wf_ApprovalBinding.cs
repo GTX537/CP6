@@ -25,7 +25,6 @@ public class Wf_ApprovalBinding : BaseTenantEntity, IAuditable
     public bool Enable { get; set; } = true;
 
     /// <summary>条件选流程（预留，v1 未用；将来按 formSnapshot 字段在多个 FlowKey 间择一）</summary>
-    [Column(TypeName = "nvarchar(max)")]
     public string? ConditionJson { get; set; }
 
     /// <summary>Internal relative route template. Only {bizId} is substituted.</summary>

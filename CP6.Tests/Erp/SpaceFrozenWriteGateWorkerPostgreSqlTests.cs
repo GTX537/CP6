@@ -26,6 +26,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await space.Database.MigrateAsync();
         var (version, floor, lease) = await SeedSpaceDesignDraft(space, execution, site);
         var settings = SpaceDesignSettings(writer.Tenant, site);
+        // 模拟已具备导入资格，只在作业排队后冻结版本或撤销编辑权。
+        settings[ImportFixtureStartup.Flag] = "1";
         settings["Space__Files__RootPath"] = files;
         settings["ASPNETCORE_HOSTINGSTARTUPASSEMBLIES"] = "CP6.Tests";
         settings["DOTNET_STARTUP_HOOKS"] = typeof(SpaceSourceMetadataWorkerFixture).Assembly.Location;

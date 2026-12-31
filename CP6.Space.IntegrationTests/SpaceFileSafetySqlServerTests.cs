@@ -12,8 +12,8 @@ namespace CP6.Space.IntegrationTests;
 [Collection(SpaceSqlServerCollection.Name)]
 public sealed class SpaceFileSafetySqlServerTests(SpaceRelationalFixture database, ITestOutputHelper output)
 {
-    private static readonly DateTime Now =
-        new(2026, 7, 26, 16, 0, 0, DateTimeKind.Utc);
+    // 每例独立取当前时间，按 PostgreSQL 微秒精度固定本例的租约和保留期基准。
+    private readonly DateTime Now = new(DateTime.UtcNow.Ticks / 10 * 10, DateTimeKind.Utc);
 
     [SqlServerFact]
     public async Task Clean_scan_commits_file_job_and_attempt_atomically()
@@ -52,6 +52,7 @@ public sealed class SpaceFileSafetySqlServerTests(SpaceRelationalFixture databas
                         "safety-worker",
                         SpaceFileScanProcessor.ProcessorVersion,
                         TimeSpan.FromMinutes(1)));
+            await VerifyInactiveThenEnableAsync(worker, clock, lease, expired: false);
             var processor = new SpaceFileScanProcessor(
                 new EfSpaceFileScanStateStore(worker, clock),
                 new FixedSafetyScanner(
@@ -98,6 +99,7 @@ public sealed class SpaceFileSafetySqlServerTests(SpaceRelationalFixture databas
                         "safety-worker",
                         SpaceFileScanProcessor.ProcessorVersion,
                         TimeSpan.FromMinutes(1)));
+            await VerifyInactiveThenEnableAsync(worker, clock, lease, expired: true);
             var processor = new SpaceFileScanProcessor(
                 new EfSpaceFileScanStateStore(worker, clock),
                 new QuarantiningFileSafetyScanner());
@@ -930,6 +932,30 @@ public sealed class SpaceFileSafetySqlServerTests(SpaceRelationalFixture databas
         });
     }
 
+    private async Task VerifyInactiveThenEnableAsync(
+        SpaceContext worker, TestClock clock, SpaceJobLease lease, bool expired)
+    {
+        await using var core = database.CreateCoreContext(worker.CurrentTenantId);
+        var tenant = SpaceWorkerWriteAuthority.Tenant(worker.CurrentTenantId);
+        tenant.Enable = expired;
+        tenant.ExpireDate = expired ? DateTime.SpecifyKind(DateTime.Today.AddDays(-1), DateTimeKind.Unspecified) : null;
+        core.Sys_Tenants.Add(tenant);
+        await core.SaveChangesAsync();
+
+        var denied = await Assert.ThrowsAsync<SpaceJobProcessingException>(() =>
+            new EfSpaceFileScanStateStore(worker, clock).BeginScanAsync(lease));
+        Assert.Equal(SpaceJobFailureKind.Transient, denied.FailureKind);
+        Assert.Equal("SPACE_FILE_SCAN_TENANT_INACTIVE", denied.ErrorCode);
+        Assert.Equal(SpaceFileState.Quarantined, (await worker.Files.AsNoTracking().SingleAsync()).State);
+        Assert.Equal(SpaceJobStatus.Running, (await worker.Jobs.AsNoTracking().SingleAsync()).Status);
+        Assert.Equal(SpaceJobAttemptOutcome.Running, (await worker.JobAttempts.AsNoTracking().SingleAsync()).Outcome);
+
+        // 原作业、原尝试和原租约交回处理器继续办理。
+        tenant.Enable = true;
+        tenant.ExpireDate = null;
+        await core.SaveChangesAsync();
+    }
+
     private async Task<(SpaceFile File, SpaceJob Job)> SeedFileScanAsync(
         string connectionString,
         TestExecutionContext execution,
@@ -1112,7 +1138,7 @@ public sealed class SpaceFileSafetySqlServerTests(SpaceRelationalFixture databas
         {
             database.WriteSetupEvidence(output);
             var ownedExecution = new TestExecutionContext(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
-            await action(database.ConnectionString, ownedExecution, new TestClock());
+            await action(database.ConnectionString, ownedExecution, new TestClock(Now));
             return;
         }
 
@@ -1127,7 +1153,7 @@ public sealed class SpaceFileSafetySqlServerTests(SpaceRelationalFixture databas
             Guid.NewGuid(),
             Guid.NewGuid(),
             Guid.NewGuid());
-        var clock = new TestClock();
+        var clock = new TestClock(Now);
         await using var setup = CreateContext(
             connectionString,
             execution,
@@ -1172,9 +1198,9 @@ public sealed class SpaceFileSafetySqlServerTests(SpaceRelationalFixture databas
         ISpaceExecutionContext,
         ISpaceCorrelationContext;
 
-    private sealed class TestClock : ISpaceClock
+    private sealed class TestClock(DateTime now) : ISpaceClock
     {
-        public DateTime UtcNow => Now;
+        public DateTime UtcNow => now;
     }
 
     private sealed class FixedSafetyScanner : IFileSafetyScanner

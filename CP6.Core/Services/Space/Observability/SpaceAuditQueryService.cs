@@ -11,8 +11,6 @@ public sealed class SpaceAuditQueryService : ISpaceAuditQueryService
 {
     internal const int MaxTimelineItems = 1000;
     internal const int EvidenceCharacterLimit = 8192;
-    internal const int EvidenceByteLimit =
-        EvidenceCharacterLimit * sizeof(char);
     internal const int EvidenceMaxDepth = 8;
 
     private const int DefaultPageSize = 50;
@@ -32,6 +30,9 @@ public sealed class SpaceAuditQueryService : ISpaceAuditQueryService
 
     public SpaceAuditQueryService(CP6Context db)
     {
+        if (!db.Database.IsNpgsql() && db.Database.ProviderName is not
+            ("Microsoft.EntityFrameworkCore.Sqlite" or "Microsoft.EntityFrameworkCore.InMemory"))
+            throw new InvalidOperationException("空间审计查询需要 PostgreSQL。");
         _db = db;
     }
 
@@ -201,33 +202,6 @@ public sealed class SpaceAuditQueryService : ISpaceAuditQueryService
             .ThenByDescending(x => x.Id)
             .Skip(offset)
             .Take(pageSize);
-
-        if (_db.Database.IsSqlServer())
-        {
-            return ordered.Select(x => new AuditProjection(
-                x.Id,
-                x.TenantId,
-                x.OccurredAtUtc,
-                x.ActorType,
-                x.ActorId,
-                x.ActorName,
-                x.Action,
-                x.ResourceType,
-                x.ResourceId,
-                x.Outcome,
-                x.ReasonCode,
-                x.CorrelationId,
-                x.TraceId,
-                x.JobId,
-                x.RunId,
-                x.PublishAttemptId,
-                x.AttemptNo,
-                x.AuthorizationEvidenceJson != null &&
-                EF.Functions.DataLength(
-                    x.AuthorizationEvidenceJson) <= EvidenceByteLimit
-                    ? x.AuthorizationEvidenceJson
-                    : null));
-        }
 
         return ordered.Select(x => new AuditProjection(
             x.Id,

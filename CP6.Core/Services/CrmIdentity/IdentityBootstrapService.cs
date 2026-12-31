@@ -12,10 +12,7 @@ public sealed class IdentityBootstrapService(CP6Context db, CrmIdentityRuntime r
     {
         if (!runtime.Options.Tenants.ContainsKey(tenant)) throw new InvalidOperationException("C02_TENANT_NOT_CONFIGURED");
         if (!db.Database.IsNpgsql())
-        {
-            await InitializeTransactionAsync(tenant, cancellationToken);
-            return;
-        }
+            throw new InvalidOperationException("身份初始化要求使用 PostgreSQL 连接。");
         if (db.Database.CurrentTransaction is not null)
             throw new InvalidOperationException("C02_BOOTSTRAP_REQUIRES_OWN_TRANSACTION");
 
@@ -67,14 +64,10 @@ public sealed class IdentityBootstrapService(CP6Context db, CrmIdentityRuntime r
 
     private async Task<CrmIdentityBootstrapState?> LockStateAsync(Guid tenant, CancellationToken cancellationToken)
     {
-        var states = db.Database.IsNpgsql()
-            ? db.CrmIdentityBootstrapStates.FromSqlInterpolated($"""
-                SELECT * FROM crm_identity."Bootstrap" WHERE "TenantId"={tenant} FOR UPDATE
-                """)
-            : db.CrmIdentityBootstrapStates.FromSqlInterpolated($"SELECT * FROM crm_identity.Bootstrap WITH (UPDLOCK,HOLDLOCK) WHERE TenantId={tenant}");
-        return db.Database.IsNpgsql()
-            ? await LoadStoredStateAsync(states, tenant, cancellationToken)
-            : await states.SingleOrDefaultAsync(cancellationToken);
+        var states = db.CrmIdentityBootstrapStates.FromSqlInterpolated($"""
+            SELECT * FROM crm_identity."Bootstrap" WHERE "TenantId"={tenant} FOR UPDATE
+            """);
+        return await LoadStoredStateAsync(states, tenant, cancellationToken);
     }
 
     private async Task<DateTimeOffset> CompleteWithinTransactionAsync(Guid tenant, CrmIdentityBootstrapState? state,

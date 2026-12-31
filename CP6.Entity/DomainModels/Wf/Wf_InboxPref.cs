@@ -10,5 +10,5 @@ namespace CP6.Entity.DomainModels.Wf;
 public class Wf_InboxPref : BaseTenantEntity
 {
     public Guid UserId { get; set; }
-    [Column(TypeName = "nvarchar(max)")] public string PrefsJson { get; set; } = "{}";
+    public string PrefsJson { get; set; } = "{}";
 }

@@ -45,9 +45,8 @@ public sealed partial class GdprRelationalTests
             await using (var ddl = fixture.CreatePriorityContext())
             {
                 // Version 1 token revocation succeeds before deletion; version 2 tombstones fail afterwards.
-                await ddl.Database.ExecuteSqlRawAsync(fixture.Database.Provider == DatabaseProvider.PostgreSql
-                    ? $"ALTER TABLE crm_identity_priority.\"Cp6_OutboxMessage\" ADD CONSTRAINT \"{constraint}\" CHECK (\"TenantId\" <> '{tenant:D}'::uuid OR \"AggregateVersion\" <> 2) NOT VALID"
-                    : $"ALTER TABLE [crm_identity_priority].[Cp6_OutboxMessage] WITH NOCHECK ADD CONSTRAINT [{constraint}] CHECK ([TenantId] <> '{tenant:D}' OR [AggregateVersion] <> 2)");
+                await ddl.Database.ExecuteSqlRawAsync(
+                    $"ALTER TABLE crm_identity_priority.\"Cp6_OutboxMessage\" ADD CONSTRAINT \"{constraint}\" CHECK (\"TenantId\" <> '{tenant:D}'::uuid OR \"AggregateVersion\" <> 2) NOT VALID");
                 installed = true;
             }
 
@@ -55,14 +54,15 @@ public sealed partial class GdprRelationalTests
             var tenantScope = new TenantContext { CurrentTenantId = tenant };
             await using (var db = CreateObservedIdentityContext(tenantScope, runtime, observed))
             {
-                var service = new GdprService(db, null!, null!, null!, new SecurityAuditService(db), tenantScope, identity: runtime);
+                var audit = new PurgeAuditProbe(new SecurityAuditService(db));
+                var service = new GdprService(db, null!, null!, null!, audit, tenantScope, identity: runtime);
                 var error = await Assert.ThrowsAsync<DbUpdateException>(() => service.EraseTenantAsync(tenant, "purge"));
+                Assert.Empty(audit.Reasons);
                 var failure = DatabaseFailureClassifier.Classify(error);
                 Assert.Equal(DatabaseFailureKind.CheckConstraint, failure.Kind);
                 Assert.Equal(constraint, failure.ConstraintName);
                 Assert.False(failure.CanRetryTransaction);
-                if (fixture.Database.Provider == DatabaseProvider.PostgreSql) Assert.Equal("23514", failure.SqlState);
-                else Assert.Equal(547, failure.DatabaseErrorCode);
+                Assert.Equal("23514", failure.SqlState);
                 output.WriteLine($"Native GDPR failure: provider={fixture.Database.Provider}; constraint={constraint}; SQLSTATE={failure.SqlState}; code={failure.DatabaseErrorCode}.");
             }
 
@@ -78,13 +78,11 @@ public sealed partial class GdprRelationalTests
             if (installed)
             {
                 await using var cleanup = fixture.CreatePriorityContext();
-                await cleanup.Database.ExecuteSqlRawAsync(fixture.Database.Provider == DatabaseProvider.PostgreSql
-                    ? $"ALTER TABLE crm_identity_priority.\"Cp6_OutboxMessage\" DROP CONSTRAINT \"{constraint}\""
-                    : $"ALTER TABLE [crm_identity_priority].[Cp6_OutboxMessage] DROP CONSTRAINT [{constraint}]");
+                await cleanup.Database.ExecuteSqlRawAsync(
+                    $"ALTER TABLE crm_identity_priority.\"Cp6_OutboxMessage\" DROP CONSTRAINT \"{constraint}\"");
                 await using var native = fixture.CreateConnection();
-                Assert.Equal(0, await native.QuerySingleAsync<int>(fixture.Database.Provider == DatabaseProvider.PostgreSql
-                    ? "SELECT COUNT(*)::int FROM pg_catalog.pg_constraint WHERE conname=@constraint AND conrelid='crm_identity_priority.\"Cp6_OutboxMessage\"'::regclass"
-                    : "SELECT COUNT(*) FROM sys.check_constraints WHERE name=@constraint AND parent_object_id=OBJECT_ID('crm_identity_priority.Cp6_OutboxMessage')", new { constraint }));
+                Assert.Equal(0, await native.QuerySingleAsync<int>(
+                    "SELECT COUNT(*)::int FROM pg_catalog.pg_constraint WHERE conname=@constraint AND conrelid='crm_identity_priority.\"Cp6_OutboxMessage\"'::regclass", new { constraint }));
             }
         }
 
@@ -92,8 +90,7 @@ public sealed partial class GdprRelationalTests
         var retryScope = new TenantContext { CurrentTenantId = tenant };
         await using (var db = fixture.CreateIdentityContext(retryScope, runtime))
         {
-            await new GdprService(db, null!, null!, null!, new SecurityAuditService(db), retryScope, identity: runtime)
-                .EraseTenantAsync(tenant, "purge");
+            await PurgeWithAuditAsync(db, retryScope, runtime, tenant);
         }
         await AssertRecoveredPurgeAsync(tenant, grant, runtime);
         var after = await ReadPurgeStateAsync(tenant);
@@ -134,13 +131,11 @@ public sealed partial class GdprRelationalTests
             AddPersistedRows(rows, "priority", priority, await priority.Set<Cp6OutboxMessage>().AsNoTracking().Where(x => x.TenantId == tenant).ToArrayAsync());
         }
         await using var native = fixture.CreateConnection();
-        var grants = await native.QueryAsync<CrmOidcGrant>(fixture.Database.Provider == DatabaseProvider.PostgreSql
-            ? "SELECT * FROM public.\"CrmOidcGrant\" WHERE \"OrganizationId\"=@tenant"
-            : "SELECT * FROM dbo.CrmOidcGrant WHERE OrganizationId=@tenant", new { tenant });
+        var grants = await native.QueryAsync<CrmOidcGrant>(
+            "SELECT * FROM public.\"CrmOidcGrant\" WHERE \"OrganizationId\"=@tenant", new { tenant });
         rows.AddRange(grants.Select(row => "grant:" + Fingerprint(row)));
-        var logouts = await native.QueryAsync<CrmOidcLogout>(fixture.Database.Provider == DatabaseProvider.PostgreSql
-            ? "SELECT l.* FROM public.\"CrmOidcLogout\" l INNER JOIN public.\"CrmOidcGrant\" g ON l.\"GrantId\"=g.\"Id\" WHERE g.\"OrganizationId\"=@tenant"
-            : "SELECT l.* FROM dbo.CrmOidcLogout l INNER JOIN dbo.CrmOidcGrant g ON l.GrantId=g.Id WHERE g.OrganizationId=@tenant", new { tenant });
+        var logouts = await native.QueryAsync<CrmOidcLogout>(
+            "SELECT l.* FROM public.\"CrmOidcLogout\" l INNER JOIN public.\"CrmOidcGrant\" g ON l.\"GrantId\"=g.\"Id\" WHERE g.\"OrganizationId\"=@tenant", new { tenant });
         rows.AddRange(logouts.Select(row => "logout:" + Fingerprint(row)));
         return rows.Order(StringComparer.Ordinal).ToArray();
     }
@@ -182,8 +177,7 @@ public sealed partial class GdprRelationalTests
             Assert.Equal(5, await db.Set<Cp6OutboxMessage>().CountAsync(x => x.TenantId == tenant));
             var audit = Assert.Single(await db.Sys_SecurityLogs.IgnoreQueryFilters()
                 .Where(x => x.EventType == (int)SecurityEventType.GdprTenantErased && x.RequestTenantCode == TenantCode(tenant)).ToArrayAsync());
-            Assert.Equal(TenantContext.DefaultTenant, audit.TenantId);
-            Assert.Equal("purge:" + TenantCode(tenant), audit.Reason);
+            AssertStoredPurgeAudit(audit);
         }
         Assert.Equal(0, await CountGrantAsync(grant.Id));
         Assert.Equal(0, await CountLogoutAsync(grant.Id));
@@ -218,8 +212,7 @@ public sealed partial class GdprRelationalTests
             if (!command.CommandText.TrimStart().StartsWith("DELETE", StringComparison.OrdinalIgnoreCase)) return;
             foreach (var table in ObservedTables)
             {
-                if (command.CommandText.Contains("[" + table + "]", StringComparison.Ordinal)
-                    || command.CommandText.Contains("\"" + table + "\"", StringComparison.Ordinal))
+                if (command.CommandText.Contains("\"" + table + "\"", StringComparison.Ordinal))
                     deleted[table] = deleted.GetValueOrDefault(table) + result;
             }
         }

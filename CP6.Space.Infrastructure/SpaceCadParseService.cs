@@ -1428,7 +1428,7 @@ public sealed class SpaceCadParseService(
         Guid clientInstanceId,
         CancellationToken cancellationToken)
     {
-        var now = (context.Database.IsSqlServer() || context.Database.IsNpgsql())
+        var now = SpaceResourceLocks.UseDatabaseClock(context)
             ? await DatabaseUtcClock.ReadUtcNowAsync(context, cancellationToken)
             : RequireUtcNow();
         if (now.Kind != DateTimeKind.Utc)
