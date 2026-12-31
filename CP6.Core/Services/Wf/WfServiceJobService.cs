@@ -25,8 +25,7 @@ public interface IWfServiceJobService
 /// （未过期租约绝不误杀）；② <b>状态闸（P0-5）</b> 执行前校验 实例 Running &amp;&amp; token Active@job.NodeId，否则标 Cancelled
 /// 不执行（撤回/驳回/token 已离开 → 不重复副作用，配合 executor 幂等闭合崩溃窗口）；③ <b>指数退避（P0-1）</b>
 /// 失败且 AttemptCount&lt;MaxAttempts → Pending + <c>nowUtc + Backoff·2^(AttemptCount-1)</c>，耗尽 → Failed + 错误路由。</para>
-/// <para>注：lease 抢占的并发-skip（RowVersion）依赖数据库 provider —— SQL Server 生产由
-/// <c>[Timestamp] RowVersion</c> 触发 <see cref="DbUpdateConcurrencyException"/>，多 worker 抢同一 job 时败方跳过；
+/// <para>PostgreSQL 按行版本抢占租约，发生 <see cref="DbUpdateConcurrencyException"/> 时败方跳过。
 /// EF InMemory 不实现行版本，故单测以注入 nowUtc 做行为级覆盖（reaper/状态闸/退避/路由），不依赖并发-skip。</para>
 /// </summary>
 public sealed class WfServiceJobService : IWfServiceJobService
@@ -65,6 +64,10 @@ public sealed class WfServiceJobService : IWfServiceJobService
 
     public async Task<int> ScanOnceAsync(DateTime nowUtc, string workerId, CancellationToken ct = default)
     {
+        if (!_db.Database.IsNpgsql() && _db.Database.ProviderName is not
+            ("Microsoft.EntityFrameworkCore.Sqlite" or "Microsoft.EntityFrameworkCore.InMemory"))
+            throw new InvalidOperationException("流程任务扫描要求使用 PostgreSQL 连接。");
+
         // ① reaper（P0-4）：回收过期租约（Running 且 LockExpiresAtUtc < nowUtc）。
         var expired = await _db.Wf_ServiceJobs
             .Where(j => j.Status == ServiceJobStatus.Running

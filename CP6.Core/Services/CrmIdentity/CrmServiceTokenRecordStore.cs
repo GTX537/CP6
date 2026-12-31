@@ -17,15 +17,11 @@ public sealed class CrmServiceTokenRecordStore(CP6Context db, CrmIdentityRuntime
     {
         if (!runtime.Options.Tenants.ContainsKey(tenantId)) return;
         if (issuer != runtime.Options.Issuer) throw new InvalidOperationException("C02_SERVICE_ISSUER_MISMATCH");
-        if (db.Database.IsNpgsql())
-        {
-            await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
-            await IdentitySourceAuthorityV1.RequireWriterAsync(db, runtime, tenantId, cancellationToken);
-            await RecordCoreAsync(db, issuer, clientId, tenantId, jti, expiry, cancellationToken);
-            await tx.CommitAsync(cancellationToken);
-            return;
-        }
+        RequirePostgreSql(db);
+        await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+        await IdentitySourceAuthorityV1.RequireWriterAsync(db, runtime, tenantId, cancellationToken);
         await RecordCoreAsync(db, issuer, clientId, tenantId, jti, expiry, cancellationToken);
+        await tx.CommitAsync(cancellationToken);
     }
 
     internal static async Task RecordInTransactionAsync(CP6Context db, CrmIdentityRuntime runtime,
@@ -33,6 +29,7 @@ public sealed class CrmServiceTokenRecordStore(CP6Context db, CrmIdentityRuntime
     {
         if (db.Database.CurrentTransaction is null || !runtime.Options.Tenants.ContainsKey(tenantId)
             || issuer != runtime.Options.Issuer) throw new InvalidOperationException("C02_SERVICE_TRANSACTION_REQUIRED");
+        RequirePostgreSql(db);
         await IdentitySourceAuthorityV1.RequireCurrentAsync(db, runtime, tenantId, cancellationToken);
         await RecordCoreAsync(db, issuer, clientId, tenantId, jti, expiry, cancellationToken);
     }
@@ -51,6 +48,7 @@ public sealed class CrmServiceTokenRecordStore(CP6Context db, CrmIdentityRuntime
     {
         if (!runtime.Options.Tenants.ContainsKey(tenantId)) return;
         if (issuer != runtime.Options.Issuer) throw new InvalidOperationException("C02_SERVICE_ISSUER_MISMATCH");
+        RequirePostgreSql(db);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         await RevokeInTransactionAsync(db, runtime, issuer, clientId, tenantId, jti, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -61,13 +59,12 @@ public sealed class CrmServiceTokenRecordStore(CP6Context db, CrmIdentityRuntime
     {
         if (db.Database.CurrentTransaction is null || !runtime.Options.Tenants.ContainsKey(tenantId)
             || issuer != runtime.Options.Issuer) throw new InvalidOperationException("C02_SERVICE_TRANSACTION_REQUIRED");
-        var records = db.Database.IsNpgsql()
-            ? db.CrmServiceTokenRecords.FromSqlInterpolated($"""
-                SELECT * FROM crm_identity."ServiceToken"
-                WHERE "Issuer"=CAST({issuer} AS bpchar) AND "Jti"=CAST({jti} AS bpchar)
-                  AND "ClientId"=CAST({clientId} AS bpchar) AND "TenantId"={tenantId} FOR UPDATE
-                """)
-            : db.CrmServiceTokenRecords.FromSqlInterpolated($"SELECT * FROM crm_identity.ServiceToken WITH (UPDLOCK,HOLDLOCK) WHERE Issuer={issuer} AND Jti={jti} AND ClientId={clientId} AND TenantId={tenantId}");
+        RequirePostgreSql(db);
+        var records = db.CrmServiceTokenRecords.FromSqlInterpolated($"""
+            SELECT * FROM crm_identity."ServiceToken"
+            WHERE "Issuer"=CAST({issuer} AS bpchar) AND "Jti"=CAST({jti} AS bpchar)
+              AND "ClientId"=CAST({clientId} AS bpchar) AND "TenantId"={tenantId} FOR UPDATE
+            """);
         var record = await records.SingleOrDefaultAsync(cancellationToken);
         if (record is not null && record.RevokedAtUtc is null)
         {
@@ -76,5 +73,11 @@ public sealed class CrmServiceTokenRecordStore(CP6Context db, CrmIdentityRuntime
                 "service:" + clientId, record.ExpiresAtUtc, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
         }
+    }
+
+    private static void RequirePostgreSql(CP6Context context)
+    {
+        if (!context.Database.IsNpgsql())
+            throw new InvalidOperationException("服务令牌存储要求使用 PostgreSQL 连接。");
     }
 }

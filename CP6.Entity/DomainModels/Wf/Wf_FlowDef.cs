@@ -25,7 +25,6 @@ public class Wf_FlowDef : BaseTenantEntity, IAuditable
     public string? FormKey { get; set; }
 
     /// <summary>流程 schema（节点/边 JSON）</summary>
-    [Column(TypeName = "nvarchar(max)")]
     public string SchemaJson { get; set; } = "{}";
 
     /// <summary>版本号（schema 变更自增）</summary>

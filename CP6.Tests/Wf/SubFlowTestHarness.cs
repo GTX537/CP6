@@ -1,8 +1,7 @@
 // 子流程测试复用 SQLite 建库辅助。
 // Wf_FlowInstance AFTER UPDATE 触发器模拟 rowversion（恰一次恢复闸，ANY 竞态用例依赖）。
-// 注：Wf_ServiceJob 不装 rowversion 触发器——无用例竞逐同一 job 的 lease（单 worker），且 job lease 并发-skip
-// 是 SQL Server 生产特性、单测按 WfServiceJobService 口径不依赖（InMemory 同）；装了反而令 worker 分支
-// 「lease→标 Succeeded」同上下文两次 UPDATE 撞 EF Core 8 SQLite 触发器回读缺口 → 伪 DbUpdateConcurrencyException。
+// 单工作进程用例不依赖任务租约竞争。不给任务表额外安装触发器，防止同一上下文
+// 连续更新时 SQLite 读到触发器执行前的版本。
 using System;
 using System.Text.Json;
 using CP6.Core.EFDbContext;

@@ -1,0 +1,89 @@
+using System.Text.RegularExpressions;
+
+namespace CP6.Tests.DatabaseCompatibility;
+
+public sealed class PostgreSqlOnlySourceTests
+{
+    // 按已迁出的范围扩充。整目录完成后可将逐文件清单换为目录。
+    private static readonly string[] Sources =
+    [
+        "CP6.Core/Services/Mes/MesDashboardDapperService.cs",
+        "CP6.WebApi/Controllers/Sys/DashboardController.cs",
+        "CP6.Core/Services/Platform/GdprService.cs",
+        "CP6.Core/Services/Wf/WfServiceJobService.cs",
+        "CP6.Entity/DomainModels/Wf/Wf_ApprovalBinding.cs",
+        "CP6.Entity/DomainModels/Wf/Wf_Connector.cs",
+        "CP6.Entity/DomainModels/Wf/Wf_FlowData.cs",
+        "CP6.Entity/DomainModels/Wf/Wf_FlowDef.cs",
+        "CP6.Entity/DomainModels/Wf/Wf_FlowDefVersion.cs",
+        "CP6.Entity/DomainModels/Wf/Wf_FlowInstance.cs",
+        "CP6.Entity/DomainModels/Wf/Wf_FlowTrigger.cs",
+        "CP6.Entity/DomainModels/Wf/Wf_FormData.cs",
+        "CP6.Entity/DomainModels/Wf/Wf_FormDef.cs",
+        "CP6.Entity/DomainModels/Wf/Wf_FormDefVersion.cs",
+        "CP6.Entity/DomainModels/Wf/Wf_FormDraft.cs",
+        "CP6.Entity/DomainModels/Wf/Wf_InboxPref.cs",
+        "CP6.Entity/DomainModels/Wf/Wf_Notification.cs",
+        "CP6.Core/Services/Integration/DeadLetterNotifier.cs",
+        "CP6.Core/Services/Sys/SecurityAuditService.cs",
+        "CP6.Core/Services/CrmIdentity/CrmServiceTokenRecordStore.cs",
+        "CP6.Core/Services/CrmIdentity/IdentityBootstrapService.cs",
+        "CP6.WebApi/Services/CrmOidcGrantStore.cs",
+        "CP6.WebApi/Services/CrmOidcGrantStore.FamilyLogout.cs",
+        "CP6.WebApi/Services/CrmOidcGrantStore.SourceRetirement.cs",
+        "CP6.WebApi/Services/CrmOidcGrantStore.WebFamilyLogout.cs",
+        "CP6.Core/Services/Sys/RefreshTokenService.PostgreSql.cs",
+        "CP6.Core/Services/Sys/RefreshTokenService.cs",
+        "CP6.Core/Services/Space/Observability/SpaceAuditQueryService.cs",
+        "CP6.Tests/Space/SpaceAuditLedgerTests.cs",
+        "CP6.Tests/Space/SpaceAuditQueryServiceTests.cs",
+        "CP6.WebApi/BackgroundServices/SpaceIntegrationEventOccurredAtUtcBackfill.cs",
+        "CP6.Tests/Space/SpaceIntegrationEventOccurredAtUtcPostgreSqlTests.cs",
+        "CP6.WebApi/Seed/SpaceAuditPermissionSeed.cs",
+        "CP6.Space.Infrastructure/EfSpaceAiCapacityLedger.cs",
+        "CP6.Space.Infrastructure/SpaceAiRunRecoveryService.cs",
+        "CP6.Space.Infrastructure/SpaceAiWorkSlotQueries.cs",
+        "CP6.Space.Infrastructure/EfSpaceFileSafety.cs",
+        "CP6.Space.Infrastructure/EfSpaceVersionClone.cs",
+        "CP6.Space.Infrastructure/SpaceCadParseService.cs",
+        "CP6.Space.Infrastructure/SpaceDesignV1Service.cs",
+        "CP6.Space.Infrastructure/SpaceEditLeaseService.cs",
+        "CP6.Space.Infrastructure/SpaceExcelCadApplyJobStepExecutor.cs",
+        "CP6.Space.Infrastructure/SpaceExcelCadApplyService.cs",
+        "CP6.Space.Infrastructure/SpaceGenerationApplyStepExecutor.cs",
+        "CP6.Space.Infrastructure/SpaceUnderlayHistory.cs",
+        "CP6.Space.Infrastructure/SpaceResourceLocks.cs",
+    ];
+
+    [Fact]
+    public void Migrated_runtime_sources_do_not_use_legacy_database()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "CP6.slnx")))
+            root = root.Parent;
+        Assert.NotNull(root);
+
+        var forbidden = new Regex(
+            @"\b(SqlConnection|UseSqlServer|IsSqlServer|SqlServer|Microsoft\.Data\.SqlClient|StoredProcedure|usp_GetMes\w*|SqlException|DataLength|sp_getapplock|sp_releaseapplock|" +
+            @"UPDLOCK|HOLDLOCK|READPAST|ROWLOCK|NOLOCK|XLOCK|TABLOCKX?|PAGLOCK|GETDATE|GETUTCDATE|SYSDATETIME|SYSDATETIMEOFFSET|SYSUTCDATETIME|nvarchar)\b|\bdbo\.",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        var violations = new List<string>();
+        foreach (var source in Sources)
+        {
+            var path = Path.Combine(root.FullName, source);
+            var files = Directory.Exists(path) ? Directory.GetFiles(path, "*.cs", SearchOption.AllDirectories) : new[] { path };
+            foreach (var file in files)
+            {
+                var line = 0;
+                foreach (var text in File.ReadLines(file))
+                {
+                    line++;
+                    var match = forbidden.Match(text);
+                    if (match.Success)
+                        violations.Add($"{Path.GetRelativePath(root.FullName, file)}:{line} {match.Value}");
+                }
+            }
+        }
+        Assert.True(violations.Count == 0, string.Join(Environment.NewLine, violations));
+    }
+}

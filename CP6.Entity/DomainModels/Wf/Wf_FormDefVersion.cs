@@ -13,7 +13,6 @@ public class Wf_FormDefVersion : BaseTenantEntity
     [Required, MaxLength(200)]
     public string FormNameSnapshot { get; set; } = string.Empty;
 
-    [Column(TypeName = "nvarchar(max)")]
     public string SchemaJson { get; set; } = "{}";
 
     public DateTime? PublishedAtUtc { get; set; }

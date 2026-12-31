@@ -13,14 +13,11 @@ namespace CP6.Tests.Sys;
 /// <summary>
 /// T4 plan Step 4：刷新令牌「TokenHash 单列全局唯一」+「跨租户按 TokenHash 命中」。
 ///
-/// 关于 SQLite：CP6Context 含 nvarchar(max) 列（BaseTenantEntity.Creator 等），与 SQLite
-/// EnsureCreated 不兼容（同 A3 H-1 / A4 H-2 / A5 已记录限制），无法用 SQLite harness 建表。
-/// 但本 Task 要保的两点不依赖真库引擎：
+/// 分别核对模型定义和清空跟踪器后的跨租户读取行为。
 ///   ① 唯一索引「单列、未被 TenantId 前缀」是 <b>模型级</b>事实——直接断言 EF 模型即可，
 ///      比 SQLite 建表更直接地证明 CP6Context 的唯一索引前缀循环对 TokenHash 的跳过条件生效；
 ///   ② 「默认租户上下文下仍能按 TokenHash 命中他租令牌并回设 TenantId」是 IgnoreQueryFilters
 ///      行为，InMemory + ChangeTracker.Clear()（强制真实重载，绕开 EF 导航修复掩盖）即可真验。
-/// 故不写 SQLite 红测试，改以模型断言 + 跨租户 InMemory 覆盖，结论强度等价或更高。
 /// </summary>
 public class RefreshTokenSqliteTests
 {

@@ -2,7 +2,6 @@ using System.Data.Common;
 using System.Globalization;
 using System.Text.Json;
 using CP6.Core.EFDbContext;
-using CP6.Core.Persistence;
 using CP6.Core.Services.Common;
 using CP6.Core.Services.Sys;
 using CP6.Core.Utilities;
@@ -14,7 +13,6 @@ using CP6.Entity.DomainModels.Wms;
 using CP6.WebApi.Controllers.Sys;
 using Dapper;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.DependencyInjection;
@@ -37,7 +35,7 @@ public sealed class ReportParityRelationalTests(Wp5ReportsRelationalFixture fixt
         var day = await ReadDatabaseDayAsync(connection);
         var today = day.ToDateTime(TimeOnly.MinValue);
         // PostgreSQL 的聚合只读取当前租户，第二批模拟事实也放在报表账号所属租户。
-        var secondReportTenant = owned.SecondMesReportTenant;
+        var secondReportTenant = owned.A;
         var a = owned.WorkOrder(owned.A, 3, today.AddDays(-1));
         var b = owned.WorkOrder(secondReportTenant, 3, today.AddDays(1));
         await owned.SaveAsync(a, b,
@@ -97,7 +95,7 @@ public sealed class ReportParityRelationalTests(Wp5ReportsRelationalFixture fixt
         await using var owned = new OwnedReportRows(fixture);
         await owned.InitializeAsync();
         var a = owned.WorkOrder(owned.A, 3);
-        var b = owned.WorkOrder(owned.SecondMesReportTenant, 3);
+        var b = owned.WorkOrder(owned.A, 3);
         await owned.SaveAsync(a, b);
         await owned.SaveAsync(
             owned.Process(b, "B", "Finish", 2),
@@ -188,23 +186,13 @@ public sealed class ReportParityRelationalTests(Wp5ReportsRelationalFixture fixt
             Assert.Equal(Enumerable.Range(0, Math.Max(1, days)).Select(i => Format(day.AddDays(1 - days + i))), rows.Select(row => row.Date));
             Assert.All(rows, row => { Assert.Equal(0m, row.GoodQty); Assert.Equal(0m, row.DefectQty); });
         }
-        if (fixture.Database.Provider == DatabaseProvider.SqlServer)
-        {
-            var error = await Assert.ThrowsAsync<SqlException>(() => service.GetDailyTrendAsync(368));
-            Assert.Equal(530, error.Number);
-            output.WriteLine("Native days=368: SQL Server error 530; no successful report result.");
-        }
-        else
-        {
-            await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetDailyTrendAsync(368));
-            output.WriteLine("days=368: PostgreSQL adapter preserves an unhandled report error, not argument validation.");
-        }
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetDailyTrendAsync(368));
+        output.WriteLine("查询 368 天时保留原报表异常。");
         Assert.Equal(day, await ReadDatabaseDayAsync(connection));
     }
 
-    private async Task<DateOnly> ReadDatabaseDayAsync(DbConnection connection) => DateOnly.ParseExact(
-        await connection.QuerySingleAsync<string>(fixture.Database.Provider == DatabaseProvider.PostgreSql
-            ? "SELECT to_char(clock_timestamp()::date,'YYYY-MM-DD')" : "SELECT CONVERT(varchar(10),GETDATE(),23)"),
+    private static async Task<DateOnly> ReadDatabaseDayAsync(DbConnection connection) => DateOnly.ParseExact(
+        await connection.QuerySingleAsync<string>("SELECT to_char(clock_timestamp()::date,'YYYY-MM-DD')"),
         "yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     private static string Format(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -230,7 +218,6 @@ public sealed class ReportParityRelationalTests(Wp5ReportsRelationalFixture fixt
         private int sequence;
         public Guid A { get; } = Guid.NewGuid();
         public Guid B { get; } = Guid.NewGuid();
-        public Guid SecondMesReportTenant => fixture.Database.Provider == DatabaseProvider.PostgreSql ? A : B;
         public string Key(string kind) => kind + prefix + (++sequence).ToString("D3", CultureInfo.InvariantCulture);
 
         public async Task InitializeAsync()

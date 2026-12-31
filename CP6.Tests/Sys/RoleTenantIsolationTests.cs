@@ -10,8 +10,7 @@ namespace CP6.Tests.Sys;
 /// <summary>
 /// P0-T3 Sys_Role 租户化隔离测试。Sys_Role 由全局实体改为复合主键 (TenantId, RoleId) 的租户级实体：
 /// 全局查询过滤（只见本租户角色）+ StampTenant（写入自动盖当前租户）+ 各租户可同号 RoleId 独立并存。
-/// 另含存量归户回填的一致性不变式单测（迁移 SQL 在 SQL Server 执行，InMemory 不能跑 raw SQL，
-/// 故以模型级预言复现 SQL 强制的不变式：任一租户所引用的 RoleId 必在该租户拥有对应角色行）。
+/// 存量归户用模型断言复现不变式，每个租户引用的 RoleId 都必须有本租户对应角色。
 /// </summary>
 public class RoleTenantIsolationTests
 {

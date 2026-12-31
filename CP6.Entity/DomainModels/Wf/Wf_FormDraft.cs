@@ -16,7 +16,6 @@ public class Wf_FormDraft : BaseTenantEntity
     public Guid FormDefId { get; set; }
     public Guid FormDefVersionId { get; set; }
 
-    [Column(TypeName = "nvarchar(max)")]
     public string DataJson { get; set; } = "{}";
 
     [MaxLength(200)]

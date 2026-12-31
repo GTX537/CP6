@@ -14,7 +14,6 @@ public class Wf_FlowTrigger : BaseTenantEntity
     public int TriggerType { get; set; }
 
     /// <summary>分型配置（spec §2.3）：timer={cron,varsJson} / event={varsMap} / message={varsSchema}</summary>
-    [Column(TypeName = "nvarchar(max)")]
     public string ConfigJson { get; set; } = "{}";
 
     public bool Enabled { get; set; }

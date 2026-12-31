@@ -1,6 +1,5 @@
 using System.Security.Cryptography;
 using System.Text;
-using CP6.Core.Persistence;
 using CP6.Core.Services.Common;
 using CP6.Core.Services.CrmIdentity;
 using CP6.Core.Services.Platform;
@@ -48,8 +47,7 @@ public sealed partial class GdprRelationalTests(Wp5ReportsRelationalFixture fixt
         var tenantScope = new TenantContext { CurrentTenantId = tenant };
         await using (var db = fixture.CreateIdentityContext(tenantScope, runtime))
         {
-            var service = new GdprService(db, null!, null!, null!, new SecurityAuditService(db), tenantScope, identity: runtime);
-            await service.EraseTenantAsync(tenant, "purge");
+            await PurgeWithAuditAsync(db, tenantScope, runtime, tenant);
         }
 
         await using (var verify = fixture.CreateContext(tenant))
@@ -75,8 +73,7 @@ public sealed partial class GdprRelationalTests(Wp5ReportsRelationalFixture fixt
             Assert.Equal(5, await verify.Set<Cp6OutboxMessage>().CountAsync(x => x.TenantId == tenant));
             var audit = Assert.Single(await verify.Sys_SecurityLogs.IgnoreQueryFilters()
                 .Where(x => x.EventType == (int)SecurityEventType.GdprTenantErased && x.RequestTenantCode == TenantCode(tenant)).ToArrayAsync());
-            Assert.Equal(TenantContext.DefaultTenant, audit.TenantId);
-            Assert.Equal("purge:" + TenantCode(tenant), audit.Reason);
+            AssertStoredPurgeAudit(audit);
         }
         Assert.Equal(0, await CountGrantAsync(grant.Id));
         Assert.Equal(0, await CountLogoutAsync(grant.Id));
@@ -106,10 +103,45 @@ public sealed partial class GdprRelationalTests(Wp5ReportsRelationalFixture fixt
         Assert.Equal(1, await CountGrantAsync(otherGrant.Id));
         Assert.Equal(1, await CountLogoutAsync(otherGrant.Id));
         await using var connection = fixture.CreateConnection();
-        var revokedSql = fixture.Database.Provider == DatabaseProvider.PostgreSql
-            ? "SELECT \"Revoked\" FROM public.\"CrmOidcGrant\" WHERE \"Id\"=@id"
-            : "SELECT Revoked FROM dbo.CrmOidcGrant WHERE Id=@id";
+        const string revokedSql = "SELECT \"Revoked\" FROM public.\"CrmOidcGrant\" WHERE \"Id\"=@id";
         Assert.False(await connection.QuerySingleAsync<bool>(revokedSql, new { id = otherGrant.Id }));
+    }
+
+    private static async Task PurgeWithAuditAsync(CP6.Core.EFDbContext.CP6Context db,
+        TenantContext scope, CrmIdentityRuntime runtime, Guid tenant)
+    {
+        var audit = new PurgeAuditProbe(new SecurityAuditService(db));
+        var service = new GdprService(db, null!, null!, null!, audit, scope, identity: runtime);
+        await service.EraseTenantAsync(tenant, "purge");
+        Assert.Equal("purge:" + TenantCode(tenant), Assert.Single(audit.Reasons));
+    }
+
+    // 在审计入口验证清除原因。真实 PostgreSQL 写入会按安全策略去除自由文本。
+    private sealed class PurgeAuditProbe(ISecurityAuditService inner) : ISecurityAuditService
+    {
+        public List<string?> Reasons { get; } = [];
+
+        public Task LogAsync(SecurityEventType type, Guid? userId, string? userName,
+            string? requestTenantCode, string? ip, string? ua, string? reason = null)
+        {
+            Reasons.Add(reason);
+            return inner.LogAsync(type, userId, userName, requestTenantCode, ip, ua, reason);
+        }
+    }
+
+    private static void AssertStoredPurgeAudit(Sys_SecurityLog audit)
+    {
+        Assert.Equal(TenantContext.DefaultTenant, audit.TenantId);
+        Assert.Null(audit.Reason);
+        Assert.NotNull(audit.AuditAtUtc);
+        Assert.NotNull(audit.AuditEvidenceJson);
+        using var document = System.Text.Json.JsonDocument.Parse(audit.AuditEvidenceJson);
+        var evidence = document.RootElement;
+        Assert.Equal(nameof(SecurityEventType.GdprTenantErased), evidence.GetProperty("action").GetString());
+        Assert.Equal("SECURITY_EVENT_UTC", evidence.GetProperty("source").GetString());
+        Assert.Equal("PLATFORM_SECURITY_V1", evidence.GetProperty("dataPolicy").GetString());
+        Assert.Equal("OWNER_RECORDED", evidence.GetProperty("outcome").GetString());
+        Assert.DoesNotContain("purge:", audit.AuditEvidenceJson);
     }
 
     private CrmIdentityRuntime Runtime(params Guid[] tenants)
@@ -166,17 +198,15 @@ public sealed partial class GdprRelationalTests(Wp5ReportsRelationalFixture fixt
     private async Task<int> CountGrantAsync(Guid id)
     {
         await using var connection = fixture.CreateConnection();
-        return await connection.QuerySingleAsync<int>(fixture.Database.Provider == DatabaseProvider.PostgreSql
-            ? "SELECT COUNT(*) FROM public.\"CrmOidcGrant\" WHERE \"Id\"=@id"
-            : "SELECT COUNT(*) FROM dbo.CrmOidcGrant WHERE Id=@id", new { id });
+        return await connection.QuerySingleAsync<int>(
+            "SELECT COUNT(*) FROM public.\"CrmOidcGrant\" WHERE \"Id\"=@id", new { id });
     }
 
     private async Task<int> CountLogoutAsync(Guid id)
     {
         await using var connection = fixture.CreateConnection();
-        return await connection.QuerySingleAsync<int>(fixture.Database.Provider == DatabaseProvider.PostgreSql
-            ? "SELECT COUNT(*) FROM public.\"CrmOidcLogout\" WHERE \"GrantId\"=@id"
-            : "SELECT COUNT(*) FROM dbo.CrmOidcLogout WHERE GrantId=@id", new { id });
+        return await connection.QuerySingleAsync<int>(
+            "SELECT COUNT(*) FROM public.\"CrmOidcLogout\" WHERE \"GrantId\"=@id", new { id });
     }
 
     private static string[] SnapshotBytes(IEnumerable<CrmIdentitySnapshot> rows) => rows.OrderBy(x => x.AggregateId, StringComparer.Ordinal)
