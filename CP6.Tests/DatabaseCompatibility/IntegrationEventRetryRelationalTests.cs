@@ -104,6 +104,7 @@ public sealed class IntegrationEventRetryRelationalTests(CoreBusinessRelationalF
         var logger = new WorkerFailureObserver();
         using var worker = Worker(provider, logger);
         var options = RetryOptions();
+        Assert.Equal(3, options.MaxAttempts);
         var priorVersion = own.RowVersion;
         for (var attempt = 1; attempt <= options.MaxAttempts; attempt++)
         {
@@ -132,26 +133,57 @@ public sealed class IntegrationEventRetryRelationalTests(CoreBusinessRelationalF
             }
         }
 
+        int alertId;
         await using (var verify = fixture.CreateContext(own.Tenant))
         {
-            var alert = await verify.Sys_OperLogs.AsNoTracking().SingleAsync(log =>
-                log.IsAlert && log.RequestUrl == AlertUrl(own.EventId));
-            Assert.Equal(own.Tenant, alert.TenantId);
-            Assert.Equal("system", alert.UserName);
-            Assert.Equal("BACKGROUND", alert.HttpMethod);
-            Assert.Equal("IntegrationEvent", alert.Controller);
-            Assert.Equal("OnOrderCreatedAsync", alert.Action);
-            Assert.Equal(500, alert.StatusCode);
-            Assert.Contains(own.SourceNo, alert.RequestBody ?? "");
-            Assert.Contains("attempts=3", alert.RequestBody ?? "");
-            Assert.Contains(RecordingMesHook.FailureMessage, alert.RequestBody ?? "");
+            var alert = await verify.Sys_OperLogs.AsNoTracking().SingleAsync(log => log.IsAlert);
+            AssertDeadLetterAlert(own, alert);
+            alertId = alert.Id;
         }
         await ScanAsync(worker, logger);
         Assert.Equal(options.MaxAttempts, hook.Calls.Count);
-        Assert.Equal(IntegrationEventStatus.DeadLetter, (await ReadAsync(own)).Status);
+        var stopped = await ReadAsync(own);
+        Assert.Equal(IntegrationEventStatus.DeadLetter, stopped.Status);
+        Assert.Equal(3, stopped.Attempts);
+        Assert.Null(stopped.NextRetryAt);
         await using var final = fixture.CreateContext(own.Tenant);
-        Assert.Equal(1, await final.Sys_OperLogs.CountAsync(log => log.IsAlert && log.RequestUrl == AlertUrl(own.EventId)));
+        var retained = await final.Sys_OperLogs.AsNoTracking().SingleAsync(log => log.IsAlert);
+        Assert.Equal(alertId, retained.Id);
+        AssertDeadLetterAlert(own, retained);
         output.WriteLine(fixture.SetupSummary + "; three real polls separated by stored 2s/3s backoff; actual DeadLetterNotifier persisted one alert. No SignalR acceptance or non-Space claim guarantee is asserted.");
+    }
+
+    private static void AssertDeadLetterAlert(OwnEvent own, Sys_OperLog alert)
+    {
+        Assert.Equal(own.Tenant, alert.TenantId);
+        Assert.Equal(AlertUrl(own.EventId), alert.RequestUrl);
+        Assert.Equal("BACKGROUND", alert.HttpMethod);
+        Assert.Equal("IntegrationEvent", alert.Controller);
+        Assert.Equal("DeadLetter", alert.Action);
+        Assert.Equal(500, alert.StatusCode);
+        Assert.Null(alert.UserName);
+        Assert.Null(alert.RequestBody);
+        Assert.Null(alert.ClientIp);
+        Assert.NotNull(alert.AuditAtUtc);
+        Assert.NotNull(alert.AuditEvidenceJson);
+
+        // 逐项核对允许落库的字段，避免把钩子名、单号或异常原文挪到审计证据中。
+        using var document = JsonDocument.Parse(alert.AuditEvidenceJson);
+        var evidence = document.RootElement;
+        Assert.Equal(10, evidence.EnumerateObject().Count());
+        Assert.Equal(1, evidence.GetProperty("schemaVersion").GetInt32());
+        Assert.Equal("WORKER_UTC", evidence.GetProperty("source").GetString());
+        Assert.Equal("BEST_EFFORT_TELEMETRY", evidence.GetProperty("reliability").GetString());
+        Assert.Equal("SERVICE", evidence.GetProperty("actorKind").GetString());
+        Assert.Equal(nameof(DeadLetterNotifier), evidence.GetProperty("service").GetString());
+        Assert.Equal(own.EventId, evidence.GetProperty("operationId").GetGuid());
+        Assert.Equal("SERVICE_RECORDED", evidence.GetProperty("outcome").GetString());
+        Assert.Equal("WORKER_TELEMETRY_V1", evidence.GetProperty("dataPolicy").GetString());
+        Assert.Equal("DeadLetter", evidence.GetProperty("action").GetString());
+        var recordedAt = evidence.GetProperty("recordedAtUtc").GetDateTimeOffset();
+        Assert.Equal(TimeSpan.Zero, recordedAt.Offset);
+        // PostgreSQL 时间戳按微秒存储，JSON 保留原始精度。
+        Assert.InRange(recordedAt - alert.AuditAtUtc.Value, TimeSpan.Zero, TimeSpan.FromTicks(9));
     }
 
     private async Task<OwnEvent> SeedAsync(int attempts, bool addFutureEvent = false)

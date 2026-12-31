@@ -16,5 +16,5 @@ public class Wf_FlowData : BaseTenantEntity
     public Guid? TokenId { get; set; }
     public int StepSeq { get; set; }
     [MaxLength(100)] public string NodeId { get; set; } = string.Empty;
-    [Column(TypeName = "nvarchar(max)")] public string DataJson { get; set; } = "{}";
+    public string DataJson { get; set; } = "{}";
 }

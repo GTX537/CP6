@@ -7,10 +7,8 @@ using Microsoft.EntityFrameworkCore;
 namespace CP6.WebApi.Seed;
 
 /// <summary>
-/// Seeds the Space audit-read resource and grants it only to each tenant's
-/// administrator role. SQL Server and PostgreSQL instances serialize through
-/// a transaction-owned database resource lock. Test-provider fallbacks retain
-/// their in-process gate and use a relational transaction when supported.
+/// 只为各租户的管理员角色授予空间审计读权。PostgreSQL 用事务资源锁串行化，
+/// 测试提供程序使用进程内互斥，支持事务时同时使用事务。
 /// </summary>
 public static class SpaceAuditPermissionSeed
 {
@@ -131,7 +129,7 @@ public static class SpaceAuditPermissionSeed
     {
         ArgumentNullException.ThrowIfNull(db);
 
-        if (db.Database.IsSqlServer() || db.Database.IsNpgsql())
+        if (db.Database.IsNpgsql())
         {
             var strategy = db.Database.CreateExecutionStrategy();
             await strategy.ExecuteAsync(() =>
@@ -139,13 +137,18 @@ public static class SpaceAuditPermissionSeed
                     token => db.Database.BeginTransactionAsync(
                         IsolationLevel.Serializable,
                         token),
-                    (_, token) => AcquireDatabaseLockAsync(db, token),
+                    (_, token) => DatabaseResourceLocks.TryAcquireTransactionAsync(
+                        db, LockResource, LockTimeoutMilliseconds, token),
                     token => SeedAndVerifyAsync(db, token),
                     (transaction, token) =>
                         transaction.CommitAsync(token),
                     ct));
             return;
         }
+
+        if (db.Database.ProviderName is not
+            ("Microsoft.EntityFrameworkCore.Sqlite" or "Microsoft.EntityFrameworkCore.InMemory"))
+            throw new InvalidOperationException("空间审计权限初始化需要 PostgreSQL。");
 
         await NonSqlGate.WaitAsync(ct);
         try
@@ -192,19 +195,6 @@ public static class SpaceAuditPermissionSeed
 
         await seedAndVerify(ct);
         await commit(transaction, ct);
-    }
-
-    private static async Task<bool> AcquireDatabaseLockAsync(CP6Context db, CancellationToken ct)
-    {
-        try
-        {
-            return await DatabaseResourceLocks.TryAcquireTransactionAsync(
-                db, LockResource, LockTimeoutMilliseconds, ct);
-        }
-        catch (DatabaseResourceLockDeadlockException exception) when (exception.Provider == DatabaseProvider.SqlServer)
-        {
-            return false;
-        }
     }
 
     private static async Task SeedAndVerifyAsync(

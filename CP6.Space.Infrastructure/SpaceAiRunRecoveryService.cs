@@ -579,14 +579,7 @@ public sealed class SpaceAiRunRecoveryService(
         CancellationToken cancellationToken)
     {
         SpaceGenerationRun? run;
-        if (context.Database.ProviderName ==
-            "Microsoft.EntityFrameworkCore.SqlServer")
-        {
-            run = await context.GenerationRuns.FromSqlInterpolated(
-                    $"SELECT * FROM [Space_GenerationRun] WITH (UPDLOCK, HOLDLOCK) WHERE [TenantId] = {execution.TenantId} AND [Id] = {runId} AND [IsDeleted] = CAST(0 AS bit)")
-                .SingleOrDefaultAsync(cancellationToken);
-        }
-        else if (context.Database.IsNpgsql())
+        if (context.Database.IsNpgsql())
         {
             run = await context.GenerationRuns.FromSqlInterpolated(
                     $"""
@@ -597,11 +590,15 @@ public sealed class SpaceAiRunRecoveryService(
                     """)
                 .SingleOrDefaultAsync(cancellationToken);
         }
-        else
+        else if (context.Database.ProviderName == "Microsoft.EntityFrameworkCore.InMemory")
         {
             run = await context.GenerationRuns.SingleOrDefaultAsync(
                 item => item.Id == runId,
                 cancellationToken);
+        }
+        else
+        {
+            throw new InvalidOperationException("空间生成运行恢复需要 PostgreSQL 行锁。");
         }
         if (run is null)
             throw RunNotFound();

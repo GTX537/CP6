@@ -18,6 +18,41 @@ public sealed partial class SpaceAiAtomicApplySqlServerTests(
         new(2026, 8, 6, 15, 0, 0, DateTimeKind.Utc);
     private static readonly string SourceHash = new('a', 64);
 
+    [SpaceAiPostgreSqlFact]
+    public async Task Commit_without_write_authority_keeps_the_draft_and_job_unchanged()
+    {
+        await WithDatabaseAsync(async (context, execution, clock) =>
+        {
+            var graph = await SeedReviewedZoneAsync(context, execution);
+            var queued = await QueueAsync(context, execution, clock, graph);
+            var lease = Assert.IsType<SpaceJobLease>(await new EfSpaceJobLeaseStore(context, clock)
+                .TryClaimNextAsync("apply-no-authority", SpaceGenerationApplyJobProcessor.Version,
+                    TimeSpan.FromMinutes(2), [SpaceJobType.ApplyGeneration]));
+            var steps = new SpaceGenerationApplyStepExecutor(context, execution, clock, new NoOpSpaceAiApplyFaultInjector());
+            await steps.ExecuteAsync(new(lease, 1, SpaceGenerationApplyJobSteps.PrepareStaging));
+            await steps.ExecuteAsync(new(lease, 2, SpaceGenerationApplyJobSteps.ValidateStaging));
+            var before = await ReadStateAsync();
+            var denied = await Assert.ThrowsAsync<SpaceJobProcessingException>(() =>
+                steps.ExecuteAsync(new(lease, 3, SpaceGenerationApplyJobSteps.CommitDraft)));
+            Assert.Equal(SpaceErrorCodes.JobProcessorUnavailable, denied.ErrorCode);
+            Assert.Equal(before, await ReadStateAsync());
+            Assert.Empty(await context.ZoneRevisions.AsNoTracking().ToListAsync());
+            Assert.Empty(await context.ElementCommandBatches.AsNoTracking().ToListAsync());
+            Assert.Empty(await context.ElementCommandRecords.AsNoTracking().ToListAsync());
+
+            async Task<string> ReadStateAsync() => JsonSerializer.Serialize(new
+            {
+                Job = await context.Jobs.AsNoTracking().SingleAsync(x => x.Id == queued.JobId),
+                Attempt = await context.JobAttempts.AsNoTracking().SingleAsync(),
+                Run = await context.GenerationRuns.AsNoTracking().SingleAsync(),
+                Stage = await context.GenerationStagingElements.AsNoTracking().SingleAsync(),
+                Proposal = await context.GenerationProposals.AsNoTracking().SingleAsync(),
+                Version = await context.Versions.AsNoTracking().SingleAsync(),
+                Floor = await context.FloorRevisions.AsNoTracking().SingleAsync()
+            });
+        });
+    }
+
     [SqlServerFact]
     public async Task Apply_is_idempotent_and_commits_one_atomic_revision()
     {
@@ -38,7 +73,7 @@ public sealed partial class SpaceAiAtomicApplySqlServerTests(
             Assert.True(replay.IdempotentReplay);
             Assert.Equal(queued.JobId, replay.JobId);
 
-            var runner = Runner(
+            var runner = await RunnerAsync(
                 context,
                 execution,
                 clock,
@@ -97,7 +132,7 @@ public sealed partial class SpaceAiAtomicApplySqlServerTests(
             edited.TouchContent();
             await context.SaveChangesAsync();
 
-            var runner = Runner(
+            var runner = await RunnerAsync(
                 context,
                 execution,
                 clock,
@@ -132,7 +167,7 @@ public sealed partial class SpaceAiAtomicApplySqlServerTests(
             var graph = await SeedReviewedZoneAsync(context, execution);
             var queued = await QueueAsync(context, execution, clock, graph);
             var fault = new OneShotFaultInjector("commit-before-commit");
-            var runner = Runner(context, execution, clock, fault);
+            var runner = await RunnerAsync(context, execution, clock, fault);
 
             Assert.True(await runner.RunNextAsync(
                 SpaceJobType.ApplyGeneration,
@@ -365,12 +400,8 @@ public sealed partial class SpaceAiAtomicApplySqlServerTests(
                     "cancel-running-apply");
 
             Assert.True(response.CancellationPending);
-            await Runner(
-                    context,
-                    execution,
-                    clock,
-                    new NoOpSpaceAiApplyFaultInjector())
-                .RunClaimedAsync(lease);
+            var runner = await RunnerAsync(context, execution, clock, new NoOpSpaceAiApplyFaultInjector());
+            await runner.RunClaimedAsync(lease);
             context.ChangeTracker.Clear();
             Assert.Equal(
                 SpaceGenerationRunStatus.Cancelled,
@@ -487,11 +518,8 @@ public sealed partial class SpaceAiAtomicApplySqlServerTests(
         {
             var graph = await SeedReviewedZoneAsync(context, execution);
             _ = await QueueAsync(context, execution, clock, graph);
-            Assert.True(await Runner(
-                context,
-                execution,
-                clock,
-                new NoOpSpaceAiApplyFaultInjector()).RunNextAsync(
+            var runner = await RunnerAsync(context, execution, clock, new NoOpSpaceAiApplyFaultInjector());
+            Assert.True(await runner.RunNextAsync(
                     SpaceJobType.ApplyGeneration,
                     "reconcile-worker"));
             context.ChangeTracker.Clear();
@@ -644,7 +672,7 @@ public sealed partial class SpaceAiAtomicApplySqlServerTests(
                 clock,
                 graph,
                 "apply-hierarchy-1");
-            var runner = Runner(
+            var runner = await RunnerAsync(
                 context,
                 execution,
                 clock,
@@ -876,7 +904,7 @@ public sealed partial class SpaceAiAtomicApplySqlServerTests(
                 clock,
                 graph,
                 "apply-update-baseline-1");
-            var runner = Runner(
+            var runner = await RunnerAsync(
                 context,
                 execution,
                 clock,
@@ -1150,7 +1178,7 @@ public sealed partial class SpaceAiAtomicApplySqlServerTests(
             request);
     }
 
-    private static SpaceJobProcessorRunner Runner(
+    private async Task<SpaceJobProcessorRunner> RunnerAsync(
         SpaceContext context,
         TestExecutionContext execution,
         MutableClock clock,
@@ -1163,7 +1191,8 @@ public sealed partial class SpaceAiAtomicApplySqlServerTests(
                         context,
                         execution,
                         clock,
-                        faultInjector)),
+                        faultInjector,
+                        await SpaceWorkerWriteAuthority.GrantAsync(database, execution, SpaceJobType.ApplyGeneration))),
             ]);
 
     private static SpaceAiRunRecoveryService RecoveryService(
@@ -1185,7 +1214,7 @@ public sealed partial class SpaceAiAtomicApplySqlServerTests(
     {
         var tenantId = Guid.NewGuid();
         var execution = new TestExecutionContext(tenantId, Guid.NewGuid());
-        var clock = new MutableClock(Start);
+        var clock = new MutableClock(DateTime.UtcNow);
         if (SpaceRelationalFixture.IsSelected)
         {
             database.WriteSetupEvidence(output);

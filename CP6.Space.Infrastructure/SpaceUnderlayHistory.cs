@@ -303,7 +303,7 @@ public sealed partial class SpaceUnderlayV1Service
     private async Task<DateTime> ReadAuthoritativeUtcNowAsync(
         CancellationToken cancellationToken)
     {
-        var now = (_context.Database.IsSqlServer() || _context.Database.IsNpgsql())
+        var now = SpaceResourceLocks.UseDatabaseClock(_context)
             ? await DatabaseUtcClock.ReadUtcNowAsync(_context, cancellationToken)
             : RequireUtcNow();
         return now.Kind == DateTimeKind.Utc

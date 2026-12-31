@@ -14,7 +14,6 @@ public class Wf_Connector : BaseTenantEntity
     [MaxLength(500)] public string BaseUrl { get; set; } = "";
 
     /// <summary>DataProtection 密文：{type:"apiKey|basic|bearer", ...}。null=无认证。</summary>
-    [Column(TypeName = "nvarchar(max)")]
     public string? AuthJsonEncrypted { get; set; }
 
     public int TimeoutSec { get; set; } = 30;

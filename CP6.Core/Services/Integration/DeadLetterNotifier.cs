@@ -37,6 +37,7 @@ public class DeadLetterNotifier :
     /// <inheritdoc />
     public async Task NotifyAsync(IntegrationEvent evt, CancellationToken ct = default)
     {
+        RequireSupportedProvider();
         await PushSignalRAsync(
             evt,
             ct,
@@ -59,6 +60,7 @@ public class DeadLetterNotifier :
             return false;
         }
 
+        RequireSupportedProvider();
         await using var transaction = _db.Database.IsRelational()
             ? await _db.Database.BeginTransactionAsync(
                 IsolationLevel.Serializable,
@@ -242,6 +244,13 @@ public class DeadLetterNotifier :
         }
     }
 
+    private void RequireSupportedProvider()
+    {
+        if (!_db.Database.IsNpgsql() && _db.Database.ProviderName is not
+            ("Microsoft.EntityFrameworkCore.Sqlite" or "Microsoft.EntityFrameworkCore.InMemory"))
+            throw new InvalidOperationException("死信通知要求使用 PostgreSQL 连接。");
+    }
+
     private async Task<bool> LockSpaceNotificationAsync(
         Guid eventId,
         Guid notificationLeaseId,
@@ -249,28 +258,6 @@ public class DeadLetterNotifier :
         CancellationToken ct)
     {
         var tenantId = _db.CurrentTenantId;
-        if (_db.Database.ProviderName?.Contains(
-                "SqlServer",
-                StringComparison.OrdinalIgnoreCase) == true)
-        {
-            return await _db.IntegrationEvents
-                .FromSqlInterpolated(
-                    $"""
-                    SELECT *
-                    FROM [T_IntegrationEvent] WITH (UPDLOCK, HOLDLOCK, ROWLOCK)
-                    WHERE [Id] = {eventId}
-                      AND [TenantId] = {tenantId}
-                      AND [SourceModule] = {"SPACE"}
-                      AND [Status] = {IntegrationEventStatus.DeadLetter}
-                      AND [DeadLetterNotifiedAtUtc] IS NULL
-                      AND [DeadLetterNotificationLeaseId] = {notificationLeaseId}
-                      AND [DeadLetterNotificationLeaseUntilUtc] > {lockNow}
-                    """)
-                .IgnoreQueryFilters()
-                .AsNoTracking()
-                .AnyAsync(ct);
-        }
-
         var owned = _db.IntegrationEvents
             .IgnoreQueryFilters()
             .Where(e =>

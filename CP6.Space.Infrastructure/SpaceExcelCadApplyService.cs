@@ -603,7 +603,7 @@ public sealed partial class SpaceExcelCadApplyService(
     private async Task<DateTime> ReadAuthoritativeUtcNowAsync(
         CancellationToken cancellationToken)
     {
-        var now = (context.Database.IsSqlServer() || context.Database.IsNpgsql())
+        var now = SpaceResourceLocks.UseDatabaseClock(context)
             ? await DatabaseUtcClock.ReadUtcNowAsync(context, cancellationToken)
             : clock.UtcNow;
         return now.Kind == DateTimeKind.Utc

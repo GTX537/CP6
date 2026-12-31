@@ -1135,7 +1135,8 @@ public sealed partial class SpaceVersionCloneSqlServerTests(SpaceRelationalFixtu
             var processor = new EfSpaceVersionCloneProcessor(
                 context,
                 clock,
-                leaseStore);
+                leaseStore,
+                await SpaceWorkerWriteAuthority.GrantAsync(database, execution, SpaceJobType.CloneVersion));
             var lease = await leaseStore.TryClaimNextAsync(
                 "scenario-clone-worker",
                 SpaceVersionCloneContract.ProcessorVersion,
@@ -1168,7 +1169,7 @@ public sealed partial class SpaceVersionCloneSqlServerTests(SpaceRelationalFixtu
         });
     }
 
-    private static async Task<(
+    private async Task<(
         SpaceVersionCloneStartResult Result,
         SpaceVersionCloneCounts Counts)> StartAndProcessAsync(
         SpaceContext context,
@@ -1188,7 +1189,8 @@ public sealed partial class SpaceVersionCloneSqlServerTests(SpaceRelationalFixtu
         var counts = await new EfSpaceVersionCloneProcessor(
                 context,
                 clock,
-                leaseStore)
+                leaseStore,
+                await SpaceWorkerWriteAuthority.GrantAsync(database, execution, SpaceJobType.CloneVersion))
             .ProcessAsync(lease!);
         return (result, counts);
     }

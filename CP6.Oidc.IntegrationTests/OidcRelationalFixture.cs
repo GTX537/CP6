@@ -7,7 +7,6 @@ using CP6.Core.Services.Common;
 using CP6.Core.Services.CrmIdentity;
 using CP6.WebApi.Services;
 using Dapper;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Npgsql;
@@ -29,12 +28,9 @@ public sealed class OidcRelationalFixture : IAsyncLifetime
 
     public OidcRelationalFixture()
     {
-        Database = new DatabaseOptions(Environment.GetEnvironmentVariable("CP6_OIDC_TEST_PROVIDER") switch
-        {
-            "SqlServer" => DatabaseProvider.SqlServer,
-            "PostgreSql" => DatabaseProvider.PostgreSql,
-            _ => throw new InvalidOperationException("CP6_OIDC_TEST_PROVIDER must select SqlServer or PostgreSql; required database tests never skip.")
-        });
+        Require(Environment.GetEnvironmentVariable("CP6_OIDC_TEST_PROVIDER") == "PostgreSql",
+            "OIDC 关系测试要求显式选择 PostgreSQL。");
+        Database = new DatabaseOptions(DatabaseProvider.PostgreSql);
         _owner = Environment.GetEnvironmentVariable("CP6_TEST_DATABASE_OWNER") ?? "";
         var connection = Environment.GetEnvironmentVariable("CP6_OIDC_TEST_CONNECTION") ?? "";
         ownedDatabase = OwnedTestDatabase.FromEnvironment(Database, connection,
@@ -51,7 +47,6 @@ public sealed class OidcRelationalFixture : IAsyncLifetime
 
     public DatabaseOptions Database { get; }
     public string ConnectionString { get; }
-    public bool IsPostgreSql => Database.Provider == DatabaseProvider.PostgreSql;
 
     public async Task InitializeAsync()
     {
@@ -82,8 +77,8 @@ public sealed class OidcRelationalFixture : IAsyncLifetime
 
     public ICrmOidcGrantStore CreateStore() => new SqlCrmOidcGrantStore(Database, ConnectionString);
 
-    public string Table(string name) => IsPostgreSql ? "public." + Column(name) : "dbo." + Column(name);
-    public string Column(string name) => IsPostgreSql ? '"' + name + '"' : '[' + name + ']';
+    public string Table(string name) => "public." + Column(name);
+    public string Column(string name) => '"' + name + '"';
 
     public Task DisposeAsync() => Task.CompletedTask;
 
@@ -96,11 +91,10 @@ public sealed class OidcRelationalFixture : IAsyncLifetime
         }
         await using var connection = CreateConnection();
         await connection.OpenAsync();
-        var actual = await connection.QuerySingleOrDefaultAsync<string>(IsPostgreSql
-            ? "SELECT shobj_description(oid,'pg_database') FROM pg_database WHERE datname=current_database()"
-            : "SELECT CONVERT(nvarchar(200),value) FROM sys.extended_properties WHERE class=0 AND name=N'CP6CompatOwner' AND EXISTS(SELECT 1 FROM sys.extended_properties WHERE class=0 AND name=N'CP6CompatTask' AND CONVERT(nvarchar(200),value)=N'DB-COMPAT-01-WP4')",
+        var actual = await connection.QuerySingleOrDefaultAsync<string>(
+            "SELECT shobj_description(oid,'pg_database') FROM pg_database WHERE datname=current_database()",
             commandTimeout: 30);
-        Require(actual == (IsPostgreSql ? TaskName + ":" + _owner : _owner),
+        Require(actual == TaskName + ":" + _owner,
             "Actual database task and owner must match the WP4 receipt before migrations or test writes.");
     }
 
@@ -120,28 +114,14 @@ public sealed class OidcRelationalFixture : IAsyncLifetime
     private string ValidateConnection(string connection)
     {
         const string databasePattern = "\\ACP6Compat_WP4_[0-9]{8}_[a-f0-9]{8}\\z";
-        if (IsPostgreSql)
-        {
-            var builder = new NpgsqlConnectionStringBuilder(connection);
-            Require(builder.Host is "localhost" or "127.0.0.1" or "::1", "A literal loopback PostgreSQL host is required.");
-            Require(Regex.IsMatch(builder.Database ?? "", databasePattern), "A dedicated WP4 database name is required.");
-            builder.IncludeErrorDetail = false;
-            builder.ApplicationName = "CP6Compat.WP4.OidcTests";
-            builder.Timeout = 15;
-            builder.CommandTimeout = 30;
-            return builder.ConnectionString;
-        }
-
-        var sql = new SqlConnectionStringBuilder(connection);
-        var source = sql.DataSource.StartsWith("tcp:", StringComparison.OrdinalIgnoreCase) ? sql.DataSource[4..] : sql.DataSource;
-        var host = source.Split('\\', ',')[0];
-        Require(host is "localhost" or "127.0.0.1" or "::1" or "[::1]" or "." or "(local)", "A literal loopback SQL Server host is required.");
-        Require(Regex.IsMatch(sql.InitialCatalog, databasePattern), "A dedicated WP4 database name is required.");
-        Require(!sql.MultipleActiveResultSets, "OIDC transaction tests require SQL Server savepoints with MARS disabled.");
-        sql.ApplicationName = "CP6Compat.WP4.OidcTests";
-        sql.ConnectTimeout = 15;
-        sql.CommandTimeout = 30;
-        return sql.ConnectionString;
+        var builder = new NpgsqlConnectionStringBuilder(connection);
+        Require(builder.Host is "localhost" or "127.0.0.1" or "::1", "A literal loopback PostgreSQL host is required.");
+        Require(Regex.IsMatch(builder.Database ?? "", databasePattern), "A dedicated WP4 database name is required.");
+        builder.IncludeErrorDetail = false;
+        builder.ApplicationName = "CP6Compat.WP4.OidcTests";
+        builder.Timeout = 15;
+        builder.CommandTimeout = 30;
+        return builder.ConnectionString;
     }
 
     private static void Require(bool condition, string message)

@@ -5,7 +5,7 @@ namespace CP6.Entity.DomainModels.Wf;
 
 /// <summary>
 /// 表单定义（OA 章02）。SchemaJson 驱动前端动态渲染 + 后端 required/类型复核。
-/// JSON 列直存 nvarchar(max)，不用 EAV（OA-D4 / 08 章）。继承 BaseEntity，Enable 软停用，
+/// JSON 列直接保存正文，不用 EAV（OA-D4 / 08 章）。继承 BaseEntity，Enable 软停用，
 /// 本阶段不带 TenantId（OA 阶段4 多租户统一加）。
 /// </summary>
 // [审计纳入] 表单定义＝设计期治理配置（SchemaJson 字段定义、版本、启停）。oa-designer 落库对象，
@@ -22,7 +22,6 @@ public class Wf_FormDef : BaseTenantEntity, IAuditable
     public string FormName { get; set; } = string.Empty;
 
     /// <summary>表单 schema（字段定义 JSON）</summary>
-    [Column(TypeName = "nvarchar(max)")]
     public string SchemaJson { get; set; } = "{}";
 
     /// <summary>版本号（schema 变更自增；旧 FormData 留痕不受影响）</summary>

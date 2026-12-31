@@ -187,6 +187,8 @@ public class GdprService : IGdprService
     {
         if (!_db.Database.IsRelational())
             throw new NotSupportedException("purge requires relational DB; use anonymize for tests");
+        if (!_db.Database.IsNpgsql() && _db.Database.ProviderName != "Microsoft.EntityFrameworkCore.Sqlite")
+            throw new InvalidOperationException("租户清除要求使用 PostgreSQL 连接。");
 
         var (order, cycleNodes) = TenantPurgeTopology.BuildDeleteOrder(_db.Model);
 
@@ -195,23 +197,16 @@ public class GdprService : IGdprService
         IdentityChangeCapture? identityCapture = null;
         if (_identity?.Options.Tenants.ContainsKey(tenantId) == true)
         {
+            if (!_db.Database.IsNpgsql())
+                throw new InvalidOperationException("身份数据清除要求使用 PostgreSQL 连接。");
             identityCapture = new IdentityChangeCapture();
             identityCapture.AddTenantTombstones(tenantId,
                 await _db.Sys_Users.IgnoreQueryFilters().Where(x => x.TenantId == tenantId).Select(x => x.Id).ToArrayAsync(),
                 await _db.Sys_Depts.IgnoreQueryFilters().Where(x => x.TenantId == tenantId).Select(x => x.Id).ToArrayAsync(),
                 await _db.Sys_Roles.IgnoreQueryFilters().Where(x => x.TenantId == tenantId).Select(x => x.RoleId).ToArrayAsync());
             await new IdentitySnapshotWriter(_db, _identity).RevokeTenantTokensAsync(tenantId);
-            if (_db.Database.IsNpgsql())
-            {
-                await _db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM public.\"CrmOidcLogout\" AS l USING public.\"CrmOidcGrant\" AS g WHERE l.\"GrantId\"=g.\"Id\" AND g.\"OrganizationId\"={tenantId}");
-                await _db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM public.\"CrmOidcGrant\" WHERE \"OrganizationId\"={tenantId}");
-            }
-            else if (_db.Database.IsSqlServer())
-            {
-                await _db.Database.ExecuteSqlInterpolatedAsync($"DELETE l FROM dbo.CrmOidcLogout l INNER JOIN dbo.CrmOidcGrant g ON l.GrantId=g.Id WHERE g.OrganizationId={tenantId}");
-                await _db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM dbo.CrmOidcGrant WHERE OrganizationId={tenantId}");
-            }
-            else throw new InvalidOperationException("GDPR identity purge requires SQL Server or PostgreSQL.");
+            await _db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM public.\"CrmOidcLogout\" AS l USING public.\"CrmOidcGrant\" AS g WHERE l.\"GrantId\"=g.\"Id\" AND g.\"OrganizationId\"={tenantId}");
+            await _db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM public.\"CrmOidcGrant\" WHERE \"OrganizationId\"={tenantId}");
         }
 
         // 1. 先打断自引用环：把 cycleNodes 的自指 FK 列 null 化（按 TenantId 过滤）。

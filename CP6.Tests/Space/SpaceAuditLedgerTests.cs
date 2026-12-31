@@ -1,4 +1,8 @@
 using CP6.Core.EFDbContext;
+using CP6.Core.Persistence;
+using CP6.Tests.DatabaseCompatibility;
+using CP6.WebApi.Seed;
+using CP6.Entity.DomainModels.Sys;
 using CP6.Core.Services.Common;
 using CP6.Entity.DomainModels.Integration;
 using CP6.Entity.DomainModels.Space;
@@ -83,9 +87,8 @@ public sealed class SpaceAuditLedgerTests
     public void Audit_and_integration_event_model_matches_storage_contract()
     {
         using var db = new CP6Context(
-            new DbContextOptionsBuilder<CP6Context>()
-                .UseSqlServer("Server=(localdb)\\mssqllocaldb;Database=cp6-model-only;Trusted_Connection=True")
-                .Options,
+            DatabaseContextOptions.Configure(new DbContextOptionsBuilder<CP6Context>(),
+                new DatabaseOptions(DatabaseProvider.PostgreSql), "Host=localhost;Database=unused").Options,
             new TenantContext { CurrentTenantId = TenantA });
         var designModel = db.GetService<IDesignTimeModel>().Model;
         var audit = designModel.FindEntityType(typeof(Space_AuditEvent));
@@ -107,17 +110,19 @@ public sealed class SpaceAuditLedgerTests
         AssertProperty(audit, nameof(Space_AuditEvent.UserAgent), 256, true);
 
         Assert.Equal(
-            "nvarchar(max)",
+            "bpchar",
             audit.FindProperty(nameof(Space_AuditEvent.AuthorizationEvidenceJson))!.GetColumnType());
         Assert.Equal(
-            "char(64)",
+            "character(64)",
             audit.FindProperty(nameof(Space_AuditEvent.BeforeHash))!.GetColumnType());
         Assert.Equal(
-            "char(64)",
+            "character(64)",
             audit.FindProperty(nameof(Space_AuditEvent.AfterHash))!.GetColumnType());
         Assert.Equal(
-            "varchar(64)",
+            "bpchar",
             audit.FindProperty(nameof(Space_AuditEvent.TraceId))!.GetColumnType());
+        Assert.Equal("timestamp with time zone", audit.FindProperty(nameof(Space_AuditEvent.OccurredAtUtc))!.GetColumnType());
+        Assert.Null(audit.FindProperty(nameof(Space_AuditEvent.AuthorizationEvidenceJson))!.GetMaxLength());
         var occurredAtConverter =
             audit.FindProperty(nameof(Space_AuditEvent.OccurredAtUtc))!.GetValueConverter();
         Assert.NotNull(occurredAtConverter);
@@ -149,23 +154,36 @@ public sealed class SpaceAuditLedgerTests
             nameof(Space_AuditEvent.RunId));
 
         var checkConstraints =
-            audit.GetCheckConstraints().ToDictionary(x => x.Name!, x => x.Sql);
+            audit.GetCheckConstraints().Where(x => x.FindAnnotation("CP6:GeneratedCapacity")?.Value is not true)
+                .ToDictionary(x => x.Name!, x => x.Sql);
         Assert.Equal(4, checkConstraints.Count);
+        var capacity = audit.GetCheckConstraints().ToDictionary(x => x.Name!, x => x.Sql);
+        Assert.Contains("<= 100", capacity["CK_Space_AuditEvent_ActorId_Utf16Capacity"]);
+        Assert.Contains("<= 64", capacity["CK_Space_AuditEvent_TraceId_Cp936Capacity"]);
+        Assert.Contains("octet_length", capacity["CK_Space_AuditEvent_BeforeHash_AsciiDomain"]);
+        Assert.Contains("octet_length", capacity["CK_Space_AuditEvent_AfterHash_AsciiDomain"]);
         Assert.Equal(
-            "[ActorType] IN ('User','System')",
+            "\"ActorType\" IN ('User','System')",
             checkConstraints["CK_Space_AuditEvent_ActorType"]);
         Assert.Equal(
-            "[CorrelationId] <> '00000000-0000-0000-0000-000000000000'",
+            "\"CorrelationId\" <> '00000000-0000-0000-0000-000000000000'",
             checkConstraints["CK_Space_AuditEvent_Correlation"]);
         Assert.Equal(
-            "[Outcome] IN ('Started','Succeeded','Failed','Denied')",
+            "\"Outcome\" IN ('Started','Succeeded','Failed','Denied')",
             checkConstraints["CK_Space_AuditEvent_Outcome"]);
         Assert.Equal(
-            "[TenantId] <> '00000000-0000-0000-0000-000000000000'",
+            "\"TenantId\" <> '00000000-0000-0000-0000-000000000000'",
             checkConstraints["CK_Space_AuditEvent_Tenant"]);
 
         var integration = designModel.FindEntityType(typeof(IntegrationEvent));
         Assert.NotNull(integration);
+        Assert.Equal("timestamp with time zone", integration.FindProperty(nameof(IntegrationEvent.OccurredAtUtc))!.GetColumnType());
+        Assert.Equal("timestamp without time zone", integration.FindProperty(nameof(IntegrationEvent.CreateDate))!.GetColumnType());
+        var version = integration.FindProperty(nameof(IntegrationEvent.RowVersion))!;
+        Assert.True(version.IsConcurrencyToken);
+        Assert.Equal("bytea", version.GetColumnType());
+        Assert.Equal(8, version.GetMaxLength());
+        Assert.Equal(ValueGenerated.OnAddOrUpdate, version.ValueGenerated);
         Assert.True(integration.FindProperty(nameof(IntegrationEvent.JobId))!.IsNullable);
         Assert.True(integration.FindProperty(nameof(IntegrationEvent.PublishAttemptId))!.IsNullable);
         Assert.True(integration.FindProperty(nameof(IntegrationEvent.RetryLeaseId))!.IsNullable);
@@ -226,5 +244,37 @@ public sealed class SpaceAuditLedgerTests
         Assert.Contains(
             entity.GetIndexes(),
             index => index.Properties.Select(x => x.Name).SequenceEqual(properties));
+    }
+}
+
+[Collection(CoreBusinessRelationalCollection.Name)]
+public sealed class SpaceAuditLedgerPostgreSqlTests(CoreBusinessRelationalFixture fixture)
+{
+    [CoreBusinessFact]
+    public async Task Seed_reentry_keeps_one_admin_grant_and_preserves_regular_role()
+    {
+        Assert.Equal(DatabaseProvider.PostgreSql, fixture.Database.Provider);
+        var tenant = Guid.NewGuid();
+        await using (var db = fixture.CreateContext(tenant))
+        {
+            db.Sys_Tenants.Add(new Sys_Tenant
+            {
+                Id = tenant, TenantCode = tenant.ToString("N")[..12], TenantName = "审计测试", Enable = true,
+            });
+            db.Sys_RoleActions.Add(new Sys_RoleAction
+            {
+                TenantId = tenant, RoleId = 2, MenuId = 123, ActionCode = "existing",
+            });
+            await db.SaveChangesAsync();
+            await SpaceAuditPermissionSeed.EnsureSeededAsync(db);
+        }
+        await using var retry = fixture.CreateContext(tenant);
+        await SpaceAuditPermissionSeed.EnsureSeededAsync(retry);
+        var grants = retry.Sys_RoleActions.IgnoreQueryFilters().AsNoTracking().Where(x => x.TenantId == tenant);
+        var read = await grants.Where(x => x.MenuId == 906 && x.ActionCode == "read").ToListAsync();
+        Assert.Equal(1, Assert.Single(read).RoleId);
+        Assert.True(await grants.AnyAsync(x => x.RoleId == 2 && x.MenuId == 123 && x.ActionCode == "existing"));
+        Assert.Equal(1, await retry.Sys_RoleMenus.IgnoreQueryFilters()
+            .CountAsync(x => x.TenantId == tenant && x.MenuId == 906 && x.RoleId == 1));
     }
 }

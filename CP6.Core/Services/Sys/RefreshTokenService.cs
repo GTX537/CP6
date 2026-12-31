@@ -44,6 +44,7 @@ public partial class RefreshTokenService : IRefreshTokenService
         Sys_User user, string? ip, string? ua, RefreshTokenClientContext client)
     {
         if (_db.Database.IsNpgsql()) return await IssuePostgreSqlAsync(user, ip, ua, client);
+        RequireTestProvider();
         var raw = NewRaw();
         Guid? browserSessionId = null;
         if (_configuration?.GetValue<bool>("CrmOidc:Enabled") == true && client.ClientKind == "Web")
@@ -79,6 +80,7 @@ public partial class RefreshTokenService : IRefreshTokenService
         string rawToken, string? ip, string? ua, RefreshTokenClientContext client)
     {
         if (_db.Database.IsNpgsql()) return await RotatePostgreSqlAsync(rawToken, ip, ua, client);
+        RequireTestProvider();
         var hash = HashOf(rawToken);
         // 无租户上下文：按 TokenHash 跨租户查（全局唯一索引；IgnoreQueryFilters 白名单——令牌本身即凭证）
         var row = await _db.Sys_RefreshTokens.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(r => r.TokenHash == hash);
@@ -185,11 +187,9 @@ public partial class RefreshTokenService : IRefreshTokenService
     private async Task<Sys_BrowserSession> RequireBrowserSessionAsync(
         Sys_RefreshToken token, Sys_User? user = null, bool lockForRotation = false)
     {
-        var sessions = lockForRotation && _db.Database.IsSqlServer()
-            ? _db.Sys_BrowserSessions.FromSqlInterpolated($"SELECT * FROM dbo.Sys_BrowserSessions WITH (UPDLOCK,HOLDLOCK) WHERE Id={token.BrowserSessionId}")
-            : lockForRotation && _db.Database.IsNpgsql()
-                ? _db.Sys_BrowserSessions.FromSqlInterpolated($"SELECT * FROM public.\"Sys_BrowserSessions\" WHERE \"Id\"={token.BrowserSessionId} FOR UPDATE")
-                : _db.Sys_BrowserSessions;
+        var sessions = lockForRotation && _db.Database.IsNpgsql()
+            ? _db.Sys_BrowserSessions.FromSqlInterpolated($"SELECT * FROM public.\"Sys_BrowserSessions\" WHERE \"Id\"={token.BrowserSessionId} FOR UPDATE")
+            : _db.Sys_BrowserSessions;
         var session = await sessions.IgnoreQueryFilters().AsNoTracking().SingleOrDefaultAsync(s =>
             s.Id == token.BrowserSessionId && s.UserId == token.UserId && s.TenantId == token.TenantId);
         if (session == null || session.LoggedOutAtUtc != null
@@ -201,6 +201,7 @@ public partial class RefreshTokenService : IRefreshTokenService
     public async Task RevokeAsync(string rawToken)
     {
         if (_db.Database.IsNpgsql()) { await RevokeOriginPostgreSqlAsync(rawToken); return; }
+        RequireTestProvider();
         var hash = HashOf(rawToken);
         var row = await _db.Sys_RefreshTokens.IgnoreQueryFilters().FirstOrDefaultAsync(r => r.TokenHash == hash);
         if (row is { RevokedAt: null })
@@ -233,5 +234,12 @@ public partial class RefreshTokenService : IRefreshTokenService
         if (rows.Count == 0) return;
         foreach (var row in rows) row.RevokedAt = DateTime.Now;
         if (saveChanges) await _db.SaveChangesAsync();
+    }
+
+    private void RequireTestProvider()
+    {
+        if (_db.Database.ProviderName is not
+            ("Microsoft.EntityFrameworkCore.Sqlite" or "Microsoft.EntityFrameworkCore.InMemory"))
+            throw new InvalidOperationException("刷新会话要求使用 PostgreSQL 连接。");
     }
 }

@@ -53,15 +53,14 @@ public sealed class CrmIdentityConfigurationTests
     private static readonly Guid First = Guid.Parse("11111111-1111-4111-8111-111111111111");
     private static readonly Guid Second = Guid.Parse("22222222-2222-4222-8222-222222222222");
 
-    [Fact]
-    public void Actual_registration_preserves_both_configured_tenants_and_reader_mapping()
+    private static (IConfiguration Configuration, CrmOidcOptions Oidc) Registration(string connection)
     {
         var values = new Dictionary<string, string?>
         {
             ["CrmIdentity:Enabled"] = "true", ["CrmIdentity:Tenants:" + First] = "us",
             ["CrmIdentity:Tenants:" + Second] = "eu", ["CrmIdentity:ProjectionReaderClientIds:0"] = "reader-one",
             ["CrmIdentity:ProjectionReaderClientIds:1"] = "reader-two",
-            ["ConnectionStrings:DefaultConnection"] = "Server=localhost;Database=fixture;Integrated Security=True;MultipleActiveResultSets=False",
+            ["ConnectionStrings:DefaultConnection"] = connection,
             ["Security:Password:ExpiryDays"] = "90"
         };
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
@@ -72,6 +71,13 @@ public sealed class CrmIdentityConfigurationTests
             ServiceClients = [new() { ClientId = "reader-one", TenantId = First, Enabled = true, AllowedScopes = ["cp6.services"] },
                 new() { ClientId = "reader-two", TenantId = Second, Enabled = true, AllowedScopes = ["cp6.services"] }]
         };
+        return (configuration, oidc);
+    }
+
+    [Fact]
+    public void Actual_registration_preserves_both_configured_tenants_and_reader_mapping()
+    {
+        var (configuration, oidc) = Registration("Host=127.0.0.1;Database=fixture;Username=issuer;Pooling=false");
         var services = new ServiceCollection();
         services.AddCrmIdentityEvents(configuration, oidc);
         using var provider = services.BuildServiceProvider();
@@ -79,11 +85,25 @@ public sealed class CrmIdentityConfigurationTests
         Assert.Equal(2, runtime.Options.Tenants.Count);
         Assert.Equal("us", runtime.Options.Tenants[First]);
         Assert.Equal("eu", runtime.Options.Tenants[Second]);
+        Assert.Equal("reader-one", Assert.Single(runtime.Options.SourceBindings[First].ReaderClientIds));
+        Assert.Equal("reader-two", Assert.Single(runtime.Options.SourceBindings[Second].ReaderClientIds));
         Assert.Equal(90, runtime.Options.PasswordMaxAgeDays);
         Assert.Equal(oidc.Issuer, runtime.Options.Issuer);
         oidc.ServiceClients[1].TenantId = Guid.NewGuid();
         Assert.Equal("C02_REQUIRES_EXPLICIT_MAPPED_READERS", Assert.Throws<InvalidOperationException>(() =>
             new ServiceCollection().AddCrmIdentityEvents(configuration, oidc)).Message);
+    }
+
+    [Fact]
+    public void Actual_registration_rejects_legacy_connection_options_before_registering_identity()
+    {
+        var (configuration, oidc) = Registration(
+            "Server=localhost;Database=fixture;Integrated Security=True;MultipleActiveResultSets=False");
+        var services = new ServiceCollection();
+        var error = Assert.Throws<InvalidOperationException>(() => services.AddCrmIdentityEvents(configuration, oidc));
+
+        Assert.Equal("The database connection string is invalid for Database:Provider.", error.Message);
+        Assert.DoesNotContain(services, descriptor => descriptor.ServiceType == typeof(CrmIdentityRuntime));
     }
 
     [Theory]
