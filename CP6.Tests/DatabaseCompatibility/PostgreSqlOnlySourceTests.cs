@@ -29,6 +29,10 @@ public sealed class PostgreSqlOnlySourceTests
         "CP6.Core/Services/CrmIdentity/CrmServiceTokenRecordStore.cs",
         "CP6.Core/Services/CrmIdentity/IdentityBootstrapService.cs",
         "CP6.WebApi/Services/CrmOidcGrantStore.cs",
+        "CP6.WebApi/Services/CrmOidcGrantStore.FamilyLogout.cs",
+        "CP6.WebApi/Services/CrmOidcGrantStore.SourceRetirement.cs",
+        "CP6.WebApi/Services/CrmOidcGrantStore.WebFamilyLogout.cs",
+        "CP6.Core/Services/Sys/RefreshTokenService.PostgreSql.cs",
         "CP6.Core/Services/Sys/RefreshTokenService.cs",
         "CP6.Core/Services/Space/Observability/SpaceAuditQueryService.cs",
         "CP6.Tests/Space/SpaceAuditLedgerTests.cs",
@@ -60,7 +64,8 @@ public sealed class PostgreSqlOnlySourceTests
         Assert.NotNull(root);
 
         var forbidden = new Regex(
-            @"\b(SqlConnection|UseSqlServer|IsSqlServer|SqlServer|Microsoft\.Data\.SqlClient|StoredProcedure|usp_GetMes\w*|SqlException|DataLength|sp_getapplock|sp_releaseapplock|UPDLOCK|HOLDLOCK|READPAST|ROWLOCK|SYSUTCDATETIME|nvarchar)\b|\bdbo\.",
+            @"\b(SqlConnection|UseSqlServer|IsSqlServer|SqlServer|Microsoft\.Data\.SqlClient|StoredProcedure|usp_GetMes\w*|SqlException|DataLength|sp_getapplock|sp_releaseapplock|" +
+            @"UPDLOCK|HOLDLOCK|READPAST|ROWLOCK|NOLOCK|XLOCK|TABLOCKX?|PAGLOCK|GETDATE|GETUTCDATE|SYSDATETIME|SYSDATETIMEOFFSET|SYSUTCDATETIME|nvarchar)\b|\bdbo\.",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         var violations = new List<string>();
         foreach (var source in Sources)

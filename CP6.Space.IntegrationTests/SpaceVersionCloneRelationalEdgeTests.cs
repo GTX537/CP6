@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using CP6.Core.Persistence;
 using CP6.Space.Application;
+using CP6.Space.Contracts;
 using CP6.Space.Domain;
 using CP6.Space.Infrastructure;
 using Dapper;
@@ -37,7 +38,8 @@ public sealed partial class SpaceVersionCloneSqlServerTests
             await worker.Database.OpenConnectionAsync(cancellationToken);
             var backend = await CloneEdgeBackendAsync(worker, cancellationToken);
             var leases = new EfSpaceJobLeaseStore(worker, clock);
-            var processor = new EfSpaceVersionCloneProcessor(worker, clock, leases);
+            var processor = new EfSpaceVersionCloneProcessor(worker, clock, leases,
+                await SpaceWorkerWriteAuthority.GrantAsync(database, execution, SpaceJobType.CloneVersion));
             var installed = false;
             var nextAttemptAt = clock.UtcNow;
             try
@@ -51,6 +53,14 @@ public sealed partial class SpaceVersionCloneSqlServerTests
                     TimeSpan.FromMinutes(2), cancellationToken);
                 Assert.NotNull(lease);
                 Assert.Equal(reservation.JobId, lease!.JobId);
+                var denied = await Assert.ThrowsAsync<SpaceJobProcessingException>(() =>
+                    new EfSpaceVersionCloneProcessor(worker, clock, leases).ProcessAsync(lease, cancellationToken));
+                Assert.Equal(SpaceErrorCodes.JobProcessorUnavailable, denied.ErrorCode);
+                Assert.Empty(observer.CloneBatches);
+                Assert.All((await ReadCloneEdgeSnapshotAsync(worker, reservation.ModelVersionId, cancellationToken)).Counts,
+                    count => Assert.Equal(0, count));
+                Assert.Equal(SpaceJobStatus.Running,
+                    (await worker.Jobs.AsNoTracking().SingleAsync(x => x.Id == lease.JobId, cancellationToken)).Status);
                 await Assert.ThrowsAsync<SpaceVersionStateException>(() => processor.ProcessAsync(lease, cancellationToken));
 
                 var failure = Assert.Single(observer.Failures, value => value.ConstraintName == constraint);

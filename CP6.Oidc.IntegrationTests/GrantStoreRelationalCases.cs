@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace CP6.Oidc.IntegrationTests;
 
-public sealed partial class GrantStoreRelationalTests
+public sealed class GrantStoreProviderTests
 {
     [Fact]
     public void Grant_store_rejects_retired_provider_before_opening_a_connection()
@@ -16,7 +16,10 @@ public sealed partial class GrantStoreRelationalTests
             new SqlCrmOidcGrantStore(new DatabaseOptions(DatabaseProvider.SqlServer), string.Empty));
         Assert.Contains("PostgreSQL", error.Message);
     }
+}
 
+public sealed partial class GrantStoreRelationalTests
+{
     [Theory]
     [InlineData("client")]
     [InlineData("redirect")]

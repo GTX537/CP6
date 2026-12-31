@@ -106,7 +106,7 @@ BrowserSessionSqlTests.cs 属于原 GrantStoreSqlTests 分部。旧的两个分�
 |结构绿态与报表|结构与两条连接、Owner 反例 3/3，空报表 4/4，对照 4/4，看板租户 4/4，另两条 MES 范围与缺 Owner 通过|structure、empty、parity、dash、owner|
 |工作流、OA、预算|模型 22/22，离线 Core 映射 4/4，预算并发和 OA 3/3，财务 2/2，SQLite 5/5，任务扫描 5/5。通知 5 条均在最终输入通过|model、mapping、budget、finance、sqlite、sqlitepin、jobs、race、notify、retry、notice|
 |隐私|首次 1/3，两条清除在审计原文断言处失败。修订后仅重跑两条，2/2。约束 23514 之前已执行删除，回滚后目标、其他租户及快照一致，去除故障后完成|privacy、purge，GdprRelationalRollbackTests.cs:41–99，GdprRelationalTests.cs:110–145|
-|授权、会话和服务 HTTP|GrantStoreRelationalTests 28/28，ServiceTokenHttpSqlTests 26/26。模拟边界包括合成客户端、测试身份、通知收件端和故障注入，数据库锁与事务、HTTP 签发均实跑|grants、expired、expiry、cleanup、browser、rotation、binding1–2、http、content、tenant、form、failure、R1 两个代理组|
+|授权、会话和服务 HTTP|02A 当时按分组通过 28 条授权测试，含一条未登记的提供程序拒绝用例。按类筛选会多选一条，02C R1 已将其移出，门禁核对见下文。ServiceTokenHttpSqlTests 26/26。模拟客户端、身份、通知收件端和故障，数据库锁与事务、HTTP 签发实跑|grants、expired、expiry、cleanup、browser、rotation、binding1–2、http、content、tenant、form、failure、R1 两个代理组|
 |身份、权限与宿主|身份目录与来源配置 15/15，来源发布回滚等 4/4，普通角色 4/4，会话族并发 2/2，宿主工作流两种顺序补跑 2/2|boot1fix、boot2、boot3、legacy、origin、access、family、journal|
 |其他直接回归|复用 business 88/88。R1 沿用首轮筛选，session 从 148/149 到 150/150，新增一条拒绝用例。retry 4/4，含三条事件重试和一条工作流通知|首轮 business、session、retry，R1 r1-session.trx、r1-retry.trx|
 |首轮统计|排除预期红态和 SQL 探针，共 392 次用例执行，385 次通过、7 次失败、0 跳过。其中 5 条失败经补验通过。按用例及参数去重后 387 条，385 通过、2 失败、0 跳过|首轮 runs.jsonl、class-counts.json、case-inventory.json、各组 TRX|
@@ -213,7 +213,7 @@ R1 从 2026-12-31T01:03:14.776704Z 续做，起始提交 2edfd45457ba211615bea99
 - Clone.cs 及 clone-probe.log 复用原完整快照数据及映射断言，调用当前事务内的 CloneSnapshotAsync。用目标最后一表的临时测试约束取得原生 23514，回滚到保存点后 12 张表无残留，原快照逐项摘要相同。重试验证原行和新行、逻辑身份、来源、校准、货架、库位、外部绑定及属性。外层回滚后再次核空。测试约束随保存点回滚，未改迁移。Scan.cs 及 scan-probe.log 仅在隔离库准备启用的租户并使用当前时钟，重放扫描成功和故障隔离两条原业务断言，使用测试扫描器，实际文件状态、作业、尝试和重试在 PostgreSQL 验证。
 - 上述独立探针放在证据目录，未编入交付程序集。其结果单列，不抵消原测试失败。分别以 Probes、Extra、Clone 和 Scan 源文件定位。未测生产库、完整反病毒引擎或部署环境。
 
-### 原直测失败与复现
+### 02C 首轮直测失败与复现（R1 前）
 
 以下对照只替换 Space 基础设施的本批 13 个源文件，取自开工头，同一测试程序集、同一组其余依赖和所有权已核实的隔离 PostgreSQL 模式。第一次隔离构建因独立中间目录缺少 5 个引用程序集退出，补入本轮已编译引用后 opening-fix-build.log 为 0 错误。未对整仓开工头另建工作树或全量重编。failed-primary.txt 与 failed-opening.txt 的 12 个方法集合相等。原始预期和实际值逐条相符，单列为基线失败。
 
@@ -227,7 +227,7 @@ R1 从 2026-12-31T01:03:14.776704Z 续做，起始提交 2edfd45457ba211615bea99
 
 ### 验收结果与复用
 
-交付状态为 BLOCKED。候选运行代码以 1f5b133a4 为准。下表仅计最终有效筛选，每条用例计一次。四段本地提交只是拆分同一份已构建输入，未修改已测逻辑。失败对照、结构红态、单独探针及启动修正前的运行不并入候选计数。各组原始计数见 results.json。
+首轮交付状态为 BLOCKED，续做结果见下文 02C R1。候选运行代码以 1f5b133a4 为准。下表仅计首轮有效筛选，每条用例计一次。四段本地提交只是拆分同一份已构建输入，未修改已测逻辑。失败对照、结构红态、单独探针及启动修正前的运行不并入候选计数。各组原始计数见 results.json。
 
 |验收和筛选|发现|通过|失败|跳过|
 |---|---:|---:|---:|---:|
@@ -248,7 +248,7 @@ R1 从 2026-12-31T01:03:14.776704Z 续做，起始提交 2edfd45457ba211615bea99
 - erp-freeze 两例为 SpaceFrozen_queued_apply_rechecks_frozen_or_revoked_at_the_worker 的两种入参。SpaceFrozenWriteGateWorkerPostgreSqlTests.cs 28–36 未像 SpaceExcelCadApplyWorkerWriteAuthorityPostgreSqlTests.cs 45 那样选择导入资格夹具，后者第 245 行要求 CanConfirm。两个预览的 CadReadyForConfirmation 和 CanConfirm 均为 false，早于冻结与撤权断言。opening-freeze 在相同测试宿主和开工头 Space 代码下同样失败。单独选择 SpaceImportPreviewPostgreSqlTests.cs 25–36 的模拟导入资格后 freeze-qualified 两例通过，仅证明该前提下的冻结和撤权分支，未替代未模拟的原两例。
 - 本批未运行 02D 全部 Space 集成矩阵、02E 公共兼容清单、无关模块、全量回归及真实部署。无测试用例被当作已授权的生产资格、真实外部服务或上线证据。
 
-### 本卡交接与剩余出口
+### 02C 首轮交接与剩余出口（R1 前）
 
 |范围|本次结果和待办|重估|
 |---|---|---|
@@ -257,3 +257,62 @@ R1 从 2026-12-31T01:03:14.776704Z 续做，起始提交 2edfd45457ba211615bea99
 |02D|按派工承接 P30、其他 Space 集成测试及共用夹具。上述 5 个生成、2 个文件、4 个克隆原用例需准备真实授权、租户和有效租约。另 1 个旧键重放预期由主控核合同，2 个冻结试验需决定导入准入前提。未代改任何一项|约 2–4 小时，依主控裁定|
 |02E|公共配置、迁移归属与最终模型核对。上述列提示继续保留，不能按字面删列|约 0.5–1 小时|
 |02A 与原 AC|主控负责 02A 接合和后续采用。WP13-07 已按派工解除等待，WP13-10 未开工。专项未单列在 task-definitions.json，本段只按 CARD.md 标出口，不改正式依赖、预算或状态|由主控排期|
+
+## PG-ONLY-02C R1 复核修订
+
+本轮从 `9befa0f445677b54e6f3be6176c24f82942e823d` 续做，原件在 `D:/CP6-test-artifacts/PG-ONLY-02/c-20261231T044604Z/`。只改测试及本记录。沿用前述产品版本、锁序、重试、权限和迁移，未改登记清单、门禁脚本或公共夹具的默认行为。
+
+### 第一批复核与筛选
+
+- `GrantStoreRelationalCases.cs` 的 `Grant_store_rejects_retired_provider_before_opening_a_connection` 原属 `GrantStoreRelationalTests`。02A 独立复核指出类筛选会选到 28 条，而 `oidc-provider` 要求 27 条。将拒绝用例独立为 `GrantStoreProviderTests`，保留打开连接前的失败判据。按 `scripts/Invoke-WmsPostgreSql.ps1` 第 25 行的完整类筛选运行，另用 `scripts/WmsPostgreSql.psm1` 第 27–41、56–67 行核对计数和大小写敏感的名称集合。
+- `ServiceTokenHttpSqlTests` 的查询故障和目录不可用两个 503 分支都补查响应中没有 `access_token`，保留原错误、敏感内容和禁止缓存断言。该类 26 条 HTTP 用例均未纳入登记清单，只交 **PG-ONLY-R2** 评估登记，本轮不增删门禁。
+- `PostgreSqlOnlySourceTests.cs` 在原 42 个路径上加入 `CrmOidcGrantStore.FamilyLogout.cs`、`CrmOidcGrantStore.SourceRetirement.cs`、`CrmOidcGrantStore.WebFamilyLogout.cs` 和 `RefreshTokenService.PostgreSql.cs`。原有 `HOLDLOCK`、`UPDLOCK`、`READPAST`、`ROWLOCK` 等继续按单词忽略大小写检查，新增 `GETDATE`、`GETUTCDATE`、`SYSDATETIME`、`SYSDATETIMEOFFSET`、`NOLOCK`、`XLOCK`、`TABLOCK`、`TABLOCKX`、`PAGLOCK`，不增白名单。
+- `exact-filters.txt` 对照 30 项完整方法名筛选与各自登记条数、名称，`filter-files.txt` 和 `filter-symbols.txt` 记录筛选来源及涉及的名称。两批中的注册拒绝、报表拒绝、预算、OA 模型、结构检查、审计投影、种子、回填及生成拒绝均未扩大固定名单。MES 两个拒绝用例不在 `reports-empty` 的三个 MES 精确方法内。空间生成、克隆、文件、设计集成类保留原方法名，生成新增反例单跑，不加入 `space-ai`。冻结门仅加注释和单例宿主设置。日常运行器按发现结果分组，未改划分。空间演练第 205–221 行固定筛选和手工建模证据第 173–189 行要求的类及方法仍在。
+
+### 首轮 14 条失败的复验
+
+首轮 `failed-primary.txt` 与 `failed-opening.txt` 留存 12 个方法的失败对照，`erp-freeze`、`opening-freeze` 留存两种宿主参数。R1 保留原类名、方法名和入参。下表 14 条均已在本轮候选上通过，未拿首轮单独探针抵数。
+
+|原失败及分组|本轮对照与实际判据|
+|---|---|
+|生成 5 条，apply1、apply3、apply4|沿用上表的原子提交、提交故障恢复、修复已提交批次、层级派生和既有基线更新。执行时钟改用本例当前 UTC。仅通过 `RunnerAsync` 为处理器准备实际角色 72、启用的用户、菜单、编辑和审核动作。额外的 `Commit_without_write_authority_keeps_the_draft_and_job_unchanged` 完成准备和校验后不传授权，提交返回 `JobProcessorUnavailable`，前后七种记录相同，区域、命令批次和明细均为空。|
+|克隆 4 条，clone1、second/clone4|在完成事务中核实租户。空仓、完整映射、规划分支都用原作业处理器。末表失败用例先在缺授权时验证 `JobProcessorUnavailable`、未执行克隆批次、目标 12 表全空且作业仍在运行。再用原租约和授权触发 23514，核原件、回滚及调度第 2 次尝试成功。|
+|文件扫描 2 条，files1|本例 UTC 对齐数据库微秒精度。干净扫描先设租户暂停，扫描器故障先设租户已过期。两者都先得到可重试的 `SPACE_FILE_SCAN_TENANT_INACTIVE`，文件保持隔离，作业与尝试保持运行。恢复同一租户，用原租约分别验证成功和隔离重试。扫描器为测试实现。|
+|设计元素 1 条，design2|草稿版本推进后，原号同体返回首次结果，仅重放标志变为真。换新批次和命令号、使用当前楼层修订和过期内容版本，返回 `ParseChangesetStale`。每次分别以不跟踪查询比对版本、楼层、元素、属性、批次和命令，均无变化。|
+|冻结门 2 条，erp-freeze|仅本用例的宿主设置 `ImportFixtureStartup.Flag`，模拟已具备导入资格。排队后冻结或撤权分别触发 `SOURCE_VERSION_FROZEN` 或 `SPACE_DESIGN_ACCESS_REVOKED`，均无应用副作用。同组另验未知结果在重领后仍阻止冻结，以及未选模拟资格时 `UNKNOWN`、不可确认、HTTP 422 且无应用作业。|
+
+测试项目通过新增的 `SpaceWorkerWriteAuthority.cs:23–93` 实现 `ISpaceArtifactWriteAuthority`，仅由上述处理器显式选择。它在当前作业事务中调用 `DatabaseSharedContext` 和 `AuthenticationCompletionGateV1.AcquireAsync`，核实际租户的启用和到期。在生成提交入口及提交前，通过 `PermissionAggregator.BuildAsync` 走 PostgreSQL 权限读取器，校验原申请人、作业种类、角色动作及启用菜单。克隆按原实现仅请求租户核验。此处覆盖测试装配及真实数据库权限读取，未替换 WebApi 的授权实现，也未增加产品权限。
+
+### R1 验收、复用与未覆盖
+
+**R1 实跑 24 组，发现 100 条，执行并通过 100 条，失败和跳过均为 0。** 运行器在原十项目基础上加入本轮必需的 OIDC 测试项目。Release `/m:2` 一次构建，`main-build.log:697–700` 记录 341 个警告、0 错误，同一步关闭编译服务。未重编。构建和各组测试分别经 `heavy-guard`，按 R1 授权用两套隔离 PostgreSQL 18 和独立输出目录排队。每组 `--no-build --jobs 1`，由 VSTest 单进程执行，OIDC 按指定 27 条完整运行一次，其余每组最多四例。
+
+|筛选与原件|发现|通过|失败|跳过|
+|---|---:|---:|---:|---:|
+|source、provider，结构和连接前拒绝|2|2|0|0|
+|oidc27，仓库原筛选和逐名校验，见 oidc-gate.txt、oidc-names.txt|27|27|0|0|
+|http503，两个服务令牌故障分支|2|2|0|0|
+|apply1–4、apply-plain1，14 条已登记、1 条新增无授权、1 条非数据库|16|16|0|0|
+|clone1、second/clone2–6、second/clone-plain1，含 3 条非数据库|26|26|0|0|
+|files1、second/files2–3|10|10|0|0|
+|design2、second/design1、second/design3–4|13|13|0|0|
+|erp-freeze，排队后冻结或撤权、重领、无资格拒绝|4|4|0|0|
+
+`groups.json`、两份 `steps.txt`、每组 `.filter` 和 `.trx` 记录实际输入与结果。`results.json` 按用例全名及参数去重，核对原失败 14 条、OIDC 27 条，以及上述四个空间集成类的登记项 14、23、10、13 条。全部在通过集合内。共 94 条使用隔离数据库，另 6 条为源码、打开连接前的拒绝或非数据库测试。
+
+- 02C 首轮 58 组中，21 组 67 条（含 14 条失败）由本轮同类测试、结构和宿主结果替换。其余 37 组 215 条见 `reuse-c.json` 和首轮 `results.json`，产品输入、用例、依赖与配置不变，复用成功原件。首轮独立探针仅按原覆盖范围保留。
+- 02A 沿用首轮 `case-inventory.json` 和该批 R1 的 `reuse.txt`、`evidence-lines.txt`。原 28 条授权测试由本轮 27 条登记和 1 条独立拒绝替换。原服务令牌 26 条中只改两条 503，其余 24 条沿用原 HTTP、正文格式、租户、表单、超长请求和代理验证。共用结构检查按本轮结果计一次。两批原统计有交集，不相加。
+- 本轮关闭首轮 14 条失败及 02A 类筛选不符，未调整产品拒绝、注册清单和发布规则。未运行全仓、02D 其他用例、旧演练、真实环境或远端工作流。02D 的其他夹具与集成矩阵、02E 的公共配置和最终模型、第三步工具与发布门仍由主控排期。下表 9 条的准备和复验初估 1–2 有效小时，纳入 02D 原估算，不另增预算。
+
+### 交接清单
+
+|承接范围|定位和后续动作|
+|---|---|
+|第三步 3.1，CRM 工具与旧演练|浏览器 `eng/crm/browser-fixture/Program.cs` 第 50–59 行先建库再调用已停用的 `LegacyOidcTestSchema.CreateGrantTables`，可能留下空库。`eng/crm/erp-live-fixture/Initialize.cs` 第 108–110 行以旧连接调用身份初始化，现被 `IdentityBootstrapService.cs` 第 14–15 行拒绝。`eng/crm/identity-events-fixture/ProviderCases.cs` 第 83–88 行默认旧提供程序，`Program.cs` 第 51、174–185、391 行涉及已退历史迁移和旧授权存储，`IdentityLiveFixture.cs` 第 124–126 行也会在初始化被拒绝。显式 `provider-case PostgreSql` 另有入口。后续迁移或停用这些工具并更新说明，未连接旧库验证。|
+|第三步 3.1–3.2，失效筛选|清单两项 `oidc-history-forward-*` 仍指向旧 `GrantStoreSqlTests`，原历史迁移用例在 02A 开工前已缺失。`scripts/invoke-oa-p0-staging-drill.ps1` 第 864–870 行仍选改名前的 `OaP0HistoricalSqlServerTests`，不能取得要求的至少一条结果。`scripts/verify-oa-p0.ps1` 第 62、110 行的旧 `SqlServer` 广筛也不会选中已改名的 OA、预算和回填类。后续应重做旧阶段演练及筛选，不能把普通 PostgreSQL 测试当作历史升级证据。|
+|第三步 3.4，说明和历史边界|旧列类型说法见 `LocationPublishService.cs:524`、`LocationPublishServiceTests.cs:407`、`Sys_FieldAuditLog.cs:28`、`SpacePublishing.cs:10`。长度限制和载荷规模仍需保留。`OawfPermissionSeed.cs:18` 已标旧库留档，保留历史边界。`MesDashboardController.cs:85,96,107` 的三处旧过程名需与当前报表查询说明对齐，原地址不改。|
+|02D，空间验证|静态发现 `SpaceValidationSqlServerTests.cs` 第 19、230 行的 `Validation_job_passes_reuses_and_preserves_ai_category`、`Incomplete_rack_blocks_version_and_emits_unified_issue` 分别经第 80、264 行进入第 452–456 行，处理器没有传写入授权。|
+|02D，发布预览|同类调用在 `SpacePublishPreviewSqlServerTests.cs:375–379`。涉及第 17、213、287 行的 `Preview_is_deterministic_filterable_and_tenant_scoped`、`Adopted_location_create_is_wms_noop_in_publish_preview`、`Blocked_rename_preview_exposes_wms_impact`。|
+|02D，发布编排|同类调用在 `SpacePublishOrchestratorSqlServerTests.cs:1155–1159`。涉及第 24、28、215、443 行的 `Wms_timeout_keeps_production_and_automatic_retry_completes`、`Wms_retry_rejects_tampered_persisted_mutation_before_applying`、`Success_activates_runtime_and_partial_requires_reconciliation`、`Historical_version_is_republished_as_new_attempt_without_rewriting_history`。最后一条还要核第 601–623 行历史重发执行器及发布编排授权。|
+
+以上 9 条均在 `space-design-publish` 登记。共同依据为 `SpaceValidationInfrastructure.cs:492–504,576–600` 与 `SpaceArtifactWriteTransaction.cs:54–59`，历史重发另见 `SpaceHistoricalRepublishService.cs:485,554,605,624`。本轮只静态排查，未改、未跑，不推断它们从未被其他批执行或已实测失败。仅内存模式的 CAD 解析、Excel 预检和匹配用例不据此判为 PostgreSQL 失败。

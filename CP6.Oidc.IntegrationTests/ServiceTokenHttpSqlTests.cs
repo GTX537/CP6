@@ -261,6 +261,7 @@ public sealed class ServiceTokenHttpSqlTests(OidcRelationalFixture fixture) : IA
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
         var body = await response.Content.ReadAsStringAsync();
         Assert.True(_failure.Triggered);
+        Assert.DoesNotContain("access_token", body);
         Assert.DoesNotContain("Npgsql", body);
         Assert.DoesNotContain(new NpgsqlConnectionStringBuilder(_connection).Database!, body);
         Assert.DoesNotContain("missing_service_tenants", body);
@@ -283,6 +284,7 @@ public sealed class ServiceTokenHttpSqlTests(OidcRelationalFixture fixture) : IA
             var body = await response.Content.ReadAsStringAsync();
             using var error = JsonDocument.Parse(body);
             Assert.Equal("temporarily_unavailable", error.RootElement.GetProperty("error").GetString());
+            Assert.DoesNotContain("access_token", body);
             Assert.DoesNotContain(unavailableDatabase, body);
             Assert.DoesNotContain(_secret, body);
             Assert.True(response.Headers.CacheControl?.NoStore);
