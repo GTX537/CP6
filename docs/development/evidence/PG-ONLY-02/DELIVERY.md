@@ -54,7 +54,9 @@
 |ServiceTokenHttpSqlTests.Oversized_HTTP_body_is_rejected_without_issuing_a_token|两种传输方式下超长正文均拒绝|同名，failure|
 |ServiceTokenHttpSqlTests.SQL_failure_has_no_static_configuration_fallback_or_sensitive_error|真实缺表错误只返回不可缓存的 503，无配置回退，无内部信息|同名，failure|
 |ServiceTokenHttpSqlTests.Unavailable_SQL_catalog_wrapped_by_EF_returns_a_generic_503|不存在的数据库只返回通用 503|同名，failure|
-|ServiceTokenHttpSqlTests.HTTP_proxy_transport_rejects_untrusted_or_ambiguous_forwarding|七种不可信代理或转发歧义|同名，proxy1 实际 7 条，proxy2 匹配 0 条|
+|ServiceTokenHttpSqlTests.HTTP_proxy_transport_rejects_untrusted_or_ambiguous_forwarding|七种不可信代理或转发歧义|同名，R1 以参数中的 `-proto` 区分 r1-proxy1 和 r1-proxy2，避免匹配方法名|
+|CrmIdentityConfigurationTests.Actual_registration_preserves_both_configured_tenants_and_reader_mapping|默认数据库下保留两个租户、区域、期限、发行方，拒绝映射到未登记租户的读取方|同名，另逐租户核唯一读取方。新增 Actual_registration_rejects_legacy_connection_options_before_registering_identity，确认旧选项在注册时被拒，见 r1-session|
+|IntegrationEventRetryRelationalTests.Real_backoff_exhaustion_persists_dead_letter_and_actual_alert_log|真实退避、三次后停止、租户与事件对应、唯一告警、状态码和审计证据|同名，核原事件诊断和脱敏后的告警，复扫后核同一条记录，见 r1-retry|
 
 BrowserSessionSqlTests.cs 属于原 GrantStoreSqlTests 分部。旧的两个分部共 12 个方法、20 条参数展开用例，对应现有 PostgreSQL 关系用例。额外保留会话与退出期限、单次最多清理 100 行、并发轮换与写失败回滚。旧清单中已不存在于基线的历史升级方法不计作本轮测试。服务 HTTP 文件名中的 Sql 表示关系库，原 11 个方法共 26 条展开用例，均沿用原筛选名称。
 
@@ -94,31 +96,33 @@ BrowserSessionSqlTests.cs 属于原 GrantStoreSqlTests 分部。旧的两个分�
 
 ## 实测与未完成项
 
-**本批交回状态为阻塞。** 修改过的测试类已完成，两个范围外测试仍失败。一次代理测试超出单组数量限制。未运行全量回归、真实业务库、旧库、跨仓联调、发布或迁移演练。
+**R1 指定的四组共 161 条全部通过，零失败、零跳过。** 首轮未过的两条已由原测试复验通过，代理七例已按限额分组复验。连同复用的 227 条，按用例及参数去重后共 388 条通过。未运行全量回归、真实业务库、旧库、跨仓联调、发布或迁移演练。
 
 |验证|结果|证据|
 |---|---|---|
 |结构红态|开工提交加入新检查，1 条按预期失败，0 跳过，命中三处旧过程、连接、列类型和旧语句|red-build.log、red.trx、red.log:6–57|
 |Release|按 /m:2 编译 CP6.Tests 及其项目引用、CP6.TenantStorage 和 CP6.Oidc.IntegrationTests，均为 0 错误。各入口记录 319、2、2 条警告，含重复依赖警告|green-build.log:330、653–656、670–679、692–701|
-|测试重编|仅一次。隐私审计与通知测试仍期待过时行为，修订后只重编 CP6.Tests，241 条警告、0 错误。每次编译同一步关闭编译服务|fix1-build.log:487–494|
+|测试重编|首轮修订隐私审计与通知测试，R1 修订注册和死信测试。两轮各重编一次 CP6.Tests，均为 241 条警告、0 错误。编译后同一步关闭编译服务|首轮 fix1-build.log:487–494，R1 fix2-r1-build.log:487–494|
 |结构绿态与报表|结构与两条连接、Owner 反例 3/3，空报表 4/4，对照 4/4，看板租户 4/4，另两条 MES 范围与缺 Owner 通过|structure、empty、parity、dash、owner|
 |工作流、OA、预算|模型 22/22，离线 Core 映射 4/4，预算并发和 OA 3/3，财务 2/2，SQLite 5/5，任务扫描 5/5。通知 5 条均在最终输入通过|model、mapping、budget、finance、sqlite、sqlitepin、jobs、race、notify、retry、notice|
 |隐私|首次 1/3，两条清除在审计原文断言处失败。修订后仅重跑两条，2/2。约束 23514 之前已执行删除，回滚后目标、其他租户及快照一致，去除故障后完成|privacy、purge，GdprRelationalRollbackTests.cs:41–99，GdprRelationalTests.cs:110–145|
-|授权、会话和服务 HTTP|GrantStoreRelationalTests 28/28，ServiceTokenHttpSqlTests 26/26。模拟边界包括合成客户端、测试身份、通知收件端和故障注入，数据库锁与事务、HTTP 签发均实跑|grants、expired、expiry、cleanup、browser、rotation、binding1–2、http、content、tenant、form、failure、proxy1|
+|授权、会话和服务 HTTP|GrantStoreRelationalTests 28/28，ServiceTokenHttpSqlTests 26/26。模拟边界包括合成客户端、测试身份、通知收件端和故障注入，数据库锁与事务、HTTP 签发均实跑|grants、expired、expiry、cleanup、browser、rotation、binding1–2、http、content、tenant、form、failure、R1 两个代理组|
 |身份、权限与宿主|身份目录与来源配置 15/15，来源发布回滚等 4/4，普通角色 4/4，会话族并发 2/2，宿主工作流两种顺序补跑 2/2|boot1fix、boot2、boot3、legacy、origin、access、family、journal|
-|其他直接回归|business 88/88，session 148/149。IntegrationEventRetryRelationalTests 2/3。两处未过见下|business、session、retry、deadletter.log|
-|总计|排除预期红态和 SQL 探针，共 392 次用例执行，385 次通过、7 次失败、0 跳过。其中 5 条失败经补验通过。按用例及参数去重后 387 条，385 通过、2 失败、0 跳过|runs.jsonl、class-counts.json、case-inventory.json、各组 TRX|
+|其他直接回归|复用 business 88/88。R1 沿用首轮筛选，session 从 148/149 到 150/150，新增一条拒绝用例。retry 4/4，含三条事件重试和一条工作流通知|首轮 business、session、retry，R1 r1-session.trx、r1-retry.trx|
+|首轮统计|排除预期红态和 SQL 探针，共 392 次用例执行，385 次通过、7 次失败、0 跳过。其中 5 条失败经补验通过。按用例及参数去重后 387 条，385 通过、2 失败、0 跳过|首轮 runs.jsonl、class-counts.json、case-inventory.json、各组 TRX|
+|R1 实跑|session 150/150，retry 4/4，代理 3/3 和 4/4。四组退出码均为 0，无空组、失败或跳过|R1 runs.jsonl、filters.txt、r1-session.trx:918、r1-retry.trx:59、r1-proxy1.trx:36、r1-proxy2.trx:42|
+|最终覆盖|首轮 387 条扣除 session 149、retry 4 和代理 7，保留 227 条成功记录。R1 覆盖原 160 条，新增注册拒绝 1 条。生产代码、其余用例、依赖及配置未变，复用其余成功输入。首轮 notice 中的同一通知用例以 R1 结果为准|首轮 case-inventory.json、各组 TRX，R1 reuse.txt、evidence-lines.txt|
 
 - 修订依据。SecurityAuditService.cs:70–83 对 PostgreSQL 仅保留规范安全错误码，清除原因属于自由文本。测试在真实审计调用前核原原因，落库后核平台租户、操作、时间、策略、结果与原文清除，失败回滚不得送审。生产脱敏规则不变。
 - 现行迁移 20261123213000_WorkflowNotificationCompatibilityV1.cs:36–53 将已有尝试的通知置为待核对。原用例期望 0，实为 3。WorkflowNotificationRelationalTests.cs:152–220 同时验证原记录到期后仍不重发，以及单独构造的待发记录按原退避时间从一次尝试到两次尝试、正确清除错误。未把模拟待发记录当成真实失败原件的自动重试。
-- 执行差异。owner 中的两条流程宿主用例最初未收到 DOTNET_ROOT，按仓库运行器补上后由 journal 单独验过。boot1 在临时运行脚本解析阶段因编码失败，无用例结果，修正后由 boot1fix 实跑。form 原预估 3 条，实际 4 条，未超限。代理筛选中的 untrusted 同时命中方法名，proxy1 实跑 7 条，超过每组 4 条的上限，proxy2 发现 0 条，不记通过。保留原件，未按相同输入重复成功验证。以后按完整参数或精确显示名先核分组。
+- 首轮执行差异。owner 中的两条流程宿主用例最初未收到 DOTNET_ROOT，按仓库运行器补上后由 journal 单独验过。boot1 在临时运行脚本解析阶段因编码失败，无用例结果，修正后由 boot1fix 实跑。form 原预估 3 条，实际 4 条，未超限。代理筛选中的 untrusted 同时命中方法名，proxy1 实跑 7 条超限，proxy2 发现 0 条。首轮两组保留原件，不作最终代理验收依据。R1 对照 ServiceTokenHttpSqlTests.cs:297–304，固定同一方法后按显示名是否包含 `-proto` 分组。默认、不可信和伪造转发来源共 3 条，缺失、明文、重复和逗号拼接协议共 4 条，互斥且覆盖全部七例。
 - 测试都经本机重任务锁，串行单进程，单组上限 900 秒，复用 Release 输出。独立运行脚本以 --jobs 1 --no-build 约束并发，底层 dotnet test 使用 --no-build --no-restore 和 MaxCpuCount=1。红态单条直接经锁运行。锁等待按工具报告整数秒累计。提交前复用未改动产品代码与未改动用例的成功记录。无测试跳过计入通过。
 
-### 未过的两条回归
+### R1 两条回归的复验依据
 
-1. CrmIdentityConfigurationTests.Actual_registration_preserves_both_configured_tenants_and_reader_mapping。session.log:3–10。测试第 64 行的旧连接选项与 DatabaseOptions.cs:43–44 的 PostgreSQL 默认值不相容，宿主 CrmIdentityConfiguration.cs:46–47 在注册阶段就被 DatabaseConnectionFactory.cs:30 拒绝。尚未进入本卡改过的服务。上述四份文件与开工提交逐一比对相同，见 host-configuration-baseline.txt。P63 已列宿主配置，需把漏列的测试文件一起纳入再验。
-2. IntegrationEventRetryRelationalTests.Real_backoff_exhaustion_persists_dead_letter_and_actual_alert_log。retry.log:18–26。第 140 行期望保存系统用户名，实际为空。第 143–147 行还期待原钩子名和未脱敏正文。现行 PostgreSQL 分支从基线起就不保存这些内容，见 DeadLetterNotifier.cs:197–216 和 audit-hunks.txt。独立只读探针 deadletter.sql 在同一隔离库验证三次尝试后停止、仅一条告警、租户和事件对应、500、用户名和正文为空、审计证据完整，deadletter.log 返回通过。此探针不能代替失败的原测试，未跑到原测试末次再扫描断言。该测试文件不在归属表，需由总控另派或明确追加到 P09。
-3. 上述基线核对为源文件及差异证据，未再编译开工提交重跑两条。未改范围外文件，未向生产逻辑重新引入旧库选择或未脱敏文本。
+1. 首轮 session.log:3–10 的注册失败发生在 DatabaseConnectionFactory.cs:30。默认提供程序为 PostgreSQL，旧选项在 CrmIdentityConfiguration.cs:46–47 就被拒绝。R1 用同一配置夹具只替换连接选项，注册过程不打开连接。CrmIdentityConfigurationTests.cs:56–107 核两个租户的区域及各自唯一读取方、期限和发行方，保留错配拒绝，另验旧写法在注册阶段报原错误且未登记运行时服务。两条均在 r1-session.trx 通过。
+2. 首轮 retry.log:18–26 在系统用户名断言处中止。R1 对照 DeadLetterNotifier.cs:197–217、AuditEvidenceV1.cs:7–21。IntegrationEventRetryRelationalTests.cs:98–187 保留事件的原始诊断、调用次数和退避时点，第三次死信后再扫描，尝试仍为三次且无下次计划。两次新上下文读取均只有同一条租户告警，核事件路径、状态码 500、固定动作、空用户名、正文及客户端地址。审计 JSON 只准十个字段，逐项核值及事件标识，时间与数据库的差值小于一微秒。r1-retry.trx 的原用例已跑到最后，首轮 deadletter.sql 仅为辅助证据。未改生产脱敏规则。
+3. 本批与相邻测试、夹具共核对 70 份。DeadLetterNotifierTests.cs:24、97–102，IntegrationEventRetryDeadLetterE2ETests.cs:23、122–127 和 SecurityAuditServiceTests.cs:12–44 的原文断言属于内存分支。GdprSubjectExportTests.cs:30–54 读取直接种入的历史数据。DatabaseWiringTests.cs:202–271 的旧配置用于拒绝或固定提供程序测试。未发现第三份需要同类修改的测试，明细见 R1 的 adjacent-reviewed.txt 和 adjacent-review.md。只做静态排查的文件不计为测试通过。
 
 ## 剩余引用与工时重估
 
@@ -128,15 +132,17 @@ BrowserSessionSqlTests.cs 属于原 GrantStoreSqlTests 分部。旧的两个分�
 |---|---|---|
 |P15–P25|伙伴、订单、报价、采购、仓库。原生 SQL、并发和恢复、库存事务、旧名测试。P22 的 PurchaseRequestApprovalSqlServerTests.cs:25 仍引用 OA 旧阶段签名，移植后方可删除兼容入口|4–7 小时|
 |P26–P51|空间事件、任务、CAD、导入、发布和恢复，区分仅旧名和真实旧夹具，核对并发、审计与回滚|10–17 小时|
-|P52–P65|公共上下文和模型转换、锁、数据库枚举、连接与故障类型、公共夹具、宿主配置。包括 Wp5ReportsRelationalFixture、CoreBusinessRelationalFixture、MesReportTestScope.cs:35–36、WorkflowSqliteSchema.cs:28–37 的兼容处理。P63 需补上方注册反例|6–10 小时|
+|P52–P65|公共上下文和模型转换、锁、数据库枚举、连接与故障类型、公共夹具、宿主配置。包括 Wp5ReportsRelationalFixture、CoreBusinessRelationalFixture、MesReportTestScope.cs:35–36、WorkflowSqliteSchema.cs:28–37 的兼容处理。P63 宿主清理仍待后续，R1 已补注册反例|6–10 小时|
 |P66–P72|所有消费者退出后再处理直接及传递引用、项目与锁文件，保留历史模型对照资源，按最终图一次验证|3–5 小时|
 |第三步|eng/crm/browser-fixture 仍链接 LegacyOidcTestSchema，需迁出旧建表调用。required-cases.json 有基线已失效的升级筛选。OA 演练脚本、C02 升级与隐私演练、工具、环境模板和发布门均未改。逐项定位见 PG-ONLY-01/DELIVERY.md:188–215|沿用原 60–100 小时初估，未因本轮缩减发布门|
 
-本批另需约 0.3–0.6 小时处理两处范围外测试及超限组复核，须先明确对应写集与复验口径。未改历史证据、已有迁移和离线基准。
+R1 已将两份测试及代理分组复验纳入本批。其他批次估算沿用首轮依据，未改历史证据、已有迁移和离线基准。
 
 ## 工作记录
 
-起点 2026-12-30T22:36:54.579599Z，报告核算截至 2026-12-30T23:44:53Z。墙钟 4079 秒，已报告等锁 1772 秒，有效 2307 秒。最终核算见本机回执。目标 5400 秒，上限 7200 秒，未重置计时。自测重编一次，未用复核返工轮次。编译与回归原件在 D:/CP6-test-artifacts/PG-ONLY-02/a-20261230T223654Z/。数据目录已停库，保留证据。本卡只作本地普通提交，不推送或操作 PR、台账、其他工作树和席位。
+首轮 2026-12-30T22:36:54.579599Z 至 2026-12-30T23:45:26.314356Z，按原回执计墙钟 4111 秒，等锁 1772 秒，有效 2339 秒。编译与回归原件在 D:/CP6-test-artifacts/PG-ONLY-02/a-20261230T223654Z/。
+
+R1 从 2026-12-31T01:03:14.776704Z 续做，起始提交 2edfd45457ba211615bea9982a3d7f6602dc6141。截至 2026-12-31T01:39:00.2225369Z，墙钟向上取整 2146 秒，等锁 1779 秒，有效 367 秒。最终以 RECEIPT-r1.md 为准。R1 有效上限 1800 秒，整批目标 5400 秒、上限 7200 秒，累计测试重编两次。R1 原件在 D:/CP6-test-artifacts/PG-ONLY-02/a-20261231T010314Z/，隔离库已停止，见 cluster.log:28–29。本卡只作本地普通提交，不推送或操作 PR、台账、其他工作树和席位。
 
 |本地提交|内容|
 |---|---|
@@ -144,3 +150,4 @@ BrowserSessionSqlTests.cs 属于原 GrantStoreSqlTests 分部。旧的两个分�
 |ff0b928cb|工作流、预算与 OA|
 |60f306d75|身份登录、服务令牌、授权和关系夹具|
 |3fbb87741|对齐 PostgreSQL 既有审计策略与通知领取语义，仅调整失败测试|
+|2edfd4545|首轮逐例对照、验证偏差和剩余出口。R1 提交见本机续做回执|
