@@ -125,11 +125,8 @@ public sealed class ErpDeliveryReplayService(IDbContextFactory<ErpIntegrationCon
         ErpDeliveryReplayAudit audit, DateTimeOffset now, CancellationToken ct)
     {
         await LockResultAsync(queue, tenant, id, ct);
-        var messageQuery = queue.Database.IsNpgsql()
-            ? queue.Set<Cp6OutboxMessage>().FromSqlInterpolated(
-                $"""SELECT * FROM erp_integration."Cp6_OutboxMessage" WHERE "TenantId"={tenant} AND "Id"={id} FOR UPDATE""")
-            : queue.Set<Cp6OutboxMessage>().FromSqlInterpolated(
-                $"SELECT * FROM erp_integration.Cp6_OutboxMessage WITH (UPDLOCK,HOLDLOCK) WHERE TenantId={tenant} AND Id={id}");
+        var messageQuery = queue.Set<Cp6OutboxMessage>().FromSqlInterpolated(
+            $"""SELECT * FROM erp_integration."Cp6_OutboxMessage" WHERE "TenantId"={tenant} AND "Id"={id} FOR UPDATE""");
         var message = await messageQuery.SingleOrDefaultAsync(ct) ?? throw Error("NOT_FOUND");
         RequirePrecondition(message.RowVersion, message.PayloadSha256, input);
         if (message.Status != Cp6OutboxStatus.DeadLettered || message.LeaseExpiresAtUtc > now ||
@@ -168,11 +165,8 @@ public sealed class ErpDeliveryReplayService(IDbContextFactory<ErpIntegrationCon
     {
         // This is the same transaction-owned lock used by ErpOrderBridgeWorker around its real hooks.
         await LockBridgeAsync(queue, tenant, key, ct);
-        var bridgeQuery = queue.Database.IsNpgsql()
-            ? queue.OrderBridges.FromSqlInterpolated(
-                $"""SELECT * FROM erp_integration."OrderBridgeDispatch" WHERE "TenantId"={tenant} AND "OrderKey"=CAST({key} AS bpchar) FOR UPDATE""")
-            : queue.OrderBridges.FromSqlInterpolated(
-                $"SELECT * FROM erp_integration.OrderBridgeDispatch WITH (UPDLOCK,HOLDLOCK) WHERE TenantId={tenant} AND OrderKey={key}");
+        var bridgeQuery = queue.OrderBridges.FromSqlInterpolated(
+            $"""SELECT * FROM erp_integration."OrderBridgeDispatch" WHERE "TenantId"={tenant} AND "OrderKey"=CAST({key} AS bpchar) FOR UPDATE""");
         var bridge = await bridgeQuery.SingleOrDefaultAsync(ct) ?? throw Error("NOT_FOUND");
         RequirePrecondition(bridge.RowVersion, BridgeHash(tenant, key), input);
         if (bridge.CompletedAtUtc is not null || bridge.AttemptCount < 10 ||
@@ -209,7 +203,7 @@ public sealed class ErpDeliveryReplayService(IDbContextFactory<ErpIntegrationCon
 
     private static void RequireSql(ErpIntegrationContext queue)
     {
-        if (!(queue.Database.IsSqlServer() || queue.Database.IsNpgsql()))
+        if (!queue.Database.IsNpgsql())
             throw new InvalidOperationException("C03_REQUIRES_REAL_SQL_SERVER");
     }
 

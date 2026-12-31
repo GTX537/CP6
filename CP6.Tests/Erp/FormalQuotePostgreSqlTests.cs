@@ -175,7 +175,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private static async Task<DemoQuote> FormalService(Harness harness, EstimateSheetPriceFixture? estimate = null,
         QuoteFixture? registered = null, bool real = false, DirectCustomer? direct = null, DirectFx? fx = null,
         DirectPath path = DirectPath.Standard, QuoteIntake? intake = null, EngineeringQuoteConditionV1[]? conditions = null,
-        bool overnight = false)
+        bool overnight = false, Func<QuoteBodyV1, QuoteSourcesV1, (QuoteBodyV1, QuoteSourcesV1)>? configure = null)
     {
         var fixture = registered ?? (estimate == null ? await ServiceQuote(harness) : await QuoteWithEstimatePolicy(harness));
         var original = fixture.Query.Subject;
@@ -226,6 +226,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         if (fx != null) sources = sources with { Fx = fx.Basis };
         if (intake != null) body = body with { ManualOriginReason = intake.Reason };
         if (conditions != null) body = body with { Mode = "CONDITIONAL_FORMAL" };
+        if (configure != null) (body, sources) = configure(body, sources);
         var mode = real ? "REAL" : "DEMO";
         var host = new DemoQuoteHost(harness.Tenant, harness.User, voter.Id, ScopeEnvironment, original.QuoteId, body, sources, mode);
         var protection = real ? estimate!.SourceFixture.Protection : new EphemeralDataProtectionProvider();

@@ -17,6 +17,7 @@ public sealed partial class CommercialIntakeService
     {
         internal Access Initial { get; } = initial;
         private DateTimeOffset until = initial.Scope.ValidUntil;
+        internal DateTimeOffset ValidUntil => until;
 
         internal void Include(Access current)
         {
@@ -41,6 +42,7 @@ public sealed partial class CommercialIntakeService
         private readonly QuotePermission permission;
         private readonly string generation;
         private readonly Func<CancellationToken, Task> readOriginal;
+        internal DateTimeOffset ValidUntil => permission.ValidUntil;
         internal QuotePartnerOriginV1 Origin { get; }
         internal BpUseSourceRef Request { get; }
         internal BpUseSourceRef Result { get; }

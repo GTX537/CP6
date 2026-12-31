@@ -22,6 +22,11 @@ public sealed partial class OrderWriteOwnerV1
         internal string UserName => initial?.Actor.UserName ?? throw SalesOrderDraftOwnerV1.Missing();
         internal Task<bool> HasReadableOrder(CancellationToken ct) => disclosure.Headers.AnyAsync(ct);
 
+        internal string CreationAuthority => initial is { } grant && action == "add" && grant.Source.SubjectId == Actor
+            ? FormalQuoteRulesV1.Digest(new { disclosure.ReadScopeVersion, grant.Source.SourcePermissionVersion,
+                grant.Source.RegistryVersion, grant.OrganizationVersion, grant.Scope, grant.Actor.DeptId })
+            : throw SalesOrderDraftOwnerV1.Missing();
+
         internal async Task<string> ReadOrder(Guid id, CancellationToken ct)
         {
             if (locked.TryGetValue(id, out var already)) return already;

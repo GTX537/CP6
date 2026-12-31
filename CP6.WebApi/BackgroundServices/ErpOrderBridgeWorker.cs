@@ -39,7 +39,7 @@ public sealed class ErpOrderBridgeWorker(IDbContextFactory<ErpIntegrationContext
     {
         if (!runtime.Options.Tenants.ContainsKey(tenant)) return;
         await using var queue = await factory.CreateDbContextAsync(ct);
-        if (!(queue.Database.IsSqlServer() || queue.Database.IsNpgsql()))
+        if (!queue.Database.IsNpgsql())
             throw new InvalidOperationException("C03_REQUIRES_SQL_TRANSACTION");
         using var scope = scopes.CreateScope();
         var ops = scope.ServiceProvider.GetService<ErpIntegrationOpsV1>();
@@ -50,9 +50,8 @@ public sealed class ErpOrderBridgeWorker(IDbContextFactory<ErpIntegrationContext
         await using var business = manual ? await IntegrationOpsAuthorityV1.BindAsync(queue, tenant, ct) : null;
         if (business is not null) await ErpIntegrationOpsV1.HoldWorkerRootAsync(business, ct);
         await ErpDeliveryReplayService.LockBridgeAsync(queue, tenant, key, ct);
-        var dispatchQuery = queue.Database.IsNpgsql()
-            ? queue.OrderBridges.FromSqlInterpolated($"""SELECT * FROM erp_integration."OrderBridgeDispatch" WHERE "TenantId"={tenant} AND "OrderKey"=CAST({key} AS bpchar) FOR UPDATE""")
-            : queue.OrderBridges.FromSqlInterpolated($"SELECT * FROM erp_integration.OrderBridgeDispatch WITH (UPDLOCK,HOLDLOCK) WHERE TenantId={tenant} AND OrderKey={key}");
+        var dispatchQuery = queue.OrderBridges.FromSqlInterpolated(
+            $"""SELECT * FROM erp_integration."OrderBridgeDispatch" WHERE "TenantId"={tenant} AND "OrderKey"=CAST({key} AS bpchar) FOR UPDATE""");
         var dispatch = await dispatchQuery.SingleOrDefaultAsync(ct);
         var now = runtime.Clock.GetUtcNow();
         if (dispatch is null || dispatch.CompletedAtUtc is not null || dispatch.AttemptCount >= 10 ||

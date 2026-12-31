@@ -859,7 +859,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         DirectFx? fx = null, DirectPath path = DirectPath.Standard, CP6Context? restricted = null,
         QuoteIntake? intake = null, Func<DemoQuote, Task<QuoteReceiptV1>>? saveOffer = null,
         Func<DemoQuote, QuoteReceiptV1, Task<QuoteReceiptV1>>? sealOffer = null,
-        EngineeringQuoteConditionV1[]? conditions = null, Action<DemoQuote>? afterSubmit = null)
+        EngineeringQuoteConditionV1[]? conditions = null, Action<DemoQuote>? afterSubmit = null,
+        Func<QuoteBodyV1, QuoteSourcesV1, (QuoteBodyV1, QuoteSourcesV1)>? configure = null)
     {
         var (binding, flows, initial) = await PrepareBinding(h);
         var estimate = await PrepareEstimateSheetPrices(h, materialCount: 1);
@@ -874,7 +875,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             overnight: afterSubmit != null);
         if (intake == null) await EnablePartnerUse(h.Db, h.Tenant, DirectLegal);
         var q = await FormalService(h, estimate, policy, real: true, direct: selected, fx: fx, path: path, intake: intake,
-            conditions: conditions, overnight: afterSubmit != null);
+            conditions: conditions, overnight: afterSubmit != null, configure: configure);
         if (saveOffer != null || sealOffer != null)
             foreach (var action in new[] { "version.seal", "create", "copy" })
                 await EngineeringAction(h, FormalQuoteOwnerV1.Resource, action);

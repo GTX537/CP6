@@ -28,6 +28,10 @@ public class WmsBinConsumer : IWmsLocationConsumer
         SpaceRetryFence? retryFence = null,
         CancellationToken ct = default)
     {
+        if (!_db.Database.IsNpgsql() && _db.Database.ProviderName is not
+            ("Microsoft.EntityFrameworkCore.Sqlite" or "Microsoft.EntityFrameworkCore.InMemory"))
+            throw new InvalidOperationException("库位事件消费要求使用 PostgreSQL 连接。");
+
         if (retryFence is null)
             return await ConsumeCoreAsync(batch, null, ct);
         if (retryFence.EventId == Guid.Empty ||
@@ -324,62 +328,25 @@ public class WmsBinConsumer : IWmsLocationConsumer
         CancellationToken ct)
     {
         var tenantId = _db.CurrentTenantId;
-        IntegrationEvent? retryEvent;
-        if (_db.Database.ProviderName?.Contains(
-                "SqlServer",
-                StringComparison.OrdinalIgnoreCase) == true)
+        var owned = _db.IntegrationEvents
+            .IgnoreQueryFilters()
+            .Where(e =>
+                e.Id == fence.EventId &&
+                e.TenantId == tenantId &&
+                e.Status == IntegrationEventStatus.Failed &&
+                e.RetryLeaseId == fence.LeaseId &&
+                e.NextRetryAt > lockNow);
+        if (_db.Database.IsRelational())
         {
-            retryEvent = await _db.IntegrationEvents
-                .FromSqlInterpolated(
-                    $"""
-                    SELECT *
-                    FROM [T_IntegrationEvent] WITH (UPDLOCK, HOLDLOCK, ROWLOCK)
-                    WHERE [Id] = {fence.EventId}
-                      AND [TenantId] = {tenantId}
-                      AND [Status] = {IntegrationEventStatus.Failed}
-                      AND [RetryLeaseId] = {fence.LeaseId}
-                      AND [NextRetryAt] > {lockNow}
-                    """)
-                .IgnoreQueryFilters()
-                .AsTracking()
-                .SingleOrDefaultAsync(ct);
-        }
-        else
-        {
-            var owned = _db.IntegrationEvents
-                .IgnoreQueryFilters()
-                .Where(e =>
-                    e.Id == fence.EventId &&
-                    e.TenantId == tenantId &&
-                    e.Status == IntegrationEventStatus.Failed &&
-                    e.RetryLeaseId == fence.LeaseId &&
-                    e.NextRetryAt > lockNow);
-            if (_db.Database.IsRelational())
-            {
-                // 写回相同租约，先取得数据库写锁，再进行 WMS 读写。PostgreSQL 夹具覆盖此路径。
-                var affected = await owned.ExecuteUpdateAsync(
-                    setters => setters.SetProperty(
-                        e => e.RetryLeaseId,
-                        fence.LeaseId),
-                    ct);
-                if (affected != 1)
-                    retryEvent = null;
-                else
-                    retryEvent = await owned
-                        .AsTracking()
-                        .SingleOrDefaultAsync(ct);
-            }
-            else
-            {
-                retryEvent = await owned
-                    .AsTracking()
-                    .SingleOrDefaultAsync(ct);
-            }
+            // 写回相同租约，先取得数据库写锁，再进行 WMS 读写。
+            var affected = await owned.ExecuteUpdateAsync(
+                setters => setters.SetProperty(e => e.RetryLeaseId, fence.LeaseId), ct);
+            if (affected != 1)
+                throw new InvalidOperationException("SPACE_RETRY_FENCE_LOST");
         }
 
-        return retryEvent ??
-            throw new InvalidOperationException(
-                "SPACE_RETRY_FENCE_LOST");
+        return await owned.AsTracking().SingleOrDefaultAsync(ct)
+            ?? throw new InvalidOperationException("SPACE_RETRY_FENCE_LOST");
     }
 
     private static void Stamp(WmsBin bin, long version, string? publishedBy)

@@ -1234,6 +1234,7 @@ builder.Services.AddScoped(sp => new OrderReadOwnerV1(sp.GetRequiredService<CP6C
 builder.Services.AddScoped<OrderSourceReader>();
 builder.Services.AddScoped<SalesOrderDraftSourcesV1>();
 builder.Services.AddScoped<SalesOrderDraftOwnerV1>();
+builder.Services.AddQuoteSalesCreation();
 builder.Services.AddScoped<CP6.Core.Services.Plan.DemandSourceIntake>();
 builder.Services.AddScoped(sp => new OrderWriteOwnerV1(sp.GetRequiredService<CP6Context>(),
     sp.GetRequiredService<IHttpContextAccessor>(), ct => CP6.WebApi.Services.OrderPriceCorrectionAuthenticationV1

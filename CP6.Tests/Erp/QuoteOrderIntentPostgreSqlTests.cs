@@ -59,6 +59,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
     private sealed class IntentProbe : DbCommandInterceptor
     {
+        internal bool OmitAdoption;
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command,
+            CommandEventData data, InterceptionResult<int> result, CancellationToken ct = default)
+        {
+            if (OmitAdoption && command.CommandText.Contains("INSERT INTO cp6_main_owner_v1.operations") &&
+                command.Parameters.Cast<DbParameter>().Any(p => p.Value is string owner && owner == "Main.Erp.QuoteSources.v1"))
+                return ValueTask.FromResult(InterceptionResult<int>.SuppressWithResult(1));
+            return ValueTask.FromResult(result);
+        }
+
         internal bool FailAudit;
         internal bool Hold;
         internal readonly TaskCompletionSource Held = new(TaskCreationOptions.RunContinuationsAsynchronously);

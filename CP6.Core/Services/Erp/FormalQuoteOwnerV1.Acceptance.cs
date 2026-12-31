@@ -58,6 +58,7 @@ public sealed partial class FormalQuoteOwnerV1
                 !Hash(a.Reference.Digest) || !Code(a.Reason, 500) || a.CustomerRevocationAsserted ||
                 a.Finding is not ("ACCEPTANCE_UNPROVEN" or "EVIDENCE_REPLACED") ||
                 (a.Finding == "EVIDENCE_REPLACED") != (a.Evidence != null)) throw Invalid("ASSESSMENT_UNPROVEN", 409);
+            s.Validation.LimitSales(observed.ExpiresAt);
             s.Validation.SourceTerms += at => { if (at >= observed.ExpiresAt) throw StaleCorrection(); };
         }
         s.Access.AtCommit(async last =>
@@ -382,6 +383,8 @@ public sealed partial class FormalQuoteOwnerV1
             var current = await owner.ReadAsync(db, Native, lookup, false, last);
             if (current != value) throw EvidenceChanged();
         });
+        session.Validation.CustomerObservation = value;
+        session.Validation.LimitSales(value.ExpiresAt);
         session.Validation.SourceTerms += at => CheckEvidence(value, lookup, target, at);
         return value;
     }
