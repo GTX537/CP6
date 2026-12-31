@@ -237,6 +237,19 @@ public sealed partial class IqcInspectionOwnerV1
             }
         }
 
+        // 共享锁前先用锁后的同一判断筛一遍。不符只排除这一批，并保留原因。
+        for (var i = 0; i < checks.Length; i++)
+        {
+            var root = checks[i].Task.StockRoot;
+            if (proofs[root].State != StockIqcStateV1.Current) continue;
+            try { await RequireLeaf(i, await plans[i].Preview(ct), prior[i]?.Ready, ct); }
+            catch (OrderPriceCorrectionException e) when (LeafUnproven(e) ||
+                e.Message is "IQC_REASSESSMENT_CHANGED" or "IQC_CYCLE_CHANGED")
+            {
+                Exclude(root, e.Message);
+            }
+        }
+
         var readyIndices = Enumerable.Range(0, checks.Length)
             .Where(i => proofs[checks[i].Task.StockRoot].State == StockIqcStateV1.Current).ToArray();
         var policies = readyIndices.Length == 0 ? [] :
@@ -248,20 +261,8 @@ public sealed partial class IqcInspectionOwnerV1
             var b = checks[i];
             var task = b.Task;
             var admission = policies[position];
-            // 共享锁后的确认、复读和实际使用均须整笔成功。
-            var ready = prior[i] is { } pending ? await pending.Confirm(ct) : null;
-            if (ready != null)
-            {
-                await VerifyCycle(task, b.Reassessment!.History, ready, false, ct);
-                if (!MatchesCurrent(task, admission.Selection, programs[i], b.Trace!.Last!.ScopeTag,
-                    b.Held.StockOperation, b.Held.StockRoot.RootId, b.Held.InboundRequest)) throw StockIqcChainV1.Conflict();
-            }
-            else RequireCurrent(task, b.Held, admission, programs[i]);
-            var head = admission.Family.Heads.SingleOrDefault(h => h.FamilyId == task.Context.FamilyId);
-            if (head == null || !MatchesDisposition(b.Entry, b.Snapshot, head, permissions[i])) throw StockIqcChainV1.Conflict();
-            var ranges = b.Entry.Decision!.Partition.Where(s => s.Quality == "ACCEPTED").Select(s => s.Range).ToArray();
-            if (ranges.Length > 0 && !QualityPolicyOwnerV1.AllowsOrdinaryUse(admission.Family, task.Context.FamilyId,
-                b.Entry.Decision.Reference, ranges, true)) throw StockIqcChainV1.Conflict();
+            // 锁前已筛过，此时仍不符说明其间有变化。确认、复读和实际使用均须整笔成功。
+            await RequireLeaf(i, admission, prior[i] is { } pending ? await pending.Confirm(ct) : null, ct);
             unknown.Remove(task.StockRoot);
             if (!permissions[i].EvaluationUsable)
             {
@@ -297,6 +298,26 @@ public sealed partial class IqcInspectionOwnerV1
             await CheckTime(t);
         });
         return new(Resolve, Begin, spans.ToArray(), unknown, voided, Select);
+
+        async Task RequireLeaf(int i, QualityPolicyOwnerV1.EnlistedPurchaseAdmission admission,
+            PreparedReassessment? ready, CancellationToken token)
+        {
+            var b = checks[i];
+            var task = b.Task;
+            if (ready != null)
+            {
+                await VerifyCycle(task, b.Reassessment!.History, ready, false, token);
+                if (!MatchesCurrent(task, admission.Selection, programs[i], b.Trace!.Last!.ScopeTag,
+                    b.Held.StockOperation, b.Held.StockRoot.RootId, b.Held.InboundRequest))
+                    throw Invalid("IQC_TASK_BASIS_CHANGED", 409);
+            }
+            else RequireCurrent(task, b.Held, admission, programs[i]);
+            var head = admission.Family.Heads.SingleOrDefault(h => h.FamilyId == task.Context.FamilyId);
+            if (head == null || !MatchesDisposition(b.Entry, b.Snapshot, head, permissions[i])) throw StockIqcChainV1.Conflict();
+            var ranges = b.Entry.Decision!.Partition.Where(s => s.Quality == "ACCEPTED").Select(s => s.Range).ToArray();
+            if (ranges.Length > 0 && !QualityPolicyOwnerV1.AllowsOrdinaryUse(admission.Family, task.Context.FamilyId,
+                b.Entry.Decision.Reference, ranges, true)) throw StockIqcChainV1.Conflict();
+        }
 
         Task<DateTimeOffset> Now(CancellationToken token) => db.Database.SqlQueryRaw<DateTimeOffset>(
             """SELECT pg_catalog.clock_timestamp() AS "Value" """).SingleAsync(token);

@@ -27,6 +27,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             internal StockRestrictionKindV1? Missing;
             internal bool Disclose = true;
             internal ReturnStockSpanV1[] Recall = [];
+            internal ReturnStockSpanV1[]? NextRecall;
             internal int Reads;
             internal Guid? Legacy;
             internal Guid? NextLegacy;
@@ -57,10 +58,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 if (question.RequestedUse is not { } use || !await CanUseAsync(db, actor, use, [question.PoolId], ct)) return [];
                 Reads++;
                 _ = cut.For(db);
+                var recalled = Recall;
+                if (NextRecall != null) { Recall = NextRecall; NextRecall = null; }
                 return Enum.GetValues<StockRestrictionKindV1>().Where(k => k != StockRestrictionKindV1.Quality && k != Missing)
                     .Select(k =>
                     {
-                        ReturnStockSpanV1[] spans = k == StockRestrictionKindV1.Recall ? Recall : [];
+                        ReturnStockSpanV1[] spans = k == StockRestrictionKindV1.Recall ? recalled : [];
                         var proof = new FulfilmentRefV1("SIM-EXTERNAL", k.ToString(), "1",
                             IqcEvidenceV1.Digest(new { question, kind = k.ToString(), spans }));
                         return new StockRestrictionCoverageV1(k, question, cut, proof, spans,
@@ -252,6 +255,226 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 Assert.Equal(0m, RsvRules.Qty(x.AvailableForThisAction));
                 Assert.Contains(reason, x.Reasons);
             });
+        }
+
+        [CurrentPermissionPostgresFact]
+        public Task Wp1066_R4_reinspection_precheck_and_selected_successor() => CheckLeafChanges(true);
+
+        [CurrentPermissionPostgresFact]
+        public Task Wp1066_R4_initial_precheck_and_directory_race() => CheckLeafChanges(false);
+
+        private static async Task<Guid> Successor(ReservationApi api, Guid frozen, JsonElement prepared)
+        {
+            var command = Guid.NewGuid();
+            var error = await api.Commit(frozen, prepared, command, 409);
+            Assert.Equal("POOL_STALE", error.GetProperty("code").GetString());
+            Assert.Equal("CREATE_SUCCESSOR", error.GetProperty("recovery").GetProperty("action").GetString());
+            var result = await api.Call("restore", new { commandKey = command });
+            Assert.Equal("REJECTED_FINAL", result.GetProperty("status").GetString());
+            Assert.Equal("NO_NEW_EFFECT", result.GetProperty("commitKnowledge").GetString());
+            Assert.Equal(JsonValueKind.Null, result.GetProperty("stockOperationId").ValueKind);
+            var next = await api.Create();
+            Assert.NotEqual(frozen, next);
+            return next;
+        }
+
+        // 在本事务准备取得指定目录共享锁时，另一连接先提交该族的新义务。
+        private sealed class DirectoryChange : DbCommandInterceptor
+        {
+            internal string? Address;
+            internal Func<Task>? Publish;
+            public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command,
+                CommandEventData data, InterceptionResult<int> result, CancellationToken ct = default)
+            {
+                if (Publish is { } change && command.CommandText.Contains("pg_advisory_xact_lock_shared") &&
+                    command.Parameters.Cast<DbParameter>().Any(p => p.Value is string id && id == Address))
+                {
+                    Publish = null;
+                    await change();
+                }
+                return result;
+            }
+        }
+
+        private async Task CheckLeafChanges(bool rechecked)
+        {
+            var race = new DirectoryChange();
+            var leaves = await SharedLotBoxes(race);
+            await using var old = leaves.Single(x => x.Task.BaseSlots.Length == 10);
+            var b = leaves.Single(x => x != old);
+            var a = old;
+            if (rechecked)
+            {
+                await ApplyLeafVoid(old, 1, [new("12","120")], [new("0","12")]);
+                a = await SignStockCycle(old, [new("1","10","ACCEPTED")]);
+                await ApplyIssued(a);
+            }
+            var h = a.Purchase.H;
+            var original = a.Purchase.Professional.IqcEvidence!;
+            await using var api = await PurchaseApi(a, "5", second: b);
+            await using var peer = PeerContext(a);
+            var map = a.Task.Context.Mapping;
+            var family = new QualityFamilyKeyV1(map.Domain, map.Stage);
+            race.Address = QualityPolicyRules.Digest(new { schema = "QAP-FAMILY-36", h.Db.CurrentTenantId,
+                environment = ScopeEnvironment, mode = "REAL", owner = map.Domain.Owner, map.Domain.Id, map.Stage });
+            async Task OpenObligation()
+            {
+                await using var tx = await peer.Database.BeginTransactionAsync();
+                var store = new QualityCurrentStoreV1(peer, ScopeEnvironment, "REAL");
+                await store.HoldDirectory(family, true, default);
+                var row = (await store.Directory(family, null, default))!;
+                var cut = QualityPolicyStoreV1.Decode<QualityFamilyCutV1>(row.Body, row.Digest);
+                var head = cut.Heads.Single(x => x.FamilyId == a.Task.Context.FamilyId);
+                var open = new QualityFamilyObligationV1("SIM-OPEN", "REQUIRED_INSPECTION", "OPEN",
+                    head.Ranges, head.Cause, null, []);
+                var changed = head with { Revision = head.Revision + 1, PreviousDigest = QualityPolicyRules.Digest(head),
+                    State = "OPEN", Obligations = [.. head.Obligations, open] };
+                var current = cut with { Revision = cut.Revision + 1,
+                    Heads = cut.Heads.Select(x => x == head ? changed : x).ToArray() };
+                await store.Append(current, h.User, "SIM-QAP", Guid.NewGuid().ToString("D"),
+                    QualityPolicyRules.Digest(current), QualityPolicyEvidenceV1.Encode(open), default);
+                await tx.CommitAsync();
+            }
+
+            var changes = new List<(string Name, string Reason)>();
+            if (rechecked) changes.AddRange([("REVOKE", "IQC_REASSESSMENT_CHANGED"), ("REUSE", "IQC_REASSESSMENT_CHANGED"),
+                ("APPROVAL", "IQC_REASSESSMENT_CHANGED"), ("COMMERCIAL", "IQC_REASSESSMENT_CHANGED")]);
+            changes.Add(("DECISION", "STOCK_QUALITY_INPUT_CONFLICT"));
+            changes.Add(("MAPPING", rechecked ? "QAP_SOURCE_MISMATCH" : "IQC_TASK_BASIS_CHANGED"));
+            changes.Add(("MEMBER", rechecked ? "QAP_SOURCE_MISMATCH" : "IQC_TASK_BASIS_CHANGED"));
+            changes.Add(("FAMILY", rechecked ? "STALE_FAMILY_PROOF" : "STOCK_QUALITY_INPUT_CONFLICT"));
+            foreach (var (name, reason) in changes)
+            {
+                api.Sales.RequestNo = name;
+                var action = await api.Create();
+                var plan = await api.Plan(action);
+                OnlyRoot(plan, a.Task.StockRoot, 5);
+                var frozen = await api.Prepare(action, plan);
+                a.Evidence.RevokedAction = name == "REVOKE" ? "REASSESS_VERIFY" : null;
+                a.Evidence.RequireFirstNew = name == "REUSE";
+                a.Evidence.ReissuedApprovalTask = name == "APPROVAL" ? old.Task.Id : null;
+                a.Evidence.ReissuedDecisionTask = name == "DECISION" ? a.Task.Id : null;
+                a.Purchase.Professional.IqcEvidence = input =>
+                {
+                    var leaf = original(input);
+                    if (leaf.Part != a.Task.Part) return leaf;
+                    if (name == "MAPPING") return leaf with { Mapping = leaf.Mapping with { EffectMapping = map.Domain } };
+                    if (name == "COMMERCIAL") return leaf with { Commercial = leaf.Commercial with
+                        { ValidTo = leaf.Commercial.ValidTo.AddMinutes(17) } };
+                    if (name != "MEMBER") return leaf;
+                    var population = leaf.Population.Population;
+                    var members = population.Members.Select((m, i) => i == 2 ? m with { Evidence = map.Domain } : m).ToArray();
+                    return leaf with { Population = leaf.Population with { Population = population with
+                        { Members = members, Membership = QualityPolicyOwnerV1.Membership(members) } } };
+                };
+                if (name == "FAMILY")
+                {
+                    race.Publish = OpenObligation;
+                    var temporary = await api.Commit(action, frozen, expect: 409);
+                    Assert.Null(race.Publish);
+                    Assert.Equal(rechecked ? "STALE_FAMILY_PROOF" : "EXPECTED_MISMATCH", temporary.GetProperty("code").GetString());
+                    Assert.Equal("CHECK_INPUT", temporary.GetProperty("recovery").GetProperty("action").GetString());
+                    Assert.Equal(action, await api.Create());
+                }
+                var next = await Successor(api, action, frozen);
+                var current = await api.Plan(next);
+                OnlyRoot(current, b.Task.StockRoot, 5);
+                Excluded(current, a.Task.StockRoot, reason);
+                await api.Commit(next, await api.Prepare(next, current));
+                api.Sales.Start += 5;
+                Assert.Equal(api.Sales.Start, await h.Db.Stocks.Where(x => x.Id == api.Sales.Rows[0]).SumAsync(x => x.AllocatedQty));
+                a.Evidence.RevokedAction = null;
+                a.Evidence.RequireFirstNew = false;
+                a.Evidence.ReissuedApprovalTask = a.Evidence.ReissuedDecisionTask = null;
+                a.Purchase.Professional.IqcEvidence = original;
+            }
+            Assert.Equal(1 + changes.Count, (await b.Author.DispositionAsync(b.Task.Id, default)).Uses);
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp1066_R4_frozen_during_specification_review_records_changed_reason()
+        {
+            var leaves = await SharedLotBoxes("14", "4", 12, new PolicyTime(), true);
+            await using var a = leaves.Single(x => x.Task.BaseSlots.Length == 10);
+            var b = leaves.Single(x => x != a);
+            var h = a.Purchase.H;
+            var owner = Specifications(h, a.Professional.Files, "REAL");
+            var id = a.Task.Context.Binding.Specification.Id;
+            var first = await owner.ReadAsync(id);
+            var revise = QualityCommand(first, "REVISE") with { Body = first.Version.Body with { Name = "修订中冻结预留" } };
+            await QualityReady(owner, revise);
+            await using var api = await PurchaseApi(b, "13", second: a);
+            var action = await api.Create();
+            var plan = await api.Plan(action);
+            OnlyRoot(plan, b.Task.StockRoot, 13);
+            Excluded(plan, a.Task.StockRoot, "QUALITY_REQUIREMENTS_INCOMPLETE");
+            var frozen = await api.Prepare(action, plan);
+            foreach (var actor in new[] { a.Professional.First, a.Professional.Second })
+            {
+                var reviewer = Specifications(DecisionActor(h, actor), a.Professional.Files, "REAL");
+                await reviewer.CommandAsync(QualityCommand(await reviewer.ReadAsync(id), "APPROVE"));
+            }
+            var next = await Successor(api, action, frozen);
+            var current = await api.Plan(next);
+            OnlyRoot(current, b.Task.StockRoot, 13);
+            Excluded(current, a.Task.StockRoot, "QUALITY_SPEC_SOURCE_UNAVAILABLE");
+            await api.Commit(next, await api.Prepare(next, current));
+            Assert.Equal(13m, await h.Db.Stocks.Where(x => x.Id == api.Sales.Rows[0]).SumAsync(x => x.AllocatedQty));
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp1066_R4_frozen_other_leaf_recall_and_transient_change()
+        {
+            var leaves = await SharedLotBoxes();
+            await using var a = leaves.Single(x => x.Task.BaseSlots.Length == 10);
+            var b = leaves.Single(x => x != a);
+            await using var api = await PurchaseApi(b, "17", second: a);
+            var action = await api.Create();
+            var plan = await api.Plan(action);
+            OnlyRoot(plan, b.Task.StockRoot, 17);
+            var frozen = await api.Prepare(action, plan);
+            api.Controls.Recall = [new(a.Task.StockRoot, "11", "23")];
+            var next = await Successor(api, action, frozen);
+            var current = await api.Plan(next);
+            OnlyRoot(current, b.Task.StockRoot, 17);
+            var ready = await api.Prepare(next, current);
+            api.Controls.NextRecall = api.Controls.Recall;
+            api.Controls.Recall = [new(b.Task.StockRoot, "0", "48")];
+            var temporary = await api.Commit(next, ready, expect: 409);
+            Assert.Equal("CHECK_INPUT", temporary.GetProperty("recovery").GetProperty("action").GetString());
+            Assert.Equal(next, await api.Create());
+            Assert.Null(api.Controls.NextRecall);
+            await api.Commit(next, ready);
+            var h = a.Purchase.H;
+            Task<decimal> Allocated() => h.Db.Stocks.Where(x => x.Id == api.Sales.Rows[0]).SumAsync(x => x.AllocatedQty);
+            Assert.Equal(17m, await Allocated());
+
+            // 路由换版不改变质量头，原方案也不能再交，须有后继。
+            api.Sales.Start = 17;
+            api.Sales.RequestNo = "ROUTE";
+            var routed = await api.Create();
+            var old = await api.Prepare(routed, await api.Plan(routed));
+            api.Sales.Selector = "2";
+            var changed = await Successor(api, routed, old);
+            await api.Commit(changed, await api.Prepare(changed, await api.Plan(changed)));
+            Assert.Equal(34m, await Allocated());
+
+            // 选中的大批转为未知后，余量不足以重算出方案。这仍是确定变化，恢复后由后继继续。
+            api.Controls.Recall = [];
+            api.Sales.Start = 34;
+            api.Sales.RequestNo = "SHORT";
+            api.Sales.Quantity = "60";
+            var large = await api.Create();
+            var selected = await api.Plan(large);
+            OnlyRoot(selected, a.Task.StockRoot, 60);
+            var pending = await api.Prepare(large, selected);
+            a.Evidence.ReissuedDecisionTask = a.Task.Id;
+            var last = await Successor(api, large, pending);
+            var shortage = await api.Plan(last, expect: 409);
+            Assert.Equal("STOCK_RESTRICTION_COVERAGE_UNKNOWN", shortage.GetProperty("code").GetString());
+            a.Evidence.ReissuedDecisionTask = null;
+            await api.Commit(last, await api.Prepare(last, await api.Plan(last)));
+            Assert.Equal(94m, await Allocated());
         }
 
         [CurrentPermissionPostgresFact]
@@ -810,9 +1033,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var db = f.Purchase.H.Db;
             Task<decimal> Protected() => db.Stocks.AsNoTracking().Where(x => x.Id == pool).Select(x => x.AllocatedQty).SingleAsync();
             Assert.Equal(0m, await Protected());
+            // 冻结后新增召回，原方案确定拒绝。召回解除后由后继完成。
             api.Controls.Recall = [new(root, "45", "46")];
-            await api.Commit(action, prepared, key, 409);
+            action = await Successor(api, action, prepared);
             api.Controls.Recall = [];
+            prepared = await api.Prepare(action, await api.Plan(action));
             fault.Scenario = "SECOND_FAILED";
             Assert.Equal("NO_NEW_EFFECT", (await api.Commit(action, prepared, key, 503)).GetProperty("commitKnowledge").GetString());
             fault.Scenario = null;

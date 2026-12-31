@@ -21,6 +21,8 @@ internal sealed class ReservationPurchaseQualityV1(CP6Context db, OperationsAcce
     internal bool Inspected(Guid root) => inspected?.Contains(root) == true;
     internal bool PurchaseRow(Guid row) => pools.Contains(row) || empty.Contains(row);
     internal bool Mixed(Guid row) => mixed.Contains(row);
+    // 外部限制来源暂时答不全。此时重算结果与冻结不同，不能当成确定变化。
+    internal bool Incomplete { get; set; }
     internal bool Unproven(Guid root) => Batch == null || Batch.Unknown.ContainsKey(root);
     private static OrderPriceCorrectionException Unknown() => new("STOCK_RESTRICTION_COVERAGE_UNKNOWN", 409);
 
@@ -32,28 +34,6 @@ internal sealed class ReservationPurchaseQualityV1(CP6Context db, OperationsAcce
             !RsvRules.Ref(reference) || proof.NativeHead?.NativeRef != reference) return null;
         return new("IQC", row.RowId.ToString("D"), row.Revision, RsvRules.Hash("RSV-IQC-1",
             new { reference, proof.Blocked, proof.NativeHead }));
-    }
-
-    internal async Task<bool> ChangedSinceFreeze(RsvSource input, RsvPlan frozen, CancellationToken ct)
-    {
-        if (Batch == null) return false;
-        var expected = frozen.Dependencies.Where(x => x.Kind == "IQC").ToDictionary(x => x.Key);
-        if (expected.Count == 0) return false;
-        var use = new StockRequestedUseV1("RESERVE", input.Dimensions.OriginPurposeRef, input.DemandRef,
-            input.Dimensions.TechnicalIdentity.RevisionRef);
-        var cut = await StockCommittedCutV1.Capture(db, ct);
-        var changed = false;
-        foreach (var row in frozen.Pool.Members)
-        {
-            if (!expected.Remove(row.RowId.ToString("D"), out var prior)) continue;
-            if (!pools.Contains(row.RowId)) return false;
-            var question = new StockAvailabilityQuestionV1(row.RowId, use.Action, use.PurposeRef.Id, use);
-            var actual = Inspection(row, await ReadAsync(db, reader, question, cut, ct));
-            // 外部限制暂缺时没有可比较的原件，交回正常准入路径，不能登记终态。
-            if (actual == null) return false;
-            changed |= actual != prior;
-        }
-        return changed && expected.Count == 0;
     }
 
     internal async Task Hold(RsvRequest request, StockReservationPoolV1 pool, CancellationToken ct,
@@ -107,8 +87,9 @@ internal sealed class ReservationPurchaseQualityV1(CP6Context db, OperationsAcce
         if (!ReferenceEquals(db, context) || !ReferenceEquals(reader, actor)) throw RsvRules.Hidden();
         if (empty.Contains(question.PoolId)) return [];
         if (!pools.Contains(question.PoolId)) return await original.ReadAsync(db, reader, question, cut, ct);
-        if (source == null) return [];
-        if (Batch == null) throw Unknown();
-        return await source.ReadCoverage(db, reader, question, cut, Batch, ct);
+        if (source != null && Batch == null) throw Unknown();
+        var coverage = source == null ? [] : await source.ReadCoverage(db, reader, question, cut, Batch, ct);
+        Incomplete |= coverage.Length == 0;
+        return coverage;
     }
 }

@@ -298,6 +298,9 @@ internal sealed partial class ReservationSessionV1
         return await store.Record(cmd,r,id,client,PlanView(a,plan),ct);
     }
 
+    private static bool SamePlan(RsvPlan frozen,RsvPlan actual)=>actual.Block==null && actual.PlanRef==frozen.PlanRef &&
+        actual.BusinessDigest==frozen.BusinessDigest && Digest(actual.Candidates)==Digest(frozen.Candidates);
+
     private async Task ValidatePlan(RsvRequest r,RsvAction a,RsvPlan plan,RsvApproval? approval,
         RsvEvidence e,bool staged,CancellationToken token)
     {
@@ -306,8 +309,7 @@ internal sealed partial class ReservationSessionV1
         if(plan.Block!=null)throw Error(plan.Block);
         var actual=await ReservationPlannerV1.Build(db,access,authority,r,a,plan.Input,plan.PlanRef.Id,e,now,token,staged?plan.Pool:null,quality);
         if(actual.Block!=null)throw Error(actual.Block);
-        if(actual.PlanRef!=plan.PlanRef || actual.BusinessDigest!=plan.BusinessDigest ||
-            Digest(actual.Candidates)!=Digest(plan.Candidates))throw Error("POOL_STALE",409);
+        if(!SamePlan(plan,actual))throw Error("POOL_STALE",409);
     }
 
     private async Task<JsonElement> Prepare()

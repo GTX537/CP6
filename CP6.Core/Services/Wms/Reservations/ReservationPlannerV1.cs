@@ -14,14 +14,14 @@ internal static class ReservationPlannerV1
     internal static Guid[] Warehouses(RsvSource s,RsvEvidence e,RsvRoute policy,DateTimeOffset now)
     {
         var check=CurrentRoute(s,e,policy,now);
-        if(check.Reason!=null)
-            throw check.Reason switch
-            {
-                "NO_ROUTE"=>Error("NO_ROUTE"),
-                "ROUTE_INPUT_UNKNOWN"=>Error("ROUTE_INPUT_UNKNOWN",409),
-                _=>Error("ROUTE_POLICY_UNAVAILABLE",409)
-            };
-        return check.Order;
+        if(check.Reason==null)return check.Order;
+        var (code,status)=check.Reason switch
+        {
+            "NO_ROUTE"=>("NO_ROUTE",422),
+            "ROUTE_INPUT_UNKNOWN"=>("ROUTE_INPUT_UNKNOWN",409),
+            _=>("ROUTE_POLICY_UNAVAILABLE",409)
+        };
+        throw check.Unknown?Error(code,status):Settled(code,status);
     }
 
     // 详情和计划使用同一当前选择器、有效区间与首条匹配规则。历史读取保留具体限制原因。
@@ -69,7 +69,8 @@ internal static class ReservationPlannerV1
 
     internal static async Task<RsvPlan> Build(CP6Context db,OperationsAccessV1 access,IReservationAuthorityV1 source,
         RsvRequest r,RsvAction action,RsvPlanInput input,Guid id,RsvEvidence e,DateTimeOffset now,
-        CancellationToken ct,StockReservationPoolV1? beforeOwnWrite=null,ReservationPurchaseQualityV1? quality=null)
+        CancellationToken ct,StockReservationPoolV1? beforeOwnWrite=null,ReservationPurchaseQualityV1? quality=null,
+        bool bind=true)
     {
         var s=r.Source;
         var logical=action.Kind==Create && s.Mode=="LOGICAL_WITH_DEFERRED_BACKING";
@@ -105,8 +106,8 @@ internal static class ReservationPlannerV1
         else
         {
             route=e.Route??throw Error("ROUTE_POLICY_UNAVAILABLE",409);
-            if(input.PolicyRef!=null && input.PolicyRef!=route.Reference)throw Error("ROUTE_SELECTOR_STALE",409);
-            if(input.ManualSelection!=null && route.ManualMode!="WITH_APPROVAL")throw Error("MANUAL_SELECTION_DISABLED");
+            if(input.PolicyRef!=null && input.PolicyRef!=route.Reference)throw Settled("ROUTE_SELECTOR_STALE",409);
+            if(input.ManualSelection!=null && route.ManualMode!="WITH_APPROVAL")throw Settled("MANUAL_SELECTION_DISABLED");
             var order=Warehouses(s,e,route,now);
             if(quality!=null)await quality.Hold(r,pool,ct);
             var gathered=await Collect(db,access,source,action,pool,e,route,now,dependencies,ct,quality);
@@ -119,8 +120,8 @@ internal static class ReservationPlannerV1
             }
             if(input.ManualSelection==null && selected.Sum(Size)<Qty(action.Quantity) &&
                 gathered.Any(x=>x.Reason==Unknown && order.Contains(x.Eligibility.Warehouse)))
-                throw Error(Unknown,409);
-            if(block==null && quality?.Batch is {} batch && selected.Length!=0 && quality.Inspected(selected[0].RootId))
+                throw Settled(Unknown,409);
+            if(bind && block==null && quality?.Batch is {} batch && selected.Length!=0 && quality.Inspected(selected[0].RootId))
                 await batch.Select(selected[0].RootId,ct);
             var dependency=RouteDependency(s,e,route,order);
             decision=new(Owner,"route/"+action.Id.ToString("D"),route.SelectorRevision,dependency.Digest);
@@ -184,7 +185,7 @@ internal static class ReservationPlannerV1
                 if(p.Site!=s.Dimensions.SiteId || p.Location!=member.LocationId || p.Warehouse!=member.WarehouseId ||
                     member.Dimensions.SerialRef!=null && !p.Serial ||
                     p.LotId!=member.Dimensions.Lot.LotId || !p.LocationReady || !Ref(p.LocationRef))
-                    throw Error("MASTER_BLOCKED");
+                    throw Settled("MASTER_BLOCKED");
                 if(!s.WarehouseIds.Contains(p.Warehouse) || s.LotConstraint.LotIds is {} lots &&
                    (p.LotId==null || !lots.Contains(p.LotId)))continue;
                 if(!Ref(p.QualityRef) || !Ref(p.UseRef) || p.Quality is not ("PENDING" or "ACCEPTED" or "HOLD" or "REJECTED") ||
@@ -265,10 +266,10 @@ internal static class ReservationPlannerV1
                 if(chosen.Any(y=>Overlap(x,y)))throw Invalid("manualSelection");
                 chosen.Add(new(x.RootId,Text(Qty(x.From)),Text(Qty(x.To))));
             }
-            if(sorted.Any(x=>x.Reason==Unknown && chosen.Any(span=>Overlap(x.Span,span))))throw Error(Unknown,409);
+            if(sorted.Any(x=>x.Reason==Unknown && chosen.Any(span=>Overlap(x.Span,span))))throw Settled(Unknown,409);
             if(!groups.Any(group=>chosen.All(span=>group.Any(x=>x.Span.RootId==span.RootId &&
                 Qty(x.Span.From)<=Qty(span.From) && Qty(x.Span.To)>=Qty(span.To) && (!x.Eligibility.Serial || Size(span)==1)))))
-                throw Error("MANUAL_SELECTION_INVALID");
+                throw Settled("MANUAL_SELECTION_INVALID");
             if(chosen.Sum(Size)>qty)throw Invalid("manualSelection");
         }
         else

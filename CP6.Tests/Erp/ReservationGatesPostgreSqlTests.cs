@@ -97,12 +97,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         p.Technical=true;
         var allowed=await f.Plan(a);
         var prepared=await f.Prepare(a,allowed);
-        p.Selector="2";
-        await RsvError("POOL_STALE",()=>f.Commit(a,prepared));
-        p.Selector="1"; p.SimulationChange=true;
+        p.SimulationChange=true;
         await RsvError("SIMULATION_EFFECT_FORBIDDEN",()=>f.Commit(a,prepared));
         p.SimulationChange=false; p.SimulationReceipt=true;
         await RsvError("SIMULATION_EFFECT_FORBIDDEN",()=>f.Commit(a,prepared));
+        p.SimulationReceipt=false; p.Selector="2";
+        await RsvError("POOL_STALE",()=>f.Commit(a,prepared));
+        Assert.NotEqual(a,await f.Draft(id));
         await f.AssertStock(0m);
     }
 
@@ -135,11 +136,18 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await RsvError("REQUIRED_FIELD_MISSING",()=>f.Prepare(a,plan,missing));
         var frozen=await f.Prepare(a,plan,approval);
         await f.AssertStock(0);
-        p.Approval=p.Approval with {Revoked=true};
-        await RsvError("APPROVAL_REVOKED",()=>f.Commit(a,frozen));
-        p.Approval=p.Approval with {Revoked=false,Qualified=false};
+        p.Approval=p.Approval with {Qualified=false};
         await RsvError("APPROVAL_AUTHORITY_INVALID",()=>f.Commit(a,frozen));
-        p.Approval=p.Approval with {Qualified=true};
+        // 冻结的批准已撤销，恢复不了。原方案确定拒绝，后继重新取得批准。
+        p.Approval=p.Approval with {Qualified=true,Revoked=true};
+        await RsvError("POOL_STALE",()=>f.Commit(a,frozen));
+        var next=await f.Draft(id);
+        Assert.NotEqual(a,next);
+        a=next;
+        plan=await f.Plan(a,manual:f.Spans);
+        approval=approval with {ActionId=a,PlanDigest=plan.GetProperty("planRef").GetProperty("digest").GetString()!};
+        p.Approval=new(approval,Guid.NewGuid(),true,false,false);
+        frozen=await f.Prepare(a,plan,approval);
         var body=frozen.GetProperty("nextCommand").GetProperty("body");
         await RsvError("UNKNOWN_FIELD",()=>f.Call("commit",new {intentRef=body.GetProperty("intentRef"),reason="隔离验收",approval},a));
         await f.Commit(a,frozen);
@@ -202,7 +210,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var command=Guid.NewGuid();
         var checks=0;
         f.Authority.Observe=(db,op)=>{
-            if(op=="commit" && ++checks==2)f.Authority.Active=false;
+            // 登记确定拒绝前先核一次，写前再核一次，第三次才是写后的终检。
+            if(op=="commit" && ++checks==3)f.Authority.Active=false;
             return Task.CompletedTask;
         };
         await RsvError("SOURCE_CURRENT_UNKNOWN",()=>f.Commit(a,p,command));
@@ -216,11 +225,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         f.Authority.Active=true;
         checks=0;
         f.Authority.Observe=async(db,op)=>{
-            if(op=="commit" && ++checks==2)
+            if(op=="commit" && ++checks==3)
                 await db.Database.ExecuteSqlRawAsync("DO $$ BEGIN RAISE serialization_failure; END $$");
         };
         await f.Commit(a,p,command);
-        Assert.Equal(4,checks);
+        Assert.Equal(6,checks);
         Assert.Equal(4,await Effects());
         await f.AssertStock(30);
         var repeated=await f.Register();

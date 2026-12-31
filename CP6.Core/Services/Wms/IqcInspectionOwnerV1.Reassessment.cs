@@ -278,7 +278,8 @@ public sealed partial class IqcInspectionOwnerV1
         return await pending.Confirm(ct);
     }
 
-    private sealed record PendingReassessment(Guid Part, QualityPolicyOwnerV1.PendingPolicy Policy,
+    // Ready 是锁前已取得的内容。Confirm 核对其间没有变化后返回同一份。
+    private sealed record PendingReassessment(Guid Part, QualityPolicyOwnerV1.PendingPolicy Policy, PreparedReassessment Ready,
         Func<CancellationToken, Task<PreparedReassessment>> Confirm);
 
     private sealed record CommercialReassessment(GoodsReceiptProviderV1.ReceiptAdmission Admission,
@@ -385,12 +386,13 @@ public sealed partial class IqcInspectionOwnerV1
             if (qualify != null) await qualify(t);
         }, ct, familyWriter, activeDirectory);
 
-        return new(task.Part, policy, async t =>
+        var ready = new PreparedReassessment(options ?? throw Hidden(), previous, permission, task, prepared.Admission);
+        return new(task.Part, policy, ready, async t =>
         {
             await CheckHeads(t);
             if (await Reassessments.Staged(id, t)) throw Invalid("IQC_REASSESSMENT_CHANGED", 409);
             reader.AtCommit(CheckHeads);
-            return new(options ?? throw Hidden(), previous, permission, task, prepared.Admission);
+            return ready;
         });
 
         async Task CheckHeads(CancellationToken t)

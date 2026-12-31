@@ -1,6 +1,6 @@
 # WP10-66 甲段交付核对
 
-Main 甲段初版由 DEV-4 在 `codex/wp10-66a` 交付。DEV-3 在 `codex/wp10-66b` 从已接合主线的 `081784c7216af16444ab67e0cfefb8b399984337` 执行 R1。DEV-2 在 `codex/wp10-66c` 从 `e8988432c17d3222242cb2346e53e07c15e7ddf1` 执行 R2。DEV-3 在 `codex/wp10-66d` 从 `bdc90a73a8fcd7c56fd9b0f3089ddafb0ee1d051` 执行 R3。范围见 [WP10-66 定义](../../task-definitions.json)。无迁移、无新授权动作、无新 HTTP 路由，未改页面。
+Main 甲段初版由 DEV-4 在 `codex/wp10-66a` 交付。DEV-3 在 `codex/wp10-66b` 从已接合主线的 `081784c7216af16444ab67e0cfefb8b399984337` 执行 R1。DEV-2 在 `codex/wp10-66c` 从 `e8988432c17d3222242cb2346e53e07c15e7ddf1` 执行 R2。DEV-3 在 `codex/wp10-66d` 从 `bdc90a73a8fcd7c56fd9b0f3089ddafb0ee1d051` 执行 R3。DEV-4 在 `codex/wp10-66e` 从 `c3ce3e28a166f15668cc80aefa3f9338d3f293cb` 执行 R4，前一位执行者中断后由 Claude 代理接手。文中 R1 至 R3 各段的测试行号属于各自提交，R4 段和代码依据的行号属于 R4 提交。范围见 [WP10-66 定义](../../task-definitions.json)。无迁移、无新授权动作、无新 HTTP 路由，未改页面。
 
 ## 两个变更
 
@@ -13,7 +13,7 @@ Main 甲段初版由 DEV-4 在 `codex/wp10-66a` 交付。DEV-3 在 `codex/wp10-6
 - 计划和准备在原生 RC 事务中先按需求和完整池定位。Scope、历史池、PO、适用 RFQ 或直接包、PR、到货、收货之后，预收现存采购根的原收货地址，再按序持有 IN 来源与请求。核原过账、相关更正、工程与专业依据，最后按 36 目录、40 政策、41 Part 分批取锁。每次计划、准备均独立核当前证据，不写 Claim 或使用。不能证明的根按段排除，整池账实、授权或共享锁异常仍整笔拒绝。仅选中根的有效窗参与最后一次授权等待后的检查。
 - CREATE 在请求权限、准备原件和业务摘要通过后，首次预锁就合并原收货和动作。仍核原键、预算、已提交池版本和确定拒绝条件。BACK 和 ALLOCATE 同样合并地址，再核原 Claim、位置、保护屏障、原创建用途和允许正向变化。终检重算同一冻结计划，按库存实际结果和原命令反查使用。使用记录、IQC 索引、控制变化、余额、执行、命令及出站随外层一次提交，40001、40P01 只在确认中止后整笔重进。
 - 原号查询、已有别名回放、纯逻辑承诺、未背书余额和独立释放不签发普通使用。释放仍须原决定、真实名册、使用围栏、处置和 NoFurtherUse 证明。先前已提交的使用不随重开撤销。已验收入库且未经更正的货沿用普通移动的商业期限规则，核商业起日，商业截止日不再限制预留和分配。检验政策、重检有效窗和专业依据仍需有效。
-- 代码依据为 ReservationOwnerV1.cs:24–51、165–190、269–419，ReservationPurchaseQualityV1.cs:9–114、ReservationPlannerV1.cs:110–137、143–309，InboundReceiptProtocolV1.PurchaseAdmission.cs:9–35，StockIqcOrdinaryAdmissionV1.cs:15–419，StockMovementService.SourceControl.cs:39–185，StockIqcResultSourceV1.cs:48–160。库存公共锁登记沿用 StockProfileExecutorV1.Posting.cs:98–167 和 OwnerAdmissionLocksV1，保存点失锁后须按原协议重取。
+- 代码依据为 ReservationOwnerV1.cs:24–55、164–191、271–423，ReservationRejectionV1.cs:39–99，ReservationPurchaseQualityV1.cs:9–95、ReservationPlannerV1.cs:71–139、144–310，InboundReceiptProtocolV1.PurchaseAdmission.cs:9–35，StockIqcOrdinaryAdmissionV1.cs:16–440，StockMovementService.SourceControl.cs:39–185，StockIqcResultSourceV1.cs:48–160。库存公共锁登记沿用 StockProfileExecutorV1.Posting.cs:98–167 和 OwnerAdmissionLocksV1，保存点失锁后须按原协议重取。
 
 ## 授权、模式和锁
 
@@ -44,7 +44,7 @@ Main 甲段初版由 DEV-4 在 `codex/wp10-66a` 交付。DEV-3 在 `codex/wp10-6
 |确认回滚、暂时失败|TECHNICAL_RETRY 可同号同体重试|先查原号，核实未登记才重发|
 |断线、提交未明|只查原号|继续查原号，不换号|
 |404、撤权|恢复权限后核实，不能据此断言未登记|保留原号，恢复原身份后查回|
-|来源变化或过期|未冻结时核实后重做计划。已冻结新建在 CHECK_INPUT 下保留原意图，恢复依据后提交原号。质量变化经核实并登记确定拒绝后才建后继。补足、分配可另建草案|保留原号，先查已提交事实，原保护照旧|
+|来源变化或过期|未冻结时核实后重做计划。已冻结新建在 CHECK_INPUT 下保留原意图，恢复依据后提交原号。重算结果与冻结时确有不同，登记确定拒绝后建后继，不限于质量变化，见「R4 冻结单的结局」。补足、分配可另建草案|保留原号，先查已提交事实，原保护照旧|
 |已写入 POOL_STALE 确定拒绝|核对已提交拒绝后，按 CREATE_SUCCESSOR 创建后继|查回同一拒绝再创建后继，禁止再次使用旧意图|
 
 ## 逐批准入和状态出路
@@ -56,7 +56,7 @@ Main 甲段初版由 DEV-4 在 `codex/wp10-66a` 交付。DEV-3 在 `codex/wp10-6
 |专业明确拒绝、实物已占或确实不足|按候选排除原因处理，选择其他合格实物或补货。|不把明确拒绝当成缺证，不把已分配量重复计入可用量。|
 |只选中旧库存，采购四类来源未接|沿用旧来源，预留、逻辑补足与本 Claim 分配均按原合同。|只有需要采购货时才因缺证拒绝。|
 |先取尾数会跨根|48 加 120 要 60 时只取后者。要求全部 130 件且无旧库存组合时，等补货或重新安排需求。最低量 40 时，48 加 20 要 60 可给 48。旧 30、采购 20、旧 30 要 100，最低 60 时选两个旧根各 30，不产生采购使用。|第 3 项旧断言误把先取尾数当成只能跨根，现按单根能否独立满足判定。|
-|选中依据变化、排除根恢复、他单抢先提交|未冻结时重做计划。已冻结新建若池推进，或同一池的采购质量头已变，核实无库存效果并写入确定拒绝后用原请求建后继。临时缺证保留原意图。未明只查原号。补足和分配可另建草案。|不改写冻结结果。同批不超占，不同批仍遵守同一个池版本。|
+|选中依据变化、排除根恢复、他单抢先提交|未冻结时重做计划。已冻结新建若池推进，或同一池重算出的候选、原因、数量已变，核实无库存效果并写入确定拒绝后用原请求建后继。临时缺证保留原意图。未明只查原号。补足和分配可另建草案。|不改写冻结结果。同批不超占，不同批仍遵守同一个池版本。|
 
 R1 证据目录为 `D:/CP6-test-artifacts/WP10-66/b-20261230T134452Z/`。初版测试行号仅指初版。R1 提交测试见 ReservationIqcCyclePostgreSqlTests.cs:225、262、293、340、395、474、505、572、603 和 StockIqcCycleUsePostgreSqlTests.cs:18、83。红态 red-r1 在 60 件选择、重检过期、旧根用完后商业截止三个场景复现。混合来源首次建样因库存行质量状态不同触发 STOCK_POOL_DIMENSION_CONFLICT，改为两个库位后 red-mixed 在预留计划处复现缺源 409。
 
@@ -72,10 +72,11 @@ R1 绿态使用同一十项目 Release 构建，0 个错误、317 个警告。�
 |---|---|
 |范围及共用原件|先核主体、披露权、实物、池和收货单。整池或整单前提不成立时整笔中止。已耗尽或离开本行的根不因历史记录参加。|
 |共享目录与政策锁前的逐批取证|逐根核任务链、已应用原件、收货行、规格、文件、工程、单位、政策、计划、专业依据和成员。业务结论默认仅该批未知。初检的 ResolveCurrent 返回 UNKNOWN 或重检抛出这个解析结论时，无论原因都只排除该批。规格换版与撤回、文件停用、单位换版均按此处理。政策或程序与原冻结版本不符，在取锁前排除。|
-|共享锁及其后的核对|统一持目录、政策和 Part 锁。确认头、复读、最终授权、提交回调、实际使用出现异常，整笔中止。取证时整条链无法解出的根不能入选，复读只比对其已提交任务、决定和收件集合，变化或暂存即中止。既有有效窗仍按同一数据库时点判定，选中根末检越窗不放行。|
-|冻结后发生变化|当事人仍按原号提交。质量头变化、原件可比较且确认没有新增效果时，写入 REJECTED_FINAL，原号可查回，按 CREATE_SUCCESSOR 建后继。权限丢失、临时缺证或技术故障不能单凭错误码写终态。|
+|共享锁前的筛选（R4）|用锁后的同一个判断先核一遍，不符只排除该批并保留原因，见「R4 锁前锁后对照」。|
+|共享锁及其后的核对|统一持目录、政策和 Part 锁。锁前已经筛过，此时确认头、复读、最终授权、提交回调、实际使用仍出现异常，说明其间有变化，整笔中止，重试后由锁前归到该批。取证时整条链无法解出的根不能入选，复读只比对其已提交任务、决定和收件集合，变化或暂存即中止。既有有效窗仍按同一数据库时点判定，选中根末检越窗不放行。|
+|冻结后发生变化|当事人仍按原号提交。重算结果变化、依据齐全且确认没有新增效果时，写入 REJECTED_FINAL，原号可查回，按 CREATE_SUCCESSOR 建后继。权限丢失、临时缺证或技术故障不能单凭错误码写终态。|
 
-逐批取证直接异常的整笔中止短名单以 StockIqcOrdinaryAdmissionV1.cs 的 `LeafUnproven` 为唯一判据。
+逐批取证直接异常的整笔中止短名单以 StockIqcOrdinaryAdmissionV1.cs 的 `LeafUnproven` 为判据。R4 的锁前筛选另将 IQC_REASSESSMENT_CHANGED 和 IQC_CYCLE_CHANGED 归到该批，因为此时它们说的是这一批与原批准不符。同码在锁后出现仍整笔中止。
 
 - 参数、身份、读权和不可见对象包括 400、401、403、404，以及 NOT_FOUND_OR_NOT_VISIBLE、OBJECT_FORBIDDEN、QAP_EFFECT_NOT_AUTHORIZED、IQC_PROFESSIONAL_AUTHORITY_REVOKED。
 - 数据库、取消和其他非业务异常直接上抛。5xx 中仅 503 的 IQC_ORIGINAL_UNPROVEN、STOCK_QUALITY_ORIGINAL_UNPROVEN、IQC_OBSERVATION_HISTORY_UNPROVEN 按该批原件未证处理。技术及协议中止码包括 OWNER_PROTOCOL_NOT_READY、QUALITY_POLICY_CONTEXT_UNAVAILABLE、QUALITY_SPEC_ORIGINAL_UNAVAILABLE、IQC_PROFESSIONAL_PROGRAM_NOT_READY、IQC_PROFESSIONAL_SOURCE_NOT_READY、IQC_REUSE_RULE_UNAVAILABLE、TECHNICAL_RETRY。
@@ -95,13 +96,78 @@ R3 证据目录为 `D:/CP6-test-artifacts/WP10-66/d-20261230T200522Z/`。十项�
 |---|---|---|
 |同单某批或整单有效范围为空|库存人员按已锁定的采购作废原件排除实物，预留人员可使用其他合格货。合格 40、作废 30，要 60 时允许部分给 40，否则提示库存不足。|作废不等于出库。保留库存实物和原使用，不算未知，不占作废段。|
 |按原路由会跨采购根|依次尝试足量单根、足量旧库存组合、达到最低量的单根、达到最低量的旧库存组合。只有仍需跨采购根才拒绝跨批。|不跨仓批分组，不替换人工选择。BACK 和 ALLOCATE 不接受不足量。实际缺口涉及未知时不以部分满足代替补证。|
-|新建已冻结，池版本未变|比较计划依赖中 IQC 的行、版本和质量原件摘要。完整可读且质量依据变化时，经办人按已提交的 REJECTED_FINAL 建后继。|提交前再核变化，原命令、库存结果、暂存动作和 Claim 版本均须证明没有效果。原动作始终查回同一拒绝。|
+|新建已冻结，池版本未变|R4 起按冻结输入重算整份计划，不再只比质量头。依据齐全而结果不同时，经办人按已提交的 REJECTED_FINAL 建后继。|提交前再核变化，原命令、库存结果、暂存动作和 Claim 版本均须证明没有效果。原动作始终查回同一拒绝。|
 |外部限制暂缺、人员权限变动、最后一次授权后越窗|由对应来源补证或恢复原权限。未决定时保留原号，核实后再按原意图提交。重检越窗为 IQC_CYCLE_EXPIRED，其他预留质量窗越界为 STOCK_RESTRICTION_COVERAGE_UNKNOWN。|不把缺少可比较原件、普通 409 或越窗回滚记成已决定。已登记拒绝才换后继。|
 |提交丢应答、另一方先办完|原经办人只查原号。查回成功就沿用，查回确定拒绝才建后继。读权恢复前保留原号和正文，核实不到时由库存方对账，不能猜测无效果。|已成功的旧命令不再占用，未知不释放保护。|
 
-代码见 ReservationPlannerV1.cs:110–138、173–218、228–308，ReservationPurchaseQualityV1.cs:27–57，ReservationRejectionV1.cs:39–78，StockIqcOrdinaryAdmissionV1.cs:17–60、119–151、230–324、355–397 和 OperationsAccessV1.Warehouse.cs:45–54。原权限表继续适用，没有新增访问对象。最后一次等待后，预留使用与写前相同的单次数据库读钟判断，移动继续使用原来的移动错误码。
+以下为 R3 提交 b8724dd4944c721ab3c857afabd6f1407fc57edb 的行号，R4 见下节。代码见 ReservationPlannerV1.cs:110–138、173–218、228–308，ReservationPurchaseQualityV1.cs:27–57，ReservationRejectionV1.cs:39–78，StockIqcOrdinaryAdmissionV1.cs:17–60、119–151、230–324、355–397 和 OperationsAccessV1.Warehouse.cs:45–54。原权限表继续适用，没有新增访问对象。最后一次等待后，预留使用与写前相同的单次数据库读钟判断，移动继续使用原来的移动错误码。
 
 R1 的 Wp1066_R1_expired_cycle_excludes_only_its_leaf_and_blocks_partial_when_needed 原先在排除根恢复后重新提交旧意图。R2 要求新建已冻结且质量依据变化、无效果已证时登记确定拒绝，因此改为验证 CREATE_SUCCESSOR 和新动作成功，保留“缺证不部分满足”及数量断言。其他上轮断言不变。
+
+## R4 锁前锁后对照
+
+`RequireLeaf`（StockIqcOrdinaryAdmissionV1.cs:302–320）是逐批资格的唯一判断。锁前在 :241–251 调用，用 `Preview` 给出的准入和重检 `Ready`。锁后在 :265 调用，用 `Confirm` 的结果。锁前不符只排除这一批，候选原因里保留原码。锁后仍不符，整笔中止。
+
+|锁后按单批核对的内容|锁后位置|锁前对应|
+|---|---|---|
+|重检批准资格、批准依据版本、作者与批准人、清单、依据摘要（含复用规则、成员证据、商业依据）|:265 → VerifyCycle → RequireApproved，Reassessment.cs:252–267|:245 同一调用。批准资格与依据由 PlanReassessment 锁前取得（:183）|
+|重算的周期、当前任务、任务链版本|:265 → VerifyCycle，Cycles.cs:107–118|:245 同一调用|
+|重检的质量族未转移、当前决定和范围一致|:265 → VerifyCycle，Cycles.cs:119–126|:245 同一调用。目录换版另由 PlanReassessment 在 :183 按 STALE_FAMILY_PROOF 排除|
+|来源映射、成员证据、抽样、政策、计划、程序、范围标签、库存根、入库请求|:265 → RequireCurrent 或 MatchesCurrent|:245 同一调用。政策、计划、抽样、程序不符更早在 :194–216 排除|
+|观察快照、当前决定、决定的作者、批准人和依据版本|:265 → MatchesDisposition，Final.cs|:245 同一调用，依据在 :231 取得|
+|质量族未关闭事项|:265 → AllowsOrdinaryUse|:245 同一调用|
+|选中段都在合格范围|Begin → RequireAccepted，:427|:245 的合格范围无未关闭事项，加提交时 :222 的覆盖核对。计划阶段不合格段已在候选中排除|
+|检验单位等于规范单位|Begin，:414 起|不单列。有库存应用的批在质量应用时已要求两者相等，Final.cs 的 UNIT_NOT_EXACT|
+
+以下几项只能在锁后核，因为它们问的是锁前锁后之间有没有变，不是这一批本身合不合格。不符时整笔中止。
+
+|锁后核对|锁前读过的同一份内容|
+|---|---|
+|目录摘要未变，Reassessment.cs（Mes）:99–106 和 ApplyMapping|锁前 ReadDirectory 的结果，并由 Preview 复核一次|
+|政策目录版本一致且未换版，HoldPlannedPolicies|锁前各批解析所用的目录版本|
+|重检前驱的观察、处置、批准头未变，CheckHeads|PlanReassessment 刚读取的头|
+|选中批的任务、决定和快照未变，Select → RecheckAtCommit|HoldCommercialOriginals 读取的同一份|
+|无法解出原件的批，任务、决定和收件集合未变，Resolve → MissingHead|同一函数在锁前记下的摘要|
+
+## R4 冻结单的结局
+
+提交时在已持有的请求、Claim 和库存来源锁内，用冻结的输入重算一次计划（ReservationRejectionV1.cs:41–58）。提交前的终检再算一次。质量头对未知批同时记下原因（StockIqcRestrictionsV1.cs:97）。
+
+区分办法是看依据是否齐全，再看变化是否还在。依据齐全、两次重算都与冻结时不同，再交也不会成功，登记确定拒绝。依据暂缺，或终检时变化已经消失，答可重试，不写终态。
+
+|提交时的情形|答复|下一步|
+|---|---|---|
+|重算与冻结相同|成功|按原件查回|
+|选中的批资格变化|409 POOL_STALE，CREATE_SUCCESSOR|用原请求建后继，改选其他合格批|
+|未选中的批转为未知、恢复，或只换了原因|同上|同上，合格批照常入选|
+|同池新增召回、限制，路由换版或到期，库位停用，商品到期|同上|同上。限制本身仍在时，后继计划会说明当前原因|
+|余量不足且差额涉及已知原因的未知批|同上|后继计划答 409 STOCK_RESTRICTION_COVERAGE_UNKNOWN，来源补证后同一后继继续|
+|人工选段批准被撤销、被替代、到期或内容改版|同上|后继重新选段并取得新批准|
+|池版本已推进|同上。不再先要求人工批准仍有效|同上|
+|限制来源暂时答不全，来源当前性未核实，候选依据缺失|原错误码，CHECK_INPUT|来源恢复后按原号再交|
+|锁前锁后之间才变，或终检时变化已消失|409，CHECK_INPUT|按原号重试。仍有变化时会落到确定拒绝|
+|无读权、动作撤权、批准人失去资格|403 或 404|恢复权限后按原号再交，或查回|
+|数据库错误、提交未明|503，按原协议|同号重试或只查原号|
+|预留请求本身到期或来源授予改变|RESERVATION_EXPIRED 等原错误码|这张请求不能再预留，由需求方重新签发。原方案不占库存|
+
+补足和分配没有单一草案限制，原方案不能提交时直接新建一笔动作。
+
+上表中库位停用、商品到期、路由到期、批准被替代或到期、批准内容改版、池推进时批准已失效，由代码推演，没有单独的用例。其余情形有用例，见下节和 R2、R3 两节。预留请求到期或来源授予改变沿用原有规则，本轮未改。
+
+## R4 实测依据
+
+证据目录为 `D:/CP6-test-artifacts/WP10-66/e-20261230T225319Z/`。十项目 Release 构建 build-red、build-green、build-green2 均为 0 个错误、317 个警告。build-green2 只改了一处测试预期，产品代码与 build-green 相同。重检批换成员证据时，锁前重算抽样即不符，原因是 QAP_SOURCE_MISMATCH，原预期写成了 IQC_REASSESSMENT_CHANGED。隔离 PostgreSQL 18。逐项结果见 `verified-results.json`。
+
+|用例|红态观察|绿态核对内容|
+|---|---|---|
+|Wp1066_R4_reinspection_precheck_and_selected_successor|撤销重检批准资格后，提交答 IQC_REASSESSMENT_CHANGED，没有后继。|A 为重检批。依次撤批准资格、改复用规则、换批准依据、改商业有效期、换决定依据、重发映射、换成员证据、新增未关闭事项。每次先冻结 A，再变化，提交得到确定拒绝，后继改选 B，A 不可选且显示原因。|
+|Wp1066_R4_initial_precheck_and_directory_race|换决定依据后，提交答 STOCK_QUALITY_INPUT_CONFLICT，没有后继。|A 为初检批，核决定依据、映射、成员、未关闭事项四类。两条用例都让未关闭事项恰在取目录锁前由另一连接提交，首次整笔中止答 CHECK_INPUT，重试后归到 A 并确定拒绝。|
+|Wp1066_R4_frozen_during_specification_review_records_changed_reason|新版批准后，提交答 CHECK_INPUT，没有后继。|规格先修订，再冻结 B，再批准新版。提交 B 得到确定拒绝，后继成功取 13 件。|
+|Wp1066_R4_frozen_other_leaf_recall_and_transient_change|另一批新增召回后答 CHECK_INPUT，没有后继。|召回、路由换版都有后继。变化只出现一次读取时答 CHECK_INPUT，原号再交成功。选中的大批转为未知且余量不足时确定拒绝，恢复后由后继完成。|
+
+四条旧用例随规则调整。WP1007_forbid_simulation_incomplete_scope_expiry_and_wrong_technical_use 把路由换版移到最后，并核有后继，因为换版现在是确定拒绝。WP1007_manual_exact_authority_required_at_freeze_and_again_at_commit 原先撤销批准后再恢复、沿用原方案提交，现改为撤销即确定拒绝，由后继重新取得批准。WP1007_atomic_final_guard_and_serialization_retry_use_same_intent 因提交前多核一次来源，终检由第二次变为第三次，写入与回滚的断言不变。Wp1066_http_two_segments_allocate_own_and_protect_remaining_forty 原先在冻结后新增召回、解除召回后沿用原方案提交，按 R4 裁定改为原方案确定拒绝、由后继完成。这条在 build-green2 上因旧断言失败，改后只做了编译，没有重跑。
+
+截至交回，R4 新例 4 条、三条调整过的旧用例和原 32 条加 R3 四条中的 31 条通过。Wp1066_http_two_segments_allocate_own_and_protect_remaining_forty 待重跑，regression-locks 四条因有效时间用完没有跑完。逐条见本轮回执。
 
 ## R2 实测依据
 
