@@ -2,7 +2,6 @@ using CP6.Space.Application;
 using CP6.Space.Contracts;
 using CP6.Space.Domain;
 using CP6.Space.Infrastructure;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using System.Text.Json;
 using Xunit.Abstractions;
@@ -10,7 +9,7 @@ using Xunit.Abstractions;
 namespace CP6.Space.IntegrationTests;
 
 [Collection(SpaceSqlServerCollection.Name)]
-public sealed class SpaceDesignSceneSqlServerTests(SpaceRelationalFixture database, ITestOutputHelper output)
+public sealed class SpaceDesignScenePostgreSqlTests(SpaceRelationalFixture database, ITestOutputHelper output)
 {
     private const string ContentHash =
         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -18,7 +17,7 @@ public sealed class SpaceDesignSceneSqlServerTests(SpaceRelationalFixture databa
     private const string WmsHash =
         "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Published_viewer_scene_uses_only_current_published_pointer()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
@@ -75,7 +74,7 @@ public sealed class SpaceDesignSceneSqlServerTests(SpaceRelationalFixture databa
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Scene_uses_revision_authority_without_runtime_overlay()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
@@ -404,7 +403,7 @@ public sealed class SpaceDesignSceneSqlServerTests(SpaceRelationalFixture databa
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Element_commands_update_delete_replay_and_audit_atomically()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
@@ -685,7 +684,7 @@ public sealed class SpaceDesignSceneSqlServerTests(SpaceRelationalFixture databa
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Element_group_merge_and_saved_compensation_are_atomic()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
@@ -875,7 +874,7 @@ public sealed class SpaceDesignSceneSqlServerTests(SpaceRelationalFixture databa
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Element_group_split_compensation_and_redo_keep_new_identities_atomic()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
@@ -1145,7 +1144,7 @@ public sealed class SpaceDesignSceneSqlServerTests(SpaceRelationalFixture databa
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Element_polygon_redraw_and_saved_compensation_keep_identity_atomic()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
@@ -1336,7 +1335,7 @@ public sealed class SpaceDesignSceneSqlServerTests(SpaceRelationalFixture databa
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Create_element_accepts_null_content_hash_and_stale_fence_is_zero_write()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
@@ -1487,7 +1486,7 @@ public sealed class SpaceDesignSceneSqlServerTests(SpaceRelationalFixture databa
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Manual_correction_lock_persists_and_fences_CAD_changesets()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
@@ -1695,7 +1694,7 @@ public sealed class SpaceDesignSceneSqlServerTests(SpaceRelationalFixture databa
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Mixed_editor_batches_array_and_saved_compensation_are_atomic()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
@@ -2173,7 +2172,7 @@ public sealed class SpaceDesignSceneSqlServerTests(SpaceRelationalFixture databa
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Tenant_warehouse_template_is_idempotent_isolated_and_applyable()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
@@ -2328,7 +2327,7 @@ public sealed class SpaceDesignSceneSqlServerTests(SpaceRelationalFixture databa
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Warehouse_template_floor_apply_is_leased_atomic_and_replayable()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
@@ -2460,7 +2459,7 @@ public sealed class SpaceDesignSceneSqlServerTests(SpaceRelationalFixture databa
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Layout_commands_create_coded_warehouse_atomically()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
@@ -2935,7 +2934,7 @@ public sealed class SpaceDesignSceneSqlServerTests(SpaceRelationalFixture databa
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Location_coding_previews_without_writes_and_applies_with_fences()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
@@ -3418,38 +3417,9 @@ public sealed class SpaceDesignSceneSqlServerTests(SpaceRelationalFixture databa
     private async Task WithDatabaseAsync(
         Func<string, TestExecutionContext, TestClock, Task> action)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            database.WriteSetupEvidence(output);
-            await action(database.ConnectionString,
-                new TestExecutionContext(Guid.NewGuid(), Guid.NewGuid()), new TestClock());
-            return;
-        }
-
-        var baseConnection = Environment.GetEnvironmentVariable(
-            SqlServerFactAttribute.EnvVar)!;
-        var connectionString = new SqlConnectionStringBuilder(baseConnection)
-        {
-            InitialCatalog = $"CP6SpaceScene_{Guid.NewGuid():N}",
-            TrustServerCertificate = true,
-        }.ConnectionString;
-        var execution = new TestExecutionContext(
-            Guid.NewGuid(),
-            Guid.NewGuid());
-        var clock = new TestClock();
-        await using var setup = CreateContext(
-            connectionString,
-            execution,
-            clock);
-        try
-        {
-            await setup.Database.MigrateAsync();
-            await action(connectionString, execution, clock);
-        }
-        finally
-        {
-            await setup.Database.EnsureDeletedAsync();
-        }
+        database.WriteSetupEvidence(output);
+        await action(database.ConnectionString,
+            new TestExecutionContext(Guid.NewGuid(), Guid.NewGuid()), new TestClock());
     }
 
     private SpaceContext CreateContext(
@@ -3457,21 +3427,10 @@ public sealed class SpaceDesignSceneSqlServerTests(SpaceRelationalFixture databa
         TestExecutionContext execution,
         TestClock clock)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
-                "Selected Space contexts must use the fixture-owned connection.");
-            return database.CreateSpaceContext(execution, clock,
-                new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "design-scene"));
-        }
-
-        var options = new DbContextOptionsBuilder<SpaceContext>()
-            .UseSqlServer(
-                connectionString,
-                sql => sql.MigrationsHistoryTable(
-                    SpaceContext.MigrationsHistoryTable))
-            .Options;
-        return new SpaceContext(options, execution, clock);
+        Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
+            "Selected Space contexts must use the fixture-owned connection.");
+        return database.CreateSpaceContext(execution, clock,
+            new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "design-scene"));
     }
 
     private sealed record TestExecutionContext(

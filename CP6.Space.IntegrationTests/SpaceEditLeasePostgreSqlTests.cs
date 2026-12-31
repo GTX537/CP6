@@ -2,16 +2,15 @@ using CP6.Space.Application;
 using CP6.Space.Contracts;
 using CP6.Space.Domain;
 using CP6.Space.Infrastructure;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Xunit.Abstractions;
 
 namespace CP6.Space.IntegrationTests;
 
 [Collection(SpaceSqlServerCollection.Name)]
-public sealed class SpaceEditLeaseSqlServerTests(SpaceRelationalFixture database, ITestOutputHelper output)
+public sealed class SpaceEditLeasePostgreSqlTests(SpaceRelationalFixture database, ITestOutputHelper output)
 {
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Lifecycle_uses_database_time_and_fences_browser_sessions()
     {
         await WithDatabaseAsync(async (connectionString, tenantId, siteId, versionId, floorId) =>
@@ -104,7 +103,7 @@ public sealed class SpaceEditLeaseSqlServerTests(SpaceRelationalFixture database
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Concurrent_acquire_preserves_one_floor_slot()
     {
         await WithDatabaseAsync(async (connectionString, tenantId, siteId, versionId, floorId) =>
@@ -165,7 +164,7 @@ public sealed class SpaceEditLeaseSqlServerTests(SpaceRelationalFixture database
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Expired_lease_can_be_reacquired_using_database_time()
     {
         await WithDatabaseAsync(async (connectionString, tenantId, siteId, versionId, floorId) =>
@@ -193,9 +192,7 @@ public sealed class SpaceEditLeaseSqlServerTests(SpaceRelationalFixture database
                     versionId,
                     floorId,
                     new AcquireSpaceEditLeaseRequest(firstClient));
-                FormattableString expire = firstContext.Database.IsNpgsql()
-                    ? (FormattableString)$"UPDATE public.\"Space_EditLease\" SET \"ExpiresAtUtc\"=clock_timestamp()-interval '1 second' WHERE \"TenantId\"={tenantId} AND \"ModelVersionId\"={versionId} AND \"FloorLogicalId\"={floorId}"
-                    : $"UPDATE [Space_EditLease] SET [ExpiresAtUtc]=DATEADD(second,-1,SYSUTCDATETIME()) WHERE [TenantId]={tenantId} AND [ModelVersionId]={versionId} AND [FloorLogicalId]={floorId}";
+                FormattableString expire = $"UPDATE public.\"Space_EditLease\" SET \"ExpiresAtUtc\"=clock_timestamp()-interval '1 second' WHERE \"TenantId\"={tenantId} AND \"ModelVersionId\"={versionId} AND \"FloorLogicalId\"={floorId}";
                 Assert.Equal(1, await firstContext.Database.ExecuteSqlInterpolatedAsync(expire));
             }
 
@@ -227,7 +224,7 @@ public sealed class SpaceEditLeaseSqlServerTests(SpaceRelationalFixture database
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Renew_and_takeover_compete_without_deadlock_or_duplicate_slot()
     {
         await WithDatabaseAsync(async (connectionString, tenantId, siteId, versionId, floorId) =>
@@ -327,7 +324,7 @@ public sealed class SpaceEditLeaseSqlServerTests(SpaceRelationalFixture database
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Sql_takeover_audit_is_immutable_for_async_update_and_delete()
     {
         await WithDatabaseAsync(async (connectionString, tenantId, siteId, versionId, floorId) =>
@@ -416,14 +413,8 @@ public sealed class SpaceEditLeaseSqlServerTests(SpaceRelationalFixture database
     private async Task WithDatabaseAsync(
         Func<string, Guid, Guid, Guid, Guid, Task> action)
     {
-        if (SpaceRelationalFixture.IsSelected) database.WriteSetupEvidence(output);
-        var baseConnection = Environment.GetEnvironmentVariable(
-            SqlServerFactAttribute.EnvVar)!;
-        var connectionString = SpaceRelationalFixture.IsSelected ? database.ConnectionString : new SqlConnectionStringBuilder(baseConnection)
-        {
-            InitialCatalog = $"CP6SpaceLease_{Guid.NewGuid():N}",
-            TrustServerCertificate = true,
-        }.ConnectionString;
+        database.WriteSetupEvidence(output);
+        var connectionString = database.ConnectionString;
         var tenantId = Guid.NewGuid();
         var actorId = Guid.NewGuid();
         var execution = new TestExecutionContext(
@@ -433,64 +424,56 @@ public sealed class SpaceEditLeaseSqlServerTests(SpaceRelationalFixture database
             "integration-test");
         var clock = new FixedClock(DateTime.UtcNow);
         await using var setup = CreateContext(connectionString, execution, clock);
-        try
-        {
-            if (!SpaceRelationalFixture.IsSelected) await setup.Database.MigrateAsync();
-            var siteId = Guid.NewGuid();
-            var model = SpaceModel.Create(tenantId, siteId);
-            var published = SpaceModelVersion.CreateDraft(
-                tenantId,
-                model.Id,
-                1,
-                "Published");
-            published.BeginValidation();
-            published.MarkReady(
-                new string('a', 64),
-                "space-v1",
-                new string('b', 64));
-            published.BeginPublishing();
-            published.MarkPublished(actorId, clock.UtcNow);
-            setup.AddRange(model, published);
-            await setup.SaveChangesAsync();
-            model.BeginCutover(Guid.NewGuid());
-            model.MarkFrozen();
-            model.MarkBootstrapping();
-            model.MarkVerified(published);
-            model.ActivateDesignV1();
-            await setup.SaveChangesAsync();
-            var draft = SpaceModelVersion.CreateDraft(
-                tenantId,
-                model.Id,
-                2,
-                "Draft",
-                published.Id);
-            model.ReserveDraft(draft);
-            var floor = SpaceFloorRevision.Create(
-                tenantId,
-                draft.Id,
-                Guid.NewGuid(),
-                siteId,
-                1,
-                "F1",
-                "Floor 1",
-                0,
-                6000);
-            setup.AddRange(draft, floor);
-            await setup.SaveChangesAsync();
-            model.ReserveDraft(draft);
-            await setup.SaveChangesAsync();
+        var siteId = Guid.NewGuid();
+        var model = SpaceModel.Create(tenantId, siteId);
+        var published = SpaceModelVersion.CreateDraft(
+            tenantId,
+            model.Id,
+            1,
+            "Published");
+        published.BeginValidation();
+        published.MarkReady(
+            new string('a', 64),
+            "space-v1",
+            new string('b', 64));
+        published.BeginPublishing();
+        published.MarkPublished(actorId, clock.UtcNow);
+        setup.AddRange(model, published);
+        await setup.SaveChangesAsync();
+        model.BeginCutover(Guid.NewGuid());
+        model.MarkFrozen();
+        model.MarkBootstrapping();
+        model.MarkVerified(published);
+        model.ActivateDesignV1();
+        await setup.SaveChangesAsync();
+        var draft = SpaceModelVersion.CreateDraft(
+            tenantId,
+            model.Id,
+            2,
+            "Draft",
+            published.Id);
+        model.ReserveDraft(draft);
+        var floor = SpaceFloorRevision.Create(
+            tenantId,
+            draft.Id,
+            Guid.NewGuid(),
+            siteId,
+            1,
+            "F1",
+            "Floor 1",
+            0,
+            6000);
+        setup.AddRange(draft, floor);
+        await setup.SaveChangesAsync();
+        model.ReserveDraft(draft);
+        await setup.SaveChangesAsync();
 
-            await action(
-                connectionString,
-                tenantId,
-                siteId,
-                draft.Id,
-                floor.LogicalId);
-        }
-        finally
-        {
-            if (!SpaceRelationalFixture.IsSelected) await setup.Database.EnsureDeletedAsync();
-        }
+        await action(
+            connectionString,
+            tenantId,
+            siteId,
+            draft.Id,
+            floor.LogicalId);
     }
 
     private SpaceContext CreateContext(
@@ -498,21 +481,10 @@ public sealed class SpaceEditLeaseSqlServerTests(SpaceRelationalFixture database
         ISpaceExecutionContext execution,
         ISpaceClock clock)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
-                "Selected Space contexts must use the fixture-owned connection.");
-            return database.CreateSpaceContext(execution, clock,
-                new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "edit-lease"));
-        }
-
-        var options = new DbContextOptionsBuilder<SpaceContext>()
-            .UseSqlServer(
-                connectionString,
-                sql => sql.MigrationsHistoryTable(
-                    SpaceContext.MigrationsHistoryTable))
-            .Options;
-        return new SpaceContext(options, execution, clock);
+        Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
+            "Selected Space contexts must use the fixture-owned connection.");
+        return database.CreateSpaceContext(execution, clock,
+            new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "edit-lease"));
     }
 
     private sealed record TestExecutionContext(

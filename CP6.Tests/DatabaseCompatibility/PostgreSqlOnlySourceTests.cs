@@ -79,7 +79,17 @@ public sealed class PostgreSqlOnlySourceTests
         "CP6.Space.IntegrationTests/SpaceCadParsePostgreSqlTests.cs",
         "CP6.Space.IntegrationTests/SpaceCadProviderPostgreSqlTests.RecoveryTests.cs",
         "CP6.Space.IntegrationTests/SpaceCadProviderPostgreSqlTests.cs",
+        "CP6.Space.IntegrationTests/SpaceEditLeasePostgreSqlTests.cs",
+        "CP6.Space.IntegrationTests/SpaceDesignScenePostgreSqlTests.cs",
+        "CP6.Space.IntegrationTests/SpaceDesignV1PostgreSqlTests.cs",
+        "CP6.Space.IntegrationTests/SpaceValidationPostgreSqlTests.cs",
+        "CP6.Space.IntegrationTests/SpaceExcelCadCompensationPostgreSqlTests.cs",
+        "CP6.Space.IntegrationTests/SpaceExcelMappingPostgreSqlTests.cs",
+        "CP6.Space.IntegrationTests/SpaceExcelPreflightPostgreSqlTests.cs",
+        "CP6.Space.IntegrationTests/SpaceGenerationPersistenceTests.cs",
+        "CP6.Space.IntegrationTests/SpaceRackGenerationProfilePostgreSqlTests.cs",
         "CP6.Space.IntegrationTests/SpacePostgreSqlFactAttribute.cs",
+        "CP6.Space.IntegrationTests/SpaceWorkerWriteAuthority.cs",
     ];
 
     [Fact]

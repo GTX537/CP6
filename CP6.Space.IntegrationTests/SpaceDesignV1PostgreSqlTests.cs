@@ -1,14 +1,13 @@
 using CP6.Space.Application;
 using CP6.Space.Domain;
 using CP6.Space.Infrastructure;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Xunit.Abstractions;
 
 namespace CP6.Space.IntegrationTests;
 
 [Collection(SpaceSqlServerCollection.Name)]
-public sealed class SpaceDesignV1SqlServerTests(SpaceRelationalFixture database, ITestOutputHelper output)
+public sealed class SpaceDesignV1PostgreSqlTests(SpaceRelationalFixture database, ITestOutputHelper output)
 {
     private const string KeyHash =
         "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -49,7 +48,7 @@ public sealed class SpaceDesignV1SqlServerTests(SpaceRelationalFixture database,
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Idempotency_key_is_unique_per_tenant_principal_and_operation()
     {
         await WithDatabaseAsync(async (context, execution, clock) =>
@@ -119,53 +118,12 @@ public sealed class SpaceDesignV1SqlServerTests(SpaceRelationalFixture database,
     private async Task WithDatabaseAsync(
         Func<SpaceContext, TestExecutionContext, TestClock, Task> action)
     {
-        if (!SpaceRelationalFixture.IsSelected)
-        {
-            await WithLegacyDatabaseAsync(action);
-            return;
-        }
-
         database.WriteSetupEvidence(output);
         var execution = new TestExecutionContext(Guid.NewGuid(), Guid.NewGuid());
         var clock = new TestClock();
         await using var context = database.CreateSpaceContext(execution, clock,
             new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "design-idempotency"));
         await action(context, execution, clock);
-    }
-
-    private static async Task WithLegacyDatabaseAsync(
-        Func<SpaceContext, TestExecutionContext, TestClock, Task> action)
-    {
-        var baseConnection = Environment.GetEnvironmentVariable(
-            SqlServerFactAttribute.EnvVar)!;
-        var connectionString = new SqlConnectionStringBuilder(baseConnection)
-        {
-            InitialCatalog = $"CP6SpaceDesignV1_{Guid.NewGuid():N}",
-            TrustServerCertificate = true,
-        }.ConnectionString;
-        var execution = new TestExecutionContext(
-            Guid.NewGuid(),
-            Guid.NewGuid());
-        var clock = new TestClock();
-        var options = new DbContextOptionsBuilder<SpaceContext>()
-            .UseSqlServer(
-                connectionString,
-                sql => sql.MigrationsHistoryTable(
-                    SpaceContext.MigrationsHistoryTable))
-            .Options;
-        await using var context = new SpaceContext(
-            options,
-            execution,
-            clock);
-        try
-        {
-            await context.Database.MigrateAsync();
-            await action(context, execution, clock);
-        }
-        finally
-        {
-            await context.Database.EnsureDeletedAsync();
-        }
     }
 
     private sealed record TestExecutionContext(

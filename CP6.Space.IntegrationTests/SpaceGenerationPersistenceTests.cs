@@ -2,7 +2,6 @@ using CP6.Space.Application;
 using CP6.Space.Contracts;
 using CP6.Space.Domain;
 using CP6.Space.Infrastructure;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
@@ -225,7 +224,7 @@ public sealed class SpaceGenerationPersistenceTests(SpaceRelationalFixture fixtu
                 "UX_GenerationLockedFact_Tenant_Run_Source_Type_Field");
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Decision_service_accepts_once_completes_review_and_replays()
     {
         var tenantId = Guid.NewGuid();
@@ -290,7 +289,7 @@ public sealed class SpaceGenerationPersistenceTests(SpaceRelationalFixture fixtu
             });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Modified_values_materialize_once_for_a_same_source_rerun()
     {
         var tenantId = Guid.NewGuid();
@@ -393,7 +392,7 @@ public sealed class SpaceGenerationPersistenceTests(SpaceRelationalFixture fixtu
             });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Migration_creates_tables_and_enforces_charge_and_run_deduplication()
     {
         var tenantId = Guid.NewGuid();
@@ -595,42 +594,11 @@ public sealed class SpaceGenerationPersistenceTests(SpaceRelationalFixture fixtu
         Guid tenantId,
         Func<SpaceContext, Task> action)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            fixture.WriteSetupEvidence(output);
-            await using var selected = fixture.CreateSpaceContext(
-                new TestExecutionContext(tenantId, Guid.NewGuid()), new FixedClock(),
-                new SpaceNativeFailureObserver(fixture.Database.Provider, message => output.WriteLine(message), "generation-business"));
-            await action(selected);
-            return;
-        }
-
-        var baseConnection = Environment.GetEnvironmentVariable(
-            SqlServerFactAttribute.EnvVar)!;
-        var connectionString = new SqlConnectionStringBuilder(baseConnection)
-        {
-            InitialCatalog = $"CP6SpaceE13_{Guid.NewGuid():N}",
-            TrustServerCertificate = true,
-        }.ConnectionString;
-        await using var context = new SpaceContext(
-            new DbContextOptionsBuilder<SpaceContext>()
-                .UseSqlServer(
-                    connectionString,
-                    sql => sql.MigrationsHistoryTable(
-                        SpaceContext.MigrationsHistoryTable))
-                .Options,
-            new TestExecutionContext(tenantId, Guid.NewGuid()),
-            new FixedClock());
-
-        try
-        {
-            await context.Database.MigrateAsync();
-            await action(context);
-        }
-        finally
-        {
-            await context.Database.EnsureDeletedAsync();
-        }
+        fixture.WriteSetupEvidence(output);
+        await using var selected = fixture.CreateSpaceContext(
+            new TestExecutionContext(tenantId, Guid.NewGuid()), new FixedClock(),
+            new SpaceNativeFailureObserver(fixture.Database.Provider, message => output.WriteLine(message), "generation-business"));
+        await action(selected);
     }
 
     private static async Task<IReadOnlyList<string>> ReadTableNamesAsync(
@@ -639,9 +607,8 @@ public sealed class SpaceGenerationPersistenceTests(SpaceRelationalFixture fixtu
         await context.Database.OpenConnectionAsync();
         await using var command =
             context.Database.GetDbConnection().CreateCommand();
-        command.CommandText = context.Database.IsNpgsql()
-            ? "SELECT c.relname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' ORDER BY c.relname"
-            : "SELECT [name] FROM sys.tables ORDER BY [name]";
+        command.CommandText =
+            "SELECT c.relname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' ORDER BY c.relname";
         var names = new List<string>();
         await using var reader = await command.ExecuteReaderAsync();
         while (await reader.ReadAsync())

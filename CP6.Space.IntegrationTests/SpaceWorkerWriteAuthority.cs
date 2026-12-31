@@ -25,7 +25,7 @@ internal sealed class SpaceWorkerWriteAuthority(ISpaceExecutionContext execution
     {
         await using var core = database.CreateCoreContext(execution.TenantId);
         core.Sys_Tenants.Add(Tenant(execution.TenantId));
-        // 克隆完成只核租户，生成提交还要在写入前和提交时复核申请人的动作。
+        // 克隆和校验的元数据写入只核租户。生成提交还要在写入前和提交时复核申请人的动作。
         if (kind == SpaceJobType.ApplyGeneration)
         {
             const int role = 72;
@@ -49,7 +49,7 @@ internal sealed class SpaceWorkerWriteAuthority(ISpaceExecutionContext execution
             }
         }
         else
-            Assert.Equal(SpaceJobType.CloneVersion, kind);
+            Assert.True(kind is SpaceJobType.CloneVersion or SpaceJobType.Validate);
         await core.SaveChangesAsync();
         return new(execution);
     }
@@ -65,6 +65,7 @@ internal sealed class SpaceWorkerWriteAuthority(ISpaceExecutionContext execution
     public async Task<DateTime?> AuthorizeTenantAsync(SpaceContext space, CancellationToken ct)
     {
         await using var core = await OpenCoreAsync(space, ct);
+        // 与宿主使用同一认证根，沿用当前作业事务，不能用准备阶段的租户快照代替。
         await AuthenticationCompletionGateV1.AcquireAsync(core, ct);
         var tenant = await core.Sys_Tenants.AsNoTracking().SingleAsync(x => x.Id == execution.TenantId, ct);
         Assert.True(tenant.Enable);
@@ -80,6 +81,7 @@ internal sealed class SpaceWorkerWriteAuthority(ISpaceExecutionContext execution
         Assert.Equal(execution.ActorId, actor);
         Assert.Equal(SpaceJobType.ApplyGeneration, kind);
         await using var core = await OpenCoreAsync(space, ct);
+        // 聚合器的 PostgreSQL 分支直接调用宿主使用的 PostgreSqlPermissionReader。
         var current = await new PermissionAggregator(core).BuildAsync(actor, ct);
         var enabled = await (from a in core.Sys_MenuActions.AsNoTracking()
                              join m in core.Sys_Menus on a.MenuId equals m.MenuId

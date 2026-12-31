@@ -5,22 +5,21 @@ using CP6.Space.Application;
 using CP6.Space.Contracts;
 using CP6.Space.Domain;
 using CP6.Space.Infrastructure;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Xunit.Abstractions;
 
 namespace CP6.Space.IntegrationTests;
 
 [Collection(SpaceSqlServerCollection.Name)]
-public sealed class SpaceExcelCadCompensationSqlServerTests(
+public sealed class SpaceExcelCadCompensationPostgreSqlTests(
     SpaceRelationalFixture database,
     ITestOutputHelper output)
 {
     private static readonly JsonSerializerOptions JsonOptions =
         new(JsonSerializerDefaults.Web);
 
-    [SqlServerFact]
-    public async Task Sealed_apply_history_undoes_and_redoes_atomically_in_sql_server()
+    [SpacePostgreSqlFact]
+    public async Task Sealed_apply_history_undoes_and_redoes_atomically_in_postgresql()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
         {
@@ -337,33 +336,9 @@ public sealed class SpaceExcelCadCompensationSqlServerTests(
     private async Task WithDatabaseAsync(
         Func<string, TestExecution, TestClock, Task> action)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            database.WriteSetupEvidence(output);
-            await action(database.ConnectionString,
-                new TestExecution(Guid.NewGuid(), Guid.NewGuid()), new TestClock());
-            return;
-        }
-
-        var baseConnection = Environment.GetEnvironmentVariable(
-            SqlServerFactAttribute.EnvVar)!;
-        var connectionString = new SqlConnectionStringBuilder(baseConnection)
-        {
-            InitialCatalog = $"CP6ExcelCadHistory_{Guid.NewGuid():N}",
-            TrustServerCertificate = true,
-        }.ConnectionString;
-        var execution = new TestExecution(Guid.NewGuid(), Guid.NewGuid());
-        var clock = new TestClock();
-        await using var setup = CreateContext(connectionString, execution, clock);
-        try
-        {
-            await setup.Database.MigrateAsync();
-            await action(connectionString, execution, clock);
-        }
-        finally
-        {
-            await setup.Database.EnsureDeletedAsync();
-        }
+        database.WriteSetupEvidence(output);
+        await action(database.ConnectionString,
+            new TestExecution(Guid.NewGuid(), Guid.NewGuid()), new TestClock());
     }
 
     private SpaceContext CreateContext(
@@ -371,23 +346,10 @@ public sealed class SpaceExcelCadCompensationSqlServerTests(
         TestExecution execution,
         TestClock clock)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
-                "Selected Excel CAD compensation contexts must use the fixture-owned connection.");
-            return database.CreateSpaceContext(execution, clock,
-                new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "excel-cad-compensation-business"));
-        }
-
-        return new(
-        new DbContextOptionsBuilder<SpaceContext>()
-            .UseSqlServer(
-                connectionString,
-                sql => sql.MigrationsHistoryTable(
-                    SpaceContext.MigrationsHistoryTable))
-            .Options,
-        execution,
-        clock);
+        Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
+            "Selected Excel CAD compensation contexts must use the fixture-owned connection.");
+        return database.CreateSpaceContext(execution, clock,
+            new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "excel-cad-compensation-business"));
     }
 
     private sealed record TestExecution(Guid TenantId, Guid ActorId) :

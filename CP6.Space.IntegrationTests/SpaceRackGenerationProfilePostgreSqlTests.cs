@@ -3,7 +3,6 @@ using CP6.Space.Application;
 using CP6.Space.Contracts;
 using CP6.Space.Domain;
 using CP6.Space.Infrastructure;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Xunit.Abstractions;
@@ -11,11 +10,11 @@ using Xunit.Abstractions;
 namespace CP6.Space.IntegrationTests;
 
 [Collection(SpaceSqlServerCollection.Name)]
-public sealed class SpaceRackGenerationProfileSqlServerTests(
+public sealed class SpaceRackGenerationProfilePostgreSqlTests(
     SpaceRelationalFixture database,
     ITestOutputHelper output)
 {
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Store_is_migrated_idempotent_immutable_and_tenant_scoped()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
@@ -85,10 +84,9 @@ public sealed class SpaceRackGenerationProfileSqlServerTests(
                              execution,
                              clock))
             {
-                var error = await Assert.ThrowsAnyAsync<Exception>(() =>
+                var error = await Assert.ThrowsAsync<PostgresException>(() =>
                     constraintContext.Database.ExecuteSqlInterpolatedAsync(
-                        constraintContext.Database.IsNpgsql() ?
-                        (FormattableString)$"""
+                        $"""
                         INSERT INTO "Space_RackGenerationProfile"
                             ("Id", "Scope", "OwnerTenantId", "ProfileCode",
                              "Name", "Description", "Status", "CreatedAtUtc",
@@ -100,33 +98,11 @@ public sealed class SpaceRackGenerationProfileSqlServerTests(
                              'Invalid system owner', NULL,
                              {(short)SpaceRackGenerationProfileStatus.Active},
                              {clock.UtcNow}, {execution.ActorId}, FALSE);
-                        """ :
-                        $"""
-                        INSERT INTO [Space_RackGenerationProfile]
-                            ([Id], [Scope], [OwnerTenantId], [ProfileCode],
-                             [Name], [Description], [Status], [CreatedAtUtc],
-                             [CreatedBy], [IsDeleted])
-                        VALUES
-                            ({Guid.NewGuid()},
-                             {(short)SpaceRackGenerationProfileScope.System},
-                             {execution.TenantId}, N'INVALID-SYSTEM',
-                             N'Invalid system owner', NULL,
-                             {(short)SpaceRackGenerationProfileStatus.Active},
-                             {clock.UtcNow}, {execution.ActorId}, 0);
                         """));
                 var failure = DatabaseFailureClassifier.Classify(error);
                 Assert.Equal(DatabaseFailureKind.CheckConstraint, failure.Kind);
                 Assert.True(failure.MatchesConstraint("CK_Space_RackGenerationProfile_ScopeOwner"));
-                if (constraintContext.Database.IsNpgsql())
-                {
-                    Assert.IsType<PostgresException>(error);
-                    Assert.Equal("23514", failure.SqlState);
-                }
-                else
-                {
-                    Assert.IsType<SqlException>(error);
-                    Assert.Equal(547, failure.DatabaseErrorCode);
-                }
+                Assert.Equal("23514", failure.SqlState);
             }
         });
     }
@@ -150,38 +126,9 @@ public sealed class SpaceRackGenerationProfileSqlServerTests(
     private async Task WithDatabaseAsync(
         Func<string, TestExecutionContext, TestClock, Task> action)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            database.WriteSetupEvidence(output);
-            await action(database.ConnectionString,
-                new TestExecutionContext(Guid.NewGuid(), Guid.NewGuid()), new TestClock());
-            return;
-        }
-
-        var baseConnection = Environment.GetEnvironmentVariable(
-            SqlServerFactAttribute.EnvVar)!;
-        var connectionString = new SqlConnectionStringBuilder(baseConnection)
-        {
-            InitialCatalog = $"CP6SpaceRackProfiles_{Guid.NewGuid():N}",
-            TrustServerCertificate = true,
-        }.ConnectionString;
-        var execution = new TestExecutionContext(
-            Guid.NewGuid(),
-            Guid.NewGuid());
-        var clock = new TestClock();
-        await using var setup = CreateContext(
-            connectionString,
-            execution,
-            clock);
-        try
-        {
-            await setup.Database.MigrateAsync();
-            await action(connectionString, execution, clock);
-        }
-        finally
-        {
-            await setup.Database.EnsureDeletedAsync();
-        }
+        database.WriteSetupEvidence(output);
+        await action(database.ConnectionString,
+            new TestExecutionContext(Guid.NewGuid(), Guid.NewGuid()), new TestClock());
     }
 
     private SpaceContext CreateContext(
@@ -189,21 +136,10 @@ public sealed class SpaceRackGenerationProfileSqlServerTests(
         TestExecutionContext execution,
         TestClock clock)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
-                "Selected rack profile contexts must use the fixture-owned connection.");
-            return database.CreateSpaceContext(execution, clock,
-                new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "rack-profile-business"));
-        }
-
-        var options = new DbContextOptionsBuilder<SpaceContext>()
-            .UseSqlServer(
-                connectionString,
-                sql => sql.MigrationsHistoryTable(
-                    SpaceContext.MigrationsHistoryTable))
-            .Options;
-        return new SpaceContext(options, execution, clock);
+        Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
+            "Selected rack profile contexts must use the fixture-owned connection.");
+        return database.CreateSpaceContext(execution, clock,
+            new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "rack-profile-business"));
     }
 
     private sealed record TestExecutionContext(

@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using CP6.Space.Application;
 using CP6.Space.Contracts;
 using CP6.Space.Infrastructure;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Xunit.Abstractions;
@@ -10,14 +9,14 @@ using Xunit.Abstractions;
 namespace CP6.Space.IntegrationTests;
 
 [Collection(SpaceSqlServerCollection.Name)]
-public sealed class SpaceExcelMappingSqlServerTests(
+public sealed class SpaceExcelMappingPostgreSqlTests(
     SpaceRelationalFixture database,
     ITestOutputHelper output)
 {
     private static readonly DateTime Now =
         new(2026, 8, 2, 15, 0, 0, DateTimeKind.Utc);
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Sql_migration_persists_rowversion_append_only_versions_and_tenant_scope()
     {
         await WithDatabaseAsync(async connectionString =>
@@ -81,7 +80,7 @@ public sealed class SpaceExcelMappingSqlServerTests(
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Concurrent_same_key_create_returns_one_profile_and_replay()
     {
         await WithDatabaseAsync(async connectionString =>
@@ -184,7 +183,7 @@ public sealed class SpaceExcelMappingSqlServerTests(
     private static async Task<int> SessionIdAsync(SpaceContext context, CancellationToken cancellationToken)
     {
         await using var command = context.Database.GetDbConnection().CreateCommand();
-        command.CommandText = context.Database.IsNpgsql() ? "SELECT pg_backend_pid()" : "SELECT @@SPID";
+        command.CommandText = "SELECT pg_backend_pid()";
         command.CommandTimeout = 30;
         return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken));
     }
@@ -218,31 +217,8 @@ public sealed class SpaceExcelMappingSqlServerTests(
 
     private async Task WithDatabaseAsync(Func<string, Task> action)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            database.WriteSetupEvidence(output);
-            await action(database.ConnectionString);
-            return;
-        }
-
-        var baseConnection = Environment.GetEnvironmentVariable(
-            SqlServerFactAttribute.EnvVar)!;
-        var connectionString = new SqlConnectionStringBuilder(baseConnection)
-        {
-            InitialCatalog = $"CP6_Space_E03S02_{Guid.NewGuid():N}",
-        }.ConnectionString;
-        await using var migration = CreateContext(
-            connectionString,
-            Guid.NewGuid());
-        try
-        {
-            await migration.Context.Database.MigrateAsync();
-            await action(connectionString);
-        }
-        finally
-        {
-            await migration.Context.Database.EnsureDeletedAsync();
-        }
+        database.WriteSetupEvidence(output);
+        await action(database.ConnectionString);
     }
 
     private ContextFixture CreateContext(
@@ -253,28 +229,15 @@ public sealed class SpaceExcelMappingSqlServerTests(
     {
         var execution = new TestExecutionContext(tenantId, actorId ?? Guid.NewGuid());
         var clock = new FixedClock();
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
-                "Selected excel-mapping contexts must use the fixture-owned connection.");
-            IInterceptor[] allInterceptors =
-            [
-                new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "excel-mapping-business"),
-                .. interceptors,
-            ];
-            return new ContextFixture(database.CreateSpaceContext(execution, clock, allInterceptors),
-                execution, clock);
-        }
-
-        var options = new DbContextOptionsBuilder<SpaceContext>()
-            .UseSqlServer(connectionString, sql => sql.MigrationsHistoryTable(SpaceContext.MigrationsHistoryTable));
-        if (interceptors.Length > 0)
-            options.AddInterceptors(interceptors);
-        var context = new SpaceContext(
-            options.Options,
-            execution,
-            clock);
-        return new ContextFixture(context, execution, clock);
+        Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
+            "Selected excel-mapping contexts must use the fixture-owned connection.");
+        IInterceptor[] allInterceptors =
+        [
+            new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "excel-mapping-business"),
+            .. interceptors,
+        ];
+        return new ContextFixture(database.CreateSpaceContext(execution, clock, allInterceptors),
+            execution, clock);
     }
 
     private sealed record ContextFixture(

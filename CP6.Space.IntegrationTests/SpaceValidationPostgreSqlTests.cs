@@ -5,7 +5,6 @@ using CP6.Space.Application;
 using CP6.Space.Contracts;
 using CP6.Space.Domain;
 using CP6.Space.Infrastructure;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Xunit.Abstractions;
@@ -13,9 +12,9 @@ using Xunit.Abstractions;
 namespace CP6.Space.IntegrationTests;
 
 [Collection(SpaceSqlServerCollection.Name)]
-public sealed class SpaceValidationSqlServerTests(SpaceRelationalFixture database, ITestOutputHelper output)
+public sealed class SpaceValidationPostgreSqlTests(SpaceRelationalFixture database, ITestOutputHelper output)
 {
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Validation_job_passes_reuses_and_preserves_ai_category()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
@@ -155,7 +154,7 @@ public sealed class SpaceValidationSqlServerTests(SpaceRelationalFixture databas
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Concurrent_same_input_reuses_one_run_and_one_job()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
@@ -226,7 +225,7 @@ public sealed class SpaceValidationSqlServerTests(SpaceRelationalFixture databas
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Incomplete_rack_blocks_version_and_emits_unified_issue()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
@@ -289,7 +288,7 @@ public sealed class SpaceValidationSqlServerTests(SpaceRelationalFixture databas
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Concurrent_waiter_recovers_native_conflict_and_reuses_validation()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
@@ -299,33 +298,34 @@ public sealed class SpaceValidationSqlServerTests(SpaceRelationalFixture databas
                 graph = await SeedCandidateAsync(seed, completeRack: true);
 
             using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            var profileGate = new WaitingProfileProvider();
+            var firstSave = new ValidationSaveGate();
             var waiter = new ValidationLockWaiter();
             var failures = new ValidationSerializationObserver(output.WriteLine);
-            await using var firstContext = CreateContext(connectionString, execution, clock);
+            await using var firstContext = CreateContext(connectionString, execution, clock, firstSave);
             await using var secondContext = CreateContext(connectionString, execution, clock, waiter, failures);
-            var first = NewValidationService(firstContext, execution, clock, graph.Model.SiteId, profileGate);
+            var first = NewValidationService(firstContext, execution, clock, graph.Model.SiteId);
             var second = NewValidationService(secondContext, execution, clock, graph.Model.SiteId);
             Task<CreateSpaceValidationResponse>? firstRequest = null;
             Task<CreateSpaceValidationResponse>? secondRequest = null;
             try
             {
                 firstRequest = first.RequestValidationAsync(graph.Version.Id, budget.Token);
-                await profileGate.Entered.Task.WaitAsync(budget.Token);
+                await firstSave.Entered.Task.WaitAsync(budget.Token);
                 secondRequest = second.RequestValidationAsync(graph.Version.Id, budget.Token);
                 if (await Task.WhenAny(waiter.Waiting.Task, secondRequest).WaitAsync(budget.Token) == secondRequest)
                     await secondRequest;
                 await waiter.Waiting.Task.WaitAsync(budget.Token);
-                profileGate.Release();
+                firstSave.Release();
                 var results = await Task.WhenAll(firstRequest, secondRequest).WaitAsync(budget.Token);
                 Assert.Equal(results[0].Validation.Id, results[1].Validation.Id);
                 Assert.Single(results, value => value.Reused);
-                if (secondContext.Database.IsNpgsql())
-                    Assert.True(failures.SerializationFailures > 0, "The coordinated PostgreSQL waiter must observe actual native 40001 before recovering.");
+                Assert.False(results[0].Reused);
+                Assert.True(results[1].Reused);
+                Assert.True(failures.SerializationFailures > 0, "The coordinated PostgreSQL waiter must observe actual native 40001 before recovering.");
             }
             finally
             {
-                profileGate.Release();
+                firstSave.Release();
                 await budget.CancelAsync();
                 foreach (var request in new[] { firstRequest, secondRequest })
                 {
@@ -343,7 +343,7 @@ public sealed class SpaceValidationSqlServerTests(SpaceRelationalFixture databas
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Validation_request_preserves_unsaved_caller_changes()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
@@ -365,7 +365,7 @@ public sealed class SpaceValidationSqlServerTests(SpaceRelationalFixture databas
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public async Task Validation_request_preserves_caller_owned_transaction()
     {
         await WithDatabaseAsync(async (connectionString, execution, clock) =>
@@ -388,13 +388,13 @@ public sealed class SpaceValidationSqlServerTests(SpaceRelationalFixture databas
         });
     }
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public Task Validation_unknown_failure_is_not_retried() => ValidationRecoveryStopsAsync("unknown", 1);
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public Task Validation_recovery_honors_cancellation() => ValidationRecoveryStopsAsync("cancel", 1);
 
-    [SqlServerFact]
+    [SpacePostgreSqlFact]
     public Task Validation_recovery_is_bounded_and_rolls_back() => ValidationRecoveryStopsAsync("exhaust", 3);
 
     private async Task ValidationRecoveryStopsAsync(string mode, int expectedAttempts)
@@ -418,9 +418,13 @@ public sealed class SpaceValidationSqlServerTests(SpaceRelationalFixture databas
                 await Assert.ThrowsAnyAsync<OperationCanceledException>(
                     () => service.RequestValidationAsync(graph.Version.Id, cancellation.Token));
             else
-                await Assert.ThrowsAsync<DatabaseResourceLockDeadlockException>(
+            {
+                var error = await Assert.ThrowsAsync<Npgsql.PostgresException>(
                     () => service.RequestValidationAsync(graph.Version.Id, cancellation.Token));
-            Assert.Equal(expectedAttempts, failure.Attempts);
+                Assert.Equal(Npgsql.PostgresErrorCodes.DeadlockDetected, error.SqlState);
+            }
+            Assert.Equal(expectedAttempts, failure.Transactions.Count);
+            Assert.Equal(expectedAttempts, failure.Transactions.Distinct().Count());
             Assert.Null(context.Database.CurrentTransaction);
             await using var verify = CreateContext(connectionString, execution, clock);
             Assert.Empty(await verify.ValidationRuns.ToListAsync());
@@ -446,6 +450,19 @@ public sealed class SpaceValidationSqlServerTests(SpaceRelationalFixture databas
             TimeSpan.FromMinutes(2));
         Assert.NotNull(lease);
         Assert.Equal(SpaceJobType.Validate, lease!.JobType);
+        // 缺少主库写入授权时，校验不能暗中推进。随后用原领取和真实租户核验完成处理。
+        var unavailable = new SpaceValidationJobProcessor(worker, clock, new TestProfileProvider(),
+            new SpaceValidationEngine());
+        var before = await worker.ValidationRuns.AsNoTracking().SingleAsync();
+        var denied = await Assert.ThrowsAsync<SpaceJobProcessingException>(() => unavailable.ExecuteStepAsync(
+            new(lease, 1, SpaceValidationJobSteps.ValidateAuthoritativeSnapshot), CancellationToken.None));
+        Assert.Equal(SpaceErrorCodes.JobProcessorUnavailable, denied.ErrorCode);
+        var after = await worker.ValidationRuns.AsNoTracking().SingleAsync();
+        Assert.Equal(before.Id, after.Id);
+        Assert.Equal(SpaceValidationStatus.Queued, after.Status);
+        Assert.Equal(SpaceJobStatus.Running,
+            await worker.Jobs.Where(job => job.Id == lease.JobId).Select(job => job.Status).SingleAsync());
+
         var runner = new SpaceJobProcessorRunner(
             leases,
             [
@@ -453,7 +470,8 @@ public sealed class SpaceValidationSqlServerTests(SpaceRelationalFixture databas
                     worker,
                     clock,
                     new TestProfileProvider(),
-                    new SpaceValidationEngine()),
+                    new SpaceValidationEngine(),
+                    await SpaceWorkerWriteAuthority.GrantAsync(database, execution, SpaceJobType.Validate)),
             ],
             new SpaceJobProcessorOptions
             {
@@ -467,14 +485,13 @@ public sealed class SpaceValidationSqlServerTests(SpaceRelationalFixture databas
         SpaceContext context,
         TestExecutionContext execution,
         TestClock clock,
-        Guid allowedSiteId,
-        ISpaceValidationProfileProvider? profiles = null) =>
+        Guid allowedSiteId) =>
         new(
             context,
             execution,
             clock,
             new TestAccessEvaluator(allowedSiteId),
-            profiles ?? new TestProfileProvider(),
+            new TestProfileProvider(),
             new SpaceValidationEngine());
 
     private static async Task<SeededCandidate> SeedCandidateAsync(
@@ -580,39 +597,9 @@ public sealed class SpaceValidationSqlServerTests(SpaceRelationalFixture databas
     private async Task WithDatabaseAsync(
         Func<string, TestExecutionContext, TestClock, Task> action)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            database.WriteSetupEvidence(output);
-            await action(database.ConnectionString,
-                new TestExecutionContext(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()), new TestClock());
-            return;
-        }
-
-        var baseConnection = Environment.GetEnvironmentVariable(
-            SqlServerFactAttribute.EnvVar)!;
-        var connectionString = new SqlConnectionStringBuilder(baseConnection)
-        {
-            InitialCatalog = $"CP6SpaceValidation_{Guid.NewGuid():N}",
-            TrustServerCertificate = true,
-        }.ConnectionString;
-        var execution = new TestExecutionContext(
-            Guid.NewGuid(),
-            Guid.NewGuid(),
-            Guid.NewGuid());
-        var clock = new TestClock();
-        await using var setup = CreateContext(
-            connectionString,
-            execution,
-            clock);
-        try
-        {
-            await setup.Database.MigrateAsync();
-            await action(connectionString, execution, clock);
-        }
-        finally
-        {
-            await setup.Database.EnsureDeletedAsync();
-        }
+        database.WriteSetupEvidence(output);
+        await action(database.ConnectionString,
+            new TestExecutionContext(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()), new TestClock());
     }
 
     private SpaceContext CreateContext(
@@ -621,35 +608,28 @@ public sealed class SpaceValidationSqlServerTests(SpaceRelationalFixture databas
         TestClock clock,
         params IInterceptor[] interceptors)
     {
-        if (SpaceRelationalFixture.IsSelected)
-        {
-            Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
-                "Selected Space contexts must use the fixture-owned connection.");
-            return database.CreateSpaceContext(execution, clock,
-                [new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "validation"), .. interceptors]);
-        }
-
-        var options = new DbContextOptionsBuilder<SpaceContext>()
-            .UseSqlServer(
-                connectionString,
-                sql => sql.MigrationsHistoryTable(
-                    SpaceContext.MigrationsHistoryTable))
-            .AddInterceptors(interceptors)
-            .Options;
-        return new SpaceContext(options, execution, clock);
+        Assert.True(string.Equals(database.ConnectionString, connectionString, StringComparison.Ordinal),
+            "Selected Space contexts must use the fixture-owned connection.");
+        return database.CreateSpaceContext(execution, clock,
+            [new SpaceNativeFailureObserver(database.Database.Provider, output.WriteLine, "validation"), .. interceptors]);
     }
 
-    private sealed class WaitingProfileProvider : ISpaceValidationProfileProvider
+    // 读取配置早于事务。第一笔持有版本校验锁后才暂停，第二笔先建立可串行化快照。
+    private sealed class ValidationSaveGate : SaveChangesInterceptor
     {
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource released = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public void Release() => released.TrySetResult();
-        public async Task<SpaceValidationProfile> GetProfileAsync(Guid tenantId, Guid siteId, Guid correlationId,
-            CancellationToken cancellationToken = default)
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
         {
+            var context = Assert.IsType<SpaceContext>(eventData.Context);
+            Assert.NotNull(context.Database.CurrentTransaction);
+            Assert.Single(context.ChangeTracker.Entries<SpaceValidationRun>(), entry => entry.State == EntityState.Added);
             Entered.TrySetResult();
             await released.Task.WaitAsync(cancellationToken);
-            return await new TestProfileProvider().GetProfileAsync(tenantId, siteId, correlationId, cancellationToken);
+            return result;
         }
     }
 
@@ -663,15 +643,11 @@ public sealed class SpaceValidationSqlServerTests(SpaceRelationalFixture databas
             if (!started)
             {
                 started = true;
-                if (eventData.Context!.Database.IsNpgsql())
-                {
-                    // Establish a real PostgreSQL Serializable snapshot before the
-                    // first request is released; the production lock is not replaced.
-                    await using var command = connection.CreateCommand();
-                    command.Transaction = result;
-                    command.CommandText = "SELECT pg_catalog.txid_current_snapshot()::text;";
-                    await command.ExecuteScalarAsync(cancellationToken);
-                }
+                Assert.Equal(IsolationLevel.Serializable, result.IsolationLevel);
+                await using var command = connection.CreateCommand();
+                command.Transaction = result;
+                command.CommandText = "SELECT pg_catalog.txid_current_snapshot()::text;";
+                await command.ExecuteScalarAsync(cancellationToken);
                 Waiting.TrySetResult();
             }
             return result;
@@ -695,15 +671,15 @@ public sealed class SpaceValidationSqlServerTests(SpaceRelationalFixture databas
     // distinct from the coordinated test's actual PostgreSQL serialization error.
     private sealed class ValidationSaveFailure(string mode, CancellationTokenSource cancellation) : SaveChangesInterceptor
     {
-        public int Attempts { get; private set; }
+        public List<Guid> Transactions { get; } = [];
         public InvalidOperationException UnknownFailure { get; } = new("BUG155 controlled unknown failure");
         public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData,
             InterceptionResult<int> result, CancellationToken cancellationToken = default)
         {
-            Attempts++;
+            Transactions.Add(eventData.Context!.Database.CurrentTransaction!.TransactionId);
             if (mode == "unknown") throw UnknownFailure;
             if (mode == "cancel") cancellation.Cancel();
-            throw new DatabaseResourceLockDeadlockException(DatabaseProvider.SqlServer);
+            throw new Npgsql.PostgresException("受控死锁", "ERROR", "ERROR", Npgsql.PostgresErrorCodes.DeadlockDetected);
         }
     }
 
