@@ -6,6 +6,33 @@ namespace CP6.Core.Services.Wms;
 
 public sealed partial class InboundReceiptProtocolV1
 {
+    // 预留必须在第一次取库存来源锁时覆盖候选收货和本次动作。后续各叶只消费已持集合。
+    internal async Task HoldReservationPrefixAsync(Integration.OperationsAccessV1 reader,
+        GoodsReceiptProviderV1.ReceiptAdmission[] admissions, StockPostingSourceCutV1? action, CancellationToken ct)
+    {
+        RequireAccess(reader);
+        var addresses = new List<StockPostingSourceCutV1>();
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        var requests = new HashSet<Guid>();
+        var snapshot = await store.Capture(ct);
+        foreach (var held in admissions)
+        {
+            var request = await store.ByPurchase(held.Receipt, ct) ?? throw Hidden();
+            if (!ReferenceEquals(held.Provider, PurchaseSource()) || request.SourceKind != "PURCHASE" ||
+                request.EnvironmentId != held.Lease.Snapshot.EnvironmentId || !requests.Add(request.Id)) throw Hidden();
+            var plan = Fact(await store.Committed(request.Id, snapshot, ct), StockPlan)?.Read<InboundFrozenPlanV1>()
+                ?? throw Hidden();
+            addresses.Add(await held.Provider.LocateStockForAdmissionAsync(held, reader, plan.StockPlanRef, ct) ?? throw Hidden());
+            keys.UnionWith(plan.Ranges.Select(r => SourceKey(request.EnvironmentId, request.SourceKind, r)));
+        }
+        if (action != null) addresses.Add(action);
+        if (addresses.Count != 0) await StockPostingSourceLedgerV1.Precollect(db, addresses, ct);
+        if (keys.Count == 0) return;
+        if (!await store.HasSources(keys.ToArray(), ct)) throw Hidden();
+        await store.HoldSources(keys.ToArray(), ct, existingOnly: true);
+        foreach (var id in requests.Order()) await store.HoldRequest(id, ct);
+    }
+
     internal async Task<InboundOriginalResultV1?> ReadPostedPurchaseForStockAsync(
         Integration.OperationsAccessV1 reader, Guid receipt, Guid environment, CancellationToken ct)
     {
