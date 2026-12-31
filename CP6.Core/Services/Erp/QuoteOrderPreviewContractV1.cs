@@ -32,7 +32,12 @@ public sealed record QuoteSalesSubjectV1(Guid Tenant, Guid Environment, Guid Act
     string SealDigest, Guid IntentId, long IntentRevision, string IntentDigest, string SalesOrganization,
     Guid DepartmentId, string PlanDigest);
 public sealed record QuoteSalesProofV1(QuoteSalesSubjectV1 Subject, string Owner, Guid ProofId, string Version,
-    string Digest, DateTimeOffset ValidUntil, bool Eligible, bool HeldUntilCommit);
+    string Digest, DateTimeOffset ValidUntil, bool Eligible, bool HeldUntilCommit)
+{
+    // 跨请求只比较资格依据。本次持有的最早截止仍由共同门在使用和提交时检查。
+    internal bool SameBasis(QuoteSalesProofV1? prior) =>
+        prior != null && this == (prior with { ValidUntil = ValidUntil });
+}
 
 public interface IQuoteSalesCreationV1
 {
