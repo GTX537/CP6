@@ -36,7 +36,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal("CONFIRMED", (await h.Db.Orders.AsNoTracking().SingleAsync()).OrderStatus);
     }
 
-    private static SalesOrderDraftOwnerV1 SalesDraftOwnerFor(Harness fixture, CP6Context? context = null, FileContentOwnerV1? files = null)
+    private static SalesOrderDraftOwnerV1 SalesDraftOwnerFor(Harness fixture, CP6Context? context = null, FileContentOwnerV1? files = null,
+        Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? protection = null)
     {
         var db = context ?? fixture.Db;
         var http = new OperationsHttp { HttpContext = fixture.Http };
@@ -56,7 +57,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         catalog.Seal();
         var operations = new OperationsOwnerV1(db, http, Actor, catalog.Capture);
         // 用例按场景接入已交付的专业读端口。未提供的专业原件保持待补。
-        return new(db, write, read, new(db, operations, files!, null!, null!, null!, null!, http), TimeProvider.System);
+        return new(db, write, read, new(db, operations, files!, null!, null!, null!, null!, http), TimeProvider.System, protection);
     }
 
     private static SalesDraftCreateV1 DraftInput(string intent = "0001-SiMuLaTeD") =>

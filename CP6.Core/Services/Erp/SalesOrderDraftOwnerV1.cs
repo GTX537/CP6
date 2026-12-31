@@ -30,7 +30,7 @@ public sealed partial class SalesOrderDraftOwnerV1(CP6Context db, OrderWriteOwne
     internal static OrderPriceCorrectionException Invalid(string code = "ORDER_DRAFT_INVALID") => new(code, 422);
     private static string Version(long value) => value.ToString(CultureInfo.InvariantCulture);
     private static string? Version(long? value) => value is long revision ? Version(revision) : null;
-    private static string Etag(Guid orderId, long headVersion)
+    internal static string Etag(Guid orderId, long headVersion)
     {
         Span<byte> version = stackalloc byte[sizeof(long)];
         BinaryPrimitives.WriteInt64BigEndian(version, headVersion);
@@ -104,7 +104,7 @@ public sealed partial class SalesOrderDraftOwnerV1(CP6Context db, OrderWriteOwne
             var revised = root!.SourceKind == QuoteKind
                 ? ValidateQuoteEdit(input, current.Content) : ValidateAndAssign(input, current.Content);
             await ProtectRemoval(id, root!, current.Content, revised, token);
-            await ReviewSources(access.Actor, root!.Create, revised, null, token);
+            await ReviewSources(access.Actor, root!.Create, revised, null, token, root.Quote, newEdit: true);
             var next = await SaveRevision(root, id, access.Actor, current with { Content = revised }, token);
             return (id, next, true);
         }, ct);
@@ -115,7 +115,7 @@ public sealed partial class SalesOrderDraftOwnerV1(CP6Context db, OrderWriteOwne
         {
             RequireKey(input.Reason, 1000);
             var current = await Editable(root!, id, expected, token);
-            if (root!.SourceKind == QuoteKind) throw new OrderPriceCorrectionException("ORDER_DRAFT_QUOTE_RELEASE_REQUIRED", 409);
+            if (root!.SourceKind == QuoteKind) throw Unproven();
             if (root.EditingVersion is null) throw Invalid("ORDER_DRAFT_EDITING_VERSION_REQUIRED");
             var effective = await SnapshotAt(id, root.EffectiveVersion, token);
             await ProtectRemoval(id, root, current.Content, effective?.Content ?? new(), token);
@@ -144,6 +144,12 @@ public sealed partial class SalesOrderDraftOwnerV1(CP6Context db, OrderWriteOwne
         var storageKey = StorageKey(locator);
         var bytes = MainOwnerOperationJournalV1.Encode(new { locator, id, expected, input });
         if (bytes.Length > 2 * 1024 * 1024) throw Invalid();
+        Origin? planned = null;
+        async Task PlanDiscard(CancellationToken token)
+        {
+            // 只定位不可变的原根与槽。每次整笔重试重新规划，不能依靠预读判断是否可取消。
+            planned = id is Guid target && await IsQuoteDraft(target, token) ? await LocateQuote(target, token) : null;
+        }
         return write.ExecuteDraftAsync(read, true, async (access, token) =>
         {
             await Lock("command:" + storageKey.ToString("D"), token);
@@ -155,6 +161,15 @@ public sealed partial class SalesOrderDraftOwnerV1(CP6Context db, OrderWriteOwne
                 if (!MainOwnerOperationJournalV1.Matches(prior, bytes))
                     throw new OrderPriceCorrectionException("ORDER_DRAFT_KEY_REUSED", 409);
                 return result.Receipt with { Replayed = true };
+            }
+
+            if (operation == DiscardOperation && id is Guid order && input is SalesDraftReasonV1 reason &&
+                await IsQuoteDraft(order, token))
+            {
+                await access.LocateOrder(order, token);
+                if ((await LoadRoot(order, token)).Discarded) throw Missing();
+                if (planned == null || planned != await LocateQuote(order, token)) throw Unproven();
+                return await DiscardQuote(access, order, planned, locator, expected, reason, bytes, token);
             }
 
             Root? root = null;
@@ -170,7 +185,7 @@ public sealed partial class SalesOrderDraftOwnerV1(CP6Context db, OrderWriteOwne
             await journal.Store(Owner, Contract, storageKey, access.Actor, bytes, receipt, [outcome.Id],
                 new { operation, id = outcome.Id, revision = outcome.Version }, token);
             return receipt;
-        }, ct);
+        }, ct, operation == DiscardOperation ? PlanDiscard : null);
     }
 
     private async Task<(SalesDraftReceiptV1 Receipt, string Number)> Original(OrderWriteOwnerV1.DraftAccess access,
@@ -202,8 +217,10 @@ public sealed partial class SalesOrderDraftOwnerV1(CP6Context db, OrderWriteOwne
         if (revision != root.EditingVersion && revision != root.EffectiveVersion)
         {
             var original = await SnapshotAt(id, revision, ct);
-            await ReviewSources(access.Actor, root.Create, original?.Content, null, ct);
+            await ReviewSources(access.Actor, root.Create, original?.Content, null, ct, root.Quote);
         }
+        if (root.SourceKind == QuoteKind && locator.Operation == DiscardOperation)
+            await VerifyReleased(id, receipt.ReceiptId, ct);
         return (receipt, number);
     }
 
@@ -222,8 +239,9 @@ public sealed partial class SalesOrderDraftOwnerV1(CP6Context db, OrderWriteOwne
                 ?? throw Unavailable();
             if (receipt.Number != number || editing == null || !FrozenQuoteFields(QuoteContent(receipt.Source), editing.Content))
                 throw Unavailable();
+            root.Quote = receipt;
         }
-        await ReviewSources(access.Actor, root.Create, editing?.Content, effective?.Content, ct);
+        await ReviewSources(access.Actor, root.Create, editing?.Content, effective?.Content, ct, root.Quote);
         return (number, root, editing, effective);
     }
 
@@ -254,16 +272,17 @@ public sealed partial class SalesOrderDraftOwnerV1(CP6Context db, OrderWriteOwne
     }
 
     private Task ReviewSources(Guid actor, SalesDraftCreateV1 create, SalesDraftSaveV1? editing, SalesDraftSaveV1? effective,
-        CancellationToken ct)
+        CancellationToken ct, QuoteDraftReceipt? receipt = null, bool newEdit = false)
     {
         if (create.SourceKind != QuoteKind) return sources.Review(actor, create, editing, effective, ct);
         // 这三项已按受保护的首版核对。仅对可补录的独立商业字段调用原专业读门。
         static SalesDraftSaveV1? Supplemental(SalesDraftSaveV1? value) =>
             value == null ? null : value with { SoldTo = null, Currency = null, Lines = [] };
-        return sources.Review(actor, create with { SourceEvidence = [] }, Supplemental(editing), Supplemental(effective), ct);
+        return sources.Review(actor, create with { SourceEvidence = [] }, Supplemental(editing), Supplemental(effective), ct,
+            receipt?.Source.Lines ?? throw Unavailable(), newEdit);
     }
 
-    private static Guid StorageKey(SalesDraftLocatorV1 key) =>
+    internal static Guid StorageKey(SalesDraftLocatorV1 key) =>
         new(SHA256.HashData(MainOwnerOperationJournalV1.Encode(key)).AsSpan(0, 16));
 
     private Task<int> Lock(string key, CancellationToken ct)

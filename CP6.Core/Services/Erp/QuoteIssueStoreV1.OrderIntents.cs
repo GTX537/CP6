@@ -94,6 +94,17 @@ internal sealed partial class QuoteIssueStoreV1
         finally { CryptographicOperations.ZeroMemory(envelope.Material); }
     }
 
+    internal async Task<Guid> OrderActor(Guid root, Guid intent, CancellationToken ct)
+    {
+        await EngineeringQuoteStoreV1.RequireCommitted(db, ct);
+        return await db.Database.SqlQuery<Guid?>($"""
+            SELECT actor_id AS "Value" FROM cp6_main_owner_v1.operations
+            WHERE tenant_id={Tenant} AND owner={IntentOwner} AND contract={IntentContract}
+              AND object_ids=ARRAY[{root},{environment},{intent}]
+              AND audit_json->>'Action'='ORDER_SOURCE_REQUEST' AND state='COMMITTED'
+            """).SingleOrDefaultAsync(ct) ?? throw Corrupt();
+    }
+
     internal async Task<(QuoteIntentAttemptV1 Attempt, QuoteIntentCommandV1 Result)> OrderForIntent(
         Guid actor, Guid root, Guid intent, CancellationToken ct)
     {

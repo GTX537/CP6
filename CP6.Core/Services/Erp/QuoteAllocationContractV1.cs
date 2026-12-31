@@ -1,5 +1,4 @@
 using System.Text.Json.Serialization;
-using CP6.Core.EFDbContext;
 
 namespace CP6.Core.Services.Erp;
 
@@ -33,12 +32,6 @@ internal sealed record QuoteOrderClaimV1(Guid AllocationId, Guid PlanId, Guid Or
 internal sealed record QuoteReleaseHistoryV1(Guid ProofId, Guid AllocationId, Guid OrderId, Guid ReceiptId,
     string SourceDigest, string AllocationDigest, bool WholeOrderCancelled, bool NeverConfirmed,
     bool NoUnknownEffect, bool NoDemand, bool NoStock);
-
-// 仅供复验历史。没有 Sales 已提交的独立证明就拒读，不提供释放写入口。
-internal interface IQuoteReleaseHistoryV1
-{
-    Task<QuoteReleaseHistoryV1?> ReadCommitted(CP6Context db, Guid environment, Guid quote, Guid proof, CancellationToken ct);
-}
 
 internal sealed record QuoteOrderBookV1(QuoteAllocationSetV1 Set, QuoteIntentRevisionV1[] Intents,
     QuoteOrderPreviewV1[] Previews, QuoteOrderClaimV1[] Claims, QuoteReleaseHistoryV1[] Releases);

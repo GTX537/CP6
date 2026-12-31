@@ -24,10 +24,11 @@ public sealed partial class SalesOrderDraftOwnerV1
     internal static SalesDraftSaveV1 ValidateQuoteEdit(SalesDraftSaveV1 input, SalesDraftSaveV1 previous)
     {
         if (!FrozenQuoteFields(previous, input)) throw Invalid("ORDER_DRAFT_SOURCE_LINE_IMMUTABLE");
-        // 报价的 Main.UOM 不是销售主数据的 UomProfile，不能伪造它的 Owner 或换算。
-        if (input.Schedules is not { Length: 0 }) throw Invalid("ORDER_DRAFT_SCHEDULE_UOM_MISMATCH");
-        var checkedFields = ValidateAndAssign(input with { Lines = [] }, previous with { Lines = [] });
-        return checkedFields with { Lines = previous.Lines };
+        if (input.Schedules == null || input.Schedules.Length > MaxMembers || input.Schedules.Any(x => x == null))
+            throw Invalid();
+        var checkedFields = ValidateAndAssign(input with { Lines = [], Schedules = [] }, previous with { Lines = [] });
+        var parents = previous.Lines.ToDictionary(l => l.OrderLineId!.Value);
+        return checkedFields with { Lines = previous.Lines, Schedules = AssignSchedules(input, previous, parents, true) };
     }
 
     internal async Task<QuoteDraftReceipt?> ReadQuoteSource(CP6Context context, NpgsqlTransaction tx,
@@ -55,7 +56,7 @@ public sealed partial class SalesOrderDraftOwnerV1
 
     // 查回只披露不可变首版。现在的销售范围和全部行仍走普通订单读门，不为历史另取编辑锁。
     internal async Task<QuoteDraftReceipt> ReadQuoteHistory(CP6Context context, NpgsqlTransaction tx,
-        QuoteIssueStoreV1 vault, QuoteSalesSubjectV1 subject, Guid order, CancellationToken ct)
+        QuoteIssueStoreV1 vault, QuoteSalesSubjectV1 subject, Guid order, Guid reader, CancellationToken ct)
     {
         if (!ReferenceEquals(db, context) || !read.Owns(context) || !write.Owns(context)) throw Missing();
         OrderSourceFacts.RequireTransaction(db, tx);
@@ -63,7 +64,7 @@ public sealed partial class SalesOrderDraftOwnerV1
         return await read.ParticipateOrderReadAsync(async (access, last) =>
         {
             OrderReadOwnerV1.RequireFullFields(access);
-            if (access.SubjectId != subject.Actor || subject.Tenant != Tenant) throw Missing();
+            if (access.SubjectId != reader || subject.Tenant != Tenant) throw Missing();
             var number = await access.Headers.Where(x => x.Id == order && x.OrderDepartment == subject.SalesOrganization)
                 .Select(x => x.WebOrderNo).SingleOrDefaultAsync(last) ?? throw Missing();
             await read.RequireVisibleRowsAsync(access, number, false, order, last);
