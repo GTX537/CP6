@@ -46,6 +46,7 @@ function refusal(error: unknown) {
 }
 
 const errors: Record<string, string> = {
+  SNAPSHOT_SCHEMA_INVALID: '审批快照不合要求，请报价负责人核对来源原件和 256 KiB 上限。不要删减必要凭据。',
   QUOTE_SOURCE_STALE: '来源已变更，请重新核对并送审',
   QUOTE_CONTEXT_STALE: '选择已失效，请重新核对来源',
   QUOTE_NOT_EDITABLE: '本稿已不可编辑，请重新读取当前版',

@@ -1,0 +1,335 @@
+import { createPinia } from 'pinia'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createI18n } from 'vue-i18n'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import QuoteOrderPanel from './QuoteOrderPanel.vue'
+import type { QuoteReceipt } from './formalQuoteContract'
+import sample from './quoteOrderSample.json'
+
+const api = vi.hoisted(() => ({ units: vi.fn(), stamp: '经办人甲', get: vi.fn(), post: vi.fn(), read: vi.fn(),
+  send: vi.fn(), original: vi.fn(), denied: new Set<string>() }))
+vi.mock('@/api/erp/uomProfiles', () => ({ uomApi: { list: api.units } }))
+vi.mock('@/api/http', () => ({ default: api }))
+vi.mock('@/api/erp/salesOrderDraft', () => ({ salesOrderDraft: api }))
+vi.mock('@/auth/identity', () => ({ AUTH_EVENT: 'cp6-auth-changed', identityStamp: () => api.stamp }))
+vi.mock('@/stores/permission', () => ({ usePermissionStore: () => ({ has: (action: string) => !api.denied.has(action) }) }))
+
+const head = sample.head as unknown as QuoteReceipt
+const { prepared, plan, created, draft, current } = sample
+const pages: ReturnType<typeof mount>[] = []
+const writes = (path: string) => api.post.mock.calls.filter(([url]) => url.endsWith(path))
+const stored = () => Object.keys(localStorage).filter(k => k.startsWith('cp6.quote.orders.') && localStorage.getItem(k)?.includes('"sent":true'))
+const failure = (status: number, code: string) => ({ response: { status, data: { code }, headers: { 'cache-control': 'no-store' } } })
+let intent = prepared.intent
+let archived = false
+let respond: (url: string, key: string) => Promise<unknown>
+function open() {
+  const page = mount(QuoteOrderPanel, {
+    props: { head },
+    global: { plugins: [createPinia(), createI18n({ legacy: false, locale: 'zh-CN', missingWarn: false, fallbackWarn: false })],
+      stubs: { 'el-card': { template: '<div><slot /></div>' } } },
+  })
+  pages.push(page)
+  return page
+}
+type Page = ReturnType<typeof open>
+async function click(page: Page, target: string) {
+  await page.get('[data-' + target + ']').trigger('click')
+  await flushPromises()
+}
+async function prepare() {
+  const page = open()
+  await flushPromises()
+  await page.get('[data-client-ref]').setValue(prepared.intent.clientIntentRef)
+  await click(page, 'prepare-order')
+  return page
+}
+async function preview() {
+  const page = await prepare()
+  await page.get('[data-sales-org]').setValue(plan.preview.salesOrganization)
+  await click(page, 'preview-order')
+  return page
+}
+beforeEach(() => {
+  localStorage.clear()
+  vi.resetAllMocks()
+  api.stamp = '经办人甲'
+  api.denied.clear()
+  intent = prepared.intent
+  archived = false
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(current.observedAt))
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: {
+    request: (_: string, options: unknown, run?: (lock: unknown) => Promise<void>) =>
+      run ? run({}) : (options as () => Promise<void>)(),
+  } })
+  api.get.mockImplementation(async (url: string) => {
+    if (url.includes('/commands/')) throw failure(404, 'RESOURCE_NOT_FOUND')
+    return { data: url.includes('/order-intents/') ? archived ? sample.latest :
+      intent.state === 'COMMITTED' ? { ...intent, released: false } : intent : head }
+  })
+  respond = async (url, key) => {
+    if (url.endsWith('/order-source-requests')) intent = created.intent
+    const reply = url.endsWith('/order-intents') ? prepared : url.endsWith('/order-source-preview') ? plan : created
+    return { data: { ...reply, commandKey: key } }
+  }
+  api.post.mockImplementation(async (url: string, _body, config) => {
+    if (url.endsWith('/readiness/query')) return { data: current }
+    if (url.endsWith('/history/query?includeControl=true')) return { data: { quoteId: head.quoteId, versionNo: 1,
+      revision: 3, status: 'ACCEPTED', eTag: current.controlTag, digest: head.versionDigest, net: head.totals!.net, currency: head.body.currency } }
+    const key = config.headers['Idempotency-Key']
+    expect(stored().some(k => localStorage.getItem(k)!.includes(key))).toBe(true)
+    return respond(url, key)
+  })
+  api.read.mockResolvedValue(draft)
+})
+afterEach(() => {
+  pages.splice(0).forEach(page => page.unmount())
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+describe('正式报价到销售草稿', () => {
+  it('两份预览都须本人确认，双击只建一单，按现权打开销售草稿', async () => {
+    const page = await preview()
+    expect(page.text()).toContain(plan.preview.lines[0]!.unitPrice)
+    await page.get('[data-confirm-plan]').setValue(true)
+    await click(page, 'preview-order')
+    expect((page.get('[data-confirm-plan]').element as HTMLInputElement).checked).toBe(false)
+    expect(writes('/order-source-preview')).toHaveLength(2)
+    await page.get('[data-confirm-plan]').setValue(true)
+    const button = page.get('[data-create-order]')
+    await Promise.all([button.trigger('click'), button.trigger('click')])
+    await flushPromises()
+    const sent = writes('/order-source-requests')
+    expect(sent).toHaveLength(1)
+    expect(sent[0]![1]).toEqual({ orderIntentId: prepared.intent.orderIntentId, planId: plan.preview.planId })
+    expect(sent[0]![2].headers).toMatchObject({ 'If-Match': current.controlTag, 'X-Intent-If-Match': prepared.intent.eTag })
+    expect(page.text()).toContain(created.order.number)
+    await click(page, 'open-sales')
+    expect(api.read).toHaveBeenCalledWith(created.order.orderId)
+    expect(page.find('[data-quote-schedules]').exists()).toBe(true)
+    expect(page.find('input[type=file]').exists()).toBe(false)
+    expect(stored()).toHaveLength(0)
+  })
+  it('在途刷新和第二窗口只查，404 保留原号，恢复后不自动重发', async () => {
+    respond = async () => new Promise(() => {})
+    const first = await prepare()
+    expect(writes('/order-intents')).toHaveLength(1)
+    const key = writes('/order-intents')[0]![2].headers['Idempotency-Key']
+    first.unmount()
+    const next = open()
+    await flushPromises()
+    expect(api.get.mock.calls.some(([url]) => url.endsWith('/commands/' + key))).toBe(true)
+    expect(stored()).toHaveLength(1)
+    api.get.mockResolvedValueOnce({ data: { ...prepared, commandKey: key } })
+    await click(next, 'recover-order')
+    expect(writes('/order-intents')).toHaveLength(1)
+    expect(stored()).toHaveLength(0)
+  })
+  it('换人撤下在途动作，原人记录仍可查，迟到成功不串屏', async () => {
+    let finish!: (value: unknown) => void
+    respond = async () => new Promise(resolve => { finish = resolve })
+    const page = await prepare()
+    api.stamp = '其他人'
+    window.dispatchEvent(new Event('cp6-auth-changed'))
+    finish({ data: { ...prepared, commandKey: writes('/order-intents')[0]![2].headers['Idempotency-Key'] } })
+    await flushPromises()
+    expect(page.text()).not.toContain(prepared.intent.orderIntentId)
+    expect(page.find('[data-client-ref]').exists()).toBe(false)
+    expect(stored()).toHaveLength(1)
+  })
+  it('存储拒写时不发请求', async () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('空间不足', 'QuotaExceededError') })
+    const page = await prepare()
+    expect(writes('/order-intents')).toHaveLength(0)
+    expect(page.text()).toContain('存储')
+  })
+  it('换组织立即废弃计划，接受未知不能新建', async () => {
+    const page = await preview()
+    await page.get('[data-confirm-plan]').setValue(true)
+    await page.get('[data-sales-org]').setValue('NEW')
+    expect(page.find('[data-confirm-plan]').exists()).toBe(false)
+    api.post.mockResolvedValueOnce({ data: { quoteId: head.quoteId, versionNo: 1, knowledge: 'UNKNOWN' } })
+    await click(page, 'preview-order')
+    expect(writes('/order-source-preview')).toHaveLength(1)
+  })
+  it('确认后已过期或另一页已作废均不能继续提交', async () => {
+    const page = await preview()
+    await page.get('[data-confirm-plan]').setValue(true)
+    vi.setSystemTime(new Date(plan.preview.validUntil))
+    await click(page, 'create-order')
+    expect(writes('/order-source-requests')).toHaveLength(0)
+    archived = true
+    await click(page, 'refresh-intent')
+    expect(page.text().match(/已作废，请用新意图重做/g)).toHaveLength(1)
+    expect(page.find('[data-open-sales]').exists()).toBe(false)
+  })
+  it('准备后仅凭该意图和当前控制撤销，换标签后拒绝提交', async () => {
+    const page = await prepare()
+    const target = prepared.intent
+    respond = async (_, key) => ({ data: { commandKey: key, action: 'CANCEL_INTENT',
+      intent: { ...target, state: 'CANCELLED', revision: 2, eTag: target.eTag.replace(':1"', ':2"') } } })
+    await page.get('[data-intent-reason]').setValue('客户数量调整')
+    await click(page, 'cancel-intent')
+    expect(writes('/cancel')[0]![1]).toEqual({ reason: '客户数量调整' })
+    expect(writes('/cancel')[0]![2].headers).toMatchObject({ 'If-Match': current.controlTag, 'X-Intent-If-Match': target.eTag })
+    expect(page.text()).toContain('准备已撤销')
+    expect(stored()).toHaveLength(0)
+  })
+  it('准确单位、收货文件与日历随备注保存，整单作废走销售原命令', async () => {
+    const page = await preview()
+    await page.get('[data-confirm-plan]').setValue(true)
+    await click(page, 'create-order')
+    await click(page, 'open-sales')
+    const unit = created.order.source.lines[0]!.unit
+    const ref = { owner: 'Main.Erp.UomProfile.v1', id: crypto.randomUUID(), version: '4', digest: 'a'.repeat(64) }
+    api.units.mockResolvedValue({ data: [{ tenantId: head.recoveryScope!.tenantId, reference: ref, isCurrent: true,
+      profile: { code: unit.unitKey, name: '销售单位', dimensionKey: unit.dimension, mode: 'BASE', enabled: true,
+        numerator: '1', denominator: '1', quantityScale: unit.quantityScale } }] })
+    await click(page, 'find-unit')
+    await page.get('[data-schedule-unit]').setValue(ref.id)
+    for (const field of ['ship', 'calendar']) {
+      await page.get('[data-' + field + '-id]').setValue(crypto.randomUUID())
+      await page.get('[data-' + field + '-version]').setValue('2')
+      await page.get('[data-' + field + '-digest]').setValue('c'.repeat(64))
+    }
+    await click(page, 'set-ship')
+    await page.get('[data-schedule-qty]').setValue('1')
+    await page.get('[data-schedule-day]').setValue('2027-05-18')
+    await click(page, 'add-schedule')
+    await page.get('textarea').setValue('周一收货')
+    api.send.mockImplementation(async c => {
+      if (c.operation === 'ORD_DRAFT_CANCEL') archived = true
+      return { ...(archived ? sample.cancel : sample.save), targetVersion: c.targetVersion,
+        locator: { commandKey: c.commandKey, operation: c.operation } }
+    })
+    await page.findAll('button').find(b => b.text() === '保存编辑稿')!.trigger('click')
+    await flushPromises()
+    const body = JSON.parse(api.send.mock.calls[0]![0].body)
+    expect(body.lines).toEqual(draft.draft.lines)
+    expect(body).toMatchObject({ notes: '周一收货', shipTo: { evidenceVersion: '2' },
+      schedules: [{ scheduleId: null, orderLineId: created.order.source.lines[0]!.orderLineId,
+        requiredDate: { date: '2027-05-18' }, quantity: { uom: { evidenceId: ref.id } } }] })
+    await page.get('[data-discard-reason]').setValue('误建整单')
+    await page.get('[data-discard-reason]').element.closest('form')!.dispatchEvent(new Event('submit', { cancelable: true }))
+    await flushPromises()
+    expect(api.send.mock.calls[1]![0].operation).toBe('ORD_DRAFT_CANCEL')
+    expect(page.text().match(/已作废，请用新意图重做/g)).toHaveLength(1)
+    expect(page.find('[data-open-sales]').exists()).toBe(false)
+  })
+  it('已选续证变化清计划，撤写留读后可刷新意图', async () => {
+    const page = await preview()
+    await page.get('[data-confirm-plan]').setValue(true)
+    await page.get('[data-order-renewal]').setValue(crypto.randomUUID())
+    expect(page.find('[data-create-order]').exists()).toBe(false)
+    api.denied.add('erp-quotation:order-source.prepare')
+    const second = open()
+    await second.get('[data-intent-id]').setValue(intent.orderIntentId.toUpperCase())
+    await click(second, 'refresh-intent')
+    expect(second.text()).toContain(intent.clientIntentRef)
+    expect(second.find('[data-preview-order]').exists()).toBe(false)
+  })
+  it('锁中换版或另一窗口已完成，不能拿旧页面再次写入', async () => {
+    const page = await preview()
+    await page.get('[data-confirm-plan]').setValue(true)
+    intent = created.intent
+    await click(page, 'create-order')
+    expect(writes('/order-source-requests')).toHaveLength(0)
+    const next = { ...head, eTag: head.eTag + 'changed', versionNo: 2 }
+    await page.setProps({ head: next })
+    expect(page.find('[data-confirm-plan]').exists()).toBe(false)
+    expect(page.text()).not.toContain(created.order.number)
+  })
+  it('写后断线时保留原号和双标签，另一业务引用仍可准备', async () => {
+    const page = await preview()
+    const normal = respond
+    respond = async () => { throw failure(404, 'RESOURCE_NOT_FOUND') }
+    await page.get('[data-confirm-plan]').setValue(true)
+    await click(page, 'create-order')
+    const saved = JSON.parse(localStorage.getItem(stored()[0]!)!)
+    expect(saved).toMatchObject({ action: 'ORDER_SOURCE_REQUEST', status: 'UNKNOWN', sent: true,
+      controlTag: current.controlTag, intentTag: prepared.intent.eTag,
+      body: { orderIntentId: prepared.intent.orderIntentId, planId: plan.preview.planId } })
+    await click(page, 'recover-order')
+    expect(stored()).toHaveLength(1)
+    await page.findAll('button').find(b => b.text() === '另办一单')!.trigger('click')
+    await page.get('[data-client-ref]').setValue('另一笔业务')
+    respond = normal
+    await click(page, 'prepare-order')
+    expect(writes('/order-intents')).toHaveLength(2)
+    expect(JSON.stringify(localStorage)).toContain(saved.key)
+  })
+  it('另一页在等锁期间已完成，持锁复读不发新号', async () => {
+    let release!: () => void
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: {
+      request: (address: string, work: () => Promise<void>) => new Promise<void>((resolve, reject) => {
+        release = () => {
+          localStorage.setItem(address + 'revision', crypto.randomUUID())
+          void work().then(resolve, reject)
+        }
+      }),
+    } })
+    const page = await prepare()
+    release()
+    await flushPromises()
+    expect(writes('/order-intents')).toHaveLength(0)
+    expect(page.text()).toContain('重新预览')
+  })
+  it('已证回滚按原号原文重试，第二次拒绝仍保留原号', async () => {
+    respond = async (_, key) => {
+      const error = failure(503, 'TECHNICAL_RETRY')
+      Object.assign(error.response.data, { commandKey: key, noEffectProven: true })
+      throw error
+    }
+    const page = await prepare()
+    respond = async () => { throw failure(409, 'LOCK_BUSY') }
+    await page.findAll('button').find(b => b.text() === '按原号原文重试')!.trigger('click')
+    await flushPromises()
+    const calls = writes('/order-intents')
+    expect(calls).toHaveLength(2)
+    expect(calls[1]).toEqual(calls[0])
+    expect(stored()).toHaveLength(1)
+    expect(page.find('[data-recover-order]').exists()).toBe(true)
+  })
+  it('200 个同品原行均可编辑，最多发送 200 个独立原行', async () => {
+    const page = open()
+    const many = structuredClone(head)
+    many.eTag += '200'
+    many.body.lines = Array.from({ length: 200 }, (_, index) => ({ ...head.body.lines[0]!,
+      lineId: crypto.randomUUID(), displaySequence: index + 1 }))
+    await page.setProps({ head: many })
+    expect(page.findAll('[data-order-quantity]')).toHaveLength(200)
+    await page.get('[data-client-ref]').setValue('二百行')
+    respond = async () => new Promise(() => {})
+    await click(page, 'prepare-order')
+    const lines = writes('/order-intents')[0]![1].lines as { lineId: string }[]
+    expect(new Set(lines.map(l => l.lineId)).size).toBe(200)
+  })
+  it('已证回滚后清稿或改正文，原发送资格失效，原号仍可查', async () => {
+    respond = async (_, key) => {
+      const error = failure(503, 'TECHNICAL_RETRY')
+      Object.assign(error.response.data, { commandKey: key, noEffectProven: true })
+      throw error
+    }
+    const page = await prepare()
+    expect(page.text()).toContain('按原号原文重试')
+    await page.get('[data-client-ref]').setValue('换一份申请')
+    expect(page.text()).not.toContain('按原号原文重试')
+    await page.findAll('button').find(b => b.text() === '另办一单')!.trigger('click')
+    expect(page.text()).not.toContain('按原号原文重试')
+    expect(page.find('[data-recover-order]').exists()).toBe(true)
+    expect(stored()).toHaveLength(1)
+  })
+  it('销售读取失败不放入编辑区，恢复权限后可重读原单', async () => {
+    const page = await preview()
+    await page.get('[data-confirm-plan]').setValue(true)
+    await click(page, 'create-order')
+    api.read.mockRejectedValueOnce(failure(404, 'RESOURCE_NOT_FOUND'))
+    await click(page, 'open-sales')
+    expect(page.find('textarea').exists()).toBe(false)
+    await click(page, 'reload-sales')
+    expect(page.find('[data-quote-schedules]').exists()).toBe(true)
+    expect(writes('/order-source-requests')).toHaveLength(1)
+  })
+})

@@ -36,14 +36,6 @@ public sealed partial class SalesOrderDraftOwnerV1
         await EngineeringQuoteStoreV1.RequireCommitted(db, ct);
         var vault = new QuoteIssueStoreV1(db, origin.Environment, "REAL", quoteProtection);
         var store = new QuoteAllocationStoreV1(db, origin.Environment, "REAL", quoteProtection);
-        if (!consume)
-        {
-            // 库存出库和工单仍有按单号写入的软引用；保护负事实直到提交。
-            await db.Database.ExecuteSqlRawAsync("""
-                LOCK TABLE public."T_WorkOrder",public."T_OutboundOrder",cp6_fin_credit_v1.booking_events
-                IN SHARE MODE
-                """, ct);
-        }
         await new FormalQuoteStoreV1(db, origin.Environment, "REAL", quoteProtection).Hold("root", origin.Quote, ct);
         var sale = await LoadQuote(id, null, ct, vault) ?? throw Unavailable();
         var s = sale.Source.Subject;
@@ -51,12 +43,31 @@ public sealed partial class SalesOrderDraftOwnerV1
         var allocation = await store.ProtectSale(sale, consume, ct);
         await HoldQuoteSlot(s.IntentId, false, ct);
         await access.LockQuoteOrder(db, id, number, ct);
+        if (!consume) await HoldEffectFence(id, ct);
         var (_, head, _, _) = await RequireVisible(access, id, ct);
         var draft = await Editable(head, id, expected, ct);
         if (head.SourceKind != QuoteKind || head.EffectiveVersion != null || head.EditingVersion != head.HeadVersion ||
             !await HoldsSlot(s.IntentId, ct) || await Slot(s.IntentId, ct) != SlotState.Occupied ||
             !FrozenQuoteFields(QuoteContent(sale.Source), draft.Content)) throw Unproven();
         return new(sale, vault, allocation, head, draft);
+    }
+
+    private async Task HoldEffectFence(Guid id, CancellationToken ct)
+    {
+        // 与三类写者共享同一销售草稿头。等待结束后由下一条 READ COMMITTED 语句复读实际效果。
+        if (!await db.Database.SqlQuery<bool>($"""
+            SELECT NOT discarded AS "Value" FROM cp6_sales_order_draft_v1.roots
+            WHERE tenant_id={Tenant} AND order_id={id} AND source_kind='QTN' FOR UPDATE
+            """).SingleOrDefaultAsync(ct)) throw Unproven();
+        // 缺迁移、禁用或少装任一触发器时拒绝释放，不能把未保护的空集当成无后续效果。
+        if (!await db.Database.SqlQueryRaw<bool>("""
+            SELECT count(*)=3 AS "Value" FROM pg_catalog.pg_trigger t
+            JOIN (VALUES ('public."T_WorkOrder"'::regclass,21), ('public."T_OutboundOrder"'::regclass,21),
+                         ('cp6_fin_credit_v1.booking_events'::regclass,5)) AS e(rel,kind)
+              ON t.tgrelid=e.rel AND t.tgtype=e.kind
+            WHERE t.tgname='guard_quote_effect' AND t.tgenabled IN ('O','A') AND t.tgqual IS NULL
+              AND t.tgattr=''::int2vector AND t.tgfoid=to_regprocedure('cp6_sales_order_draft_v1.guard_quote_effect()')
+            """).SingleAsync(ct)) throw Unproven();
     }
 
     // 只认连续的首版和已落账的保存。任何其他决定、未知结果、曾用版或引用都不能据此返量。

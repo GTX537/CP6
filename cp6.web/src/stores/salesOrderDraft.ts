@@ -20,10 +20,12 @@ export function nextSalesDraftRevision(etag: unknown, orderId: unknown): string 
   const binary = atob(match[2].replaceAll('-', '+').replaceAll('_', '/') + '=')
   const bytes = Uint8Array.from(binary, char => char.charCodeAt(0))
   const head = new DataView(bytes.buffer).getBigInt64(0)
-  if (head > 0n) return String(head + 1n)
+  if (head > 0n && btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '') === match[2]) return String(head + 1n)
 }
 
-interface Pending extends SalesDraftCommand {
+export interface Pending extends SalesDraftCommand {
+  sent: true
+  status: 'UNKNOWN'
   stamp: string
   retryConfirmed: boolean
 }
@@ -47,7 +49,7 @@ function validCommand(value: unknown): value is SalesDraftCommand {
 
 export function matchesSalesDraftReceipt(command: unknown, result: unknown): result is SalesDraftReceipt {
   if (!validCommand(command) ||
-    !['locator', 'receiptId', 'targetId', 'targetVersion', 'outcome', 'scope', 'canOpen'].every(field => present(result, field)))
+    !['locator', 'receiptId', 'targetId', 'targetVersion', 'outcome', 'scope', 'canOpen', 'completedAt', 'replayed', 'noEffectProven'].every(field => present(result, field)))
     return false
   const receipt = result as SalesDraftReceipt
   if (!['operation', 'commandKey'].every(field => present(receipt.locator, field)) ||
@@ -55,77 +57,115 @@ export function matchesSalesDraftReceipt(command: unknown, result: unknown): res
     return false
   return receipt.locator.operation === command.operation && isSalesDraftId(receipt.locator.commandKey) &&
     receipt.locator.commandKey === command.commandKey &&
+    typeof receipt.completedAt === 'string' && Number.isFinite(Date.parse(receipt.completedAt)) &&
+    typeof receipt.replayed === 'boolean' && receipt.noEffectProven === false && receipt.finalityEvidence == null &&
+    (!command.quoted || receipt.canOpen === (command.operation !== 'ORD_DRAFT_CANCEL')) &&
     receipt.targetVersion === command.targetVersion && receipt.outcome === 'COMMITTED' && receipt.scope === 'ENTITY_APPLY' &&
     (command.targetId === null || receipt.targetId.toLowerCase() === command.targetId.toLowerCase())
 }
 
-function restored(stamp: string): Pending | undefined {
-  const raw = sessionStorage.getItem(storageKey)
-  if (!raw) return
-  try {
-    const candidate = JSON.parse(raw) as Pending
-    if (validCommand(candidate) && present(candidate, 'stamp') && candidate.stamp === stamp &&
-      Object.hasOwn(candidate, 'retryConfirmed') && typeof candidate.retryConfirmed === 'boolean') return candidate
-  } catch { /* 损坏的记录无法用于恢复。 */ }
-  if (sessionStorage.getItem(storageKey) === raw) sessionStorage.removeItem(storageKey)
+const prefix = (stamp: string) => 'cp6.sales.original.v2/' + encodeURIComponent(stamp) + '/'
+const address = (c: Pending) => prefix(c.stamp) + (c.targetId?.toLowerCase() ?? 'new') + '/' + c.operation
+export const salesLock = (stamp: string, id: string | null) => prefix(stamp) + (id?.toLowerCase() ?? 'new')
+function readAll(stamp: string) {
+  const items: Pending[] = []
+  // 旧页签未决原件只迁入本人的恢复区。迁移后不沿用旧页签的发送资格。
+  const legacy = sessionStorage.getItem(storageKey)
+  if (legacy) {
+    const previous = JSON.parse(legacy)
+    if (previous.stamp === stamp && validCommand(previous)) {
+      const migrated: Pending = { ...previous, stamp, sent: true, status: 'UNKNOWN', retryConfirmed: false }
+      const slot = address(migrated)
+      if (!localStorage.getItem(slot)) localStorage.setItem(slot, JSON.stringify(migrated))
+      if (localStorage.getItem(slot) === JSON.stringify(migrated)) sessionStorage.removeItem(storageKey)
+    }
+  }
+  for (let i = 0; i < localStorage.length; i++) {
+    const slot = localStorage.key(i)
+    if (!slot?.startsWith(prefix(stamp))) continue
+    const item: Pending = JSON.parse(localStorage.getItem(slot)!)
+    if (!validCommand(item) || item.stamp !== stamp || item.status !== 'UNKNOWN' || item.sent !== true ||
+        typeof item.retryConfirmed !== 'boolean' || address(item) !== slot) throw Error('STORAGE_UNAVAILABLE')
+    items.push(item)
+  }
+  return items
 }
 
 export const useSalesOrderDraftStore = defineStore('sales-order-draft', () => {
-  const stamp = ref(identityStamp())
+  const stamp = ref('')
   const generation = ref(0)
+  const retryKey = ref('')
   const view = shallowRef<SalesDraftView>()
   const draft = shallowRef<SalesDraftBody>()
   const preview = shallowRef<SalesDraftPreview>()
-  const pending = shallowRef(restored(stamp.value))
+  const pending = shallowRef<Pending>()
+  const records = shallowRef<Pending[]>([])
+  const storageFailed = ref(false)
 
-  function clearPending(expected: Pending) {
-    if (pending.value !== expected || stamp.value !== expected.stamp) return false
-    if (sessionStorage.getItem(storageKey) !== JSON.stringify(expected)) return false
-    sessionStorage.removeItem(storageKey)
-    pending.value = undefined
+  function reload(target = view.value?.orderId) {
+    try {
+      records.value = readAll(stamp.value)
+      pending.value = records.value.find(r => r.targetId?.toLowerCase() === target?.toLowerCase())
+      storageFailed.value = false
+    } catch {
+      storageFailed.value = true
+    }
+  }
+  function stored(c: Pending) {
+    return c.stamp === stamp.value && localStorage.getItem(address(c)) === JSON.stringify(c)
+  }
+  function clearPending(c: Pending) {
+    if (!stored(c)) return false
+    localStorage.removeItem(address(c))
+    reload()
     return true
   }
-
   function invalidateEditing() {
     generation.value++
-    if (pending.value?.retryConfirmed) clearPending(pending.value)
+    retryKey.value = ''
     preview.value = undefined
   }
-
   function replace(next?: SalesDraftView) {
     invalidateEditing()
     view.value = next
     draft.value = next?.draft ?? next?.effective ?? undefined
+    reload()
   }
-
   function revise(next: SalesDraftBody) {
     invalidateEditing()
     draft.value = next
   }
-
   function syncIdentity() {
-    const next = identityStamp()
-    if (stamp.value === next) return
+    let next = ''
+    try { next = identityStamp() } catch { storageFailed.value = true }
+    if (stamp.value === next && next) return
     stamp.value = next
-    pending.value = restored(next)
+    records.value = []
+    pending.value = undefined
     replace()
+    if (!next) storageFailed.value = true
   }
-
+  syncIdentity()
+  function persist(item: Pending) {
+    localStorage.setItem(address(item), JSON.stringify(item))
+    if (!stored(item)) throw Error('STORAGE_UNAVAILABLE')
+    records.value = [...records.value.filter(c => address(c) !== address(item)), item]
+    pending.value = item
+    return item
+  }
   function stage(command: SalesDraftCommand): Pending {
-    const next = { ...command, stamp: stamp.value, retryConfirmed: false }
-    if (!validCommand(next)) throw new Error('ORDER_DRAFT_INVALID')
-    sessionStorage.setItem(storageKey, JSON.stringify(next))
-    pending.value = next
-    return next
+    const next: Pending = { ...command, stamp: stamp.value, sent: true, status: 'UNKNOWN', retryConfirmed: false }
+    if (!stamp.value || !validCommand(next)) throw Error('ORDER_DRAFT_INVALID')
+    reload(command.targetId ?? undefined)
+    if (storageFailed.value || pending.value) throw Error('STORAGE_UNAVAILABLE')
+    return persist(next)
   }
-
-  function setRetry(expected: Pending, confirmed: boolean) {
-    if (pending.value !== expected || sessionStorage.getItem(storageKey) !== JSON.stringify(expected)) return
-    const next = { ...expected, retryConfirmed: confirmed }
-    sessionStorage.setItem(storageKey, JSON.stringify(next))
-    pending.value = next
-    return next
+  function setRetry(c: Pending, confirmed: boolean) {
+    if (!stored(c) || !confirmed && retryKey.value !== c.commandKey) return
+    const saved = persist({ ...c, retryConfirmed: confirmed })
+    retryKey.value = confirmed ? c.commandKey : ''
+    return saved
   }
-
-  return { stamp, generation, view, draft, preview, pending, replace, revise, invalidateEditing, syncIdentity, stage, setRetry, clearPending }
+  return { stamp, generation, view, draft, preview, pending, records, storageFailed, retryKey, reload, stored,
+    replace, revise, invalidateEditing, syncIdentity, stage, setRetry, clearPending }
 })

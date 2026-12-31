@@ -379,6 +379,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var reader = "i11_reader_" + suffix;
         var grants = QuoteGroupGrants(group, member) + $"""
             REVOKE INSERT ON cp6_quote_v1.allocation_releases FROM {group};
+            REVOKE UPDATE,INSERT ON public."T_WorkOrder", public."T_OutboundOrder", cp6_fin_credit_v1.booking_events FROM {group};
             CREATE ROLE {reader};
             GRANT USAGE ON SCHEMA cp6_quote_v1 TO {reader};
             GRANT SELECT,INSERT ON cp6_quote_v1.allocations,cp6_quote_v1.allocation_sets TO {reader};
@@ -386,6 +387,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await h.Db.Database.ExecuteSqlRawAsync(grants);
         await h.Db.GetService<IMigrator>().MigrateAsync();
         Assert.Equal(before, await Originals());
+        Assert.True(await h.Db.Database.SqlQuery<bool>($"""
+            SELECT NOT has_table_privilege({member},'cp6_fin_credit_v1.booking_events','UPDATE')
+              AND NOT has_table_privilege({member},'public."T_WorkOrder"','UPDATE')
+              AND NOT has_table_privilege({member},'public."T_OutboundOrder"','UPDATE')
+              AND NOT has_function_privilege({member},'cp6_sales_order_draft_v1.guard_quote_effect()','EXECUTE') AS "Value"
+            """).SingleAsync());
         Assert.True(await h.Db.Database.SqlQuery<bool>($"""
             SELECT count(*)=2 AND bool_and(has_table_privilege({member}, c.oid,'INSERT')
               AND NOT has_table_privilege({reader},c.oid,'INSERT')

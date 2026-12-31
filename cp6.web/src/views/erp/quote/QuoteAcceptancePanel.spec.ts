@@ -8,6 +8,7 @@ import { quoteOwner } from './quoteDocument'
 import { read as formalReceipt } from './formalQuoteSamples'
 
 const api = vi.hoisted(() => ({ stamp: '报价甲', get: vi.fn(), post: vi.fn() }))
+vi.mock('@/stores/permission', () => ({ usePermissionStore: () => ({ has: () => true }) }))
 vi.mock('@/api/http', () => ({ default: api }))
 vi.mock('@/auth/identity', () => ({ AUTH_EVENT: 'cp6-auth-changed', identityStamp: () => api.stamp }))
 
@@ -1175,4 +1176,18 @@ describe('整版接受', () => {
     expect(panel.text()).not.toContain(sample.decisionId)
     panel.unmount()
   })
+})
+
+it('正式报价建单默认关闭，启用后只给有读取权限的正式版显示入口', async () => {
+  const before = mountOffer()
+  await flushPromises()
+  expect(before.find('[data-order-workflow]').exists()).toBe(false)
+  before.unmount()
+  vi.stubEnv('VITE_CP6_QTN_ORDERS', 'true')
+  try {
+    const page = mountOffer()
+    await flushPromises()
+    expect(page.find('[data-order-workflow]').exists()).toBe(true)
+    page.unmount()
+  } finally { vi.unstubAllEnvs() }
 })

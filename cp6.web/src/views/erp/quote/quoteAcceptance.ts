@@ -58,7 +58,7 @@ function reference(r: Reference, action = 'ACCEPT') {
   return has(r, 'id', 'owner', 'version', 'digest', 'purpose') && !!id(r.id) && r.owner === 'CustomerEvidenceOwner' &&
     r.purpose === action && text(r.version) && hash(r.digest)
 }
-function validEvidence(e: Evidence, root: string, version: number) {
+export function validEvidence(e: Evidence, root: string, version: number) {
   if (!has(e, 'reference', 'basis', 'customerActor', 'action', 'coverage', 'amended', 'occurredAt', 'receivedAt') ||
       !reference(e.reference, e.action) || !id(e.customerActor) || !['ACCEPT', 'REJECT', 'REVOKE_ACCEPTANCE'].includes(e.action) ||
       e.coverage !== 'WHOLE_VERSION' ||

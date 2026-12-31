@@ -1,5 +1,6 @@
 import http from '../http'
 import type { AxiosRequestConfig } from 'axios'
+import type { QuoteSalesLine } from '@/views/erp/quote/quoteOrderChecks'
 
 export interface SalesDraftEvidence {
   owner: string
@@ -21,17 +22,33 @@ export interface SalesDraftLine {
   lineKind: 'GOODS' | 'SERVICE'
   item: SalesDraftEvidence | null
   quantity: SalesDraftQuantity | null
-  priceTerms: { unitPrice: string } | null
+  priceTerms: {
+    priceUom: SalesDraftEvidence; priceBasisQty: string; unitPrice: string; currency: SalesDraftEvidence
+    discounts: { policy: SalesDraftEvidence; kind: string; value: string | null; sequence: number; currency: string | null }[]
+    taxTreatment: SalesDraftEvidence | null; roundingPolicy: SalesDraftEvidence | null; zeroPriceReason: string | null
+  } | null
   sourceLine: SalesDraftEvidence | null
 }
 
+export interface SalesDraftDate {
+  kind: string; date: string | null; instantUtc: string | null; node: string; timeZone: string; calendar: SalesDraftEvidence
+}
+export interface SalesDraftCondition {
+  conditionId: string; ownerContract: string; policy: SalesDraftEvidence | null; requiredness: string
+  evidenceState: string; evidence: SalesDraftEvidence | null; requiredBefore: string; blockedActions: string[]
+}
 export interface SalesDraftSchedule {
-  scheduleId: string
+  scheduleId: string | null
   orderLineId: string
   quantity: SalesDraftQuantity
-  requiredDate: { kind: string; date: string | null; instantUtc: string | null } | null
-  promisedDate: object | null
-  supplyTarget: object | null
+  requiredDate: SalesDraftDate | null
+  promisedDate: SalesDraftDate | null
+  supplyTarget: {
+    transactionQuantity: SalesDraftQuantity; standardQuantity: SalesDraftQuantity; conversion: SalesDraftEvidence | null
+    site: string; requiredDate: SalesDraftDate; supplyMode: string; purposeEvidence: SalesDraftEvidence[]
+    technical: { item: SalesDraftEvidence; revision: SalesDraftEvidence | null; baseline: SalesDraftEvidence | null
+      configuration: SalesDraftEvidence | null; applicability: SalesDraftCondition[] }
+  } | null
 }
 
 export interface SalesDraftBody {
@@ -62,7 +79,9 @@ export interface SalesDraftView {
   effective: SalesDraftBody | null
   salesOrganization: string
   sourceKind: string
-  missingConditions: { conditionId: string; blockedActions: string[] }[]
+  missingConditions: SalesDraftCondition[]
+  asOf: string
+  quoteLines?: QuoteSalesLine[]
 }
 
 export interface SalesDraftPreview {
@@ -84,6 +103,7 @@ export interface SalesDraftCommand {
   targetVersion: string
   etag: string | null
   body: string
+  quoted?: boolean
 }
 
 export interface SalesDraftReceipt {
@@ -94,11 +114,22 @@ export interface SalesDraftReceipt {
   targetId: string
   targetVersion: string
   canOpen: boolean
+  completedAt: string
+  replayed: boolean
+  noEffectProven: boolean
+  finalityEvidence: SalesDraftEvidence | null
 }
 
 const base = '/main/v1/sales-orders'
 const draft = (order: string) => `${base}/${encodeURIComponent(order)}`
-const localErrors: AxiosRequestConfig & { handleErrorLocally: boolean } = { handleErrorLocally: true }
+const localErrors: AxiosRequestConfig & { handleErrorLocally: boolean } = {
+  handleErrorLocally: true,
+  transformResponse(raw: string, headers) {
+    if (!String(headers?.['cache-control'] ?? '').split(',').some(x => x.trim().toLowerCase() === 'no-store'))
+      throw Error('销售草稿响应缺少禁止缓存指令')
+    return JSON.parse(raw)
+  },
+}
 
 export const salesOrderDraft = {
   read(order: string) {

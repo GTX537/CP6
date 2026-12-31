@@ -147,6 +147,8 @@
         · {{ t(effects[fixResult.commercialEffect]) }}</p>
     </fieldset>
     <p v-if="message" role="status">{{ t(message) }}</p>
+    <QuoteOrderPanel v-if="ordersEnabled && head.versionNo > 0 && head.evidenceMode === 'REAL'"
+      :key="head.eTag" :head="head" />
   </section>
 </template>
 
@@ -157,6 +159,7 @@ import { AUTH_EVENT } from '@/auth/identity'
 import http from '@/api/http'
 import { historyFor, id, same, validReceipt } from './formalQuoteChecks'
 import QuoteMappingRenewal from './QuoteMappingRenewal.vue'
+import QuoteOrderPanel from './QuoteOrderPanel.vue'
 import type { QuoteReceipt, QuoteReply } from './formalQuoteContract'
 import { quoteOwner, useQuoteIdentity, validPublic, type PublicDocument } from './quoteDocument'
 import { noStore, transformResponse } from './quoteDownload'
@@ -169,6 +172,7 @@ import {
 } from './quoteAcceptance'
 
 const props = defineProps<{ head: QuoteReceipt }>()
+const ordersEnabled = import.meta.env.VITE_CP6_QTN_ORDERS === 'true'
 const emit = defineEmits<{ negotiated: [] }>()
 const { t } = useI18n()
 const { identityStamp, blocked } = useQuoteIdentity()
