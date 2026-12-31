@@ -78,6 +78,8 @@ internal sealed partial class BpUseParticipant
             }
         }
         if (references == null) await HoldPartner();
+        if (validation.Preview != null)
+            validation.SalesDependencies = mapping == null ? references! : [.. references!, .. mapping.References];
         if (mapping != null) references = [.. references!, .. (mapping.AcceptedReferences ?? mapping.References)];
         if (receipt.Mapping != mapping?.Proof.Current || !receipt.DependencyRefs.SequenceEqual(references!))
             throw PartnerChanged();

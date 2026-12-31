@@ -171,6 +171,7 @@ public sealed partial class FormalQuoteOwnerV1
         // 每次外层尝试独有。保存点回退后，终检仍须看到旧证明失效，直至同根重取成功。
         internal CommercialIntakeService.QuoteSource? Intake { get; set; }
         internal BusinessPartnerWorkspaceV1.QuoteMapping? Mapping { get; set; }
+        internal BpUseSourceRef[]? SalesDependencies { get; set; }
         internal OrderPreviewTerms? Preview { get; set; }
         internal DateTimeOffset? SalesUntil { get; private set; }
         internal QuoteEvidenceObservationV1? CustomerObservation { get; set; }

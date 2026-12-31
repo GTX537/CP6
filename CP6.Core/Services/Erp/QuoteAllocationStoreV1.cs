@@ -56,6 +56,9 @@ internal sealed partial class QuoteAllocationStoreV1(CP6Context db, Guid environ
 
     // 缺号和他人计划同样只扫本人的受保护原件。逐条开封，不按行往返，不提前取得报价根。
     internal async Task<bool> OwnsPreview(Guid actor, Guid root, long version, Guid intent, Guid id, CancellationToken ct)
+        => await FindPreview(actor, root, version, intent, id, ct) != null;
+
+    internal async Task<QuoteOrderPreviewV1?> FindPreview(Guid actor, Guid root, long version, Guid intent, Guid id, CancellationToken ct)
     {
         await EngineeringQuoteStoreV1.RequireCommitted(db, ct);
         var rows = db.Database.SqlQuery<PlanOriginal>($"""
@@ -71,7 +74,7 @@ internal sealed partial class QuoteAllocationStoreV1(CP6Context db, Guid environ
             match = row.Operation;
             break;
         }
-        if (match == null) return false;
+        if (match == null) return null;
         var original = await Original(root, match.Value, false, ct);
         return original.Preview is { Sales.Subject: { } subject } plan && plan.PlanId == id &&
             original.Actor == actor && subject.Actor == actor && subject.Tenant == Tenant &&
@@ -81,7 +84,7 @@ internal sealed partial class QuoteAllocationStoreV1(CP6Context db, Guid environ
                 SELECT EXISTS(SELECT FROM cp6_quote_v1.order_previews
                   WHERE tenant_id={Tenant} AND quote_id={root} AND intent_id={intent}
                     AND plan_id={id} AND plan_digest={Digest(plan)}) AS "Value"
-                """).SingleAsync(ct);
+                """).SingleAsync(ct) ? plan : null;
     }
 
     internal Task<QuoteOrderBookV1> Prepare(Guid actor, QuoteOrderIntentV1 intent, CancellationToken ct) =>
@@ -93,6 +96,33 @@ internal sealed partial class QuoteAllocationStoreV1(CP6Context db, Guid environ
 
     internal Task<QuoteOrderBookV1> AppendAllocation(Guid actor, Guid root, QuoteOrderClaimV1 claim, CancellationToken ct) =>
         Append(actor, root, null, null, claim, ct);
+
+    // 账本必须在第一笔暂写前重放。只有同次 I10 返回的完整原件可以通过下方的采用检查。
+    internal async Task<(QuoteOrderBookV1 Book, SalesOrderDraftOwnerV1.QuoteDraftReceipt Sale, BpUseReceipt Use)>
+        AdoptSale(FormalQuoteOwnerV1.SalesAdmission gate, SalesOrderDraftOwnerV1 sales, BpUseParticipant partner,
+            CancellationToken ct)
+    {
+        if (!ReferenceEquals(gate.Store, this) || !gate.Matches(db, gate.Transaction) || !gate.Adopting ||
+            gate.Prior == null || gate.Proof?.SameBasis(gate.Prior.Sales) != true) throw Broken();
+        var subject = gate.Subject;
+        var root = subject.QuoteId;
+        var ledger = await Load(root, ct);
+        if (!ledger.Plans.TryGetValue(gate.Prior.PlanId, out var plan) || Digest(plan) != Digest(gate.Prior) ||
+            Digest(ledger.Intents[subject.IntentId]) != Digest(gate.Intent)) throw Broken();
+        await RequireCurrent(ValidatePlan(ledger, plan), gate.Expected, ct);
+        var sale = await sales.EnlistQuote(db, gate.Transaction, gate, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), ct);
+        var use = await partner.RecordQuoteSale(gate, sale, ct);
+        var entry = new Entry(Tenant, environment, root, ledger.Sequence + 1, ledger.Previous, subject.Actor,
+            Guid.NewGuid(), null, null, sale.Claim, null);
+        var book = await Persist(ledger, entry, ct, sale);
+        gate.Access.AtCommit(async last =>
+        {
+            if (Digest(await Original(root, entry.Id, true, last)) != ledger.Previous) throw Broken();
+            await VerifyRows(root, ledger.Rows, last);
+            await RequireCurrent(ledger.Versions[subject.VersionNo], gate.Expected, last);
+        });
+        return (book, sale, use);
+    }
 
     private QuoteIntentSubjectV1 Subject(QuoteIntentRevisionV1 prior) => new(Tenant, environment,
         prior.Intent.QuoteId, prior.Intent.IntentId, prior.Revision, Digest(prior.Intent));
@@ -133,6 +163,14 @@ internal sealed partial class QuoteAllocationStoreV1(CP6Context db, Guid environ
             tx.IsolationLevel is not (IsolationLevel.ReadCommitted or IsolationLevel.Serializable))
             throw Invalid("MAIN_OWNER_TRANSACTION_REQUIRED", 503);
         await formal.Hold("root", root, ct);
+        return await LoadHistory(root, ct);
+    }
+
+    internal async Task<QuoteOrderBookV1> ReadHistory(Guid root, CancellationToken ct) =>
+        (await LoadHistory(root, ct)).Book;
+
+    private async Task<Ledger> LoadHistory(Guid root, CancellationToken ct)
+    {
         // 仅比较 xmin 会漏掉子事务。保存点释放后也必须等外层提交。
         await EngineeringQuoteStoreV1.RequireCommitted(db, ct);
         var ledger = new Ledger(root);
@@ -184,10 +222,11 @@ internal sealed partial class QuoteAllocationStoreV1(CP6Context db, Guid environ
         return book;
     }
 
-    private async Task<QuoteOrderBookV1> Persist(Ledger ledger, Entry entry, CancellationToken ct)
+    private async Task<QuoteOrderBookV1> Persist(Ledger ledger, Entry entry, CancellationToken ct,
+        SalesOrderDraftOwnerV1.QuoteDraftReceipt? sale = null)
     {
         var root = entry.Root;
-        var rows = await Apply(ledger, entry, true, ct);
+        var rows = await Apply(ledger, entry, true, ct, sale);
         var bytes = vault.Seal($"allocation/{entry.Id:D}", entry);
         await new Journal(db).Store(Owner, Contract, entry.Id, entry.Actor, bytes, Digest(entry), [root, environment],
             new { entry.Sequence }, ct);
@@ -268,7 +307,8 @@ internal sealed partial class QuoteAllocationStoreV1(CP6Context db, Guid environ
             throw Invalid("QUOTE_STALE", 412);
     }
 
-    private async Task<Projection> Apply(Ledger ledger, Entry entry, bool writing, CancellationToken ct)
+    private async Task<Projection> Apply(Ledger ledger, Entry entry, bool writing, CancellationToken ct,
+        SalesOrderDraftOwnerV1.QuoteDraftReceipt? sale = null)
     {
         if (entry.Sequence != ledger.Sequence + 1 || entry.Previous != ledger.Previous || entry.Actor == Guid.Empty ||
             new object?[] { entry.Intent, entry.Preview, entry.Claim, entry.Release, entry.Cancellation }.Count(x => x != null) != 1)
@@ -337,7 +377,11 @@ internal sealed partial class QuoteAllocationStoreV1(CP6Context db, Guid environ
                 throw Invalid("QUOTE_STALE", 412);
             if (writing && ledger.Intents[plan.IntentId].State != "PREPARED") throw Invalid("QUOTE_STALE", 412);
             // Q23 的完整计划不得通过只验账本的旧参加者采用。Q24 须在实际建单事务重取全部共同门。
-            if (writing && plan.Sales != null) throw Invalid("QUOTE_ORDER_ADMISSION_REQUIRED", 409);
+            if (writing && plan.Sales != null && (sale == null || sale.Claim != claim ||
+                sale.Source.Subject != plan.Sales.Subject || sale.Source.Subject.Actor != entry.Actor ||
+                Digest(sale.Source.Preview) != Digest(plan) || Digest(sale.Source) != claim.SourceDigest ||
+                Digest(sale.Source.Intent) != plan.Expected.IntentDigest))
+                throw Invalid("QUOTE_ORDER_ADMISSION_REQUIRED", 409);
             var source = ValidatePlan(ledger, plan);
             if (writing) await RequireCurrent(source, plan.Expected, ct);
             var prior = ledger.Intents[plan.IntentId];

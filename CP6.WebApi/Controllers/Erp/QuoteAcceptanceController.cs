@@ -9,6 +9,11 @@ namespace CP6.WebApi.Controllers.Erp;
 [ApiController, Authorize, Route("api/main/v1/quotations"), AcceptanceNoStore]
 public sealed class QuoteAcceptanceController(FormalQuoteOwnerV1 owner) : ControllerBase
 {
+    [HttpPost("{id:guid}/versions/{versionNo:long}/order-source-requests")]
+    [RequirePermission(FormalQuoteOwnerV1.Resource, "order-source.prepare", HideDeniedResource = true, AllowQuoteRecovery = true)]
+    public Task<IActionResult> RequestOrderSource(Guid id, long versionNo, [FromBody] QuoteOrderSourceInputV1 input,
+        CancellationToken ct) => Reply(() => owner.RequestOrderSource(id, versionNo, input, Headers(), ct), preview: true);
+
     [HttpPost("{id:guid}/versions/{versionNo:long}/order-source-preview")]
     [RequirePermission(FormalQuoteOwnerV1.Resource, "order-source.preview", HideDeniedResource = true, AllowQuoteRecovery = true)]
     public Task<IActionResult> PreviewOrderSource(Guid id, long versionNo, [FromBody] QuoteOrderSourcePreviewInputV1 input,
@@ -111,6 +116,9 @@ public sealed class QuoteAcceptanceController(FormalQuoteOwnerV1 owner) : Contro
 
     internal static string PreviewReason(string code) => code switch
     {
+        "ORDER_PARTICIPANT_UNPROVEN" or "QUOTE_ORDER_ADMISSION_REQUIRED" =>
+            "销售方未能核实建单事务，请销售和报价负责人按原号核对来源、占用和回执。",
+        "QUOTE_ORDER_SOURCE_CONFLICT" => "该意图已用于其他来源，请原经办人核对原订单和回执。",
         "QUOTE_SALES_CREATION_UNPROVEN" => "尚不能预览。请销售订单负责人核实报价转单的建单资格证明。",
         "QUOTE_SALES_CREATION_DENIED" => "销售方已拒绝本次建单资格，请销售订单负责人核实该意图的建单条件。",
         "QUOTE_SALES_CREATION_CHANGED" or "QUOTE_SALES_CREATION_EXPIRED" => "建单资格已变化或过期，请销售负责人核实后重新预览。",

@@ -158,6 +158,12 @@ public sealed partial class OrderReadOwnerV1
         Guid? orderId = null, bool alreadyLocked = false)
     {
         if (!alreadyLocked) await LockOrderReadAsync(number, ct);
+        await RequireVisibleRowsAsync(access, number, includeDeleted, orderId, ct);
+    }
+
+    internal async Task RequireVisibleRowsAsync(Access access, string number, bool includeDeleted,
+        Guid? orderId, CancellationToken ct)
+    {
         // 只有订单头和全部所需明细均可见时，才允许读取完整订单。
         if (!await access.Headers.AnyAsync(o => o.WebOrderNo == number && (orderId == null || o.Id == orderId), ct))
             throw new OrderPriceCorrectionException("OBJECT_FORBIDDEN", 403);

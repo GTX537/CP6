@@ -53,7 +53,29 @@ public sealed partial class SalesOrderDraftOwnerV1
         }, ct);
     }
 
-    private async Task<QuoteDraftReceipt?> LoadQuote(Guid order, Admission? checking, CancellationToken ct)
+    // 查回只披露不可变首版。现在的销售范围和全部行仍走普通订单读门，不为历史另取编辑锁。
+    internal async Task<QuoteDraftReceipt> ReadQuoteHistory(CP6Context context, NpgsqlTransaction tx,
+        QuoteIssueStoreV1 vault, QuoteSalesSubjectV1 subject, Guid order, CancellationToken ct)
+    {
+        if (!ReferenceEquals(db, context) || !read.Owns(context) || !write.Owns(context)) throw Missing();
+        OrderSourceFacts.RequireTransaction(db, tx);
+        await EngineeringQuoteStoreV1.RequireCommitted(db, ct);
+        return await read.ParticipateOrderReadAsync(async (access, last) =>
+        {
+            OrderReadOwnerV1.RequireFullFields(access);
+            if (access.SubjectId != subject.Actor || subject.Tenant != Tenant) throw Missing();
+            var number = await access.Headers.Where(x => x.Id == order && x.OrderDepartment == subject.SalesOrganization)
+                .Select(x => x.WebOrderNo).SingleOrDefaultAsync(last) ?? throw Missing();
+            await read.RequireVisibleRowsAsync(access, number, false, order, last);
+            var receipt = await LoadQuote(order, null, last, vault) ?? throw Unavailable();
+            if (receipt.Source.Subject != subject || receipt.Number != number ||
+                await Slot(subject.IntentId, last) != SlotState.Occupied) throw Unavailable();
+            return receipt;
+        }, ct);
+    }
+
+    private async Task<QuoteDraftReceipt?> LoadQuote(Guid order, Admission? checking, CancellationToken ct,
+        QuoteIssueStoreV1? history = null)
     {
         var row = await db.Database.SqlQuery<StoredQuote>($"""
             SELECT environment_id AS "Environment", order_id AS "Order", quote_id AS "Root", intent_id AS "Intent",
@@ -63,7 +85,7 @@ public sealed partial class SalesOrderDraftOwnerV1
             WHERE tenant_id={Tenant} AND order_id={order}
             """).SingleOrDefaultAsync(ct);
         if (row == null) return null;
-        var vault = checking?.Vault ?? new QuoteIssueStoreV1(db, row.Environment, "REAL", quoteProtection ?? throw Unavailable());
+        var vault = checking?.Vault ?? history ?? new QuoteIssueStoreV1(db, row.Environment, "REAL", quoteProtection ?? throw Unavailable());
         var r = vault.Open<QuoteDraftReceipt>($"sales-order/{order:D}", row.Bytes);
         var s = r.Source.Subject;
         var operation = checking == null ? await journal.ReadCommitted(Owner, row.Command, ct) : await journal.Read(Owner, row.Command, ct);
@@ -74,7 +96,7 @@ public sealed partial class SalesOrderDraftOwnerV1
             r.OrderId != order || r.CommandId != row.Command || r.CommandId != QuoteCommand(row.Intent) ||
             r.Source.Preview.PlanId != row.Plan || r.AllocationId != row.Allocation || r.UseId != row.Use ||
             r.ReceiptId != row.Receipt || r.SourceDigest != row.SourceDigest || Digest(r.Source) != r.SourceDigest ||
-            r.FactSnapshotDigest != row.FactDigest || Digest(r.Source.AcceptanceFact) != r.FactSnapshotDigest ||
+            r.FactSnapshotDigest != row.FactDigest || SnapshotDigest(r.Source.AcceptanceFact) != r.FactSnapshotDigest ||
             r.Source.AcceptanceFact.EffectiveEvidence != r.Source.CustomerEvidence || r.Source.Lines.Length != row.Count)
             throw Unavailable();
         var lines = await db.Database.SqlQuery<StoredLine>($"""

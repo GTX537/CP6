@@ -353,7 +353,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 Assert.NotEqual(Guid.Empty, stored.OrderLineId);
                 Assert.Equal(Digest(line), Digest(stored.Allocation));
                 Assert.Equal(Digest(receipt.Source), receipt.SourceDigest);
-                Assert.Equal(Digest(receipt.Source.AcceptanceFact), receipt.FactSnapshotDigest);
+                Assert.Equal(Digest(new { domain = "QTN-ACCEPTANCE-FACT-SNAPSHOT-1", snapshot = receipt.Source.AcceptanceFact }),
+                    receipt.FactSnapshotDigest);
                 Assert.Equal(f.Decision.Fact, receipt.Source.AcceptanceFact.Current);
                 Assert.Equal(f.Decision.Request.Evidence, receipt.Source.CustomerEvidence);
                 Assert.Equal(f.Seal.Digest, receipt.Source.Quote.Digest);

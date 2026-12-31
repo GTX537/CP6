@@ -81,6 +81,7 @@ public sealed partial class FormalQuoteOwnerV1
         CancellationToken ct)
     {
         await session.Access.ActionAsync(Resource, "command.read", ct);
+        if (reply.Order != null) return await DiscloseOrder(session, reply, ct);
         var original = reply.Intent;
         QuoteOrderIntentReadV1 latest;
         if (reply.Preview is { } preview)
@@ -134,7 +135,7 @@ public sealed partial class FormalQuoteOwnerV1
         await s.Store.Hold("offer-command", QuoteIssueStoreV1.Address(actor, key), token);
         if (await s.Offers.OriginalIntent(actor, key, token) is { } original)
         {
-            if (original.Attempt.Preview != null || original.Attempt.QuoteId != root || original.Attempt.IntentId != attempt.IntentId ||
+            if (original.Attempt.Order != null || original.Attempt.Preview != null || original.Attempt.QuoteId != root || original.Attempt.IntentId != attempt.IntentId ||
                 original.Attempt.VersionNo != attempt.VersionNo)
                 await IntentVersion(s, root, attempt.VersionNo, attempt.IntentId, token);
             await DiscloseIntent(s, original.Result, token);

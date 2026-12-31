@@ -16,6 +16,8 @@ public sealed partial class SalesOrderDraftOwnerV1
 {
     internal sealed record FactSnapshot(QuoteAcceptanceReceiptV1 Decision, QuoteAcceptanceFactV1 Current,
         QuoteFactCorrectionReceiptV1[] Corrections, QuoteCustomerEvidenceV1 EffectiveEvidence);
+    internal static string SnapshotDigest(FactSnapshot snapshot) =>
+        Digest(new { domain = "QTN-ACCEPTANCE-FACT-SNAPSHOT-1", snapshot });
     internal sealed record QuoteLine(Guid OrderLineId, QuoteAllocatedLineV1 Allocation, QuoteUnitV1 Unit);
     internal sealed record QuoteOrderSource(QuoteSalesSubjectV1 Subject, QuoteSealedV1 Quote, QuoteOrderIntentV1 Intent,
         QuoteOrderPreviewV1 Preview, FactSnapshot AcceptanceFact, QuoteCustomerEvidenceV1 CustomerEvidence,
@@ -133,7 +135,7 @@ public sealed partial class SalesOrderDraftOwnerV1
         var order = await NewDraftOrder(access, create, ct);
         await LockQuoteOrder(transaction, order.Id, ct);
         var result = new QuoteDraftReceipt(order.Id, order.WebOrderNo, command, allocation, receipt, use,
-            Digest(source), Digest(source.AcceptanceFact), source);
+            Digest(source), SnapshotDigest(source.AcceptanceFact), source);
         var bytes = gate.Vault.Seal($"sales-order/{order.Id:D}", result);
         await InsertDraftRoot(order.Id, create, command, ct);
         await InsertRevision(order.Id, 1, access.Actor, new(content, [], MissingConditions(create, content)), ct);

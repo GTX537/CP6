@@ -55,7 +55,6 @@ public sealed partial class FormalQuoteOwnerV1
         var key = attempt.CommandKey;
         var root = attempt.QuoteId;
         var version = attempt.VersionNo!.Value;
-        var body = attempt.Preview!;
         var observed = await s.Offers.OriginalIntent(actor, key, ct);
         // 先保护审批主体，再争用命令号。等待中若有迟交，只按原件的当前披露权处理。
         string? voters = null;
@@ -72,11 +71,14 @@ public sealed partial class FormalQuoteOwnerV1
                 refusal = ExceptionDispatchInfo.Capture(e);
             }
         }
-        await s.Store.Hold("offer-command", QuoteIssueStoreV1.Address(actor, key), ct);
+        if (observed == null || attempt.Order == null)
+            await s.Store.Hold("offer-command", QuoteIssueStoreV1.Address(actor, key), ct);
         var saved = await s.Offers.OriginalIntent(actor, key, ct);
         var (seal, control, binding) = await ActionTarget(s, root, version, ct, command: false);
         await ScopedAction(s, seal.State, "order-source.read", ct);
         await ScopedAction(s, seal.State, "source.read", ct);
+        var body = attempt.Order is { } input
+            ? await PlanInput(actor, root, version, input, ct) : attempt.Preview!;
         var department = await SalesDepartment(s.Access, body.SalesOrganization, false, ct);
         // 这里只定位可读子键，状态和全部行必须在共同门内重放后确定。
         var state = await db.Database.SqlQuery<string>($"""
@@ -86,19 +88,21 @@ public sealed partial class FormalQuoteOwnerV1
               AND i.quote_id={root} AND i.version_no={version} AND i.intent_id={body.OrderIntentId}
             ORDER BY r.revision DESC LIMIT 1
             """).SingleOrDefaultAsync(ct) ?? throw Missing();
-        if (body.ExpectedPlanId is Guid requested &&
+        if (attempt.Order == null && body.ExpectedPlanId is Guid requested &&
             !await IntentStore().OwnsPreview(actor, root, version, body.OrderIntentId, requested, ct)) throw Missing();
         if (saved is { } original)
         {
             if (original.Attempt.QuoteId != root || original.Attempt.VersionNo != version)
                 await ReadOrigin(s, binding, ct);
             await DiscloseIntent(s, original.Result, ct);
-            if (adopting || original.Attempt != attempt) throw Invalid("COMMAND_KEY_REUSED", 409);
+            if (adopting && attempt.Order == null || original.Attempt != attempt) throw Invalid("COMMAND_KEY_REUSED", 409);
             return (original.Result, null);
         }
         if (observed != null) throw OriginalUnavailable();
         if (await HiddenCommandCollision(s, key, CommandEntry.Intent, ct)) throw Missing();
-        await ScopedAction(s, seal.State, "order-source.preview", ct);
+        if (attempt.Order != null && state == "COMMITTED")
+            return (await PriorOrder(s, attempt, ct), null);
+        if (!adopting) await ScopedAction(s, seal.State, "order-source.preview", ct);
         await ScopedAction(s, seal.State, "order-source.prepare", ct);
         await SalesDepartment(s.Access, body.SalesOrganization, true, ct);
         s.LockedNewCommand = key;
@@ -130,7 +134,10 @@ public sealed partial class FormalQuoteOwnerV1
         var store = IntentStore();
         var book = await store.Read(root, ct) ?? throw OriginalUnavailable();
         var revision = book.Intents.SingleOrDefault(i => i.Intent.IntentId == body.OrderIntentId) ?? throw Missing();
+        if (revision.State == "COMMITTED" && attempt.Order != null) throw new OrderAlreadyAdopted();
         if (revision.State != "PREPARED") throw Invalid("QUOTE_INTENT_NOT_PREPARED", 409);
+        if (attempt.Order != null && attempt.IntentIfMatch != IntentTag(revision.Intent.IntentId, revision.Revision))
+            throw Invalid("QUOTE_STALE", 412);
         var intent = revision.Intent;
         if (intent.VersionNo != version || intent.DecisionId != basis.First.DecisionId ||
             intent.DecisionDigest != basis.First.DecisionDigest) throw OriginalUnavailable();
@@ -151,6 +158,7 @@ public sealed partial class FormalQuoteOwnerV1
             revision, expected, plan, prior, basis.First, basis.Request.Evidence, basis.Use, binding, adopting);
         activeSales = gate;
         if (salesCreation is SalesOrderDraftOwnerV1 participant) participant.BindQuote(gate);
+        if (adopting && salesCreation is not SalesOrderDraftOwnerV1) throw Invalid("ORDER_PARTICIPANT_UNPROVEN", 503);
         var proof = await HoldSalesCreation(s, subject, ct);
         if (prior != null && !proof.SameBasis(prior.Sales)) throw Invalid("QUOTE_SALES_CREATION_CHANGED", 412);
         gate.Proof = proof;
@@ -236,7 +244,9 @@ public sealed partial class FormalQuoteOwnerV1
             !long.TryParse(bp.Revision, NumberStyles.None, CultureInfo.InvariantCulture, out var bpRevision) ||
             s.ScopeSnapshot == null) throw OriginalUnavailable();
         var iam = Digest(new { s.Access.ActorId, s.ScopeSnapshot, voters, Orders = await OrderDepartmentScopeV1.Version(db, ct),
-            Grants = s.Access.Authorities.Select(a => new { a.Resource, a.Action, a.Scope, a.Source.SourcePermissionVersion,
+            // Q23 的预览动作不授予 Q24 建单权。两处比较同一组实际采用权限及其版本。
+            Grants = s.Access.Authorities.Where(a => a.Resource != Resource || a.Action != "order-source.preview")
+                .Select(a => new { a.Resource, a.Action, a.Scope, a.Source.SourcePermissionVersion,
                 a.Source.RegistryVersion, a.OrganizationVersion }).Distinct().OrderBy(a => a.Resource, StringComparer.Ordinal)
                 .ThenBy(a => a.Action, StringComparer.Ordinal).ToArray() });
         var sources = new List<QuoteSourceStampV1>
