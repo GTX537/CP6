@@ -53,6 +53,20 @@ public sealed class PostgreSqlOnlySourceTests
         "CP6.Space.Infrastructure/SpaceGenerationApplyStepExecutor.cs",
         "CP6.Space.Infrastructure/SpaceUnderlayHistory.cs",
         "CP6.Space.Infrastructure/SpaceResourceLocks.cs",
+        "CP6.Core/Services/ErpIntegration/ErpDeliveryReplayService.cs",
+        "CP6.Core/Services/ErpIntegration/ErpInboxReplayService.cs",
+        "CP6.Core/Services/ErpIntegration/ErpSqlLock.cs",
+        "CP6.Core/Services/ErpIntegration/ErpRequestHandler.cs",
+        "CP6.WebApi/BackgroundServices/ErpOrderBridgeWorker.cs",
+        "eng/crm/erp-integration-tests/ErpHandlerRelationalTests.cs",
+        "eng/crm/erp-integration-tests/ErpReplaySerializationRelationalTests.cs",
+        "eng/crm/erp-integration-tests/ErpReplayPostgreSqlSetup.cs",
+        "CP6.Tests/ErpIntegration/ErpHttpAuthorizationTests.cs",
+        "CP6.Core/Services/Pur/PurchaseRequestService.cs",
+        "CP6.Tests/DatabaseCompatibility/PurchaseRequestRelationalTests.cs",
+        "CP6.Tests/Pur/PurchaseRequestApprovalPostgreSqlTests.cs",
+        "CP6.Core/Services/Wms/WmsBinConsumer.cs",
+        "CP6.Tests/WmsBinConsumerRetryFenceTests.cs",
     ];
 
     [Fact]
@@ -65,7 +79,8 @@ public sealed class PostgreSqlOnlySourceTests
 
         var forbidden = new Regex(
             @"\b(SqlConnection|UseSqlServer|IsSqlServer|SqlServer|Microsoft\.Data\.SqlClient|StoredProcedure|usp_GetMes\w*|SqlException|DataLength|sp_getapplock|sp_releaseapplock|" +
-            @"UPDLOCK|HOLDLOCK|READPAST|ROWLOCK|NOLOCK|XLOCK|TABLOCKX?|PAGLOCK|GETDATE|GETUTCDATE|SYSDATETIME|SYSDATETIMEOFFSET|SYSUTCDATETIME|nvarchar)\b|\bdbo\.",
+            @"UPDLOCK|HOLDLOCK|READPAST|ROWLOCK|NOLOCK|XLOCK|TABLOCKX?|PAGLOCK|GETDATE|GETUTCDATE|SYSDATETIME|SYSDATETIMEOFFSET|SYSUTCDATETIME|nvarchar)\b|" +
+            @"\bdbo\.|\[dbo\]\.|@@SPID\b|\bsys\.(dm_exec_requests|check_constraints)\b|\bMultipleActiveResultSets\b",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         var violations = new List<string>();
         foreach (var source in Sources)
