@@ -1023,3 +1023,50 @@ DEV-2 从 34518f223aa7ecf7b6257e1c6ac5d8b6f8c5b1cd 交本地候选。证据根 D
 - green-ops、green-message 各通过 1 条，对应上文 02B 表的 Integration_ops_exposes_authenticated_main_catalog_on_postgresql 和 Business_partner_original_proof_matches_real_commands_and_denies_unverified_sources。覆盖目录、动作和字段撤销、同号恢复、争锁超时、Blocked、后台再验、重启查回、原件与消息一致性。未启浏览器。
 - 02B 后 Core 迁移及 WebApi 依赖有变化。沿用 02B 的独立测试项目与筛选，green-native.trx 复验 ErpHandlerRelationalTests 两条（缺伙伴、预登记成功），ErpReplaySerializationRelationalTests 两条（入站和交付并发下原生 40001 后重开事务），4 条全部通过。未执行 03A 的全矩阵或 BridgeWorkerSqlTests。
 - 首段去重 62 条通过、失败和跳过均为 0。所有步骤独立加锁，步骤、筛选、日志和 TRX 见 steps.txt 及各同名文件。只验证本机候选。无真实库、旧库、外部 ERP、发布或远端采用。剩余出口按本卡第二段及后继清单，专项在 task-definitions.json 无独立边。
+
+## PG-ONLY-02E1 第二段　模型、订单约束与兼容映射
+
+本段接第一段 d2191796e0368cc6d54b9c0135ea3537f5c36ecc。证据仍在 D:/CP6-test-artifacts/PG-ONLY-02/e1-20261231T091921Z/。只验既有合同，不生成模型期望、迁移或旧库 DDL。
+
+### P57 独立期望
+
+1. CP6.Tests.csproj:26 的内嵌资源、BaseSha d6074aaad3098b61adaeda902b92bf24b3eb0c04 和四个上下文固定。Core、Space、IdentityPriority、ErpIntegration 分别为 232、83、4、8 个历史实体。按字段解析历史行，核表、列、提供程序 CLR 类型、可空、默认字面量、长度、Unicode、精度、并发和生成策略。时间默认值含冒号，先分列再解析存储描述。逐键核主键、候选键、外键列序、主表、级联和唯一性，索引核列序、唯一性、原过滤，业务检查核原表达式和译后引用列。历史名称经 CP6:OriginalName 对照，不能拿缩短后的名字替换原证据。
+2. 已提交的四份 Migrations/*/*ModelSnapshot.cs 给出数据库期望。逐实体核完整字段集合与存储类型、容量、排序、可空、并发及生成策略，另经 EF 迁移差异检查和脚本核归属、历史表与全部迁移。设计工厂和实际运行合同继续独立对照。历史中没有查询表达式，按 CP6Context.cs:750、759、2566、2670–2678 和 SpaceContext.cs 的逐类隔离规则核表达式树，包含库位隔离态、系统及租户资产与版本、生成配置与版本、归档 AI 用量、工作槽和不带全局过滤的队列。
+3. 逐项例外依据为已采用的 PG 快照及迁移。生成行版本为非空 bytea 八字节，重放输入仍为普通二进制。原二进制排序字段 Core 4、ERP 5 改用 C。RmaPhysicalReturnV1 只把 InboundReceipt 和 StockTransaction 的 OperatorCd 从 20 增至 100。PurchaseMatchTenantIdentityV1 将 MatchNo 单列候选键及外键改成 TenantId、MatchNo，撤两个单列索引，保留明细三列唯一索引。LocationDraftV1:10–13 对唯一索引 IX_T_Location_LocationCd 增加 NOT "IsInitializationQuarantined"，并保留查询隔离条件。
+4. 唯一新增实体为 CrmIdentityTenantGeneration。对照历史属性，Core 快照新增 JournalEntry.MakerUserId、Machine.AuditPgVersion、Sys_FieldAuditLog 和 Sys_OperLog 各自的 AuditEvidenceJson、AuditAtUtc，Sys_SecurityLog 的同两字段及 ContextJson，Sys_RefreshToken 的 CompletionRejectedAtUtc、AuthenticationVersion、CompletionPending，Sys_Tenant 的 QuickSwitchAllowed、AuthenticationPolicyRevision，Sys_User.CredentialRevision、Wf_FlowFormTo.NativeTaskId、Location.IsInitializationQuarantined，共 17 列。NativeTaskId 另核可空 Guid 和 uuid。其他三个上下文没有额外实体或字段。
+
+### P55 直接调用和非源码输入
+
+|保留项|调用处和保留理由|
+|---|---|
+|PostgreSqlManagedTextV1|PostgreSqlMigrationPrerequisitesV1:12、CoreBaselineV1:21、SpaceMigrationSqlGenerationTests:70、TextProbe/Program.cs:78。保留 CP936 欧元、不可映射字符按 UTF-16 单元替换及受管文本函数|
+|PostgreSqlModelConfiguration|CorePostgreSqlModelConfiguration:76、SpacePostgreSqlModelConfiguration:160、IdentityMessagingContext:15、ErpIntegrationContext:73。PostgreSqlModelIdentifiers:30–80 保存原名，PostgreSqlTextQuerySqlGenerator:39 使用业务排序，MigrationProbe/Wp2CatalogGates:226 核同一排序。保留原聚集索引注解判断、字符类型及旧注解清理|
+|PostgreSqlModelExpressions|CorePostgreSqlModelConfiguration:86、PostgreSqlModelConfiguration:59、124、127、151、162 调 RawText、Utf16Length 和 Translate。保 ISJSON 的对象、数组和空值、LEN 尾空格、年月、范围及拒绝未知语法|
+|PostgreSqlRestoredOrderDefaultsV1|CoreBaselineV1:17411 引用 InstallSql。保留八个 CreateDate 历史时钟输入及第 124–127 行对时区和 clock_timestamp() 的解释，不执行旧表达式|
+
+非源码链见 p55-other.txt、p55-calls.txt。TextProbe.csproj:16、18、19 按源码链接前三项；eng/wp01-01/decision-closure/build_candidate.py:251、254 只作清单选取。其余为 docs 下历史审计、设计和开发记录。E4、E6 不能按旧词删掉这些输入，03A 续核 MigrationProbe、TextProbe 及工具筛选。该四个文件不作修改。源码门只扣除指定拒绝断言里的旧类型与函数、上述注解和映射字面量、恢复规则中的时钟字面量和相应历史注释，继续检查同行其余内容。
+
+### P54 旧消费者与替代
+
+|已退已跟踪文件（均在 CP6.Core/Persistence）|原消费者|替代证据|
+|---|---|---|
+|OrderModelForeignKeyRepairSql.cs|OrderModelForeignKeyRepairTests.Existing_object_guard_validates_each_fk_without_rewriting_data_or_constraints|原方法核快照原名、物理名长度与无碰撞，原四个 Frozen_snapshot_has_each_required_global_business_key_cascade 展开项核定义。OrderCatalogPostgreSqlTests.Foreign_key_detail、material、process、note 在 pg_constraint 按子表、主表、有序列、既有触发器及级联逐项验，拒多租户列、错误主表、逆序和同名 RESTRICT|
+|OrderModelIndexRepairSql.cs|OrderModelIndexRepairTests.Same_name_guard_checks_the_complete_definition_without_destructive_ddl|原方法核清单和排除对象，原 Postgre_sql_snapshot_retains_each_nonunique_query_index 展开 21 条。All_query_indexes_match_and_reject_same_name_drift 逐个核 pg_index 的列序、有效性、可用性、唯一、过滤、方法、排序和包含列。逐次替入同名错序、降序、唯一、带过滤、包含列和异排序规则后拒绝|
+|QuotationAuditColumnCapacityRepairSql.cs|QuotationAuditColumnCapacityRepairTests.Public_commands_are_read_only_and_each_targets_exactly_one_frozen_column 和 Guards_check_native_metadata_raw_byte_capacity_and_preserve_collation_without_data_rewrites|前者替换为 Frozen_columns_have_six_independent_capacity_constraints，后者核对排序、非计算和无默认。原 Frozen_model_and_inherited_attribute_require_nullable_unicode_100 展开六条保留。Audit_header、calc、detail 下各 creator/ modifier 在实际列验可空、无隐藏换型、cp6_ci_as_provider_v1、100 个 UTF-16 单元边界、尾空格和 101 单元拒绝，须命中对应列的 23514|
+
+替换后未见其他可执行消费者，检索见 repair-active.txt，除类型定义只剩源码门的禁回清单。其他 145 处非 C# 文件为 docs/audits 或 docs/development 下历史引用。历史复验可按开工头 git show 定位，不复活旧修复入口。原修复语句、旧客户端及本机旧数据库均未运行。
+
+目录探针只在 CurrentPermissionPostgres 新建的专用库按 Core 迁移顺序安装，预置订单、明细和三张报价表样本；Test Owner 需建库、建表、迁移与隔离库内 DDL 权限，业务角色没有因此增权。表及约束名来自固定清单和已提交的快照。每一反例使用事务或保存点，外层回滚后复读五张样本表，按 Id 排序核对逐行信息摘要。没有在真实对象上执行 DDL，也没有改业务保存点、生产授权、历史迁移或数据。
+
+### 筛选与剩余出口
+
+- 旧 Sql_server_preserves_every_existing_snapshot_entity_contract 的四项改为 Postgre_sql_preserves_frozen_d6074aaa_entity_contract。Postgre_sql_retains_all_existing_keys_foreign_keys_indexes_facets_and_tenant_filters 保留四项，真实目录以外的 PG 差异独立由 Postgre_sql_matches_the_adopted_migration_snapshot 四项核对。Postgre_sql_binary_sensitive_identity_and_idempotency_fields_retain_explicit_collation 保留两项。Tenant_queries_keep_actual_tenant_predicates_and_global_refresh_token_exception 的两种提供程序改为两个租户，Durable_generation_is_a_tenant_keyed_nonnegative_counter_separate_from_rowversion 的两种提供程序改为运行和设计入口。Frozen_sql_baseline_detects_an_existing_column_facet_change 改成 PostgreSQL 真变异，另加 Frozen_contract_rejects_* 的键、外键、索引列序与唯一、类型、空值、默认值、精度、行版本、排序和隔离过滤反例。其余按原名核对，按类名筛选见 second-list.filter、second-unit.filter。专项无独立台账边，不更改台账。
+- 不同表达只按已采纳的差异逐字段办理。新差异要先定位采用的迁移或独立合同，不能回写历史样本。目录同名异义、容量越界或意外漂移须停下相关退役并交来源 Owner 核对。未决归档重验交 03A，未核清前不关闭 E6、02F。
+
+### 第二段实测和后续估计
+
+- red-model-source.log:6–15 在删除前检出三个修复脚本和七处旧提供程序构造或分支。model-proof.trx 四个已采用快照与脚本全通过，冻结合同三项通过、Core 一项报告原过滤为空与现行非隔离条件不同。按 LocationDraftV1 原迁移加精确例外，fix-model-proof.trx 只补 Core 及八项新变异，9/9 通过后才退旧构造。未从待验模型反生成基准。
+- 删除三个类型、替换两种构造入口及原用例后，second-green-build.log:654–661 的十项目构建 320 警告、0 错误。second-list.log 发现 117 项，second-unit.trx 通过 105 项，其中模型 61、外键 5、索引 22、报价 8、迁移归属 8、结构 1。新的测试输入包括调整后的对照函数、运行上下文、连接占位、删除旧类型后的程序集和扩大的源码范围。没有把中间验证累加到交付数。
+- 隔离 PostgreSQL 18.6 的 second-fk、second-index、second-audit-four、second-audit-two 分别通过 4、1、4、2 条，second-install 通过 1 条 Empty_database_installs_all_four_default_chains_with_separate_histories。合计 117 通过，0 失败、0 跳过。第一段同名源码门扩大输入后以本次为准，两段按测试身份去重 178 项。第一段 HTTP 和原生重放结果复用第一段提交，第二段只删除无引用脚本类并更改模型与目录测试及报告，未改 HTTP、服务、生产模型、迁移、依赖图或重放夹具。
+- 23 次重步骤含编译与发现，逐次经 heavy-guard，编译后同一步关闭服务。仅本席位回环端口，未执行全量、真实环境、旧库修复、工具发布或 Actions。data-inventory.txt、closed.txt 核停库后回收本轮 10 个数据目录共 2871241003 字节，日志、摘要和 TRX 留存。
+- 估计有效工时（不含锁等待、复核，不增加专项预算）：E2 订单及工厂约 2–4 小时，待 WP04-12 丁一；原 E3 的 P54、P55、P57 已并入本卡，不再单计；E4 身份与上下文 2–4 小时；E5 公共依赖 2–4 小时；E6 枚举、连接和夹具末检 3–5 小时，须等消费者退出；02F 最终图约 1–2 小时；03A 工具、恢复与旧矩阵约 4–8 小时。后续由主总控按实际排期、剩余额度和采用情况重核。

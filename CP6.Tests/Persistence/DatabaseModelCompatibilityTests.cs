@@ -1,17 +1,11 @@
 using System.Globalization;
-using System.Linq.Expressions;
-using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Text.Json;
 using CP6.Core.EFDbContext;
 using CP6.Core.Persistence;
 using CP6.Core.Services.CrmIdentity;
 using CP6.Core.Services.ErpIntegration;
-using CP6.Entity.DomainModels.Pur;
 using CP6.Entity.DomainModels.Sys;
-using CP6.Entity.DomainModels.Wf;
-using CP6.Entity.DomainModels.Wms;
 using CP6.Space.Application;
 using CP6.Space.Domain;
 using CP6.Space.Infrastructure;
@@ -24,10 +18,9 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace CP6.Tests.Persistence;
 
 /// <summary>
-/// Exercises the real provider models and migration SQL without opening a connection.
-/// Installation, catalog semantics and business writes remain real-database gates.
+/// 离线核对 PostgreSQL 运行、设计及迁移合同。目录与写入另由隔离库验证。
 /// </summary>
-public sealed class DatabaseModelCompatibilityTests
+public sealed partial class DatabaseModelCompatibilityTests
 {
     private static readonly Guid Tenant = Guid.Parse("22f65306-7c8b-4947-a6a5-cf2acafbd68d");
     private static readonly string[] ContextKinds = ["Core", "Space", "IdentityPriority", "ErpIntegration"];
@@ -63,34 +56,6 @@ public sealed class DatabaseModelCompatibilityTests
 
     [Theory]
     [MemberData(nameof(Contexts))]
-    public void Sql_server_preserves_every_existing_snapshot_entity_contract(string kind)
-    {
-        using var context = RuntimeContext(kind, DatabaseProvider.SqlServer);
-        var actual = DesignModel(context);
-        using var resource = typeof(DatabaseModelCompatibilityTests).Assembly.GetManifestResourceStream("CP6.Tests.Persistence.SqlServerD6074aaaContracts")!;
-        using var frozen = JsonDocument.Parse(resource);
-        Assert.Equal("d6074aaad3098b61adaeda902b92bf24b3eb0c04", frozen.RootElement.GetProperty("BaseSha").GetString());
-        var original = frozen.RootElement.GetProperty("Contexts").GetProperty(kind).EnumerateObject().ToArray();
-        Assert.Equal(kind switch { "Core" => 232, "Space" => 83, "IdentityPriority" => 4, _ => 8 }, original.Length);
-        foreach (var entity in original)
-        {
-            var expected = entity.Value.GetString()!;
-            if (entity.Name == typeof(Wf_FlowFormTo).FullName)
-            {
-                // NativeTaskFormToIdentityV2 在冻结版本之后新增一个可空 Guid，保留原合同逐项比较。
-                var field = expected.Split('\n').Single(line => line.StartsWith("P:OnBehalfOfId|", StringComparison.Ordinal));
-                var added = field.Replace(nameof(Wf_FlowFormTo.OnBehalfOfId), nameof(Wf_FlowFormTo.NativeTaskId), StringComparison.Ordinal);
-                expected = expected.Replace("\nP:NodeCode|", $"\n{added}\nP:NodeCode|", StringComparison.Ordinal);
-            }
-            Assert.Equal(expected, EntityContract(AssertEntity(actual, entity.Name)));
-        }
-        // A new forward generation table is intentional; it cannot justify changing existing tables.
-        Assert.All(actual.GetEntityTypes().Where(e => !original.Any(old => old.Name == e.Name)), entity =>
-            Assert.Equal("CrmIdentityTenantGeneration", entity.ClrType.Name));
-    }
-
-    [Theory]
-    [MemberData(nameof(Contexts))]
     public void Postgre_sql_generates_provider_sql_without_sql_server_types_or_expressions(string kind)
     {
         using var context = RuntimeContext(kind, DatabaseProvider.PostgreSql);
@@ -121,65 +86,22 @@ public sealed class DatabaseModelCompatibilityTests
     [MemberData(nameof(Contexts))]
     public void Postgre_sql_retains_all_existing_keys_foreign_keys_indexes_facets_and_tenant_filters(string kind)
     {
-        using var sqlContext = RuntimeContext(kind, DatabaseProvider.SqlServer);
-        using var pgContext = RuntimeContext(kind, DatabaseProvider.PostgreSql);
-        var sqlModel = DesignModel(sqlContext);
-        var pgModel = DesignModel(pgContext);
-
-        foreach (var source in sqlModel.GetEntityTypes())
+        using var context = DesignContext(kind, DatabaseProvider.PostgreSql);
+        var snapshot = context.GetService<IMigrationsAssembly>().ModelSnapshot!.Model;
+        var current = DesignModel(context);
+        foreach (var source in snapshot.GetEntityTypes())
         {
-            var target = AssertEntity(pgModel, source.Name);
-            Assert.Equal(source.GetTableName(), target.GetTableName());
+            var target = AssertEntity(current, source.Name);
             Assert.Equal(source.GetSchema(), target.GetSchema());
-            AssertKeysAndTenantFilter(source, target);
-            foreach (var property in source.GetProperties())
-            {
-                var actual = AssertProperty(target, property.Name);
-                var generatedToken = property.ClrType == typeof(byte[]) && property.IsConcurrencyToken &&
-                    property.ValueGenerated == ValueGenerated.OnAddOrUpdate;
-                // PostgreSQL's generated-token contract intentionally tightens
-                // SQL's nullable rowversion metadata to an always present bytea(8).
-                // Every ordinary property retains its original nullability.
-                // RmaPhysicalReturnV1 仅将这两张表的操作员账号容量从 20 扩为 100。
-                int? lengthOverride = null;
-                if (property.Name == nameof(InboundReceipt.OperatorCd) &&
-                    (source.ClrType == typeof(InboundReceipt) || source.ClrType == typeof(StockTransaction)))
-                {
-                    Assert.Equal(20, property.GetMaxLength());
-                    lengthOverride = 100;
-                }
-                Assert.Equal(PropertyFacets(property, generatedToken ? false : null, lengthOverride), PropertyFacets(actual));
-                var numeric = Regex.Match(property.GetColumnType() ?? "", @"(?i)^decimal\((\d+),\s*(\d+)\)$");
-                if (numeric.Success)
-                    Assert.Matches($"(?i)^numeric\\({numeric.Groups[1].Value},\\s*{numeric.Groups[2].Value}\\)$", actual.GetColumnType()!);
-            }
-            foreach (var index in source.GetIndexes())
-            {
-                // PurchaseMatchTenantIdentityV1 用复合候选键和明细唯一索引取代两个单列索引。
-                if (PropertyNames(index.Properties) == "MatchNo" &&
-                    (source.ClrType == typeof(ThreeWayMatch) || source.ClrType == typeof(ThreeWayMatchLine)))
-                {
-                    Assert.Equal(source.ClrType == typeof(ThreeWayMatch), index.IsUnique);
-                    Assert.DoesNotContain(target.GetIndexes(), i => PropertyNames(i.Properties) == "MatchNo");
-                    continue;
-                }
-                var matches = target.GetIndexes().Where(i => PropertyNames(i.Properties) == PropertyNames(index.Properties) && i.IsUnique == index.IsUnique).ToArray();
-                Assert.NotEmpty(matches);
-                if (!string.IsNullOrWhiteSpace(index.GetFilter()))
-                    Assert.Contains(matches, i => !string.IsNullOrWhiteSpace(i.GetFilter()));
-            }
-            // Added byte-length and Unicode-capacity checks must not replace business checks.
-            Assert.True(target.GetCheckConstraints().Count() >= source.GetCheckConstraints().Count(), source.Name);
-            foreach (var check in source.GetCheckConstraints())
-            {
-                var originalName = check.Name ?? check.ModelName;
-                var referencedColumns = source.GetProperties().Where(p => check.Sql.Contains($"[{ColumnName(p)}]", StringComparison.Ordinal)).ToArray();
-                Assert.Contains(target.GetCheckConstraints(), candidate => referencedColumns.All(p =>
-                    candidate.Sql.Contains($"\"{ColumnName(p)}\"", StringComparison.Ordinal)) &&
-                    (candidate.Name == originalName || (candidate.Name ?? candidate.ModelName).StartsWith(originalName[..Math.Min(originalName.Length, 30)], StringComparison.Ordinal) ||
-                     candidate.GetAnnotations().Any(a => a.Value as string == originalName)));
-            }
+            Assert.Equal(source.GetTableName(), target.GetTableName());
+            Assert.Equal(source.GetKeys().Select(KeyContract).Order(), target.GetKeys().Select(KeyContract).Order());
+            Assert.Equal(source.GetForeignKeys().Select(ForeignKeyContract).Order(), target.GetForeignKeys().Select(ForeignKeyContract).Order());
+            Assert.Equal(source.GetIndexes().Select(IndexContract).Order(), target.GetIndexes().Select(IndexContract).Order());
+            AssertTenantFilter(kind, target);
         }
+
+        static string IndexContract(IIndex index) =>
+            $"{index.GetDatabaseName()}:{PropertyNames(index.Properties)}:{index.IsUnique}:{index.GetFilter()}";
     }
 
     [Theory]
@@ -349,41 +271,38 @@ public sealed class DatabaseModelCompatibilityTests
     [InlineData("ErpIntegration")]
     public void Postgre_sql_binary_sensitive_identity_and_idempotency_fields_retain_explicit_collation(string kind)
     {
-        using var sqlContext = RuntimeContext(kind, DatabaseProvider.SqlServer);
-        using var pgContext = RuntimeContext(kind, DatabaseProvider.PostgreSql);
-        var pg = DesignModel(pgContext);
-        var sensitive = DesignModel(sqlContext).GetEntityTypes().SelectMany(e => e.GetProperties())
-            .Where(p => p.GetCollation()?.EndsWith("_BIN2", StringComparison.Ordinal) == true).ToArray();
-        Assert.NotEmpty(sensitive);
-        foreach (var source in sensitive)
-        {
-            var actual = AssertProperty(AssertEntity(pg, source.DeclaringType.Name), source.Name);
-            Assert.Equal("C", actual.GetCollation());
-            Assert.Equal(source.GetMaxLength(), actual.GetMaxLength());
-        }
+        using var context = RuntimeContext(kind, DatabaseProvider.PostgreSql);
+        var pg = DesignModel(context);
+        var sensitive = FrozenEntities(kind).SelectMany(pair => pair.Value.Skip(3)
+            .Where(line => line.StartsWith("P:", StringComparison.Ordinal) && line.EndsWith("_BIN2", StringComparison.Ordinal))
+            .Select(line => (Entity: pair.Key, Property: line[2..]))).ToArray();
+        Assert.Equal(kind == "Core" ? 4 : 5, sensitive.Length);
+        foreach (var item in sensitive)
+            AssertOriginalProperty(AssertEntity(pg, item.Entity), item.Property);
     }
 
     [Theory]
-    [InlineData(DatabaseProvider.SqlServer)]
-    [InlineData(DatabaseProvider.PostgreSql)]
-    public void Tenant_queries_keep_actual_tenant_predicates_and_global_refresh_token_exception(DatabaseProvider provider)
+    [InlineData("22f65306-7c8b-4947-a6a5-cf2acafbd68d")]
+    [InlineData("AB714933-1A95-45C2-ACE6-4830CB5E0602")]
+    public void Tenant_queries_keep_actual_tenant_predicates_and_global_refresh_token_exception(string id)
     {
-        using var core = (CP6Context)RuntimeContext("Core", provider);
-        using var space = (SpaceContext)RuntimeContext("Space", provider);
+        var tenant = Guid.Parse(id);
+        using var core = new CP6Context(Options<CP6Context>(DatabaseProvider.PostgreSql), new TestTenant { CurrentTenantId = tenant });
+        using var space = new SpaceContext(Options<SpaceContext>(DatabaseProvider.PostgreSql), new TestExecution(tenant), new SystemSpaceClock());
         Assert.Contains("TenantId", core.Sys_Users.ToQueryString());
-        Assert.Contains(Tenant.ToString(), core.Sys_Users.ToQueryString(), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(tenant.ToString(), core.Sys_Users.ToQueryString(), StringComparison.OrdinalIgnoreCase);
         Assert.Contains("TenantId", space.Models.ToQueryString());
-        Assert.Contains(Tenant.ToString(), space.Models.ToQueryString(), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(tenant.ToString(), space.Models.ToQueryString(), StringComparison.OrdinalIgnoreCase);
         var refresh = DesignModel(core).FindEntityType(typeof(Sys_RefreshToken))!;
         Assert.Contains(refresh.GetIndexes(), i => i.IsUnique && PropertyNames(i.Properties) == "TokenHash");
     }
 
     [Theory]
-    [InlineData(DatabaseProvider.SqlServer)]
-    [InlineData(DatabaseProvider.PostgreSql)]
-    public void Durable_generation_is_a_tenant_keyed_nonnegative_counter_separate_from_rowversion(DatabaseProvider provider)
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Durable_generation_is_a_tenant_keyed_nonnegative_counter_separate_from_rowversion(bool design)
     {
-        using var context = RuntimeContext("Core", provider);
+        using var context = design ? DesignContext("Core", DatabaseProvider.PostgreSql) : RuntimeContext("Core", DatabaseProvider.PostgreSql);
         var entity = Assert.Single(DesignModel(context).GetEntityTypes(), e => e.ClrType.Name == "CrmIdentityTenantGeneration");
         Assert.Equal("CrmIdentityTenantGenerations", entity.GetTableName());
         Assert.Equal("TenantId", PropertyNames(entity.FindPrimaryKey()!.Properties));
@@ -454,62 +373,23 @@ public sealed class DatabaseModelCompatibilityTests
     [Fact]
     public void Frozen_sql_baseline_detects_an_existing_column_facet_change()
     {
-        using var context = new ChangedSqlFacetContext();
-        using var resource = typeof(DatabaseModelCompatibilityTests).Assembly.GetManifestResourceStream("CP6.Tests.Persistence.SqlServerD6074aaaContracts")!;
-        using var frozen = JsonDocument.Parse(resource);
+        var original = FrozenEntities("Core")[typeof(Sys_User).FullName!];
+        using var context = new ChangedPostgreSqlFacetContext();
         var entity = DesignModel(context).FindEntityType(typeof(Sys_User))!;
         Assert.Equal(99, entity.FindProperty(nameof(Sys_User.UserName))!.GetMaxLength());
-        Assert.NotEqual(frozen.RootElement.GetProperty("Contexts").GetProperty("Core").GetProperty(entity.Name).GetString(), EntityContract(entity));
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => AssertOriginalEntity(original, entity));
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => AssertTenantFilter("Core", entity));
     }
 
-    private sealed class ChangedSqlFacetContext : CP6Context
+    private sealed class ChangedPostgreSqlFacetContext : CP6Context
     {
-        public ChangedSqlFacetContext() : base(new DbContextOptionsBuilder<CP6Context>().UseSqlServer(Connection(DatabaseProvider.SqlServer)).Options) { }
+        public ChangedPostgreSqlFacetContext() : base(Options<CP6Context>(DatabaseProvider.PostgreSql)) { }
         protected override void OnModelCreating(ModelBuilder builder)
         {
             base.OnModelCreating(builder);
             builder.Entity<Sys_User>().Property(row => row.UserName).HasMaxLength(99);
+            builder.Entity<Sys_User>().HasQueryFilter(row => row.Enable);
         }
-    }
-    private static void AssertKeysAndTenantFilter(IEntityType source, IEntityType target)
-    {
-        if (source.ClrType == typeof(ThreeWayMatch))
-        {
-            Assert.Equal(["False:TenantId,MatchNo", "True:Id"], target.GetKeys().Select(KeyContract).Order());
-            Assert.Contains(target.GetKeys(), key => key.GetName() == "AK_Pur_ThreeWayMatch_TenantId_MatchNo"
-                && PropertyNames(key.Properties) == "TenantId,MatchNo");
-        }
-        else
-            Assert.Equal(source.GetKeys().Select(KeyContract).Order(), target.GetKeys().Select(KeyContract).Order());
-
-        if (source.ClrType == typeof(ThreeWayMatchLine))
-        {
-            var relation = Assert.Single(target.GetForeignKeys());
-            Assert.Equal("FK_Pur_ThreeWayMatchLine_TenantId_MatchNo", relation.GetConstraintName());
-            Assert.Equal($"TenantId,MatchNo->{typeof(ThreeWayMatch).FullName}:TenantId,MatchNo:False:True:Cascade",
-                ForeignKeyContract(relation));
-            Assert.Contains(target.GetIndexes(), i => i.IsUnique && i.GetDatabaseName() == "UX_Pur_TwmLine_No"
-                && PropertyNames(i.Properties) == "TenantId,MatchNo,LineNo");
-        }
-        else
-            Assert.Equal(source.GetForeignKeys().Select(ForeignKeyContract).Order(), target.GetForeignKeys().Select(ForeignKeyContract).Order());
-
-        var original = source.GetQueryFilter();
-        var current = target.GetQueryFilter();
-        if (source.ClrType == typeof(Location))
-        {
-            // PostgreSQL 库位查询在原租户条件上追加隔离态过滤，两个条件缺一不可。
-            var both = Assert.IsAssignableFrom<BinaryExpression>(current!.Body);
-            Assert.Equal(ExpressionType.AndAlso, both.NodeType);
-            Assert.Equal(original!.Body.ToString(), both.Left.ToString());
-            var excluded = Assert.IsAssignableFrom<UnaryExpression>(both.Right);
-            Assert.Equal(ExpressionType.Not, excluded.NodeType);
-            var flag = Assert.IsAssignableFrom<MemberExpression>(excluded.Operand);
-            Assert.Equal(nameof(Location.IsInitializationQuarantined), flag.Member.Name);
-            Assert.Same(current.Parameters.Single(), flag.Expression);
-        }
-        else
-            Assert.Equal(original?.ToString(), current?.ToString());
     }
 
     private static Type Underlying(Type type) => Nullable.GetUnderlyingType(type) ?? type;
@@ -520,8 +400,8 @@ public sealed class DatabaseModelCompatibilityTests
     private static string ColumnName(IProperty property) => property.GetColumnName(StoreObjectIdentifier.Table(((IEntityType)property.DeclaringType).GetTableName()!, ((IEntityType)property.DeclaringType).GetSchema()))!;
     private static string KeyContract(IKey key) => $"{key.IsPrimaryKey()}:{PropertyNames(key.Properties)}";
     private static string ForeignKeyContract(IForeignKey key) => $"{PropertyNames(key.Properties)}->{key.PrincipalEntityType.Name}:{PropertyNames(key.PrincipalKey.Properties)}:{key.IsUnique}:{key.IsRequired}:{key.DeleteBehavior}";
-    private static string PropertyFacets(IProperty p, bool? nullableOverride = null, int? lengthOverride = null) => string.Join("|", p.Name, ProviderClrType(p).FullName, nullableOverride ?? p.IsNullable,
-        p.Name == "RowVersion" ? 8 : lengthOverride ?? p.GetMaxLength(), p.IsUnicode(), NumericFacets(p),
+    private static string PropertyFacets(IProperty p) => string.Join("|", p.Name, ProviderClrType(p).FullName, p.IsNullable,
+        p.Name == "RowVersion" ? 8 : p.GetMaxLength(), p.IsUnicode(), NumericFacets(p),
         DefaultLiteral(p), ColumnName(p));
     private static Type ProviderClrType(IProperty p) => p.GetTypeMapping().Converter?.ProviderClrType ??
         (Underlying(p.ClrType).IsEnum ? Enum.GetUnderlyingType(Underlying(p.ClrType)) : Underlying(p.ClrType));
@@ -550,13 +430,11 @@ public sealed class DatabaseModelCompatibilityTests
         return string.Join("\n", context.GetService<IMigrationsSqlGenerator>().Generate(operations, model).Select(c => c.CommandText));
     }
 
-    private static string Connection(DatabaseProvider provider) => provider == DatabaseProvider.SqlServer
-        ? "Server=localhost;Database=model_contract;Integrated Security=True;TrustServerCertificate=True"
-        : "Host=localhost;Database=model_contract;Username=model_contract";
+    private const string ModelConnection = "Host=127.0.0.1;Port=55479;Database=model_contract";
 
     private static DbContext DesignContext(string kind, DatabaseProvider provider)
     {
-        string[] args = [$"--Database:Provider={provider}", "--ConnectionStrings:DefaultConnection", Connection(provider)];
+        string[] args = [$"--Database:Provider={provider}", "--ConnectionStrings:DefaultConnection", ModelConnection];
         return kind switch
         {
             "Core" => new CP6ContextDesignFactory().CreateDbContext(args),
@@ -570,18 +448,18 @@ public sealed class DatabaseModelCompatibilityTests
     private static DbContext RuntimeContext(string kind, DatabaseProvider provider) => kind switch
     {
         "Core" => new CP6Context(Options<CP6Context>(provider), new TestTenant()),
-        "Space" => new SpaceContext(Options<SpaceContext>(provider), new TestExecution(), new SystemSpaceClock()),
+        "Space" => new SpaceContext(Options<SpaceContext>(provider), new TestExecution(Tenant), new SystemSpaceClock()),
         "IdentityPriority" => new IdentityMessagingContext(Options<IdentityMessagingContext>(provider)),
         "ErpIntegration" => new ErpIntegrationContext(Options<ErpIntegrationContext>(provider)),
         _ => throw new ArgumentOutOfRangeException(nameof(kind))
     };
 
     private static DbContextOptions<T> Options<T>(DatabaseProvider provider) where T : DbContext =>
-        DatabaseContextOptions.Configure(new DbContextOptionsBuilder<T>(), new(provider), Connection(provider)).Options;
+        DatabaseContextOptions.Configure(new DbContextOptionsBuilder<T>(), new(provider), ModelConnection).Options;
     private sealed class TestTenant : CP6.Core.Services.Common.ITenantContext { public Guid CurrentTenantId { get; set; } = Tenant; }
-    private sealed class TestExecution : ISpaceExecutionContext
+    private sealed class TestExecution(Guid tenant) : ISpaceExecutionContext
     {
-        public Guid TenantId => Tenant;
+        public Guid TenantId => tenant;
         public Guid ActorId => Guid.Parse("29b910c6-a6be-4c1f-8173-165a49b11898");
     }
 }

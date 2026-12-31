@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using CP6.Core.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
@@ -39,19 +38,21 @@ public sealed class OrderModelForeignKeyRepairTests
     [Fact]
     public void Existing_object_guard_validates_each_fk_without_rewriting_data_or_constraints()
     {
-        var statements = OrderModelForeignKeyRepairSql.CreateStatements();
-        Assert.Equal(4, statements.Count);
-        Assert.All(statements, sql =>
+        Assert.Equal(4, MissingForeignKeys.Count);
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var row in MissingForeignKeys)
         {
-            foreach (var required in new[] { "FROM sys.objects", "schema_id = SCHEMA_ID(N'dbo')", "fk.parent_object_id = @cp6_child_object_id",
-                "fk.referenced_object_id = @cp6_principal_object_id", "fk.delete_referential_action = 1", "fk.update_referential_action = 0",
-                "fk.is_disabled = 0", "fk.is_not_trusted = 0", "fk.is_not_for_replication = 0", "fkc.constraint_object_id = fk.object_id",
-                "fkc.constraint_column_id = expected.ordinal", "child.column_id IS NULL OR principal.column_id IS NULL", "COLLATE Latin1_General_100_BIN2", "THROW 51041" })
-                Assert.Contains(required, sql, StringComparison.Ordinal);
-            Assert.DoesNotMatch(@"\b(?:DROP|NOCHECK|REBUILD|DISABLE|CREATE\s+UNIQUE|DELETE\s+FROM|INSERT\s+INTO)\b", sql);
-            Assert.DoesNotContain("TenantId", sql, StringComparison.Ordinal);
-            Assert.Single(Regex.Matches(sql, @"\bALTER\s+TABLE\b"));
-            Assert.DoesNotContain("ALTER TABLE", sql[(sql.IndexOf("ELSE IF NOT EXISTS", StringComparison.Ordinal))..], StringComparison.Ordinal);
-        });
+            var name = ConstraintName((string)row[0], (string)row[1]);
+            Assert.InRange(System.Text.Encoding.UTF8.GetByteCount(name), 1, 63);
+            Assert.True(names.Add(name));
+        }
+    }
+
+    internal static string ConstraintName(string table, string original)
+    {
+        var entity = Assert.Single(PostgreSqlCoreSnapshot.Model.GetEntityTypes(), e => e.GetTableName() == table);
+        var key = Assert.Single(entity.GetForeignKeys(), k =>
+            k.FindAnnotation(PostgreSqlModelConfiguration.OriginalNameAnnotation)?.Value as string == original);
+        return key.GetConstraintName()!;
     }
 }

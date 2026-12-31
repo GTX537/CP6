@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using CP6.Core.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
@@ -49,17 +48,17 @@ public sealed class OrderModelIndexRepairTests
     [Fact]
     public void Same_name_guard_checks_the_complete_definition_without_destructive_ddl()
     {
-        var statements = OrderModelIndexRepairSql.CreateStatements();
-        Assert.Equal(21, statements.Count);
-        Assert.All(statements, sql =>
+        Assert.Equal(21, MissingIndexes.Count);
+        var names = MissingIndexes.Select(row => (string)row[1]).ToArray();
+        Assert.Equal(names.Length, names.Distinct(StringComparer.Ordinal).Count());
+        Assert.DoesNotContain("IX_T_Order_WebOrderNo", names);
+        Assert.DoesNotContain("UX_OrderDetail_OrderProduct", names);
+        foreach (var row in MissingIndexes)
         {
-            foreach (var required in new[] { "i.type = 2", "i.is_unique = 0", "i.has_filter = 0", "i.filter_definition IS NULL",
-                "i.is_disabled = 0", "i.is_hypothetical = 0", "i.ignore_dup_key = 0", "ic.key_ordinal > 0",
-                "ic.is_included_column = 1", "ic.is_descending_key <> 0", "expected.key_ordinal", "c.name COLLATE Latin1_General_100_BIN2", "THROW 51039" })
-                Assert.Contains(required, sql, StringComparison.Ordinal);
-            Assert.DoesNotMatch(@"\b(?:DROP|REBUILD|DISABLE|DELETE|UPDATE)\b", sql);
-        });
-        Assert.DoesNotContain(statements, sql => sql.Contains("IX_T_Order_WebOrderNo", StringComparison.Ordinal));
-        Assert.DoesNotContain(statements, sql => sql.Contains("UX_OrderDetail_OrderProduct", StringComparison.Ordinal));
+            var entity = Assert.Single(PostgreSqlCoreSnapshot.Model.GetEntityTypes(), e => e.GetTableName() == (string)row[0]);
+            var index = Assert.Single(entity.GetIndexes(), i => i.GetDatabaseName() == (string)row[1]);
+            Assert.Null(index.FindAnnotation("Npgsql:IndexInclude"));
+            Assert.Null(index.FindAnnotation("Npgsql:IndexMethod"));
+        }
     }
 }
