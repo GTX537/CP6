@@ -132,9 +132,9 @@ public sealed partial class FormalQuoteOwnerV1
         var inventory = await Impacts(s).HoldCurrent(s.Store, basis.First, ct, fact, basis.Request.Evidence)
             ?? throw Invalid("QUOTE_PREVIEW_FACT_CHANGED", 412);
         var store = IntentStore();
-        var book = await store.Read(root, ct) ?? throw OriginalUnavailable();
+        var book = await store.ReadForPlan(root, ct);
         var revision = book.Intents.SingleOrDefault(i => i.Intent.IntentId == body.OrderIntentId) ?? throw Missing();
-        if (revision.State == "COMMITTED" && attempt.Order != null) throw new OrderAlreadyAdopted();
+        if (revision.State == "COMMITTED" && attempt.Order != null) throw Invalid("QUOTE_ORDER_ALREADY_ADOPTED", 409);
         if (revision.State != "PREPARED") throw Invalid("QUOTE_INTENT_NOT_PREPARED", 409);
         if (attempt.Order != null && attempt.IntentIfMatch != IntentTag(revision.Intent.IntentId, revision.Revision))
             throw Invalid("QUOTE_STALE", 412);

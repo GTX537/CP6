@@ -14,13 +14,13 @@ public sealed class SalesOrderDraftSourcesV1(CP6Context db, OperationsOwnerV1 op
     GlAccountWorkflowOwnerV1 financialMaster, IHttpContextAccessor http)
 {
     internal async Task Review(Guid actor, SalesDraftCreateV1 create, SalesDraftSaveV1? editing, SalesDraftSaveV1? effective,
-        CancellationToken ct)
+        CancellationToken ct, SalesOrderDraftOwnerV1.QuoteLine[]? quoted = null, bool newEdit = false)
     {
         var session = Open(actor);
         foreach (var evidence in create.SourceEvidence)
             await session.Require(evidence, FileContentBytesV1.Owner, ct);
-        if (editing is not null) await session.Draft(editing, ct);
-        if (effective is not null) await session.Draft(effective, ct);
+        if (editing is not null) await session.Draft(editing, ct, quoted, newEdit);
+        if (effective is not null) await session.Draft(effective, ct, quoted);
         await session.Final(ct);
     }
 
@@ -31,6 +31,7 @@ public sealed class SalesOrderDraftSourcesV1(CP6Context db, OperationsOwnerV1 op
         private OperationsAccessV1? access;
         private readonly HashSet<SalesDraftEvidenceV1> seen = [];
         private readonly Dictionary<SalesDraftEvidenceV1, UomProfileInputV1> units = [];
+        private readonly HashSet<SalesDraftEvidenceV1> currentUnits = [];
         private readonly HashSet<Guid> sites = [];
 
         private async Task<OperationsAccessV1> Access(CancellationToken ct)
@@ -41,7 +42,8 @@ public sealed class SalesOrderDraftSourcesV1(CP6Context db, OperationsOwnerV1 op
             return access = new(owner.Db, owner.Operations, authority);
         }
 
-        internal async Task Draft(SalesDraftSaveV1 draft, CancellationToken ct)
+        internal async Task Draft(SalesDraftSaveV1 draft, CancellationToken ct,
+            SalesOrderDraftOwnerV1.QuoteLine[]? quoted = null, bool newEdit = false)
         {
             foreach (var reference in draft.SupplementalSourceEvidence ?? [])
                 await Require(reference, FileContentBytesV1.Owner, ct);
@@ -51,7 +53,25 @@ public sealed class SalesOrderDraftSourcesV1(CP6Context db, OperationsOwnerV1 op
             foreach (var reference in new[] { draft.PaymentTerms, draft.DeliveryTerms, draft.ShipTo })
                 await Require(reference, FileContentBytesV1.Owner, ct);
             foreach (var line in draft.Lines) await Line(line, ct);
-            foreach (var schedule in draft.Schedules) await Schedule(schedule, ct);
+            var byLine = quoted?.ToDictionary(x => x.OrderLineId);
+            foreach (var schedule in draft.Schedules)
+            {
+                if (byLine != null)
+                {
+                    // 两套原件分别验真。只接受相同业务代码、量纲的基准单位，数量必须在两边都能精确表示。
+                    var unit = await Unit(schedule.Quantity.Uom, ct);
+                    var key = schedule.Quantity.Uom with { EvidenceId = Guid.Parse(schedule.Quantity.Uom.EvidenceId).ToString("D") };
+                    if (!byLine.TryGetValue(schedule.OrderLineId, out var line) ||
+                        !FormalQuoteRulesV1.Reference(line.Unit.Reference, "Main.UOM") ||
+                        unit.Code != line.Unit.UnitKey || unit.DimensionKey != line.Unit.Dimension ||
+                        unit.Mode != "BASE" || unit.Numerator != "1" || unit.Denominator != "1" ||
+                        unit.Enabled != true || newEdit && !currentUnits.Contains(key))
+                        throw SalesOrderDraftOwnerV1.Invalid("ORDER_DRAFT_QUOTE_UNIT_UNPROVEN");
+                    UomProfileValuesV1.NonNegativeQuantityUnits(schedule.Quantity.Value, line.Unit.QuantityScale);
+                    UomProfileValuesV1.NonNegativeQuantityUnits(line.Allocation.RequestedQuantity, unit.QuantityScale!.Value);
+                }
+                await Schedule(schedule, ct);
+            }
         }
 
         internal async Task Line(SalesDraftLineV1 line, CancellationToken ct)
@@ -126,6 +146,7 @@ public sealed class SalesOrderDraftSourcesV1(CP6Context db, OperationsOwnerV1 op
                 var exact = await UomProfileOwnerV1.ReadOwnedAsync(owner.Db, unit, id, Revision(reference.EvidenceVersion), ct);
                 if (exact.Reference.Digest != reference.ContentDigest) throw SalesOrderDraftOwnerV1.Missing();
                 units.Add(normalized, exact.Profile);
+                if (exact.IsCurrent) currentUnits.Add(normalized);
             }
             else if (await owner.Resolve(root, actor, reference, id, ct) != reference.ContentDigest)
             {

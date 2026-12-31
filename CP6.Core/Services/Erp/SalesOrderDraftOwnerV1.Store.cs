@@ -15,6 +15,7 @@ public sealed partial class SalesOrderDraftOwnerV1
         public bool Discarded { get; init; }
         public string SourceKind { get; init; } = "";
         public byte[] SourceInput { get; init; } = [];
+        internal QuoteDraftReceipt? Quote { get; set; }
         internal SalesDraftCreateV1 Create => Decode<SalesDraftCreateV1>(SourceInput) ?? throw Unavailable();
     }
 
