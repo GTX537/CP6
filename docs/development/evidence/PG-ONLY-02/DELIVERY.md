@@ -994,3 +994,94 @@ DEV-2 按本机专项派工单第 59–92 行执行。开工头 `020948a83f46606
 `.github/workflows/space-ga-evidence.yml` 第 4–5、15–30、44–46 行仅手动触发，检出完整历史，先验现行证据。按本地 `origin/main` 逐对象对照正式清单，已有 1 份 Viewer 和 7 份演练源码内容变化。候选为同一 Viewer 文件变化，演练 4 份变化、3 份旧路径缺失。开工与修订后，两次实际检查均按原合同拒绝这 8 处漂移。主线只做对象对照，未在主线执行脚本。正式验证器、历史材料、审批、工作流均未改，历史夹具通过不能解除当前拒绝。
 
 三套自测合计 13 个正例、72 个反例。沿用前文 173 项业务结果，不重复计数。第 919–966 行所列 27 项仍未计入，P46 恢复 1 项及正式发布脚本迁移交 03A，P47 公共选择 4 项、P48 生成器 8 项和原主类 14 项、P49 公共门维持原出口。专项无单独的任务定义依赖边。未触碰 02E1，未构建、起库、接触真实服务或执行签发、备份、恢复、发布。离线脚本无 HTTP 宿主入口、业务身份、授权、审计或数据库锁变化。现行原件的重新验收及远端采用交主总控另行安排。
+
+## PG-ONLY-02D 接续 03A 空间发布演练脚本
+
+本段仅交付 PostgreSQL 演练脚本和离线判定。**GA 仍未通过，P46 仍待真实恢复。** 原索引、协议、签字、工作流及历史原件未改。旧协议仍限定 SQL Server。当前不能用新候选关闭 WP8，也不能据此发布或部署。证据根为 `D:/CP6-test-artifacts/PG-ONLY-02/d-03a-20261231T143414Z/`。
+
+### 用例、断言与取源
+
+历史清单的受测提交为 `21a81767a0155a8cc92325acc3e3cdcc076ee930`。原 8 条集成是 3 条发布、3 条 WMS、1 条 Viewer 和 1 条恢复，另有 1 条 HTTP。当前发布类新增防篡改，故 v2 要求 8 条 PostgreSQL 业务、1 条 HTTP 和单独的 P46 恢复原件。不得用第 4 条发布结果冲抵恢复。旧类后缀 `SqlServerTests` 对应新类后缀 `PostgreSqlTests`。下表前八行在 `CP6.Space.IntegrationTests`，HTTP 在 `CP6.Tests/Space`。同名方法、旧新行号和精确全名见 `inputs.txt`、`pg.log` 和 `audit-inputs.log`。
+
+|类名主体与原行 → 当前行|方法|实际断言|
+|---|---|---|
+|SpacePublishOrchestrator 21 → 23|Wms_timeout_keeps_production_and_automatic_retry_completes|等待期间保持原指针，重试完成并核写入|
+|SpacePublishOrchestrator 新增 27|Wms_retry_rejects_tampered_persisted_mutation_before_applying|篡改被拒，原发布与 WMS 不被改写|
+|SpacePublishOrchestrator 165 → 217|Success_activates_runtime_and_partial_requires_reconciliation|成功激活，部分写入转对账，重放不重复|
+|SpacePublishOrchestrator 393 → 447|Historical_version_is_republished_as_new_attempt_without_rewriting_history|重发建立新版本和新尝试，历史审计不变|
+|Cp6SpaceWmsAdapter 25 → 24|Migration_adapter_and_transaction_contracts_close|无效租约零写入，适配器事务与目录一致|
+|Cp6SpaceWmsAdapter 140 → 148|Inventory_spatial_filter_joins_container_to_its_unique_stock_owner|容器唯一货主，拒绝错配|
+|Cp6SpaceWmsAdapter 203 → 211|Abc_query_translates_and_enforces_warehouse_and_half_open_window|真实数据分类，仓库与半开区间、数量一致|
+|SpaceDesignScene 21 → 21|Published_viewer_scene_uses_only_current_published_pointer|读取当前已发布楼层，排除草稿|
+|SpaceReleaseRehearsalRecoverySqlServerTests 原 15|Checksum_backup_restore_preserves_published_and_wms_state|原测试和原件保留。v2 独立比较内容、指针、写入数和状态摘要|
+|SpaceReleaseRehearsalHttpSecurityTests 36 → 36|Signed_external_tokens_fail_closed_over_real_http|三种外部角色禁止控制面，已发布门户允许读、拒绝写，内部控制面可用|
+
+`Get-PgRehearsalPlan` 用 `FullyQualifiedName=` 精确并集。逐项核对 TRX 定义、类、方法、执行标识、结果、计数与每条业务用例的受管 PostgreSQL 双迁移记录。两次自动重试的延迟都必须存在且不超过 900 秒，记录最大值。保留旧 HTTP 实测要求。前轮 173 项与本轮没有重复计数，分散的旧 TRX 仅用于对照发现，不能合成一次正式演练。
+
+### v2 输入输出和判定边界
+
+- `Invoke-SpaceGaReleaseRehearsal.ps1` 仅在另行授权后才可运行。保留 `EvidenceDirectory` 与 `OwnerName`，移除 `SqlServerInstance`，新增独立的 `RecoveryDirectory`。缺原件即停，随后核四份既有基线、干净提交和受管 PostgreSQL 选择。脚本不再设置旧库连接，也不调用备份恢复。合成样本路径不会执行演练。
+- 恢复目录须含 `recovery-v2.json` 和 `recovery-observations-v2.json`。共用版本 2、引擎 `PostgreSQL`、完整应用提交、运行 UUID 和材料类别。前者绑定后者原始字节 SHA-256、版本、同引擎工具、隔离恢复、数据库检查和清理记录。后者须记录非空大小、备份/复核/恢复输入三份相同摘要，以及恢复前、受控变更后、恢复后、另一次失败后的发布与 WMS 快照。恢复前 1 次写入，受控变更后 2 次，恢复后须回到原值。失败时另核旧发布持续可用，保留旧版本也不能把失败算作成功。人工用时沿用旧用例严格小于 14400 秒。离线只比对记录，不读取实际备份字节，不能证明实物有效、确实恢复或清理完成。
+- 独立候选 `rehearsal-postgresql-v2.json` 绑定 14 份源码、4 份既有基线和 9 份本次原件。发布编排两件、WMS 适配、中间件、三份 PostgreSQL 测试、Fact、夹具、HTTP 测试、P46 判定、共享脚本、生成与校验入口逐一核受测祖先、普通文件、路径、Git blob、原始 SHA-256、当前 HEAD 和工作区。旧 CAD 和三路径保留历史引擎身份，Golden CAD 与 Viewer 仍按原入口验收。执行、发布与 WMS、安全摘要由 TRX、两份执行记录和独立恢复输入重算，不接受只改清单摘要的替换。
+- 明确指定 `Test-SpaceGaReleaseRehearsalEvidence.ps1 -PostgreSqlCandidate -ManifestPath <候选路径> -ExpectedOwnerName <负责人>` 才核对受控 v2。合成检验另外明确指定 `-AllowTestFixtures`，只认 `Synthetic`。二者均只输出 `Pending`，不产生签字、正式通过或 P46 完成状态。无此版本开关时沿用 v1 正式校验，拒绝混用身份。离线自测命令为 `pwsh -NoProfile -File tools/Test-SpaceGaPostgreSqlRehearsal.Tests.ps1 -OutputDirectory <新的仓库外目录>`，按本机策略逐次取锁。
+
+### 离线复验及正式检查
+
+脚本提交 `ced282ff6661c658be921211129c74942bd4a709`，父提交 `952a1e2453b857f4911b00d0dc12e58c5f8eaee4`。工作流与索引不变。`space-ga-evidence.yml` 仍只允许手动运行，先执行当前正式检查。脚本通过本机重任务锁逐项验证，未触发 Actions。
+
+|核查|结果及复用依据|
+|---|---|
+|入口与旧身份反例|原入口缺独立恢复输入，见 `red-entry.log` 第 4–9 行。旧校验器能错误接受新旧身份并存，见 `red-mixed.log` 第 4–10 行。修正后仅接受各版本自身身份。|
+|PostgreSQL 新自测|合成 5 正 70 反全部通过，见 `pg.log` 第 4–89 行。包括错类、空集、部分结果、错执行、跳过、错误引擎、双延迟、校验和、故障前后、失败保留、双侧缺字段、旧对象、错摘要、原件逐个缺失和重新计算摘要后替换证明。初轮 `core.log` 已由完整结果覆盖。|
+|历史发布与总自测|原发布 15 项加新旧版本、引擎和混用 3 项，共 18 项通过。历史总自测 53 项通过。见 `rehearsal.log`、`total.log` 第 2–3 行。两套均使用本轮验证器，R1 的十份历史来源、错对象、缺件和真实前后提交漂移仍受检。|
+|历史手工建模|复用 `d-r1-20261231T122045Z/manual.log` 第 2–3 行原 17 项。脚本、夹具、验证器对象和固定祖先不变，未重跑同输入。见 `audit-inputs.log` 第 11–16 行。总自测仍重验 WP1 导出和正式入口。|
+|脚本、发现与来源|六份脚本解析通过，受测提交和当前 14 件来源一致。见 `audit-inputs.log` 第 2–37 行。8 条发现分别对应前轮 p44-lease、p44-s01、p45-lease、p45-s01、p37-s01 中指定用例，不按整批重算。|
+|正式索引|按默认参数运行 `Test-SpaceGaEvidence.ps1`，退出 1。主线原件 `D:/CP6-test-artifacts/PG-ONLY-02/main-check-20261231T141940Z/main.log` 第 2–12 行。候选 `current.log` 第 2–13 行。`compare.log` 第 2–11 行按错误码、路径和 Git 对象核对，原 8 项全部保留，新加 1 项，无减少。|
+
+|来源|主线 10614f816 与原件|本轮与主线的差异|
+|---|---|---|
+|FloorViewer.vue|已变|同主线|
+|SpacePublishOrchestrator.cs|已变|同主线|
+|SpacePublishOrchestrator.Execution.cs|已变|同主线|
+|Cp6SpaceWmsAdapter.cs|已变|同主线|
+|SpacePublishOrchestratorSqlServerTests.cs|已变|旧名缺失，已改 PostgreSqlTests，开工前已有|
+|Cp6SpaceWmsAdapterSqlServerTests.cs|已变|旧名缺失，已改 PostgreSqlTests，开工前已有|
+|SpaceDesignSceneSqlServerTests.cs|已变|旧名缺失，已改 PostgreSqlTests，开工前已有|
+|SpaceReleaseRehearsalRecoverySqlServerTests.cs|已变|同主线，保留原恢复用例|
+|Invoke-SpaceGaReleaseRehearsal.ps1|与原件相同|本轮入口改为 PostgreSQL，旧清单第 114–115 行固定的对象不再匹配，新增 1 条拒绝|
+
+### 仍待处理
+
+1. 现行检查保留失败。WP5 需要重验 Viewer。WP8 需要经授权明确 PostgreSQL 正式协议、原 CAD、三路径、Golden CAD 和 Viewer 的适用性。旧版手工建模的引擎与测试类签发另行处理。不得用历史自测或新候选替代签发。
+2. 另获批准后才能在同一受测提交进行实际受管库迁移、事务、发布与 WMS、草稿隔离、超时与对账、无重复写、Kestrel HTTP 安全、隔离备份恢复及失败保留核对。需实核校验和、数据库一致性、时限和清理。由真实负责人核对五类原件、S1/S2/阻断 S3 为零并按批准协议签发，随后重验正式索引。脚本未执行这些操作。
+3. 原 27 项均未执行。下表逐项展开第 943–966 行，包括四种生成器配置。P49 公共门在最后消费者退出后处理。没有新增台账依赖边。复核、是否合入、远端采用与席位收尾交主总控。
+
+|本轮未执行及归属|来源|方法与参数|待验内容|
+|---|---|---|---|
+|P46 实际恢复另批|SpaceReleaseRehearsalRecoverySqlServerTests.cs 第 15 行|Checksum_backup_restore_preserves_published_and_wms_state|旧备份校验与恢复后发布、WMS 状态一致|
+|P47 公共选择|OwnedFixtureSelectionTests.cs 第 13 行|Space_role_without_business_aliases_rejects_before_connection_and_does_not_select_history|业务用途缺输入时连接前拒绝，不激活历史|
+|P47 公共选择|OwnedFixtureSelectionTests.cs 第 25 行|History_role_without_history_aliases_rejects_before_connection_and_does_not_select_business|历史用途缺输入时拒绝，不激活业务|
+|P47 公共选择|OwnedFixtureSelectionTests.cs 第 40 行|Other_valid_role_does_not_activate_space_discovery_or_migration_validation|其他合法用途不激活任一空间入口|
+|P47 公共选择|OwnedFixtureSelectionTests.cs 第 50 行|No_wp6_scope_preserves_unselected_legacy_behavior|未选 WP6 时维持旧门行为|
+|P48 生成器|SpaceMigrationSqlGenerationTests.cs 第 18 行|All_PostgreSql_profiles_register_the_common_migration_generator(Core)|Core、Space、IdentityPriority、ErpIntegration 四种生成器配置|
+|P48 生成器|SpaceMigrationSqlGenerationTests.cs 第 18 行|All_PostgreSql_profiles_register_the_common_migration_generator(Space)|Core、Space、IdentityPriority、ErpIntegration 四种生成器配置|
+|P48 生成器|SpaceMigrationSqlGenerationTests.cs 第 18 行|All_PostgreSql_profiles_register_the_common_migration_generator(IdentityPriority)|Core、Space、IdentityPriority、ErpIntegration 四种生成器配置|
+|P48 生成器|SpaceMigrationSqlGenerationTests.cs 第 18 行|All_PostgreSql_profiles_register_the_common_migration_generator(ErpIntegration)|Core、Space、IdentityPriority、ErpIntegration 四种生成器配置|
+|P48 生成器|SpaceMigrationSqlGenerationTests.cs 第 25 行|Retired_provider_cannot_select_a_migration_generator|停用提供程序不得选迁移生成器|
+|P48 生成器|SpaceMigrationSqlGenerationTests.cs 第 33 行|Unrelated_operations_keep_the_original_PostgreSql_SQL|无关操作保持原 PostgreSQL SQL|
+|P48 生成器|SpaceMigrationSqlGenerationTests.cs 第 48 行|Exact_Core_creates_become_one_guarded_install_without_mutating_source_operations|Core 前置操作归并，输入不变|
+|P48 生成器|SpaceMigrationSqlGenerationTests.cs 第 74 行|Space_table_prerequisites_precede_the_first_dependent_column|表前置条件早于首个依赖列|
+|P48 原主类|SpaceSqlServerTests.cs 第 22 行|Migration_creates_only_design_tables_and_separate_history|仅设计表和独立迁移历史|
+|P48 原主类|SpaceSqlServerTests.cs 第 52 行|Personnel_source_event_identity_is_unique_per_tenant_site_source|人员事件标识按租户、站点和来源唯一|
+|P48 原主类|SpaceSqlServerTests.cs 第 96 行|Personnel_runtime_queries_translate_and_return_utc_timestamps|人员查询可翻译并返回 UTC 时间|
+|P48 原主类|SpaceSqlServerTests.cs 第 169 行|Device_mapping_and_event_ledger_persist_with_rowversion_and_identity|设备映射和事件保留行版本与身份|
+|P48 原主类|SpaceSqlServerTests.cs 第 314 行|File_hash_deduplication_is_enforced_per_tenant|文件摘要按租户去重|
+|P48 原主类|SpaceSqlServerTests.cs 第 358 行|Same_file_can_feed_multiple_versions_and_source_hash_lookup|同文件供多版本使用，支持按摘要查来源|
+|P48 原主类|SpaceSqlServerTests.cs 第 421 行|Composite_foreign_keys_reject_cross_tenant_source_lineage|复合外键禁止跨租户来源谱系|
+|P48 原主类|SpaceSqlServerTests.cs 第 494 行|Database_restricts_physical_delete_of_a_referenced_file|被引用文件不得物理删除|
+|P48 原主类|SpaceSqlServerTests.cs 第 533 行|Tenant_site_and_version_number_constraints_are_enforced|租户、站点和版本号约束|
+|P48 原主类|SpaceSqlServerTests.cs 第 568 行|Same_site_id_is_isolated_between_tenants|相同站点号跨租户隔离|
+|P48 原主类|SpaceSqlServerTests.cs 第 599 行|RowVersion_rejects_the_second_concurrent_model_update|行版本拒绝第二次并发更新|
+|P48 原主类|SpaceSqlServerTests.cs 第 631 行|Published_version_cannot_be_mutated_through_the_context|已发布版本不可经上下文修改|
+|P48 原主类|SpaceSqlServerTests.cs 第 670 行|Common_elements_and_attributes_persist_with_tenant_isolation|通用元素及属性按租户隔离|
+|P48 原主类|SpaceSqlServerTests.cs 第 814 行|Rack_levels_persist_independent_specifications_with_tenant_isolation|货架层规格独立持久化且按租户隔离|
