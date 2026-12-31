@@ -3,25 +3,25 @@
   <section v-else-if="canRead" data-order-workflow class="orders" :aria-label="t('报价建单')">
     <header>
       <h4>{{ t('销售订单') }} · {{ t('报价版本') }} {{ head.versionNo }}</h4>
-      <button type="button" @click="reset">{{ t('另办一单') }}</button>
+      <button type="button" data-reload-order @click="reopen">{{ t(needsRead ? '重新读取报价' : '另办一单') }}</button>
     </header>
     <p v-if="message" role="status">{{ t(message) }}</p>
     <div v-for="item in pending" :key="item.key" class="row pending">
       <span>{{ t(actions[item.action]) }} · {{ t('版本') }} {{ item.version }} · <code>{{ item.key }}</code></span>
       <button type="button" data-recover-order :disabled="busy" @click="recover(item)">{{ t('按原号查回') }}</button>
-      <template v-if="item.status === 'RETRY' && canPrepare">
+      <template v-if="item.status === 'RETRY' && canPrepare && !needsRead">
         <button v-if="retryKey === item.key" type="button" :disabled="busy || item.action === 'ORDER_SOURCE_REQUEST' && !confirmed"
           @click="repeat(item)">{{ t('按原号原文重试') }}</button>
         <button type="button" :disabled="busy" @click="modify(item)">{{ t('已回滚，重新办理') }}</button>
       </template>
     </div>
-    <details v-if="history.length">
+    <details v-if="history.length && !needsRead">
       <summary>{{ t('本机已建订单') }} · {{ history.length }}</summary>
       <button v-for="item in history" :key="item.key" type="button" :disabled="busy" @click="readHistory(item)">
         {{ t('核对原单') }} · {{ t('版本') }} {{ item.version }} · {{ item.intent }}
       </button>
     </details>
-    <fieldset :disabled="busy">
+    <fieldset v-if="!needsRead" :disabled="busy">
       <div class="row">
         <label>{{ t('意图编号') }} <input v-model.trim="lookup" data-intent-id maxlength="36" autocomplete="off"
           @input="lookupChanged" /></label>
@@ -97,9 +97,11 @@
         <button v-if="rights.has('erp-order:query') && !showSales" type="button" data-open-sales @click="showSales = true">{{ t('打开销售草稿') }}</button>
       </div>
     </fieldset>
-    <SalesOrderDraftPanel v-if="showSales && order && rights.has('erp-order:query')" :key="order.orderId"
+    <SalesOrderDraftPanel v-if="showSales && order && rights.has('erp-order:query')" :key="order.orderId" :quote-head="head"
       :quote-order="order" :can-create="false" :can-edit="rights.has('erp-order:edit')" :can-discard="rights.has('erp-order:del')"
       @discarded="refresh" />
+    <SalesOrderDraftPanel v-else-if="!needsRead && rights.has('erp-order:query')" :quote-head="head"
+      :can-create="false" :can-edit="false" :can-discard="false" />
     <details><summary>{{ t('建错的草稿怎么办') }}</summary>
       <p>{{ t('请有整单查看和作废权限的销售经办人打开销售草稿，填写原因，点“作废整单并归还占量”。若已确认或有后续记录，请销售、需求和库存负责人核实，不要另建或部分撤销。') }}</p>
     </details>
@@ -119,7 +121,7 @@ const props = defineProps<{ head: QuoteReceipt }>()
 const { t } = useI18n()
 const { rights, blocked, busy, message, reference, organization, renewal, reason, lookup, quantities, lines,
   intent, preview, order, confirmed, showSales, retryKey, pending, history, canRead, canPrepare, canPreview, canRenew,
-  prepare, plan, create, cancel, refresh, recover, readHistory, repeat, modify, reset } = useQuoteOrders(() => props.head)
+  prepare, plan, create, cancel, refresh, recover, readHistory, repeat, modify, reset, needsRead, reopen } = useQuoteOrders(() => props.head)
 const units = computed(() => new Map(intent.value?.lines.map(l => [id(l.lineId), l.unit])))
 const actions = { PREPARE_INTENT: '准备意图', CANCEL_INTENT: '撤销准备', ORDER_SOURCE_PREVIEW: '建单预览', ORDER_SOURCE_REQUEST: '创建销售草稿' }
 const states = { PREPARED: '已准备，未建单', CANCELLED: '准备已撤销', COMMITTED: '已建单' }

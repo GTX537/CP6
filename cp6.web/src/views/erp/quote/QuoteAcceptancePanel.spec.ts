@@ -1,4 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import QuoteIssuePanel from './QuoteIssuePanel.vue'
@@ -7,10 +8,12 @@ import { correctionResult, type CorrectionReceipt, matchesOutcome, matchesReceip
 import { quoteOwner } from './quoteDocument'
 import { read as formalReceipt } from './formalQuoteSamples'
 
-const api = vi.hoisted(() => ({ stamp: '报价甲', get: vi.fn(), post: vi.fn() }))
-vi.mock('@/stores/permission', () => ({ usePermissionStore: () => ({ has: () => true }) }))
+const api = vi.hoisted(() => ({ stamp: '报价甲', get: vi.fn(), post: vi.fn(), denyOrders: false }))
+vi.mock('@/stores/permission', () => ({ usePermissionStore: () => ({
+  has: (action: string) => !api.denyOrders || action !== 'erp-quotation:order-source.read',
+}) }))
 vi.mock('@/api/http', () => ({ default: api }))
-vi.mock('@/auth/identity', () => ({ AUTH_EVENT: 'cp6-auth-changed', identityStamp: () => api.stamp }))
+vi.mock('@/auth/identity', () => ({ AUTH_EVENT: 'cp6-auth-changed', AUTH_EPOCH: 'cp6_auth_epoch', identityStamp: () => api.stamp }))
 
 // 普通成员用例的 QuoteAcceptanceReceiptV1，使用服务端 Web 序列化选项，未包含查证票据。
 const sample = {
@@ -226,7 +229,7 @@ const expiresAt = '2099-01-02T03:04:05Z'
 const read = { evidence, controlTag: sample.ifMatch, proof: '模拟客户原件的查证回执', expiresAt }
 const plan = { quoteId: root, versionNo: 1, controlTag: sample.ifMatch, request: input, expiresAt }
 const mountOffer = (current = head) => mount(QuoteIssuePanel, { props: { head: current, draft: current.body },
-  global: { plugins: [createI18n({ legacy: false, locale: 'zh-CN', missingWarn: false, fallbackWarn: false })] } })
+  global: { plugins: [createPinia(), createI18n({ legacy: false, locale: 'zh-CN', missingWarn: false, fallbackWarn: false })] } })
 const failure = (status: number, code: string, confirmed = false, cache = 'no-store') => ({
   response: { status, headers: { 'cache-control': cache },
     data: status === 404 ? { code: 404, message: 'RESOURCE_NOT_FOUND' } :
@@ -1189,5 +1192,10 @@ it('正式报价建单默认关闭，启用后只给有读取权限的正式版�
     await flushPromises()
     expect(page.find('[data-order-workflow]').exists()).toBe(true)
     page.unmount()
-  } finally { vi.unstubAllEnvs() }
+    api.denyOrders = true
+    const denied = mountOffer()
+    await flushPromises()
+    expect(denied.find('[data-order-workflow]').exists()).toBe(false)
+    denied.unmount()
+  } finally { api.denyOrders = false; vi.unstubAllEnvs() }
 })

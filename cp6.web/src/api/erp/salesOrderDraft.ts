@@ -96,18 +96,20 @@ export interface SalesDraftPreview {
 
 export type SalesDraftOperation = 'ORD_DRAFT_CREATE' | 'ORD_DRAFT_SAVE' | 'ORD_DRAFT_CANCEL' | 'ORD_DRAFT_IMPORT_CONFIRM'
 
-export interface SalesDraftCommand {
+export interface SalesDraftLocator {
   operation: SalesDraftOperation
   commandKey: string
+}
+export interface SalesDraftTarget extends SalesDraftLocator {
   targetId: string | null
   targetVersion: string
   etag: string | null
-  body: string
   quoted?: boolean
 }
+export interface SalesDraftCommand extends SalesDraftTarget { body: string }
 
 export interface SalesDraftReceipt {
-  locator: { operation: SalesDraftOperation; commandKey: string }
+  locator: SalesDraftLocator
   receiptId: string
   outcome: 'COMMITTED'
   scope: 'ENTITY_APPLY'
@@ -158,7 +160,7 @@ export const salesOrderDraft = {
     const path = command.operation === 'ORD_DRAFT_CANCEL' ? 'draft-cancellations' : 'draft/import-confirmations'
     return http.post<unknown, SalesDraftReceipt>(`${target}/${path}`, command.body, config)
   },
-  original(command: SalesDraftCommand) {
+  original(command: SalesDraftLocator) {
     return http.post<unknown, SalesDraftReceipt>(`${base}/command-results/query`,
       { kind: 'COMMAND', locator: { operation: command.operation, commandKey: command.commandKey } }, localErrors)
   },

@@ -1,7 +1,8 @@
 import { defineStore } from 'pinia'
-import { ref, shallowRef } from 'vue'
-import { identityStamp } from '@/auth/identity'
-import type { SalesDraftBody, SalesDraftCommand, SalesDraftPreview, SalesDraftReceipt, SalesDraftView } from '@/api/erp/salesOrderDraft'
+import { computed, ref, shallowRef } from 'vue'
+import { AUTH_EPOCH, identityStamp } from '@/auth/identity'
+import type { SalesDraftBody, SalesDraftCommand, SalesDraftLocator, SalesDraftPreview, SalesDraftReceipt,
+  SalesDraftTarget, SalesDraftView } from '@/api/erp/salesOrderDraft'
 
 const storageKey = 'cp6-sales-order-draft-operation-v1'
 const operations = new Set(['ORD_DRAFT_CREATE', 'ORD_DRAFT_SAVE', 'ORD_DRAFT_CANCEL', 'ORD_DRAFT_IMPORT_CONFIRM'])
@@ -23,10 +24,11 @@ export function nextSalesDraftRevision(etag: unknown, orderId: unknown): string 
   if (head > 0n && btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '') === match[2]) return String(head + 1n)
 }
 
-export interface Pending extends SalesDraftCommand {
+export interface Pending extends SalesDraftTarget {
   sent: true
   status: 'UNKNOWN'
-  stamp: string
+  owner: string
+  quoteId?: string
   retryConfirmed: boolean
 }
 
@@ -36,19 +38,21 @@ function present(object: unknown, field: string): boolean {
   return value !== undefined && value !== null && value !== '' && (typeof value !== 'number' || Number.isFinite(value))
 }
 
-function validCommand(value: unknown): value is SalesDraftCommand {
-  if (!['operation', 'commandKey', 'targetVersion', 'body'].every(field => present(value, field))) return false
-  const command = value as SalesDraftCommand
+function validTarget(value: unknown): value is SalesDraftTarget {
+  if (!['operation', 'commandKey', 'targetVersion'].every(field => present(value, field))) return false
+  const command = value as SalesDraftTarget
   return operations.has(command.operation) && isSalesDraftId(command.commandKey) &&
     typeof command.targetVersion === 'string' && revision.test(command.targetVersion)
-    && typeof command.body === 'string' && Object.hasOwn(command, 'targetId') && Object.hasOwn(command, 'etag')
+    && Object.hasOwn(command, 'targetId') && Object.hasOwn(command, 'etag')
+    && (command.quoted === undefined || typeof command.quoted === 'boolean')
     && (command.operation === 'ORD_DRAFT_CREATE'
       ? command.targetId === null && command.etag === null && command.targetVersion === '1'
       : nextSalesDraftRevision(command.etag, command.targetId) === command.targetVersion)
 }
 
-export function matchesSalesDraftReceipt(command: unknown, result: unknown): result is SalesDraftReceipt {
-  if (!validCommand(command) ||
+export function matchesSalesLocator(command: SalesDraftLocator, result: unknown): result is SalesDraftReceipt {
+  if (!present(command, 'operation') || !operations.has(command.operation) ||
+    !present(command, 'commandKey') || !isSalesDraftId(command.commandKey) ||
     !['locator', 'receiptId', 'targetId', 'targetVersion', 'outcome', 'scope', 'canOpen', 'completedAt', 'replayed', 'noEffectProven'].every(field => present(result, field)))
     return false
   const receipt = result as SalesDraftReceipt
@@ -59,32 +63,65 @@ export function matchesSalesDraftReceipt(command: unknown, result: unknown): res
     receipt.locator.commandKey === command.commandKey &&
     typeof receipt.completedAt === 'string' && Number.isFinite(Date.parse(receipt.completedAt)) &&
     typeof receipt.replayed === 'boolean' && receipt.noEffectProven === false && receipt.finalityEvidence == null &&
-    (!command.quoted || receipt.canOpen === (command.operation !== 'ORD_DRAFT_CANCEL')) &&
-    receipt.targetVersion === command.targetVersion && receipt.outcome === 'COMMITTED' && receipt.scope === 'ENTITY_APPLY' &&
-    (command.targetId === null || receipt.targetId.toLowerCase() === command.targetId.toLowerCase())
+    typeof receipt.targetVersion === 'string' && revision.test(receipt.targetVersion) &&
+    receipt.outcome === 'COMMITTED' && receipt.scope === 'ENTITY_APPLY'
+}
+export function matchesSalesDraftReceipt(command: unknown, result: unknown): result is SalesDraftReceipt {
+  return validTarget(command) && matchesSalesLocator(command, result) &&
+    (!command.quoted || result.canOpen === (command.operation !== 'ORD_DRAFT_CANCEL')) &&
+    result.targetVersion === command.targetVersion &&
+    (command.targetId === null || result.targetId.toLowerCase() === command.targetId.toLowerCase())
 }
 
-const prefix = (stamp: string) => 'cp6.sales.original.v2/' + encodeURIComponent(stamp) + '/'
-const address = (c: Pending) => prefix(c.stamp) + (c.targetId?.toLowerCase() ?? 'new') + '/' + c.operation
-export const salesLock = (stamp: string, id: string | null) => prefix(stamp) + (id?.toLowerCase() ?? 'new')
-function readAll(stamp: string) {
+export const salesPrefix = (owner: string) => 'cp6.sales.original.v3/' + encodeURIComponent(owner) + '/'
+export const salesLock = (owner: string, id: string | null) => salesPrefix(owner) + (id?.toLowerCase() ?? 'new')
+const address = (c: Pending) => salesLock(c.owner, c.targetId) + '/' + c.operation
+function sessionOwner() {
+  const epoch = localStorage.getItem(AUTH_EPOCH)
+  return epoch ? 'session/' + epoch : ''
+}
+// 报价窗口发出销售命令时，让同一浏览器周期的独立销售页也能看到未决约束。
+// 这里只关联界面周期与已核实的主体。新周期必须再由服务端返回主体，不能复用这个索引。
+export const salesScopeIndex = 'cp6.sales.active.v3'
+function readableScopes(owner: string) {
+  const session = sessionOwner()
+  if (!session) return [owner]
+  if (owner !== session) return [owner, session]
+  const link = JSON.parse(localStorage.getItem(salesScopeIndex) ?? 'null')
+  return link?.session === session && typeof link.owner === 'string' ? [owner, link.owner] : [owner]
+}
+
+// 查回只需定位器及核对目标。备注、作废原因、整单内容与会话戳均不写进恢复记录。
+function record(command: SalesDraftTarget, owner: string, quoteId?: string, retryConfirmed = false): Pending {
+  const { operation, commandKey, targetId, targetVersion, etag, quoted } = command
+  return { operation, commandKey, targetId, targetVersion, etag, quoted, owner, quoteId,
+    sent: true, status: 'UNKNOWN', retryConfirmed }
+}
+
+function readAll(stamp: string, owner: string, owners: string[]) {
   const items: Pending[] = []
-  // 旧页签未决原件只迁入本人的恢复区。迁移后不沿用旧页签的发送资格。
-  const legacy = sessionStorage.getItem(storageKey)
-  if (legacy) {
-    const previous = JSON.parse(legacy)
-    if (previous.stamp === stamp && validCommand(previous)) {
-      const migrated: Pending = { ...previous, stamp, sent: true, status: 'UNKNOWN', retryConfirmed: false }
-      const slot = address(migrated)
-      if (!localStorage.getItem(slot)) localStorage.setItem(slot, JSON.stringify(migrated))
-      if (localStorage.getItem(slot) === JSON.stringify(migrated)) sessionStorage.removeItem(storageKey)
-    }
+  const oldPrefix = 'cp6.sales.original.v2/' + encodeURIComponent(stamp) + '/'
+  function migrate(storage: Storage, key: string) {
+    const raw = storage.getItem(key)
+    if (!raw) return
+    const old = JSON.parse(raw)
+    if (old.stamp !== stamp) return
+    const confirmed = old.retryConfirmed
+    if (typeof confirmed !== 'boolean' || !present(old, 'body') || typeof old.body !== 'string' ||
+        !validTarget(old)) throw Error('STORAGE_UNAVAILABLE')
+    const next = record(old, owner, undefined, confirmed)
+    const slot = address(next), saved = JSON.stringify(next)
+    if (!localStorage.getItem(slot)) localStorage.setItem(slot, saved)
+    if (localStorage.getItem(slot) !== saved) throw Error('STORAGE_UNAVAILABLE')
+    if (storage.getItem(key) === raw) storage.removeItem(key)
   }
-  for (let i = 0; i < localStorage.length; i++) {
-    const slot = localStorage.key(i)
-    if (!slot?.startsWith(prefix(stamp))) continue
+  migrate(sessionStorage, storageKey)
+  for (const key of Object.keys(localStorage)) if (key.startsWith(oldPrefix)) migrate(localStorage, key)
+  for (const slot of Object.keys(localStorage)) {
+    if (!owners.some(scope => slot.startsWith(salesPrefix(scope)))) continue
     const item: Pending = JSON.parse(localStorage.getItem(slot)!)
-    if (!validCommand(item) || item.stamp !== stamp || item.status !== 'UNKNOWN' || item.sent !== true ||
+    if (!validTarget(item) || !owners.includes(item.owner) || item.status !== 'UNKNOWN' || item.sent !== true ||
+        item.quoteId != null && !isSalesDraftId(item.quoteId) ||
         typeof item.retryConfirmed !== 'boolean' || address(item) !== slot) throw Error('STORAGE_UNAVAILABLE')
     items.push(item)
   }
@@ -92,9 +129,11 @@ function readAll(stamp: string) {
 }
 
 export const useSalesOrderDraftStore = defineStore('sales-order-draft', () => {
-  const stamp = ref('')
+  const stamp = ref(''), owner = ref('')
+  const scopes = ref<string[]>([])
   const generation = ref(0)
-  const retryKey = ref('')
+  const retryCommand = shallowRef<SalesDraftCommand>()
+  const retryKey = computed(() => retryCommand.value?.commandKey ?? '')
   const view = shallowRef<SalesDraftView>()
   const draft = shallowRef<SalesDraftBody>()
   const preview = shallowRef<SalesDraftPreview>()
@@ -104,7 +143,9 @@ export const useSalesOrderDraftStore = defineStore('sales-order-draft', () => {
 
   function reload(target = view.value?.orderId) {
     try {
-      records.value = readAll(stamp.value)
+      if (!owner.value || !stamp.value || stamp.value !== identityStamp()) throw Error('STORAGE_UNAVAILABLE')
+      scopes.value = readableScopes(owner.value)
+      records.value = readAll(stamp.value, owner.value, scopes.value)
       pending.value = records.value.find(r => r.targetId?.toLowerCase() === target?.toLowerCase())
       storageFailed.value = false
     } catch {
@@ -112,17 +153,22 @@ export const useSalesOrderDraftStore = defineStore('sales-order-draft', () => {
     }
   }
   function stored(c: Pending) {
-    return c.stamp === stamp.value && localStorage.getItem(address(c)) === JSON.stringify(c)
+    return scopes.value.includes(c.owner) && stamp.value === identityStamp() &&
+      localStorage.getItem(address(c)) === JSON.stringify(c)
   }
   function clearPending(c: Pending) {
     if (!stored(c)) return false
     localStorage.removeItem(address(c))
+    if (retryKey.value === c.commandKey) retryCommand.value = undefined
     reload()
+    if (!storageFailed.value && !records.value.some(r => r.owner === c.owner) &&
+        JSON.parse(localStorage.getItem(salesScopeIndex) ?? 'null')?.owner === c.owner)
+      localStorage.removeItem(salesScopeIndex)
     return true
   }
   function invalidateEditing() {
     generation.value++
-    retryKey.value = ''
+    retryCommand.value = undefined
     preview.value = undefined
   }
   function replace(next?: SalesDraftView) {
@@ -135,37 +181,48 @@ export const useSalesOrderDraftStore = defineStore('sales-order-draft', () => {
     invalidateEditing()
     draft.value = next
   }
-  function syncIdentity() {
-    let next = ''
-    try { next = identityStamp() } catch { storageFailed.value = true }
-    if (stamp.value === next && next) return
+  function syncIdentity(verifiedOwner?: string) {
+    let next = '', scope = ''
+    try {
+      next = identityStamp()
+      // 独立入口没有服务器主体时，仅在同一登录周期内自动查回，绝不由显示名推测身份。
+      scope = verifiedOwner ?? (next === stamp.value && owner.value || sessionOwner())
+    } catch { storageFailed.value = true }
+    if (stamp.value === next && owner.value === scope && next && scope) return
     stamp.value = next
+    owner.value = scope
+    scopes.value = []
     records.value = []
     pending.value = undefined
     replace()
-    if (!next) storageFailed.value = true
   }
   syncIdentity()
   function persist(item: Pending) {
+    const session = sessionOwner()
+    if (session && item.owner !== session) localStorage.setItem(salesScopeIndex, JSON.stringify({ session, owner: item.owner }))
     localStorage.setItem(address(item), JSON.stringify(item))
     if (!stored(item)) throw Error('STORAGE_UNAVAILABLE')
     records.value = [...records.value.filter(c => address(c) !== address(item)), item]
     pending.value = item
     return item
   }
-  function stage(command: SalesDraftCommand): Pending {
-    const next: Pending = { ...command, stamp: stamp.value, sent: true, status: 'UNKNOWN', retryConfirmed: false }
-    if (!stamp.value || !validCommand(next)) throw Error('ORDER_DRAFT_INVALID')
+  function stage(command: SalesDraftCommand, quoteId?: string): Pending {
+    if (!validTarget(command) || !command.body) throw Error('ORDER_DRAFT_INVALID')
     reload(command.targetId ?? undefined)
     if (storageFailed.value || pending.value) throw Error('STORAGE_UNAVAILABLE')
-    return persist(next)
+    return persist(record(command, owner.value, quoteId))
   }
-  function setRetry(c: Pending, confirmed: boolean) {
-    if (!stored(c) || !confirmed && retryKey.value !== c.commandKey) return
-    const saved = persist({ ...c, retryConfirmed: confirmed })
-    retryKey.value = confirmed ? c.commandKey : ''
-    return saved
+  function beginRetry(c: Pending) {
+    if (!stored(c) || !c.retryConfirmed || retryKey.value !== c.commandKey || !retryCommand.value ||
+        JSON.stringify(record(retryCommand.value, owner.value, c.quoteId, true)) !== JSON.stringify(c)) return
+    retryCommand.value = undefined
+    return persist({ ...c, retryConfirmed: false })
   }
-  return { stamp, generation, view, draft, preview, pending, records, storageFailed, retryKey, reload, stored,
-    replace, revise, invalidateEditing, syncIdentity, stage, setRetry, clearPending }
+  function confirmRetry(c: Pending, sent: SalesDraftCommand) {
+    if (!stored(c) || JSON.stringify(record(sent, owner.value, c.quoteId)) !== JSON.stringify(c)) return
+    persist({ ...c, retryConfirmed: true })
+    retryCommand.value = sent
+  }
+  return { stamp, owner, scopes, generation, view, draft, preview, pending, records, storageFailed, retryKey, retryCommand,
+    reload, stored, replace, revise, invalidateEditing, syncIdentity, stage, beginRetry, confirmRetry, clearPending }
 })

@@ -59,6 +59,15 @@ describe('服务端序列化的订单、销售草稿和分配', () => {
 })
 
 describe('按原编号核对后再决定下一步', () => {
+  it('只有同号确证回滚才能续办，先前未明、普通忙碌和错号都只查', () => {
+    const failure = (code: string, key = command.key) => ({ response: { status: 503,
+      headers: { 'cache-control': 'no-store' }, data: { code, commandKey: key, noEffectProven: true } } })
+    const denied = failure('QUOTE_SALES_CREATION_UNPROVEN')
+    expect(orderFailure(denied, command, false).resolution).toBe('RETRY')
+    expect(orderFailure(denied, command, true).resolution).toBe('KEEP')
+    expect(orderFailure(failure('TECHNICAL_RETRY', crypto.randomUUID()), command, false).resolution).toBe('KEEP')
+    expect(orderFailure(failure('LOCK_BUSY'), command, false).resolution).toBe('KEEP')
+  })
   it.each([
     [400, 'QUOTE_COMMAND_INVALID', false, 'REFUSED'],
     [409, 'COMMAND_KEY_REUSED', true, 'KEEP'],

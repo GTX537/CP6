@@ -27,6 +27,7 @@
       </label>
     </div>
     <p v-if="message" role="status">{{ t(message) }}</p>
+    <p v-if="picked?.profile.packMultiple">{{ t('包装倍数') }} {{ picked.profile.packMultiple }} · {{ t('请按整包装填写交期数量。') }}</p>
     <div class="fields">
       <label>{{ t('交期数量') }}<input v-model="amount" data-schedule-qty maxlength="25" inputmode="decimal"></label>
       <label>{{ t('要求收货日') }}<input v-model="day" data-schedule-day type="date"></label>
@@ -97,7 +98,8 @@ async function search() {
           /^[1-9]\d*$/.test(r.version) && hash(r.digest) && present(p, 'code', 'name', 'dimensionKey', 'mode',
             'enabled', 'numerator', 'denominator', 'quantityScale') && p.code === row.unit.unitKey &&
           p.dimensionKey === row.unit.dimension && p.mode === 'BASE' && p.enabled === true && p.numerator === '1' &&
-          p.denominator === '1' && Number.isInteger(p.quantityScale) && p.quantityScale! >= 0 && p.quantityScale! <= 18
+          p.denominator === '1' && p.baseRef == null &&
+          Number.isInteger(p.quantityScale) && p.quantityScale! >= 0 && p.quantityScale! <= 1024
       })
       if (options.length) { candidates.value = options; return }
       if (list.length < 100) break
@@ -107,12 +109,15 @@ async function search() {
     if (active()) message.value = '无法读取销售单位，请核对单位档案查看权限后重试'
   } finally { if (active()) fetching.value = false }
 }
+// 数量按原始十进制文本校验。销售接口按实传小数位数验精度，只去小数末尾的零。
+function exact(value: string) {
+  return value.includes('.') ? value.replace(/0+$/, '').replace(/\.$/, '') : value
+}
 const precision = computed(() => {
   const row = source.value, unit = picked.value
   if (!row || !unit) return false
   const scale = Math.min(row.unit.quantityScale, unit.profile.quantityScale!)
-  return [amount.value, row.allocation.requestedQuantity].some(value =>
-    (value.split('.')[1] ?? '').replace(/0+$/, '').length > scale)
+  return [amount.value, row.allocation.requestedQuantity].some(value => (exact(value).split('.')[1] ?? '').length > scale)
 })
 const ready = computed(() => picked.value && !precision.value && file(calendar) && !!day.value && text(node.value) &&
   text(zone.value) && /^(0|[1-9]\d{0,17})(\.\d{1,6})?$/.test(amount.value) && /[1-9]/.test(amount.value) && props.body.schedules.length < 200)
@@ -120,7 +125,7 @@ function add() {
   const r = picked.value?.reference, proof = file(calendar)
   if (!ready.value || !r || !proof) return
   update({ schedules: [...props.body.schedules, { scheduleId: null, orderLineId: selected.value,
-    quantity: { value: amount.value, uom: { owner: r.owner, contractId: r.owner, contractVersion: '1',
+    quantity: { value: exact(amount.value), uom: { owner: r.owner, contractId: r.owner, contractVersion: '1',
       evidenceId: r.id, evidenceVersion: r.version, contentDigest: r.digest } },
     requiredDate: { kind: 'DATE', date: day.value, instantUtc: null, node: node.value, timeZone: zone.value, calendar: proof },
     promisedDate: null, supplyTarget: null }] })

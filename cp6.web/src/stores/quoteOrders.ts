@@ -44,7 +44,11 @@ function route(c: OrderCommand) {
   return version + (c.action === 'PREPARE_INTENT' ? '/order-intents' :
     c.action === 'ORDER_SOURCE_PREVIEW' ? '/order-source-preview' : '/order-source-requests')
 }
-export function orderFailure(error: unknown, c: OrderCommand, repeat: boolean) {
+function lostRead(error: unknown) {
+  const status = (error as { response?: { status?: number } })?.response?.status
+  return status === 401 || status === 403 || status === 404
+}
+export function orderFailure(error: unknown, c: OrderCommand, priorUnknown: boolean) {
   const r = (error as { response?: { status: number; headers?: Record<string, unknown>
     data?: { code?: string; commandKey?: string; noEffectProven?: boolean } } })?.response
   const keep = (message = unknown) => ({ resolution: 'KEEP', message } as const)
@@ -53,9 +57,8 @@ export function orderFailure(error: unknown, c: OrderCommand, repeat: boolean) {
   const code = r.data.code
   if (!code || typeof code !== 'string' || r.data.commandKey != null && !eqId(r.data.commandKey, c.key)) return keep()
   if (code === 'COMMAND_KEY_REUSED') return keep(conflict)
-  if (repeat || code === 'OPERATIONS_OUTCOME_UNKNOWN') return keep()
-  if (r.data.noEffectProven === true && eqId(r.data.commandKey, c.key) &&
-      (r.status >= 500 || ['LOCK_BUSY', 'TEMPORARILY_PAUSED', 'TECHNICAL_RETRY'].includes(code)))
+  if (priorUnknown || ['OPERATIONS_OUTCOME_UNKNOWN', 'LOCK_BUSY', 'TEMPORARILY_PAUSED'].includes(code)) return keep()
+  if (r.status === 503 && r.data.noEffectProven === true && eqId(r.data.commandKey, c.key))
     return { resolution: 'RETRY', message: retry } as const
   if (r.headers?.['retry-after'] || ['LOCK_BUSY', 'TEMPORARILY_PAUSED', 'TECHNICAL_RETRY'].includes(code)) return keep()
   if (![400, 409, 412, 422, 428].includes(r.status)) return keep()
@@ -74,7 +77,7 @@ export function useQuoteOrders(getHead: () => QuoteReceipt) {
   const pendingPrefix = prefix + 'pending/'
   const historyPrefix = prefix + 'order/'
   const revisionKey = prefix + 'revision'
-  const visible = ref(true), busy = ref(false), message = ref('')
+  const visible = ref(true), busy = ref(false), message = ref(''), needsRead = ref(false)
   const reference = ref(''), organization = ref(''), renewal = ref(''), reason = ref(''), lookup = ref('')
   const quantities = ref<Record<string, string>>({})
   const intent = shallowRef<OrderIntent>(), preview = shallowRef<OrderPreview>(), order = shallowRef<QuoteOrder>()
@@ -122,7 +125,14 @@ export function useQuoteOrders(getHead: () => QuoteReceipt) {
     history.value = []
     visible.value = false
   }
-  function identityChanged() { if (login !== identityStamp() || !login) hide() }
+  function identityChanged() { if (login !== identityStamp() || !login || quoteOwner(getHead()) !== owner) hide() }
+  function withdraw() {
+    replace()
+    reference.value = ''
+    quantities.value = {}
+    needsRead.value = true
+    message.value = unavailable
+  }
   const slot = (c: OrderCommand) => pendingPrefix + c.key
   function load() {
     const records: OrderCommand[] = [], prior: typeof history.value = []
@@ -173,10 +183,10 @@ export function useQuoteOrders(getHead: () => QuoteReceipt) {
     try { await work(n) }
     catch (e) {
       if (!active(n)) return
-      const status = (e as { response?: { status?: number } })?.response?.status
+      if (lostRead(e)) { withdraw(); return }
       message.value = e instanceof DOMException ? storageError :
         e instanceof Error && [lockError, storageError, stale, unknown, unavailable, released].includes(e.message)
-          ? e.message : status === 404 ? unavailable : '查询失败，请检查连接和当前权限后再次查回'
+          ? e.message : '查询失败，请检查连接和当前权限后再次查回'
     } finally { if (n === seq) busy.value = false }
   }
   async function locked(work: () => Promise<void>, read = false) {
@@ -205,13 +215,27 @@ export function useQuoteOrders(getHead: () => QuoteReceipt) {
       if (active(n) && target === lookup.value) applyIntent(latest)
     })
   }
-  async function sealFor(version: number) {
+  async function sealFor(version: number, force = false) {
     const head = getHead()
-    if (head.phase === 'SEALED' && version === head.versionNo) return head
+    if (!force && head.phase === 'SEALED' && version === head.versionNo) return head
     const v = (await http.get<never, QuoteReply<QuoteReceipt>>('/quotations/formal/' + root + '?version=' + version, config)).data
     if (!validReceipt(v, root) || v.phase !== 'SEALED' || v.versionNo !== version || quoteOwner(v) !== owner || v.request != null)
       throw Error(stale)
     return v
+  }
+  function reopen() {
+    if (!needsRead.value) return reset()
+    return run(async n => {
+      const head = getHead()
+      const fresh = await sealFor(head.versionNo, true)
+      if (!active(n)) return
+      if (fresh.versionDigest !== head.versionDigest || fresh.eTag !== head.eTag) throw Error(stale)
+      await status(fresh, false)
+      if (!active(n)) return
+      needsRead.value = false
+      reset()
+      load()
+    })
   }
   async function status(head: QuoteReceipt, cancel: boolean) {
     const body = { versionNo: head.versionNo }
@@ -225,7 +249,7 @@ export function useQuoteOrders(getHead: () => QuoteReceipt) {
     return { controlTag: result.controlTag, fact: result.fact }
   }
   async function display(c: OrderCommand, r: OrderReply, n: number, direct: boolean) {
-    const seal = await sealFor(c.version)
+    const seal = await sealFor(c.version, needsRead.value)
     if (!active(n) || !matchesSlot(c) || !matchesOrder(c, r, seal)) throw Error(unknown)
     if (r.order || r.intent.state === 'COMMITTED') {
       const latest = await readIntent(r.intent.orderIntentId)
@@ -242,6 +266,8 @@ export function useQuoteOrders(getHead: () => QuoteReceipt) {
       applyIntent(r.intent)
       if (r.preview) message.value = '已查回历史预览，请重新预览后再确认'
     }
+    if (needsRead.value && seal.versionNo === getHead().versionNo && seal.eTag === getHead().eTag &&
+        seal.versionDigest === getHead().versionDigest) needsRead.value = false
     const finish = async () => {
       if (!active(n) || !matchesSlot(c)) return
       if (r.order) localStorage.setItem(historyPrefix + r.intent.orderIntentId,
@@ -273,7 +299,7 @@ export function useQuoteOrders(getHead: () => QuoteReceipt) {
       if (!latest.released) { order.value = r.order; message.value = '已按原号核实销售草稿' }
     })
   }
-  async function send(c: OrderCommand, n: number, repeat: boolean) {
+  async function send(c: OrderCommand, n: number, previous?: OrderCommand) {
     const headers = { 'If-Match': c.controlTag, 'Idempotency-Key': c.key,
       ...(c.intentTag ? { 'X-Intent-If-Match': c.intentTag } : {}) }
     save(c)
@@ -282,7 +308,8 @@ export function useQuoteOrders(getHead: () => QuoteReceipt) {
     try { reply = (await http.post<never, QuoteReply<OrderReply>>(route(c), c.body, { ...config, headers })).data }
     catch (e) {
       if (!active(n) || !matchesSlot(c)) return
-      const failure = orderFailure(e, c, repeat)
+      if (lostRead(e)) { withdraw(); return }
+      const failure = orderFailure(e, c, previous?.status === 'UNKNOWN')
       message.value = failure.message
       if (failure.resolution === 'RETRY') {
         save({ ...c, status: 'RETRY' })
@@ -303,12 +330,14 @@ export function useQuoteOrders(getHead: () => QuoteReceipt) {
   function submit(action: OrderAction, body: OrderBody, retrying?: OrderCommand) {
     const i = intent.value, p = preview.value
     const create = action === 'ORDER_SOURCE_REQUEST', cancel = action === 'CANCEL_INTENT'
-    if (!canPrepare.value || (create || action === 'ORDER_SOURCE_PREVIEW') && !canPreview.value ||
-        create && (!confirmed.value || !p) || (renewal.value && !canRenew.value)) return
+    const allowed = () => !needsRead.value && canPrepare.value &&
+      (!(create || action === 'ORDER_SOURCE_PREVIEW') || canPreview.value) && (!renewal.value || canRenew.value) &&
+      (!retrying || retryKey.value === retrying.key)
+    if (!allowed() || create && (!confirmed.value || !p)) return
     return run(async n => {
       const before = localStorage.getItem(revisionKey)
       await locked(async () => {
-        if (!active(n)) return
+        if (!active(n) || !allowed()) return
         if (localStorage.getItem(revisionKey) !== before) { load(); clearPlan(); throw Error(stale) }
         const records = load()
         if (retrying && (!matchesSlot(retrying) || retrying.status !== 'RETRY')) return
@@ -339,7 +368,7 @@ export function useQuoteOrders(getHead: () => QuoteReceipt) {
         }
         if (!validOrderCommand(c, head) || c.controlTag !== fresh.controlTag || c.fact && !same(c.fact, fresh.fact) ||
             retrying && (!matchesSlot(retrying) || retrying.intent && (!i || !sameIntent(retrying.intent, i)))) throw Error(stale)
-        if (active(n)) await send(c, n, !!retrying)
+        if (active(n) && allowed()) await send(c, n, retrying)
       })
     })
   }
@@ -376,6 +405,11 @@ export function useQuoteOrders(getHead: () => QuoteReceipt) {
     retryKey.value = ''
   }, { deep: true, flush: 'sync' })
   watch(() => getHead().eTag, reset, { flush: 'sync' })
+  watch(() => quoteOwner(getHead()), identityChanged, { flush: 'sync' })
+  watch(canRead, allowed => {
+    if (!allowed && visible.value) { seq++; busy.value = false; withdraw() }
+  }, { flush: 'sync' })
+  watch([canPrepare, canPreview, canRenew], () => { retryKey.value = ''; clearPlan() }, { flush: 'sync' })
   onMounted(() => {
     reset()
     identityChanged()
@@ -394,5 +428,5 @@ export function useQuoteOrders(getHead: () => QuoteReceipt) {
   })
   return { rights, visible, blocked, busy, message, reference, organization, renewal, reason, lookup, quantities, lines,
     intent, preview, order, confirmed, showSales, retryKey, pending, history, canRead, canPrepare, canPreview, canRenew,
-    prepare, plan, create, cancel, refresh, recover, readHistory, repeat, modify, reset }
+    prepare, plan, create, cancel, refresh, recover, readHistory, repeat, modify, reset, needsRead, reopen }
 }

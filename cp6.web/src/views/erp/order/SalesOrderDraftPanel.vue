@@ -1,14 +1,27 @@
 <template>
-  <el-card shadow="never" class="sales-draft" :header="t('title')">
+  <el-card v-if="!recoveryOnly || records.length || notice || store.storageFailed" shadow="never" class="sales-draft" :header="t('title')">
     <p v-if="store.storageFailed" role="alert">{{ t('storageError') }}</p>
     <button v-if="quoteOrder && !store.view && !busy" type="button" data-reload-sales
       @click="reloadQuote(quoteOrder.orderId)">{{ t('reloadQuote') }}</button>
-    <form v-if="!quoteOrder" class="actions" @submit.prevent="openDraft">
+    <form v-if="!quoteHead" class="actions" @submit.prevent="openDraft">
         <label>{{ t('orderId') }} <input v-model="lookupId" /></label>
         <button type="submit" :disabled="!isSalesDraftId(lookupId)">{{ t('open') }}</button>
         <button v-if="store.view" type="button" @click="clear">{{ t('clear') }}</button>
     </form>
-    <fieldset :disabled="busy || !!store.pending || store.storageFailed">
+    <details v-if="!quoteHead">
+      <summary>{{ t('manualTitle') }}</summary>
+      <p>{{ t('manualHelp') }}</p>
+      <form data-original-query class="actions" @submit.prevent="manualQuery">
+        <label>{{ t('manualAction') }}
+          <select v-model="originalAction" data-original-action :disabled="busy">
+            <option v-for="(label, action) in actionLabels" :key="action" :value="action">{{ t(label) }}</option>
+          </select>
+        </label>
+        <label>{{ t('manualKey') }} <input v-model.trim="originalKey" data-original-key maxlength="36" :disabled="busy" autocomplete="off" /></label>
+        <button type="submit" :disabled="busy || !isSalesDraftId(originalKey)">{{ t('manualQuery') }}</button>
+      </form>
+    </details>
+    <fieldset v-if="!recoveryOnly" :disabled="busy || !!store.pending || store.storageFailed">
       <form v-if="!store.view && canCreate && !quoteOrder" class="actions" @submit.prevent="create">
         <label>{{ t('organization') }} <input v-model="organization" maxlength="10" required /></label>
         <label>{{ t('sourceKey') }} <input v-model="sourceIntent" maxlength="256" required /></label>
@@ -95,9 +108,12 @@
       </template>
     </fieldset>
     <div v-for="record in records" :key="record.commandKey" role="status" class="actions">
+      <strong>{{ t('originalOperation', { action: t(record.quoted && record.operation === 'ORD_DRAFT_CANCEL'
+        ? 'wholeDiscard' : actionLabels[record.operation]) }) }}</strong>
       {{ t(record.retryConfirmed ? store.retryKey === record.commandKey ? 'rolledBack' : 'rolledBackChanged' : 'unknown') }}
-      {{ record.targetId }} · {{ record.commandKey }}
-      <button v-if="record.retryConfirmed && record === store.pending && store.retryKey === record.commandKey"
+      <span v-if="record.targetId">{{ t('orderId') }} {{ record.targetId }}</span>
+      <span>{{ t('manualKey') }} {{ record.commandKey }}</span>
+      <button v-if="record.retryConfirmed && record === store.pending && store.retryKey === record.commandKey && writable(record.operation)"
         type="button" :disabled="busy" @click="retry(record)">{{ t('retry') }}</button>
       <button v-if="record.retryConfirmed" type="button" :disabled="busy" @click="releaseRetry(record)">{{ t('modify') }}</button>
       <button v-else type="button" :disabled="busy" @click="recover(record)">{{ t('recover') }}</button>
@@ -107,26 +123,35 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import { definitiveRejection } from '@/auth/definitiveRejection'
-import { salesOrderDraft, type SalesDraftOperation, type SalesDraftSchedule, type SalesDraftView } from '@/api/erp/salesOrderDraft'
-import { isSalesDraftId, matchesSalesDraftReceipt, nextSalesDraftRevision, salesLock, useSalesOrderDraftStore, type Pending } from '@/stores/salesOrderDraft'
+import { salesOrderDraft, type SalesDraftCommand, type SalesDraftOperation, type SalesDraftSchedule, type SalesDraftView } from '@/api/erp/salesOrderDraft'
+import { isSalesDraftId, matchesSalesDraftReceipt, matchesSalesLocator, nextSalesDraftRevision, salesLock, salesScopeIndex,
+  salesPrefix, useSalesOrderDraftStore, type Pending } from '@/stores/salesOrderDraft'
+import type { QuoteReceipt } from '../quote/formalQuoteContract'
+import { quoteOwner } from '../quote/quoteDocument'
 import { eqId, validQuoteDraft, type QuoteOrder } from '../quote/quoteOrderChecks'
 import { noStore } from '../quote/quoteDownload'
 import QuoteSchedules from './QuoteSchedules.vue'
 import { salesDraftMessages } from './salesDraftMessages'
 
-const props = defineProps<{ canCreate: boolean; canEdit: boolean; canDiscard: boolean; quoteOrder?: QuoteOrder }>()
+const props = defineProps<{ canCreate: boolean; canEdit: boolean; canDiscard: boolean; quoteOrder?: QuoteOrder; quoteHead?: QuoteReceipt }>()
 const emit = defineEmits<{ discarded: [] }>()
 const { t, te } = useI18n({ useScope: 'local', messages: salesDraftMessages, fallbackLocale: 'zh-CN' })
 const store = useSalesOrderDraftStore()
 const quoted = computed(() => store.view?.sourceKind === 'QTN')
 const amounts = computed(() => new Map<string | null, NonNullable<SalesDraftView['quoteLines']>[number]['allocation']>(
   store.view?.quoteLines?.map(l => [l.orderLineId, l.allocation])))
-const records = computed(() => store.records.filter(c => !props.quoteOrder || eqId(c.targetId, props.quoteOrder.orderId)))
+const recoveryOnly = computed(() => !!props.quoteHead && !props.quoteOrder)
+const records = computed(() => store.records.filter(c => props.quoteOrder ? eqId(c.targetId, props.quoteOrder.orderId)
+  : !props.quoteHead || eqId(c.quoteId, props.quoteHead.quoteId)))
 const lookupId = ref('')
+const originalKey = ref('')
+const originalAction = ref<SalesDraftOperation>('ORD_DRAFT_SAVE')
+const actionLabels = { ORD_DRAFT_SAVE: 'save', ORD_DRAFT_CANCEL: 'discard', ORD_DRAFT_CREATE: 'create',
+  ORD_DRAFT_IMPORT_CONFIRM: 'confirmImport' } as const
 const organization = ref('')
 const sourceIntent = ref('')
 const reason = ref('')
@@ -158,18 +183,29 @@ function identityChanged() {
   if (store.stamp === stampNow()) return
   request++
   store.syncIdentity()
+  originalKey.value = ''
+  originalAction.value = 'ORD_DRAFT_SAVE'
   lookupId.value = organization.value = sourceIntent.value = reason.value = discardReason.value = notice.value = ''
   clearEvidenceInput()
   file.value = undefined
   busy.value = false
 }
-store.syncIdentity()
+store.syncIdentity(props.quoteHead ? quoteOwner(props.quoteHead) : undefined)
+function writable(operation: SalesDraftOperation) {
+  return !recoveryOnly.value && (operation === 'ORD_DRAFT_CREATE' ? props.canCreate :
+    operation === 'ORD_DRAFT_CANCEL' ? props.canDiscard : props.canEdit)
+}
+watch(() => [props.canEdit, props.canDiscard, props.canCreate], ([edit, discard], [wasEdit, wasDiscard]) => {
+  if (store.retryCommand && !writable(store.retryCommand.operation)) store.invalidateEditing()
+  if (store.view && (edit && !wasEdit || discard && !wasDiscard)) void load(store.view.orderId, true)
+}, { flush: 'sync' })
 function stampNow() {
   try { return identityStamp() } catch { return '' }
 }
 function storageChanged(event: StorageEvent) {
   identityChanged()
-  if (!event.key || event.key.startsWith(salesLock(store.stamp, store.view?.orderId ?? props.quoteOrder?.orderId ?? null) + '/')) {
+  const targetId = store.view?.orderId ?? props.quoteOrder?.orderId ?? null
+  if (!event.key || store.scopes.some(scope => event.key?.startsWith(salesLock(scope, targetId) + '/'))) {
     request++
     busy.value = false
     const target = store.view?.orderId ?? props.quoteOrder?.orderId
@@ -177,16 +213,20 @@ function storageChanged(event: StorageEvent) {
     store.reload(target)
     if (target) lookupId.value = target
     notice.value = t('otherWindow')
-  } else if (!props.quoteOrder && event.key.startsWith('cp6.sales.original.v2/')) store.reload()
+  } else if (event.key === salesScopeIndex || store.scopes.some(scope => event.key?.startsWith(salesPrefix(scope)))) store.reload()
 }
 window.addEventListener(AUTH_EVENT, identityChanged)
 window.addEventListener('storage', storageChanged)
 onMounted(async () => {
+  const stamp = store.stamp
   if (props.quoteOrder) await load(props.quoteOrder.orderId)
+  if (disposed || stamp !== stampNow()) return
   const record = records.value.find(c => !c.retryConfirmed && (!store.view || eqId(c.targetId, store.view.orderId)))
   if (record && !busy.value) await recover(record)
 })
+let disposed = false
 onBeforeUnmount(() => {
+  disposed = true
   request++
   store.replace()
   window.removeEventListener(AUTH_EVENT, identityChanged)
@@ -225,23 +265,31 @@ function reloadQuote(orderId: string) {
   notice.value = ''
   return load(orderId)
 }
-async function load(id: string) {
-  store.replace()
-  file.value = undefined
-  discardReason.value = ''
-  clearEvidenceInput()
+async function load(id: string, revalidate = false) {
+  if (!revalidate) {
+    store.replace()
+    file.value = undefined
+    discardReason.value = ''
+    clearEvidenceInput()
+  } else store.invalidateEditing()
   const current = ++request
   const stamp = store.stamp
-  const isCurrent = () => current === request && stamp === stampNow()
+  const isCurrent = () => current === request && stamp === stampNow() && (!props.quoteOrder || eqId(props.quoteOrder.orderId, id))
   busy.value = true
   try {
     const result = await salesOrderDraft.read(id)
     if (isCurrent() && validView(result, id)) {
-      store.replace(result)
+      if (!revalidate || store.view?.etag !== result.etag) store.replace(result)
       lookupId.value = result.orderId
-    } else if (isCurrent()) notice.value = t('invalidReply')
+    } else if (isCurrent()) {
+      if (revalidate) clear()
+      notice.value = t('invalidReply')
+    }
   } catch (error) {
-    if (isCurrent()) notice.value = errorText(errorCode(error))
+    if (isCurrent()) {
+      if (revalidate) clear()
+      notice.value = lostRead(error) ? t('unavailable') : errorText(errorCode(error))
+    }
   } finally {
     if (isCurrent()) busy.value = false
   }
@@ -330,10 +378,10 @@ function validView(result: SalesDraftView, id: string) {
   if (!props.quoteOrder && result.sourceKind !== 'QTN') return true
   return validQuoteDraft(result, props.quoteOrder) && String(BigInt(nextSalesDraftRevision(result.etag, id)!) - 1n) === result.editingVersion
 }
-type Command = Omit<Pending, 'stamp' | 'sent' | 'status' | 'retryConfirmed'>
 async function exclusive(target: string | null, work: () => Promise<void>, read = false) {
   if (!navigator.locks) { notice.value = t('lockError'); return }
-  const key = salesLock(store.stamp, target)
+  // 同一订单在独立页与报价页共用写锁，即使其中一页只知道本次登录周期。
+  const key = target ? 'cp6.sales.order/' + target.toLowerCase() : salesLock(store.owner, null)
   if (read) await navigator.locks.request(key, { ifAvailable: true }, async lock => {
     if (lock) await work()
     else notice.value = t('verifiedBusy')
@@ -342,11 +390,14 @@ async function exclusive(target: string | null, work: () => Promise<void>, read 
 }
 async function releaseRetry(record: Pending) {
   if (!record.retryConfirmed) return
-  try { await exclusive(record.targetId, async () => { if (record.stamp === stampNow()) store.clearPending(record) }) }
+  const stamp = store.stamp, current = request
+  try { await exclusive(record.targetId, async () => {
+    if (current === request && stamp === stampNow()) store.clearPending(record)
+  }) }
   catch { notice.value = t('storageError') }
 }
 function submit(operation: SalesDraftOperation, body: object) {
-  if (busy.value || store.pending || store.storageFailed) return
+  if (busy.value || store.pending || store.storageFailed || !writable(operation)) return
   const create = operation === 'ORD_DRAFT_CREATE'
   const targetId = create ? null : store.view?.orderId ?? null
   const etag = create ? null : store.view?.etag ?? null
@@ -356,44 +407,84 @@ function submit(operation: SalesDraftOperation, body: object) {
     body: JSON.stringify(body), quoted: quoted.value }, 'new')
 }
 function retry(record: Pending) {
-  if (record.retryConfirmed && record === store.pending && store.retryKey === record.commandKey) return run(record, 'retry')
+  if (record.retryConfirmed && record === store.pending && store.retryKey === record.commandKey &&
+      writable(record.operation) && store.retryCommand) return run(store.retryCommand, 'retry', record)
 }
 function recover(record: Pending) {
   if (!record.retryConfirmed) return run(record, 'read')
 }
-async function run(input: Command | Pending, mode: 'new' | 'retry' | 'read') {
+// 独立销售页没有可跨登录验证的主体。手输原号只查询本人当前可读的回执，不猜测或清除其他周期的记录。
+async function manualQuery() {
+  if (props.quoteHead || busy.value || !isSalesDraftId(originalKey.value)) return
+  const locator = { operation: originalAction.value, commandKey: originalKey.value }
+  const current = ++request, stamp = store.stamp, generation = store.generation
+  const active = () => current === request && generation === store.generation && !!stamp && stamp === stampNow() &&
+    originalKey.value === locator.commandKey && originalAction.value === locator.operation
+  if (!active()) return
+  busy.value = true
+  notice.value = ''
+  try {
+    const result = await salesOrderDraft.original(locator)
+    if (!active()) return
+    notice.value = matchesSalesLocator(locator, result)
+      ? t('manualResult', { id: result.targetId, version: result.targetVersion }) : t('invalidReply')
+  } catch (error) {
+    if (active()) notice.value = t(lostRead(error) ? 'unavailable' : 'queryError')
+  } finally { if (current === request) busy.value = false }
+}
+async function run(input: SalesDraftCommand | Pending, mode: 'new' | 'retry' | 'read', prior?: Pending) {
   if (busy.value) return
   const current = ++request, generation = store.generation, stamp = store.stamp
-  const active = () => current === request && generation === store.generation && stamp === stampNow() && stamp !== ''
+  const active = () => current === request && generation === store.generation && stamp === stampNow() && stamp !== '' &&
+    (!props.quoteHead || quoteOwner(props.quoteHead) === store.owner) &&
+    (!props.quoteOrder || eqId(input.targetId, props.quoteOrder.orderId))
+  const sameEditor = () => !recoveryOnly.value && (input.targetId == null
+    ? !store.view : eqId(input.targetId, store.view?.orderId ?? props.quoteOrder?.orderId))
+  function withdraw() {
+    if (sameEditor()) {
+      store.replace()
+      file.value = undefined
+      discardReason.value = ''
+      clearEvidenceInput()
+    }
+    notice.value = t('unavailable')
+  }
   busy.value = true
   notice.value = ''
   const execute = async () => {
     if (!active()) return
     let command: Pending
-    if (mode === 'read') command = input as Pending
+    if ('sent' in input) command = input
     else {
+      if (!writable(input.operation) || !sameEditor()) return
       if (input.targetId) {
         const fresh = await salesOrderDraft.read(input.targetId)
-        if (!active()) return
-        if (!validView(fresh, input.targetId) || fresh.etag !== input.etag || fresh.sourceKind !== store.view?.sourceKind) {
+        if (!active() || !writable(input.operation)) return
+        if (!validView(fresh, input.targetId)) { withdraw(); return }
+        if (fresh.etag !== input.etag || fresh.sourceKind !== store.view?.sourceKind) {
+          store.invalidateEditing()
           notice.value = t('otherWindow')
           return
         }
       }
       if (mode === 'retry') {
-        const next = store.setRetry(input as Pending, false)
+        const next = prior && store.beginRetry(prior)
         if (!next) return
         command = next
-      } else command = store.stage(input)
+      } else command = store.stage(input, props.quoteHead?.quoteId)
     }
     const matches = () => active() && store.stored(command)
     if (!matches()) return
     try {
-      const reply = await (mode === 'read' ? salesOrderDraft.original(command) : salesOrderDraft.send(command))
+      const reply = await ('sent' in input ? salesOrderDraft.original(command) : salesOrderDraft.send(input))
       if (!matches()) return
       if (!matchesSalesDraftReceipt(command, reply)) { notice.value = t('invalidReply'); return }
       const finish = async () => {
         if (!matches() || !store.clearPending(command)) return
+        if (!sameEditor()) {
+          notice.value = recoveryOnly.value && command.quoted && !reply.canOpen ? t('wholeDone') : t('otherResult', { id: reply.targetId })
+          return
+        }
         notice.value = t(reply.canOpen ? 'saved' : command.quoted ? 'wholeDone' : 'discarded')
         if (reply.canOpen) await load(reply.targetId)
         else {
@@ -405,16 +496,22 @@ async function run(input: Command | Pending, mode: 'new' | 'retry' | 'read') {
       else await finish()
     } catch (error) {
       if (!matches()) return
-      const response = (error as { response?: { headers?: Record<string, unknown>; status?: number } })?.response
+      const response = (error as { response?: { headers?: Record<string, unknown>; status?: number
+        data?: { commandKey?: unknown } } })?.response
       const code = errorCode(error)
-      if (mode !== 'new' || !noStore(response?.headers?.['cache-control']) ||
-          [401, 403, 404].includes(response?.status ?? 0) || !code ||
-          ['ORDER_DRAFT_KEY_REUSED', 'LOCK_BUSY', 'TEMPORARILY_PAUSED', 'OPERATIONS_OUTCOME_UNKNOWN'].includes(code)) {
+      if (lostRead(error)) { withdraw(); return }
+      if ('sent' in input || !noStore(response?.headers?.['cache-control']) ||
+          response?.data && Object.hasOwn(response.data, 'commandKey') && response.data.commandKey !== input.commandKey ||
+          !code || ['ORDER_DRAFT_KEY_REUSED', 'LOCK_BUSY', 'TEMPORARILY_PAUSED', 'ORDER_DRAFT_OUTCOME_UNKNOWN',
+            'OPERATIONS_OUTCOME_UNKNOWN'].includes(code)) {
         notice.value = t('unknown')
         return
       }
-      if (code === 'TECHNICAL_RETRY' && response?.status === 503) store.setRetry(command, true)
-      else if (definitiveRejection(error) && (code.startsWith('ORDER_DRAFT_') ||
+      if (code === 'TECHNICAL_RETRY' && response?.status === 503) {
+        store.confirmRetry(command, input)
+        if (!writable(input.operation)) store.invalidateEditing()
+      } else if (definitiveRejection(error) && (code.startsWith('ORDER_DRAFT_') ||
+        code === 'UOM_PACK_MULTIPLE_VIOLATION' && response?.status === 422 && input.operation === 'ORD_DRAFT_SAVE' ||
         ['UOM_PRECISION_EXCEEDED', 'ALLOCATION_RELEASE_UNPROVEN'].includes(code))) {
         store.clearPending(command)
         notice.value = errorText(code)
@@ -425,8 +522,14 @@ async function run(input: Command | Pending, mode: 'new' | 'retry' | 'read') {
     if (mode === 'read') await execute()
     else await exclusive(input.targetId, execute)
   } catch (error) {
-    if (active()) notice.value = error instanceof DOMException || store.storageFailed ? t('storageError') : t('queryError')
+    if (!active()) return
+    if (lostRead(error)) withdraw()
+    else notice.value = error instanceof DOMException || store.storageFailed ? t('storageError') : t('queryError')
   } finally { if (current === request) busy.value = false }
+}
+function lostRead(error: unknown) {
+  const status = (error as { response?: { status?: number } })?.response?.status
+  return status === 401 || status === 403 || status === 404
 }
 </script>
 
