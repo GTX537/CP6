@@ -82,7 +82,20 @@ public sealed partial class FormalQuoteOwnerV1
     {
         await session.Access.ActionAsync(Resource, "command.read", ct);
         var original = reply.Intent;
-        var latest = await ReadIntent(session, original.QuoteId, original.OrderIntentId, ct);
+        QuoteOrderIntentReadV1 latest;
+        if (reply.Preview is { } preview)
+        {
+            await RequireIntentRead(session.Access, ct);
+            var seal = await IntentVersion(session, original.QuoteId, null, original.OrderIntentId, ct);
+            await SalesDepartment(session.Access, preview.SalesOrganization, false, ct);
+            var book = await IntentStore().Read(original.QuoteId, ct) ?? throw OriginalUnavailable();
+            var stored = book.Previews.SingleOrDefault(p => p.PlanId == preview.PlanId) ?? throw OriginalUnavailable();
+            if (stored.IntentId != original.OrderIntentId || stored.Sales?.Subject.Actor != session.Access.ActorId ||
+                Digest(QuoteOrderSourcePreviewV1.From(stored.PlanId, stored.Sales.Subject.SalesOrganization,
+                    seal.Version!.Content, stored.Plan)) != Digest(preview)) throw OriginalUnavailable();
+            latest = IntentView(seal, book.Intents.Single(r => r.Intent.IntentId == original.OrderIntentId));
+        }
+        else latest = await ReadIntent(session, original.QuoteId, original.OrderIntentId, ct);
         // 逐条重放已经证实首修订必为 PREPARED。历史命令不能被后来取消或采用的结果覆盖。
         var atCommand = original.Revision == 1
             ? latest with { Revision = 1, State = "PREPARED", ETag = IntentTag(latest.OrderIntentId, 1) }
@@ -120,7 +133,7 @@ public sealed partial class FormalQuoteOwnerV1
         await s.Store.Hold("offer-command", QuoteIssueStoreV1.Address(actor, key), token);
         if (await s.Offers.OriginalIntent(actor, key, token) is { } original)
         {
-            if (original.Attempt.QuoteId != root || original.Attempt.IntentId != attempt.IntentId ||
+            if (original.Attempt.Preview != null || original.Attempt.QuoteId != root || original.Attempt.IntentId != attempt.IntentId ||
                 original.Attempt.VersionNo != attempt.VersionNo)
                 await IntentVersion(s, root, attempt.VersionNo, attempt.IntentId, token);
             await DiscloseIntent(s, original.Result, token);

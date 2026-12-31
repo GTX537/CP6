@@ -48,6 +48,95 @@ public sealed class FormalQuoteAllocationTests
         Assert.Equal(code, Assert.Throws<OrderPriceCorrectionException>(() => action()).Message);
 
     [Fact]
+    public void WP0412B3_Sales_proof_needs_the_complete_subject_and_current_owner()
+    {
+        var hash = new string('a', 64);
+        var target = new QuoteSalesSubjectV1(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 1,
+            hash, Guid.NewGuid(), 1, hash, "SALES", Guid.NewGuid(), hash);
+        var proof = new QuoteSalesProofV1(target, SalesOrderDraftOwnerV1.Owner, Guid.NewGuid(), "1", hash,
+            Instant.AddDays(1), true, true);
+        Assert.True(FormalQuoteOwnerV1.ProvesSalesCreation(proof, target));
+        foreach (var bad in new QuoteSalesProofV1?[] { null, proof with { Subject = null! },
+            proof with { Subject = target with { Actor = Guid.NewGuid() } },
+            proof with { Subject = target with { IntentId = Guid.NewGuid() } },
+            proof with { Subject = target with { DepartmentId = Guid.NewGuid() } },
+            proof with { Subject = target with { PlanDigest = "" } },
+            proof with { Owner = "Main.QTN" }, proof with { Owner = null! }, proof with { Version = "" },
+            proof with { Digest = null! }, proof with { Digest = "x" }, proof with { ProofId = Guid.Empty },
+            proof with { Eligible = false }, proof with { HeldUntilCommit = false } })
+            Assert.False(FormalQuoteOwnerV1.ProvesSalesCreation(bad, target));
+    }
+
+    [Fact]
+    public void WP0412B3_Order_inventory_and_ledger_must_agree_without_double_counting()
+    {
+        var v = Version();
+        var allocation = Claim("1", "2");
+        var use = new QuoteFactImpactV1.Use(Guid.NewGuid(), Guid.NewGuid(), allocation.AllocationId, allocation.Digest);
+        var inventory = new QuoteFactImpactV1.Inventory(Guid.NewGuid(), Guid.NewGuid(), v.QuoteId, 1, Guid.NewGuid(),
+            allocation.Digest, 2, [use]);
+        var claim = new QuoteOrderClaimV1(allocation.AllocationId, Guid.NewGuid(), use.OrderId, use.ReceiptId, use.SourceDigest);
+        var book = new QuoteOrderBookV1(new(v.QuoteId, 2, [allocation]), [], [], [claim], []);
+        FormalQuoteOwnerV1.CheckAdoptions(inventory, book);
+        foreach (var inconsistent in new[] { book with { Claims = [] }, book with { Claims = [claim, claim] },
+            book with { Claims = [claim with { OrderId = Guid.NewGuid() }] }, book with { Set = new(v.QuoteId, 1, []) } })
+            Assert.Equal("QUOTE_ADOPTIONS_UNPROVEN", Assert.Throws<OrderPriceCorrectionException>(
+                () => FormalQuoteOwnerV1.CheckAdoptions(inventory, inconsistent)).Message);
+    }
+
+    [Fact]
+    public void WP0412B3_C2_Preview_keeps_the_middle_penny_and_original_unit_price()
+    {
+        var version = Version();
+        var first = Claim("0", "1");
+        var second = Claim("1", "2");
+        var last = Claim("2", "3");
+        QuoteAllocatedLineV1 Read(params QuoteAllocationV1[] claims) => Assert.Single(
+            QuoteOrderSourcePreviewV1.From(Guid.NewGuid(), "SALES", version, Plan(version, "1", claims)).Lines);
+        var a = Read();
+        var b = Read(first);
+        var c = Read(first, second);
+        Assert.Equal(("0.34", "0.33", "0.33"), (a.Net, b.Net, c.Net));
+        Assert.Equal(("0.03", "0.04", "0.03"), (a.Tax, b.Tax, c.Tax));
+        var again = Read(first, second with { State = "OWNER_RELEASED", Revision = 2 }, last);
+        Assert.Equal(("0.335", "-0.01", "0.37"), (again.UnitPrice, again.RoundingAdjustment, again.Gross));
+        Assert.Equal(new QuoteAllocatedRangeV1("1", "2", "0.33", "0.04"), Assert.Single(again.Ranges));
+    }
+
+    [Fact]
+    public void WP0412B3_C3_Preview_preserves_line_identity_and_rejects_partial_batch_or_truncation()
+    {
+        var v = Version("401", twoLines: true);
+        var claims = Enumerable.Range(0, 200).Select(i => Claim(Dec(2 * i + 1), Dec(2 * i + 2))).ToArray();
+        QuoteOrderSourcePreviewV1 Both(string q) => QuoteOrderSourcePreviewV1.From(Guid.NewGuid(), "SALES", v,
+            FormalQuoteRulesV1.Allocate(v, new(v.QuoteId, 201, claims), [new(Other, "1"), new(Line, q)]));
+        var result = Both("200");
+        Assert.Equal(2, result.Lines.Length);
+        Assert.Equal(200, result.Lines.Single(l => l.LineId == Line).Ranges.Length);
+        Assert.Equal("0", Assert.Single(result.Lines.Single(l => l.LineId == Other).Ranges).From);
+        Reject("QUOTE_ALLOCATION_RANGE_LIMIT", () => Both("201"));
+        var batch = Version("1", scale: 1, dimension: "BATCH_COUNT", unit: "BATCH_COUNT");
+        Reject("QUOTE_ALLOCATION_BATCH_INVALID", () => Plan(batch, "0.5"));
+        Assert.Equal("1", Assert.Single(Split(batch, "1").Ranges).To);
+    }
+
+    [Fact]
+    public void WP0412B3_C4_Rechecking_binds_all_allocations_and_never_substitutes_the_same_balance()
+    {
+        var version = Version("5", twoLines: true);
+        var other = Claim("0", "1", line: Other);
+        var original = Plan(version, "1");
+        var occupied = Plan(version, "1", other);
+        var released = Plan(version, "1", other with { State = "OWNER_RELEASED", Revision = 2 });
+        Assert.Equal(FormalQuoteRulesV1.Digest(original.Lines), FormalQuoteRulesV1.Digest(released.Lines));
+        foreach (var changed in new[] { occupied, released, original with
+                 { Vector = original.Vector with { AllocationSetRevision = 3 } } })
+            Assert.Equal("QUOTE_PREVIEW_ALLOCATION_CHANGED", Assert.Throws<OrderPriceCorrectionException>(
+                () => QuoteOrderSourcePreviewV1.RequireSameAllocation(original, changed)).Message);
+        QuoteOrderSourcePreviewV1.RequireSameAllocation(original, Plan(version, "1"));
+    }
+
+    [Fact]
     public void Thirds_reuse_middle_and_preserve_sealed_digest_and_tax()
     {
         var version = Version();

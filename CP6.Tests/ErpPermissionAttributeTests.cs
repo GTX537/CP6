@@ -69,6 +69,7 @@ public class ErpPermissionAttributeTests
 
     private static readonly Dictionary<(string Verb, string Template), string> QuoteAcceptance = new()
     {
+        [("POST", "{id:guid}/versions/{versionNo:long}/order-source-preview")] = "order-source.preview",
         [("POST", "{id:guid}/versions/{versionNo:long}/order-intents")] = "order-source.prepare",
         [("GET", "{id:guid}/order-intents/{intentId:guid}")] = "order-source.read",
         [("POST", "{id:guid}/order-intents/{intentId:guid}/cancel")] = "order-source.prepare",
@@ -86,6 +87,17 @@ public class ErpPermissionAttributeTests
         [("POST", "{id:guid}/versions/{versionNo:long}/negotiations/check")] = "command.read",
         [("POST", "{id:guid}/readiness/query")] = "query"
     };
+
+    [Fact]
+    public void WP0412B3_Preview_requires_its_own_hidden_action_and_supports_original_recovery()
+    {
+        var method = Assert.Single(ActionMethods(typeof(QuoteAcceptanceController)), m =>
+            m.GetCustomAttributes<HttpMethodAttribute>().Any(r => r.HttpMethods.Single() == "POST" &&
+                r.Template == "{id:guid}/versions/{versionNo:long}/order-source-preview"));
+        Assert.Equal(("erp-quotation", "order-source.preview"), ReadPermission(method));
+        var grant = Assert.Single(method.GetCustomAttributes<RequirePermissionAttribute>());
+        Assert.True(grant.HideDeniedResource && grant.AllowQuoteRecovery);
+    }
 
     [Fact]
     public void WP0412B2_Intent_routes_require_explicit_actions_and_hide_denials()

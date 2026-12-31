@@ -20,6 +20,10 @@ public sealed record SpaceExcelCadMatchJobPayload(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SpaceImportReviewV1? Review { get; init; }
 
+    // 只记录本次审核行当时可见的模板，缺证不妨碍继续审核或拒绝该行。
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SpaceExcelCadTemplatePin? ReviewTemplate { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SpaceImportInputV1? Input { get; init; }
 }

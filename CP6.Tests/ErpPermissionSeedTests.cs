@@ -79,7 +79,7 @@ public class ErpPermissionSeedTests
                 (212, "query"), (212, "profile-query"), (212, "export"), (212, "finance-reference-read"),
                 (213, "query"), (213, "control"), (202, "query"),
                 (204, "query"), (204, "customer.decide"), (204, "command.read"),
-                (204, "order-source.prepare"), (204, "order-source.read"),
+                (204, "order-source.prepare"), (204, "order-source.read"), (204, "order-source.preview"),
                 (204, "price.read"), (204, "source.read"), (204, "costbasis.read"), (204, "document.read"),
                 (204, "audit.read"), (204, "customer.evidence.read"), (204, "control"), (204, "negotiate"), (204, "acceptance-fact.correct"),
             (204, "copy"), (204, "create"), (204, "version.seal"),

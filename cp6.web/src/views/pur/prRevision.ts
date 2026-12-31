@@ -133,7 +133,7 @@ export function validValidation(v: Validation,pr: string,n: string,version: stri
   return !!uuid(pr) && uuid(v?.prId) === uuid(pr) && seq(n) && v.businessRevision === n && rv(version) && v.rowVersion === version
     && digest(v.contentDigest) && digest(v.sourceLedgerDigest) && v.isExecutionPermit === false && instant(v.checkedAt)
     && strings(v.blockers) && strings(v.warnings) && v.validForSubmit === v.canSubmit && v.canSubmit === !v.blockers.length
-    && present(v.documentState) && v.validForConversion === false && v.validForRestructure === false
+    && present(v.documentState) && v.validForConversion === false && typeof v.validForRestructure === 'boolean'
     && Array.isArray(v.issues) && v.issues.every(x => !!uuid(x?.prLineId) && present(x.code))
 }
 export function validContext(c: Context,v: Validation) {
@@ -149,13 +149,13 @@ export async function validRevision(v: Revision,pr: string,n: string,current: st
     || !seq(current) || BigInt(n)>BigInt(current) || v.rowVersion !== version || !rv(version) || !digest(v.contentDigest)
     || !instant(v.createdAt) || !uuid(v.createdBy) || !strings(v.differences) || !present(v.prNo) || !uuid(v.scope?.tenantId)
     || !present(v.scope?.environmentId) || !present(v.legalEntityKey) || !present(v.siteKey) || !present(v.requestDate)
-    || !optional(v.requesterRef) || !optional(v.departmentRef) || !['MANUAL','PLAN'].includes(v.sourceKind)
+    || !optional(v.requesterRef) || !optional(v.departmentRef) || !['MANUAL','PLAN','RESTRUCTURE'].includes(v.sourceKind)
     || v.predecessorRevision !== (n === '1' ? null : String(BigInt(n)-1n)) || !Array.isArray(v.lines) || !v.lines.length) return false
   const ids = new Set<string>()
   if (!v.lines.every((l,i) => {
     const id = uuid(l?.prLineId)
     if (!id || ids.has(id) || l.lineNo !== i+1 || !validLine(l) || l.technicalBasis.siteKey !== v.siteKey
-      || l.lineState !== 'ACTIVE' || !Array.isArray(l.lineageRefs) || !l.lineageRefs.every(reference)) return false
+      || !['ACTIVE','CANCELLED'].includes(l.lineState) || !Array.isArray(l.lineageRefs) || !l.lineageRefs.every(reference)) return false
     ids.add(id)
     return Array.isArray(l.sourceShares) && l.sourceShares.length && l.sourceShares.every(s =>
       reference(s?.grantRef) && s.grantRef.owner === 'Main Procurement' && !!uuid(s.grantRef.id) && reference(s.conversionEvidenceRef)

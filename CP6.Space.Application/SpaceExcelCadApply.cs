@@ -29,7 +29,14 @@ public sealed record SpaceExcelCadApplyPins(
     SpaceImportSourceV1 Excel, SpaceImportSourceV1 Cad,
     Guid CadArtifactId, Guid CadArtifactFileId, string CadArtifactFileSha256, string PreviewSetSha256,
     string BindingsSha256, SpaceExcelBindingAuthority? BindingAuthority,
-    IReadOnlyList<SpaceExcelCadTemplatePin> Templates);
+    IReadOnlyList<SpaceExcelCadTemplatePin> Templates)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? ReviewCount { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ReviewsSha256 { get; init; }
+}
 
 public sealed record SpaceExcelCadTemplatePin(
     string Code, Guid AssetId, SpaceAssetScope Scope, Guid OwnerTenantId,

@@ -2,7 +2,9 @@ using System.Text.Json;
 using System.Data.Common;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Fin;
+using CP6.Core.Services.Integration;
 using CP6.Core.Services.Pur;
+using CP6.Core.Services.Sys;
 using CP6.Tests.Platform;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
@@ -115,7 +117,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public Task WP07_03_FM15_real_purchase_tax_receipt_finalizes_with_the_selection_and_source_history() => RunRfqFlow("TAX");
 
-    private async Task RunRfqFlow(string? financeKind)
+    [CurrentPermissionPostgresFact]
+    public Task WP07_03_unselected_split_keeps_rfq_order_and_receipt_admission_readable() => RunRfqFlow(null,true);
+
+    private async Task RunRfqFlow(string? financeKind,bool splitUnselected=false)
     {
         var fault = new RejectSecondRfqGrant();
         await using var h = await Seed(fault);
@@ -208,6 +213,21 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             requestLines.Add(new(null, product.ProductCode, "3", "EA", new DateOnly(2027, 1, 1), "收货点",
                 new(product.ProductCode, null, "PURCHASE", "BPA", "APPLICABLE", technical),
                 [new(null, resp, "1", "3", "EA", sourceRef)]));
+        }
+        JsonElement? unselected = null;
+        if (splitUnselected)
+        {
+            await EnableMovement(h);
+            unselected = await MovementDraft(pr,"3.00000000");
+            var other = PrOf(unselected.Value);
+            var line = unselected.Value.GetProperty("lines")[0];
+            var lineId = line.GetProperty("prLineId").GetString()!;
+            var extra = line.GetProperty("sourceShares")[0].GetProperty("grantRef").GetProperty("id").GetGuid();
+            var refId = new RfqRef("OBSERVATION", extra.ToString("D"), "1");
+            var resp = new RfqResponsibility(PrIntakeWire.Owner,"PR",other.ToString("D"),lineId,"采购范围");
+            await RfqSource(h,refId.Owner,refId.Id,refId.Version,"PR_OBSERVATION",
+                new RfqSourceObservation(other,extra,1,resp,new(PrIntakeWire.Owner,refId.Id,"1"),lineId,"E1","REQUESTED"));
+            requestLines[0] = requestLines[0] with { SourceLinks = [..requestLines[0].SourceLinks,new(null,resp,"1","3","EA",refId)] };
         }
         var draft = Market(h) with
         {
@@ -397,6 +417,48 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.Equal(2, handoff.Claims.Length);
             await verify(default);
             await tx.RollbackAsync();
+        }
+        if (unselected is { } otherRequest)
+        {
+            // 转换仍由丁段交付。只补已建订单头和版本，沿真实询价图走采购订单与收货的完整披露门。
+            foreach(var action in new[]{"query","source.read","commercial.read","command.read"})
+                await GrantLegacyAuthorityAction(h,"pur-po",action);
+            var order=Guid.NewGuid();
+            var original=Guid.NewGuid();
+            var content=RfqCommercialWire.Canonical(new { group=gid });
+            await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO cp6_po_v1.orders(tenant_id,id,po_no,creator,legal,site,mode,source_kind,creation_key,manifest_hash,initial_revision,supplier,currency)
+                VALUES({h.Tenant},{order},'PO-SPLIT-HISTORY',{h.User},{UseLegal},'BPA','SIMULATED','RFQ',{gid},{submit.ExpectedManifestHash},{original},{supplier.Code},{professional.Currency});
+                INSERT INTO cp6_po_v1.revisions(tenant_id,po_id,id,business_revision,content)
+                VALUES({h.Tenant},{order},{original},1,{content});
+                INSERT INTO cp6_po_v1.site_access VALUES({h.Tenant},{h.User},{UseLegal},'BPA','SIMULATED',clock_timestamp()+interval '2 hours',NULL);
+                """);
+            var catalog=new AuthorizationCatalogStoreV1();
+            catalog.RegisterScope("pur-po","采购订单",[1,2,3,4,5],1);
+            catalog.RegisterFields("pur-po",PurchaseOrderCommercialOwner.PermissionFields);
+            catalog.Seal();
+            var http=new OperationsHttp { HttpContext=h.Http };
+            var authority=new OperationsOwnerV1(h.Db,http,_=>Task.FromResult(h.User),catalog.Capture);
+            var po=new PurchaseOrderCommercialOwner(h.Db,authority,http,owner,pr.Owner,TimeProvider.System) { Catalog=catalog.Capture };
+            await Move(pr.Owner,otherRequest);
+            Assert.Equal(root,UseElement(await owner.Detail(revision,"RFQ_REVISION",default)).GetProperty("rfqId").GetGuid());
+            Assert.Equal("PR_SHARE_SUPERSEDED",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(
+                ()=>RfqPost(owner,"create","rfqs",null,draft))).Message);
+            await using (var tx=await h.Db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable))
+            {
+                await po.RequireReceiptDisclosure(order,h.User,default);
+                await tx.RollbackAsync();
+            }
+            await using var admission=await h.Db.Database.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted);
+            var discovery=await po.PrepareReceiptDiscoveryDisclosureAsync(order,h.User,default);
+            foreach(var verify in discovery.Fx.Concat(discovery.Tax).Concat(discovery.BeforeReturn)) await verify(default);
+            var plan=await po.HoldReceiptOrderForAdmissionAsync(order,h.User,new GoodsReceiptStoreV1(h.Db),default);
+            Assert.Contains(plan.PrGrants,x=>x.Pr==PrOf(otherRequest));
+            var finalChecks=new List<Func<CancellationToken,Task>>();
+            await po.RequireReceiptDisclosureForAdmissionAsync(plan,h.User,finalChecks.Add,default);
+            foreach(var verify in finalChecks) await verify(default);
+            await admission.RollbackAsync();
+            return;
         }
         var obs = new RfqRef(PrIntakeWire.Owner, "模拟源余额原件", "1");
         await RfqSource(h, obs.Owner, obs.Id, obs.Version, "EVIDENCE", new { purpose = "来源账确认" });

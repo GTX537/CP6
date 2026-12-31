@@ -12,6 +12,9 @@ public interface ISpaceArtifactWriteAuthority
 {
     Task<DateTime?> AuthorizeTenantAsync(SpaceContext context, CancellationToken cancellationToken);
     void ConfirmTenantExpiry(DateTime? expiresAt);
+    Task AuthorizeImportReviewerAsync(SpaceContext context, Guid actor, CancellationToken ct) =>
+        throw new SpaceJobProcessingException(SpaceJobFailureKind.Transient, "SPACE_DESIGN_AUTHORITY_REQUIRED",
+            "无法核实审核人的当前权限，请稍后按原编号重试。");
     Task AuthorizeDesignActorAsync(SpaceContext context, Guid actor, SpaceJobType kind, CancellationToken ct) =>
         throw new SpaceJobProcessingException(SpaceJobFailureKind.Security, "SPACE_DESIGN_AUTHORITY_REQUIRED",
             "无法核对作业原申请人的设计权限。");

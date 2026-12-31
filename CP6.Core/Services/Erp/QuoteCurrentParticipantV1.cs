@@ -11,7 +11,7 @@ namespace CP6.Core.Services.Erp;
 
 internal sealed partial class BpUseParticipant
 {
-    // Q28 只保护当前依赖并与已提交的 SALES_CONFIRM 比对。不得用新用途试写来证明旧用途仍有效。
+    // Q28 和 Q23 只保护当前依赖并与已提交的 SALES_CONFIRM 比对，不试写新用途。
     internal async Task<QuotePreparation> HoldAcceptedQuote(NpgsqlTransaction tx, OperationsAccessV1 access,
         BusinessPartnerWorkspaceV1 workspace, FormalQuoteStoreV1.Original seal, QuotePartnerResultV1 original,
         IQuoteFinanceContextV1? contexts, FormalQuoteOwnerV1.PartnerValidation validation, CancellationToken ct,
@@ -41,32 +41,46 @@ internal sealed partial class BpUseParticipant
             WHERE s.tenant_id={tenant} AND s.legal_entity_key={legal} FOR SHARE OF s,w
             """).SingleOrDefaultAsync(ct)) throw BpUseScopeGate.Unproven();
         BpUseSourceRef[]? references = null;
+        OrderPriceCorrectionException PartnerChanged() => validation.Preview == null
+            ? BpUseScopeGate.Unproven() : Invalid("QUOTE_PARTNER_CHANGED", 412);
         async Task HoldPartner()
         {
             var id = receipt.Bp.BpId;
             var profile = await workspace.QuoteProfile(access, id, legal, state.Body.BaseCd, receipt.Bp, ct);
             if (Text(profile.Revision) != receipt.Bp.Revision || profile.Digest != receipt.Bp.ContentHash)
-                throw BpUseScopeGate.Unproven();
+                throw PartnerChanged();
             BusinessPartnerWorkspaceV1.UsePartner partner;
             try { partner = await BusinessPartnerWorkspaceV1.ReadUsePartnerAsync(db, protection, id, legal, "Customer", profile.Revision, ct); }
             catch (Exception e) when (e is CryptographicException or JsonException) { throw BpUseScopeGate.Unproven(); }
             if (partner.Code != state.Sources?.CustomerKey || partner.Hash != profile.Digest ||
                 partner.Currency != receipt.Currency || FormalQuoteRulesV1.Digest(partner.Roles) != FormalQuoteRulesV1.Digest(receipt.Roles))
-                throw BpUseScopeGate.Unproven();
+                throw PartnerChanged();
             references = await workspace.QuoteDependencies(access, tx, partner, id, state.EnvironmentId, contexts, validation, ct);
         }
         BusinessPartnerWorkspaceV1.QuoteMapping? mapping = null;
         if (source != null)
         {
-            if (original.Command.MappingRenewalId != null)
+            if (source.Origin != original.Origin || source.Origin.Quote != state.QuoteId ||
+                source.Origin.Customer != receipt.Bp.BpId || source.Origin.AccountId != receipt.AccountId)
+                throw BpUseScopeGate.Unproven();
+            var renewal = validation.Preview?.RenewalId ?? original.Command.MappingRenewalId;
+            if (renewal != null)
                 await access.ActionAsync(FormalQuoteOwnerV1.Resource, "customer.decide", ct);
-            mapping = await workspace.HoldQuoteMapping(access, tx, source, receipt.Bp.BpCd, validation, ct,
-                original.Command.MappingRenewalId, HoldPartner);
+            try
+            {
+                mapping = await workspace.HoldQuoteMapping(access, tx, source, receipt.Bp.BpCd, validation, ct,
+                    renewal, HoldPartner);
+            }
+            catch (OrderPriceCorrectionException e) when (validation.Preview != null &&
+                e.Message == "OWNER_PARTICIPANT_UNPROVEN")
+            {
+                throw Invalid("QUOTE_MAPPING_UNPROVEN", 503);
+            }
         }
         if (references == null) await HoldPartner();
-        if (mapping != null) references = [.. references!, .. mapping.References];
+        if (mapping != null) references = [.. references!, .. (mapping.AcceptedReferences ?? mapping.References)];
         if (receipt.Mapping != mapping?.Proof.Current || !receipt.DependencyRefs.SequenceEqual(references!))
-            throw BpUseScopeGate.Unproven();
+            throw PartnerChanged();
         async Task Verify(CancellationToken last)
         {
             BpUseScopeGate.RequireTransaction(db, tx);

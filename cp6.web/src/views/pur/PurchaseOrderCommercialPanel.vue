@@ -85,6 +85,7 @@ const action=ref<PoAction>('approval')
 let sequence=0
 const labels:Record<PoAction,string>={work:'履约工作',create:'按来源创建订单',createAuthorized:'按已批准申请建单',prepare:'新建准备单',editPreparation:'保存准备单',validatePreparation:'校验来源与商业依据',approval:'提交订单审批',release:'发行订单',acknowledge:'登记供应商回应',confirm:'确认分交期'}
 const errors:Record<string,string>={
+  PR_SHARE_SUPERSEDED:'申请已拆分或合并，请改用新申请。',
   PO_RECEIPT_MISMATCH:'回执与原请求不符，请保留原键查询。',PO_INVALID_INPUT:'请核对标识、摘要和业务字段。',
   PO_RESOLVE_ORIGINAL:'上笔提交结果待核，请按原键查询。',PO_OUTCOME_UNKNOWN:'提交结果待核，请保留原键。',
   TECHNICAL_RETRY:'本次事务已回滚，可以同键同体重试。',PO_NOT_FOUND:'当前范围内未找到原件。',

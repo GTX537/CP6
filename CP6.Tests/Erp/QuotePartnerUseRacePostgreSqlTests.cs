@@ -22,7 +22,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     private static FormalQuoteOwnerV1 DirectOwner(Harness h, DirectQuote f, IQuoteFinanceContextV1? finance = null,
         QuoteIntake? source = null, IQuoteCustomerEvidenceV1? evidence = null, FxPublicationOwnerV1? rates = null,
-        IQuoteAcceptanceAssessmentV1? assessments = null)
+        IQuoteAcceptanceAssessmentV1? assessments = null, IQuoteSalesCreationV1? salesCreation = null)
     {
         var q = f.Quote;
         var authority = new OperationsOwnerV1(h.Db, new OperationsHttp { HttpContext = h.Http },
@@ -34,7 +34,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         return new(h.Db, authority, scope, new("REAL"), RealEngineering(h, q.Clock), approval, q.Protection, q.Clock,
             q.Host, est, partners: source == null ? UseWorkspace(h, h.Db, q.Protection, ScopeEnvironment.ToString("D"))
                 : MappingService(h, h.Db, q.Protection, source.Mapping), financeContext: finance, intake: source?.Service,
-            customerEvidence: evidence, rates: rates, assessments: assessments);
+            customerEvidence: evidence, rates: rates, assessments: assessments, salesCreation: salesCreation);
     }
 
     private static async Task<BusinessPartnerWorkspaceV1.HttpResult> PrepareCorrection(Harness h, DirectQuote f,
