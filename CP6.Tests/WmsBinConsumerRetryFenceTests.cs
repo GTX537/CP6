@@ -32,10 +32,19 @@ public sealed class WmsBinConsumerRetryFenceTests(TenantManagementPostgresFixtur
                 new SpaceRetryFence(eventId, leaseId));
 
         Assert.True(result.Success);
+        await using (var replay = Context())
+        {
+            // 同一租约、同一批次重投，只返回原完成标记，不再逐项处理。
+            var duplicate = await new WmsBinConsumer(replay)
+                .ConsumeAsync(Batch(locationId), new SpaceRetryFence(eventId, leaseId));
+            Assert.True(duplicate.Success);
+            Assert.True(duplicate.AllSkipped);
+            Assert.Empty(duplicate.Items);
+        }
         await using var assertDb = Context();
-        Assert.Equal(
-            7,
-            (await assertDb.WmsBins.SingleAsync()).Version);
+        var bin = await assertDb.WmsBins.SingleAsync();
+        Assert.Equal(locationId, bin.Id);
+        Assert.Equal(7, bin.Version);
         var evt = await assertDb.IntegrationEvents.SingleAsync(row => row.Id == eventId);
         Assert.Equal(leaseId, evt.RetryCompletionLeaseId);
         Assert.True(evt.RetryCompletionSucceeded);
