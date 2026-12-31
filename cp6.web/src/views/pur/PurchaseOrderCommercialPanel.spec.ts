@@ -22,6 +22,21 @@ describe('来源订单回执与共享恢复记录',()=>{
     sessionStorage.clear();actor.stamp+='一';syncPoIdentity();vi.clearAllMocks()
     vi.mocked(commercialOrders.options).mockResolvedValue({capabilities:['pur-po:create.execute'],canWriteCommercial:true})
   })
+  it('从申请转单链接只读打开原采购单，不发送新命令',async()=>{
+    const prior=window.location.href
+    window.history.replaceState(null,'','/pur/po?poId='+order.toUpperCase())
+    vi.mocked(commercialOrders.order).mockRejectedValueOnce({response:{status:404,data:{code:'PO_NOT_FOUND'}}})
+    const panel=mount(PurchaseOrderCommercialPanel)
+    try{
+      await flushPromises()
+      expect(commercialOrders.order).toHaveBeenCalledWith(order)
+      expect(commercialOrders.send).not.toHaveBeenCalled()
+      expect((panel.get('input').element as HTMLInputElement).value).toBe(order)
+    }finally{
+      panel.unmount()
+      window.history.replaceState(null,'',prior)
+    }
+  })
   it('合法回执按 UUID 值匹配，另一组、另一效果和无效代次被拒绝',()=>{
     expect(matchesPoReceipt(intent(),{...reply(),targetId:group.toUpperCase()})).toBe(true)
     expect(matchesPoReceipt(intent(),{...reply(),targetId:order})).toBe(false)

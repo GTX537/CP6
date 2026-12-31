@@ -146,7 +146,8 @@ public sealed partial class PurchaseRequestSourceOwner
         var source=Element(new {groupId=id,creationKey=creation,sourceType="PR",sourceId=u.Batch.Pr,
             authorizationScopeId=auth.GetProperty("unit"),submissionId=auth.GetProperty("submission"),
             applicationReceiptId=auth.GetProperty("receiptId"),u.Batch.Revision,
-            rows=u.Plan.Rows.Select(r=>new {sourceLineId=r.Line,grantId=r.Grant,r.DraftLine,claimId=h.Claims![r.Grant],
+            // PO 规范化按清单行标识排序。直接采购的清单行就是已校验的准备行。
+            rows=u.Plan.Rows.Select(r=>new {manifestRowId=r.DraftLine,sourceLineId=r.Line,grantId=r.Grant,r.DraftLine,claimId=h.Claims![r.Grant],
                 sourceShareCanonicalBytesBase64=Canonical(r.Share)})});
         return new(h.Claims!,a.Expires,source);
     }

@@ -38,7 +38,7 @@ export function originalMatches(v:ConversionOriginal,id:string,pr:string,stored?
       && (group?uuid(stored.group)===uuid(r.resource.id):stored.group===null))
 }
 function bytes(s:string){return text(s) && /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(s)}
-export function validGroup(g:ConversionGroup,site:string,previous?:ConversionGroup){
+export function validGroup(g:ConversionGroup,site:string,previous?:ConversionGroup):boolean{
   if(!has(g,['groupId','provisionalGroupDigest','identityBindingState','canonicalGroupKey','state','rowVersion',
     'preparationId','creationKey','transportSteps','frozen','claimBundleRef','poId','poNo','poLines','possibleEffectGrantRefs',
     'errorCode','queryRef','lastObservedAt']) || !uuid(g.groupId) || !version(g.rowVersion) || !digest(g.provisionalGroupDigest)
@@ -64,7 +64,9 @@ export function validGroup(g:ConversionGroup,site:string,previous?:ConversionGro
         && ref(b.mappingRef,'Main Procurement') && hash(b.mappingRef.id) && same(b.mappingRef,f.mappingRefs[i])
     })) return false
   if(f.stage==='BOUND'){
-    if(g.identityBindingState!=='BOUND' || !uuid(g.preparationId) || !uuid(g.creationKey) || uuid(g.creationKey)!==uuid(g.canonicalGroupKey)
+    if(!has(f,['preparationVersion','authorizedBundleRef','authorizedBundleHash','manifestHash','controlUseRef','contractRef',
+      'evidenceMode','poAuthorizedBundleCanonicalBytesBase64']) || g.identityBindingState!=='BOUND' || !uuid(g.preparationId)
+      || !uuid(g.creationKey) || uuid(g.creationKey)!==uuid(g.canonicalGroupKey)
       || !text(f.preparationVersion) || !ref(f.authorizedBundleRef,'PO_AUTHORIZED_BUNDLE') || !hash(f.authorizedBundleHash)
       || !hash(f.manifestHash) || !ref(f.controlUseRef,'PO_SOURCE_CONTROL') || !ref(f.contractRef,'PUR-PO')
       || f.contractRef.id!=='PUR-PR' || f.contractRef.version!=='1.1' || !['REAL','DEMO'].includes(f.evidenceMode)
@@ -77,10 +79,13 @@ export function validGroup(g:ConversionGroup,site:string,previous?:ConversionGro
     && s.queryRef==='/api/pur/po/v1/commands/'+uuid(s.transportCommandKey)
     && (s.state==='SUCCEEDED'?!!s.resultRef && ref(s.resultRef,'PUR-PO') && uuid(s.resultRef.id)===uuid(s.transportCommandKey):s.resultRef===null))
     || new Set(g.transportSteps.map(s=>uuid(s.transportCommandKey))).size!==3) return false
-  if(previous && (!uuid(previous.groupId) || uuid(g.groupId)!==uuid(previous.groupId) || !digest(previous.provisionalGroupDigest)
+  if(previous && (!validGroup(previous,site) || uuid(g.groupId)!==uuid(previous.groupId) || !digest(previous.provisionalGroupDigest)
     || !same(previous.provisionalGroupDigest,g.provisionalGroupDigest) || previous.frozen.kind!=='VALUE'
     || !same(previous.frozen.value.allocations,f.allocations) || !same(previous.frozen.value.mappingRefs,f.mappingRefs)
     || previous.frozen.value.commercialPayloadHash!==f.commercialPayloadHash
+    || previous.identityBindingState==='BOUND' && !same(previous.frozen.value,f)
+    || previous.state==='SUCCEEDED' && (g.state!=='SUCCEEDED' || uuid(g.poId)!==uuid(previous.poId)
+      || g.poNo!==previous.poNo || !same(g.poLines,previous.poLines))
     || previous.creationKey!==null && uuid(g.creationKey)!==uuid(previous.creationKey)
     || previous.preparationId!==null && uuid(g.preparationId)!==uuid(previous.preparationId)
     || !previous.transportSteps.every((s,i)=>uuid(s.transportCommandKey)===uuid(g.transportSteps[i]?.transportCommandKey)))) return false
@@ -91,6 +96,7 @@ export function validGroup(g:ConversionGroup,site:string,previous?:ConversionGro
     if(!same(g.possibleEffectGrantRefs.value,f.allocations.map(r=>r.grantRef))) return false
   }else if(g.possibleEffectGrantRefs?.kind!=='EMPTY') return false
   if(g.state!=='SUCCEEDED') return g.poId===null && g.poNo===null && g.poLines?.kind==='EMPTY'
+    && (g.claimBundleRef.kind==='VALUE')===(g.possibleEffectGrantRefs.kind==='VALUE')
   return f.stage==='BOUND' && g.claimBundleRef.kind==='VALUE' && g.transportSteps.every(s=>s.state==='SUCCEEDED')
     && !!uuid(g.poId) && text(g.poNo) && g.poLines?.kind==='VALUE' && dense(g.poLines.value)
     && g.poLines.value.length===f.allocations.length && new Set(g.poLines.value.map(l=>uuid(l?.grantRef?.id))).size===f.allocations.length
@@ -98,13 +104,21 @@ export function validGroup(g:ConversionGroup,site:string,previous?:ConversionGro
       && uuid(l.poId)===uuid(g.poId) && l.poNo===g.poNo && !!uuid(l.poLineId) && !!uuid(l.executionEffectId) && hash(l.commercialPayloadHash)
       && f.allocations.some(r=>same(r.grantRef,l.grantRef) && r.quantity===l.quantity && r.uomCode===l.sourceUom))
 }
+// 与服务端 SummaryState 共用同一口径，未明组不能显示成已结束的部分成功。
+function batchState(groups:ConversionGroup[]){
+  const states=groups.map(g=>g.state)
+  if(states.every(s=>s==='DRAFT')) return 'DRAFT'
+  if(states.every(s=>s==='SUCCEEDED')) return 'COMPLETE'
+  if(states.some(s=>!['REJECTED_NO_EFFECT','SUCCEEDED','BLOCKED'].includes(s))) return 'PENDING'
+  if(states.every(s=>s==='REJECTED_NO_EFFECT')) return 'FAILED_NO_EFFECT'
+  return states.includes('SUCCEEDED')?'PARTIAL':'BLOCKED'
+}
 export function validBatch(v:ConversionBatch,pr:string,site:string,preview?:ConversionPreview){
   if(!has(v,['batchId','prId','state','manifestDigest','businessRevision','groups','createdAt','updatedAt']) || !uuid(pr)
     || uuid(v.prId)!==uuid(pr) || !uuid(v.batchId) || !digest(v.manifestDigest) || !/^[1-9]\d*$/.test(v.businessRevision)
     || !date(v.createdAt) || !date(v.updatedAt) || !dense(v.groups) || !v.groups.length || v.groups.length>200
     || !v.groups.every(g=>validGroup(g,site)) || new Set(v.groups.map(g=>uuid(g.groupId))).size!==v.groups.length
-    || !['COMPLETE','PARTIAL','PENDING','BLOCKED','DRAFT','FAILED_NO_EFFECT'].includes(v.state)
-    || (v.state==='COMPLETE')!==v.groups.every(g=>g.state==='SUCCEEDED')) return false
+    || v.state!==batchState(v.groups)) return false
   if(!preview) return true
   return uuid(preview.prId)===uuid(pr) && preview.businessRevision===v.businessRevision && preview.groups.length===v.groups.length
     && v.groups.every((g,i)=>{

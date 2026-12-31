@@ -38,7 +38,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
         public PrWorkflowGrant? Authorize(HttpContext? request,string action) =>
             Enabled && (request == null ? action is "APPLY" or "RELAY" : request == Trusted)
-            ? new(new("SIMULATED",tenant),pr,action=="APPLY" ? ApplicationUser??actor : actor,"Main Workflow","MainProcurement",Expires,Apply) : null;
+            ? new(new(eligibility.Mode,tenant),pr,action=="APPLY" ? ApplicationUser??actor : actor,"Main Workflow","MainProcurement",Expires,Apply) : null;
         public byte[]? Decision(Guid eventId) => Originals.GetValueOrDefault(eventId);
         public byte[]? Predecessor(Guid submission,string sequence) => Originals.Values.SingleOrDefault(bytes=>
         {

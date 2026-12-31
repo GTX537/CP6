@@ -9,6 +9,8 @@ import type {ConversionBatch,ConversionOriginal,ConversionPreview,ConversionStar
 import {validBatch,validGroup,originalMatches} from './prConversionBatch'
 import PrConversionBatch from './PrConversionBatch.vue'
 import fixture from './PrConversionBatch.fixture.json'
+import directFixture from './PrDirectOrder.fixture.json'
+import boundFixture from './PrBoundGroup.fixture.json'
 
 const http=vi.hoisted(()=>({get:vi.fn(),post:vi.fn()}))
 vi.mock('@/api/http',()=>({default:http}))
@@ -146,4 +148,81 @@ it('未观察到不等于无效果，只有再次核实原预览已关闭才结�
   await click('batch-end')
   expect(p.find('[data-test="batch-recover"]').exists()).toBe(false)
   expect(http.post.mock.calls.filter(c=>c[0].endsWith('/conversion-batches'))).toHaveLength(1)
+})
+
+const direct=directFixture as unknown as {
+  preview:ConversionPreview;start:ConversionStart;batch:ConversionBatch;partial:ConversionBatch;pending:ConversionBatch;complete:ConversionBatch
+}
+it('服务端已绑定、部分成功和成功样本逐组匹配原凭据，不能缺失执行标识或换单',()=>{
+  const p=direct.preview,site=p.groups[0]!.siteKey
+  for(const batch of [direct.batch,direct.partial,direct.pending,direct.complete]){
+    expect(validBatch(batch,p.prId,site,p),batch.state).toBe(true)
+    for(const [i,g] of batch.groups.entries()){
+      expect(validGroup(g,site,direct.batch.groups[i])).toBe(true)
+      if(g.identityBindingState!=='BOUND')continue
+      for(const field of ['preparationVersion','manifestHash','controlUseRef','authorizedBundleRef','authorizedBundleHash',
+        'contractRef','evidenceMode','poAuthorizedBundleCanonicalBytesBase64']){
+        const changed=structuredClone(g)
+        if(changed.frozen.kind!=='VALUE')throw Error('未取得绑定原件')
+        Reflect.deleteProperty(changed.frozen.value,field)
+        expect(validGroup(changed,site,changed),field).toBe(false)
+        expect(validGroup(changed,site,g),field).toBe(false)
+      }
+      if(g.state!=='SUCCEEDED')continue
+      for(const field of ['poLineId','poId','poNo','executionEffectId','quantity','grantRef','sourceUom','commercialPayloadHash']){
+        const changed=structuredClone(g)
+        if(changed.poLines.kind!=='VALUE')throw Error('未取得真实采购行')
+        Reflect.deleteProperty(changed.poLines.value[0]!,field)
+        expect(validGroup(changed,site,changed),field).toBe(false)
+        expect(validGroup(changed,site,g),field).toBe(false)
+      }
+      const replaced=structuredClone(g)
+      if(replaced.poLines.kind!=='VALUE')throw Error('缺少采购行')
+      replaced.poId=crypto.randomUUID()
+      replaced.poLines.value[0]!.poId=replaced.poId
+      expect(validGroup(replaced,site,g)).toBe(false)
+    }
+  }
+  expect(validBatch({...direct.pending,state:'PARTIAL'},p.prId,site,p)).toBe(false)
+  expect(validBatch({...direct.partial,state:'PENDING'},p.prId,site,p)).toBe(false)
+})
+it('打开真实采购单链接，未明组指明受保护量、办理人和终止出口',async()=>{
+  const p=open()
+  await p.setProps({prId:direct.preview.prId,preview:direct.preview,site:direct.preview.groups[0]!.siteKey,
+    revision:direct.preview.businessRevision,rowVersion:direct.start.expectedRowVersion})
+  vi.mocked(Date.now).mockReturnValue(Date.parse(direct.preview.expiresAt)-60000)
+  http.get.mockResolvedValue({prId:direct.preview.prId,rowVersion:direct.start.expectedRowVersion,
+    documentState:'APPROVED',approval:'APPLIED',businessRevision:direct.preview.businessRevision})
+  http.post.mockResolvedValueOnce(direct.pending)
+  await p.get('[data-test="conversion-start"]').trigger('click')
+  await vi.waitFor(()=>expect(p.text()).toContain(direct.pending.batchId))
+  const g=direct.pending.groups.find(g=>g.state==='SUCCEEDED')!
+  expect(p.get('a').attributes('href')).toBe('/pur/po?poId='+g.poId)
+  expect(p.get('a').text()).toContain(g.poNo)
+  expect(p.text()).toContain('40.00000000 EA')
+  expect(p.text()).toContain('终止证明')
+  expect(p.text()).toContain('采购申请负责人')
+  expect(p.findAll('[data-test="group-resume"]')).toHaveLength(1)
+})
+
+it('真实绑定提交后仍可读原组，尚未占用，也不显示订单',async()=>{
+  const {preview,bound}=boundFixture as unknown as {preview:ConversionPreview;bound:ConversionBatch}
+  const site=preview.groups[0]!.siteKey
+  expect(validBatch(bound,preview.prId,site,preview)).toBe(true)
+  const group=bound.groups.find(g=>g.state==='BOUND')!
+  expect(group.identityBindingState).toBe('BOUND')
+  expect(group.claimBundleRef.kind).toBe('EMPTY')
+  expect(group.transportSteps[2]!.state).toBe('NOT_SENT')
+  const p=open()
+  await p.setProps({prId:preview.prId,preview,site,revision:preview.businessRevision})
+  vi.mocked(Date.now).mockReturnValue(Date.parse(preview.expiresAt)-60000)
+  http.get.mockResolvedValue({prId:preview.prId,rowVersion:start.expectedRowVersion,
+    documentState:'APPROVED',approval:'APPLIED',businessRevision:preview.businessRevision})
+  http.post.mockResolvedValueOnce(bound)
+  await p.get('[data-test="conversion-start"]').trigger('click')
+  await vi.waitFor(()=>expect(p.text()).toContain(bound.batchId))
+  expect(p.text()).toContain('已绑定')
+  expect(p.text()).toContain(group.creationKey)
+  expect(p.text()).not.toContain('来源保护凭据')
+  expect(p.find('a').exists()).toBe(false)
 })

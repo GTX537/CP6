@@ -71,7 +71,7 @@ public sealed partial class PurchaseRequestSourceOwner
         if (hold)
         {
             await LockApplication(history.Stream.Id,ct);
-            await LockRevision(f,ct);
+            await LockRevision(f,ct,participant:protectedBy!=null);
         }
         var sent=await FrozenSubmission(a.Environment,pr,submission,ct);
         var binding=Binding(pr,h.Revision,h.Body);

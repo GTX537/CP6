@@ -175,12 +175,17 @@ function changeGroup(){
 }
 function changeSource(){changeGroup();group.value='';hash.value=''}
 function reset(){changedTarget();changeSource();sourceAction.value='create';orderKey.value='';options.value=undefined}
-async function show(){
+async function show(linkedOrder?:string){
   const live=ticket()
   try {
     const value=await commercialOrders.options()
     if(!live()) return
     options.value=value
+    if(linkedOrder){
+      orderKey.value=linkedOrder
+      await loadOrder()
+      return
+    }
     const pending=poPending.value
     if(pending?.state==='UNKNOWN' && pending.action!=='work' && recovery.canResume(pending)) recover()
   }
@@ -188,7 +193,13 @@ async function show(){
 }
 function toggle(){open.value=!open.value;reset();if(open.value)void show()}
 function identity(){syncPoIdentity();reset();if(open.value)void show()}
-onMounted(()=>{syncPoIdentity();window.addEventListener(AUTH_EVENT,identity)})
+onMounted(()=>{
+  syncPoIdentity()
+  window.addEventListener(AUTH_EVENT,identity)
+  const ids=new URLSearchParams(window.location.search).getAll('poId')
+  const linked=ids.length===1 && uuid(ids[0]!)
+  if(linked){open.value=true;void show(linked)}
+})
 onUnmounted(()=>{sequence++;recovery.dispose();window.removeEventListener(AUTH_EVENT,identity)})
 </script>
 <style scoped>

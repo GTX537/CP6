@@ -383,7 +383,11 @@ public sealed partial class PurchaseRequestSourceOwner
         var share = new RfqShare(new(Owner,grant.ToString("D"),revision.ToString(System.Globalization.CultureInfo.InvariantCulture)),
             pr,leaf.Line,leaf.Version,leaf.Quantity.ToString("F6",System.Globalization.CultureInfo.InvariantCulture),
             leaf.Uom,leaf.Root.ToString("D"));
-        if (claim.HasValue) await ProtectLeaf(a,h,pr,grant,leaf.Version,claim.Value,ct,verified:true);
+        if (claim.HasValue)
+        {
+            await HoldClaimRoots([grant],ct);
+            await ProtectLeaf(a,h,pr,grant,leaf.Version,claim.Value,ct,verified:true);
+        }
         Need(a.Expires>clock.GetUtcNow() && await authority.CurrentSubjectAsync(ct)==a.Actor.UserId,"NOT_FOUND",404);
         return (share,leaf.Item,h.Site,h.Legal,a.Environment,a.Expires);
     }
@@ -436,10 +440,28 @@ public sealed partial class PurchaseRequestSourceOwner
             await VerifyClaimSources(a,scope,h,pr,grants,ct);
         }
         if (claim!=null)
+        {
+            await HoldClaimRoots(shares.Select(s=>s.NativeGrant).ToArray(),ct);
             foreach(var share in shares.OrderBy(s=>s.NativeGrant))
                 await ProtectLeaf(a,heads[share.PrId],share.PrId,share.NativeGrant,share.ExpectedVersion,claim(share),ct,verified:true);
+        }
         Need(a.Expires>clock.GetUtcNow() && await authority.CurrentSubjectAsync(ct)==a.Actor.UserId,"NOT_FOUND",404);
         return a.Expires;
+    }
+
+    // 单份和整组参加者共用事务内的锁登记。保存点回滚会连同该点之后取得的行锁一起撤销登记。
+    private async Task HoldClaimRoots(Guid[] grants,CancellationToken ct)
+    {
+        var roots=await db.Database.SqlQuery<Guid>($"""
+            SELECT DISTINCT root_id AS "Value" FROM cp6_main_owner_v1.pr_shares
+            WHERE tenant_id={Tenant} AND grant_id=ANY({grants}) ORDER BY root_id
+            """).ToArrayAsync(ct);
+        var locks=new GoodsReceiptStoreV1(db);
+        foreach(var root in roots)
+            await locks.Hold($"pr/root/{root:D}",()=>db.Database.ExecuteSqlInterpolatedAsync($"""
+                SELECT r.root_id FROM cp6_main_owner_v1.pr_roots r
+                WHERE r.tenant_id={Tenant} AND r.root_id={root} ORDER BY r.root_id FOR UPDATE
+                """,ct),ct);
     }
 
     internal async Task<DateTimeOffset> RfqProtected(DbTransaction transaction,RfqShare expected,Guid claim,CancellationToken ct)

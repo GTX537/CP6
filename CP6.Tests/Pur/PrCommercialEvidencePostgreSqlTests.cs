@@ -37,7 +37,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         // 只写采购单来源登记的隔离签发原件。申请、审批、查价、分组和定价全部走产品代码。
         internal async Task<JsonElement> Issue(int line=0,string payment="30天",string kind="PRICE_VERSION",
             string? missing=null,int generation=1,Guid? id=null,int days=20,int? deliveryOffset=null,
-            string freight="SUPPLIER",bool malformed=false)
+            string freight="SUPPLIER",bool malformed=false,DirectMasters? masters=null)
         {
             var resolution=id??Guid.NewGuid();
             var search=Search(line);
@@ -48,24 +48,25 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var from=DateTimeOffset.UtcNow.AddDays(-2);
             var until=DateTimeOffset.UtcNow.AddDays(days);
             var tech=Approval.Data.Manual.Lines[0].TechnicalBasis;
-            var group=new RfqGroupKey("供应甲","BPA","CNY","入库甲",new("PAYMENT",payment,"2"),
+            var group=new RfqGroupKey(masters?.SupplierCode??"供应甲","BPA","CNY","入库甲",new("PAYMENT",payment,"2"),
                 new("PRICING","按行","3"),new("PUR-PO","PUR-PR","1.1"));
             var ratio=new RfqRatio(1,1,new("UOM","EA","1"));
             var rounding=new RfqRounding(4,"HALF_EVEN",new("FIN","ROUND","2"));
             var terms=new RfqTerms("ALL_UNITS","PER_ALLOCATION","CNY","EA","EA","1.000000",
-                [new("1","0.000000",null,"12.30450000")],null,null,new("INCLUDED","T1",new("FIN","TAX","3")),[],
+                [new("1","0.000000",null,"12.30450000")],null,null,masters==null
+                    ?new("INCLUDED","T1",new("FIN","TAX","3")):new("EXEMPT_WITH_BASIS",null,masters.Exemption),[],
                 new(null,null,new DateOnly(2026,12,14).AddDays(deliveryOffset??line),null,"SPECIFIED_DATE",new DateOnly(2026,12,1),null,freight),
                 new("END_AT",from,until,null,null),null,new(kind,basis.Id,basis.Version));
             var offer=Element(new { basisRef=basis,group,buyerKey=H.User,orderKind="STANDARD",itemKey=tech.ItemKey,
-                technicalBasis=tech,terms,toQuoteUom=ratio,toThresholdUom=ratio,rounding,currencyRef=new PrNativeRef("FIN","CNY","3"),
-                supplierRef=new PrNativeRef("BP","供应甲","7"),approvedQuantity=search.GetProperty("quantity"),uomCode="EA" });
+                technicalBasis=tech,terms,toQuoteUom=ratio,toThresholdUom=ratio,rounding,currencyRef=new PrNativeRef("FIN","CNY",masters?.Currency.Version??"3"),
+                supplierRef=new PrNativeRef("BP",group.SupplierKey,masters?.Supplier.Version??"7"),approvedQuantity=search.GetProperty("quantity"),uomCode="EA" });
             var hash=Digest(Canonical(offer));
             var refs=new List<PrNativeRef>();
             async Task Register(PrNativeRef reference,JsonElement value,long seq=1)
             {
                 var key=reference.Id;
                 await H.Db.Database.ExecuteSqlInterpolatedAsync($"""
-                    INSERT INTO cp6_po_v1.evidence VALUES({H.Tenant},{UseLegal},'BPA','SIMULATED',{reference.Owner},{key},
+                    INSERT INTO cp6_po_v1.evidence VALUES({H.Tenant},{UseLegal},'BPA',{Approval.Eligibility.Mode},{reference.Owner},{key},
                         {reference.Version},{seq},{Canonical(value)});
                     INSERT INTO cp6_po_v1.evidence_readers VALUES({H.Tenant},'BPA',{reference.Owner},{key},{H.User},{until})
                         ON CONFLICT DO NOTHING
@@ -80,7 +81,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             }
             if(missing!="BASIS") await Register(basis,offer);
             var body=Element(new { selectionRef=selection,basisRef=basis,basisDigest=hash,proofs=refs,
-                tenantId=H.Tenant,environmentId="SIMULATED",legalEntityKey=UseLegal,siteKey="BPA",prId=Pr,
+                tenantId=H.Tenant,environmentId=Approval.Eligibility.Mode,legalEntityKey=UseLegal,siteKey="BPA",prId=Pr,
                 businessRevision=Version.GetProperty("businessRevision"),prLineId=lineId,grantRef=grant,
                 quantity=search.GetProperty("quantity"),uomCode="EA",subject=H.User,validFrom=from,validUntil=until,
                 group.SupplierKey,buyerKey=H.User,orderKind="STANDARD",
@@ -104,12 +105,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
     }
 
-    private static async Task EnableConversion(Harness h)
+    private static async Task EnableConversion(Harness h,string mode="SIMULATED")
     {
         foreach(var action in new[]{"convert.prepare","commercial.read"}) await GrantLegacyAuthorityAction(h,"pur-pr",action);
         foreach(var action in new[]{"query","source.read","commercial.read"}) await GrantLegacyAuthorityAction(h,"pur-po",action);
         await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO cp6_po_v1.site_access VALUES({h.Tenant},{h.User},{UseLegal},'BPA','SIMULATED',clock_timestamp()+interval '2 hours',NULL)
+            INSERT INTO cp6_po_v1.site_access VALUES({h.Tenant},{h.User},{UseLegal},'BPA',{mode},clock_timestamp()+interval '2 hours',NULL)
             """);
     }
     private static async Task<ConversionCase> ConversionReady(Harness h)
@@ -491,9 +492,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await c.Clean();
     }
 
-    private static async Task<ConversionCase> ApproveForConversion(Harness h,PrFixture f,Guid pr,string revision)
+    private static async Task<ConversionCase> ApproveForConversion(Harness h,PrFixture f,Guid pr,string revision,string mode="SIMULATED")
     {
-        var eligibility=new IsolatedPrApproval(h.Tenant,pr,h.User,f.Manual.Lines[0]);
+        var eligibility=new IsolatedPrApproval(h.Tenant,pr,h.User,f.Manual.Lines[0]) { Mode=mode };
         var registry=new DecisionRegistry(eligibility,h.Tenant,pr,h.User);
         var owner=PrOwner(h,h.Db,f.Participant,approval:registry);
         var id=Guid.NewGuid();
@@ -600,13 +601,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public Task WP07_02f_D3_ordinary_member_starts_real_preparation_and_loses_read_after_revocation()=>ConversionRole(true);
 
-    private async Task ConversionRole(bool execute)
+    private static async Task<(string Group,string Member)> InstallConversionRole(Harness h,bool execute)
     {
-        var database=await server.CreateIsolatedDatabaseAsync("20270119100000_PurchaseRequestMovementsV1");
-        await using var h=await SeedForDatabase(database);
-        var c=await ConversionReady(h);
-        var intent=c.Intent(await c.Issue());
-        var api=execute?await ConversionController(c):c.Api;
         var db=h.Db.Database;
         var group="pr_prepare_"+Guid.NewGuid().ToString("N");
         var member="pr_member_"+Guid.NewGuid().ToString("N");
@@ -658,6 +654,19 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             WHERE c.relnamespace='cp6_main_owner_v1'::regnamespace AND c.relname LIKE 'pr_conversion_%'
               AND (a.grantee=0 OR a.grantee IN (SELECT oid FROM pg_roles WHERE rolname IN ({version},{member})))
             """).SingleAsync());
+        return (group,member);
+    }
+
+    private async Task ConversionRole(bool execute)
+    {
+        var database=await server.CreateIsolatedDatabaseAsync("20270119100000_PurchaseRequestMovementsV1");
+        await using var h=await SeedForDatabase(database);
+        var c=await ConversionReady(h);
+        var intent=c.Intent(await c.Issue());
+        var api=execute?await ConversionController(c):c.Api;
+        var db=h.Db.Database;
+        var (group,member)=await InstallConversionRole(h,execute);
+        await using var cmd=db.GetDbConnection().CreateCommand();
         cmd.CommandText=$"SET ROLE {member}";
         await cmd.ExecuteNonQueryAsync();
         try

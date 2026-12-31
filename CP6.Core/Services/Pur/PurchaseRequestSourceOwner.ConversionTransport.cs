@@ -77,6 +77,8 @@ public sealed partial class PurchaseRequestSourceOwner
             var answered=false;
             try
             {
+                if(resume && i==2 && h.Claims!=null && (lookup || h.State=="BLOCKED") &&
+                    await CloseDirect(unit,po,ct)) return;
                 if(i==2 && h.Claims==null)
                 {
                     await ClaimGroup(unit,po,resume,ct);
@@ -101,6 +103,12 @@ public sealed partial class PurchaseRequestSourceOwner
                     await po.Write(i==0?"preparation.create":i==1?"preparation.validate":"create.execute",
                         i==0?null:h.Preparation,step.Path!,step.Key,step.Request!,ct);
                 answered=true;
+                if(lookup && i==2)
+                {
+                    var original=await po.CreationResult(h.Creation!.Value,ct);
+                    var data=RfqCommercialWire.Parse<JsonElement>(reply.Body).GetProperty("data");
+                    Need(Po.Canonical(original).AsSpan().SequenceEqual(Po.Canonical(data)),"GROUP_IDENTITY_CONFLICT",409);
+                }
                 await AcceptReply(id,version,i,reply,po,resume,ct);
             }
             catch(OrderPriceCorrectionException e)
@@ -123,15 +131,23 @@ public sealed partial class PurchaseRequestSourceOwner
         }
     }
 
-    private async Task AcceptReply(Guid id,long version,int i,RfqReply reply,Po po,bool resume,CancellationToken ct)
+    private async Task<bool> AcceptReply(Guid id,long version,int i,RfqReply reply,Po po,bool resume,CancellationToken ct)
     {
-        await Run(null,true,async(a,t)=>
+        return await Run(null,true,async(a,t)=>
         {
             var u=await Unit(a,id,t,true,resume);
             if(u.Group.Version!=version) return false;
             var h=u.Head;
             var step=h.Steps[i];
             var body=RfqCommercialWire.Parse<JsonElement>(reply.Body);
+            if(i<2 && reply.Status==200 && h.Claims==null && body.GetProperty("outcome").GetString()=="CANCELLED_NO_EFFECT")
+            {
+                Need(body.GetProperty("commandId").GetGuid()==step.Key && body.GetProperty("effect").GetString()=="LOCAL_COMMAND_FENCED"
+                    && body.GetProperty("requestHash").GetString()==step.RequestHash && body.GetProperty("originalMethod").GetString()=="POST"
+                    && body.GetProperty("originalPath").GetString()==step.Path,"GROUP_IDENTITY_CONFLICT",409);
+                await Advance(u,NoEffect(h,i),t);
+                return true;
+            }
             Need(reply.Status is 200 or 201 && body.GetProperty("commandId").GetGuid()==step.Key &&
                 body.GetProperty("requestHash").GetString()==step.RequestHash && body.GetProperty("outcome").GetString()=="SUCCEEDED" &&
                 body.GetProperty("targetId").GetGuid()==(i==0?step.Key:h.Preparation),"GROUP_IDENTITY_CONFLICT",409);

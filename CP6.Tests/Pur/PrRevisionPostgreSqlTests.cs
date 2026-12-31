@@ -128,6 +128,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
     private sealed class IsolatedPrApproval(Guid tenant, Guid pr, Guid actor, PrDraftLine original) : IPrApprovalSource
     {
+        internal string Mode { get; init; } = "SIMULATED";
         internal Guid Reviewer { get; set; } = Guid.NewGuid();
         internal bool Enabled { get; set; } = true;
         internal bool RevokeAtFinalCheck { get; set; }
@@ -138,7 +139,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         internal Guid Policy { get; } = Guid.NewGuid();
         public PrApprovalProof? Resolve(PrApprovalRequest subject)
         {
-            if (!Enabled || subject.Tenant != tenant || subject.Environment != "SIMULATED" || subject.Pr != pr
+            if (!Enabled || subject.Tenant != tenant || subject.Environment != Mode || subject.Pr != pr
                 || subject.Actor != actor || subject.Subject.BusinessOwner != OwnerName) return null;
             if (RevokeAtFinalCheck) Enabled=false;
             return new(subject, Reviewer, Policy, "rev-1", Until, AllowSourcing,

@@ -56,14 +56,24 @@ public sealed partial class PurchaseRequestSourceOwner
         return row==null || !await CanReadChange(a,f,command,row,t) ? Missing(command,false,pr) : await ChangeResult(a,f,command,row,t);
     },ct);
 
-    private async Task LockRevision(Frame f,CancellationToken ct)
+    private async Task LockRevision(Frame f,CancellationToken ct,bool participant=false)
     {
         // 一次按根排序，再按份额排序。多条计划分配指向同一根时也只锁该根一次。
-        await db.Database.ExecuteSqlInterpolatedAsync($"""
+        if(participant)
+        {
+            var grants=await db.Database.SqlQuery<Guid>($"""
+                SELECT grant_id AS "Value" FROM cp6_main_owner_v1.pr_assignments
+                WHERE tenant_id={Tenant} AND pr_id={f.Pr} AND revision={f.Head.Revision}
+                """).ToArrayAsync(ct);
+            await HoldClaimRoots(grants,ct);
+        }
+        else await db.Database.ExecuteSqlInterpolatedAsync($"""
             SELECT r.root_id FROM cp6_main_owner_v1.pr_roots r WHERE r.tenant_id={Tenant} AND r.root_id IN
               (SELECT s.root_id FROM cp6_main_owner_v1.pr_assignments x JOIN cp6_main_owner_v1.pr_shares s USING(tenant_id,grant_id)
                WHERE x.tenant_id={Tenant} AND x.pr_id={f.Pr} AND x.revision={f.Head.Revision})
-              ORDER BY r.root_id FOR UPDATE;
+              ORDER BY r.root_id FOR UPDATE
+            """,ct);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
             SELECT s.grant_id FROM cp6_main_owner_v1.pr_shares s JOIN cp6_main_owner_v1.pr_assignments x USING(tenant_id,grant_id)
               WHERE x.tenant_id={Tenant} AND x.pr_id={f.Pr} AND x.revision={f.Head.Revision} ORDER BY s.grant_id FOR UPDATE OF s;
             SELECT pr_id FROM cp6_main_owner_v1.pr_heads WHERE tenant_id={Tenant} AND pr_id={f.Pr} FOR UPDATE

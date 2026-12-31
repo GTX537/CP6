@@ -18,8 +18,10 @@ public sealed partial class PurchaseOrderCommercialOwner
 
     private async Task<JsonElement> ReadStoppedGroup(Access access, Guid group, GroupStop stop, CancellationToken ct)
     {
+        var reference=Parse<RfqRef>(stop.RequestRef);
+        if(reference.Owner=="PO_DIRECT_REVOKE") return await ReadDirectStop(access,group,stop,ct);
         var site = await ReadGroup(access, group, ct);
-        await ReadEvidence(access, site, Parse<RfqRef>(stop.RequestRef), false, ct);
+        await ReadEvidence(access, site, reference, false, ct);
         return Parse<JsonElement>(stop.Execution);
     }
 

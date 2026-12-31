@@ -38,10 +38,14 @@
           · {{ r.commercialBasis.basisRef.id }} · {{ t('版本') }} {{ r.commercialBasis.basisRef.version }}</p>
       </template>
       <p v-if="g.errorCode">{{ t(reasons[g.errorCode]??'请采购负责人核对该组原件和办理权限。') }} · {{ g.errorCode }}</p>
-      <p v-if="g.state==='UNKNOWN'">{{ t('请核对原命令。查不到时请采购订单负责人补齐原件，不能换号重建。') }}</p>
-      <p v-if="g.possibleEffectGrantRefs.kind==='VALUE'">{{ t('这些份额仍受保护，请勿重复采购。') }}</p>
+      <p v-if="g.state==='UNKNOWN'">{{ t('请按上方未明步骤的原号核对。查不到结果时，联系采购订单负责人核实原命令，不能换号重建。') }}</p>
+      <template v-if="g.possibleEffectGrantRefs.kind==='VALUE' && g.frozen.kind==='VALUE'">
+        <p v-for="r in g.frozen.value.allocations" :key="'held-'+r.grantRef.id">{{ t('仍受保护') }} · {{ r.quantity }} {{ r.uomCode }}</p>
+        <p>{{ t('请勿重复采购。若确认要终止，请采购申请负责人和采购订单负责人补齐覆盖整组及全部创建路径的终止证明，再按原组核对。缺任一证明仍保留占用，其他组可继续办理。') }}</p>
+      </template>
       <template v-if="g.poId && g.poLines.kind==='VALUE'">
-        <a :href="'/api/pur/po/v1/orders/'+g.poId" @click.prevent="order(g)">{{ t('查看采购单') }} {{ g.poNo }}</a>
+        <a :href="'/pur/po?poId='+uuid(g.poId)" target="_blank" rel="noopener">{{ t('查看采购单') }} {{ g.poNo }}</a>
+        <button type="button" :disabled="busy" @click="order(g)">{{ t('核对采购单摘要') }}</button>
         <p v-for="l in g.poLines.value" :key="l.executionEffectId">{{ t('采购行') }} {{ l.poLineId }} · {{ t('份额') }} {{ l.grantRef.id }} · {{ l.quantity }} {{ l.sourceUom }}</p>
         <p v-if="summary?.id===g.poId">{{ summary.supplier }} · {{ summary.currency }} · {{ t('订单状态') }} {{ summary.state }}</p>
       </template>
@@ -79,7 +83,10 @@ const endable=ref('')
 const stepNames:Record<string,string>={PREPARATION:'准备',VALIDATE:'校验',CREATE_ORDER:'创建采购单'}
 const stepStates:Record<string,string>={NOT_SENT:'未发送',SENT:'已发送',UNKNOWN:'未明',SUCCEEDED:'已确认',REJECTED:'已拒绝'}
 const reasons:Record<string,string>={...messages,
-  OWNER_PARTICIPANT_UNPROVEN:'请采购订单负责人核实准备授权、供应商资格和财税参加者，补齐后继续原组。',
+  OWNER_PARTICIPANT_UNPROVEN:'请采购订单负责人核实准备单解析、采购授权包和来源控制原件，并请供应商及财税负责人核实资格，补齐后继续原组。',
+  CANCELLED_NO_EFFECT:'已确认本组未建单，原记录保留。需求仍有效时可重新选择份额并分组。',
+  PO_REVOKE_UNPROVEN:'请采购订单负责人核实终止权限、创建键、全部份额和终止证明的有效期。',
+  PO_NOT_FOUND:'请采购订单负责人核实原命令及当前读权。未查到不能证明没有建单。',
   GROUP_IDENTITY_CONFLICT:'组与采购单原件不一致，请采购订单负责人核对原创建键和完整行清单。',
   SOURCE_BUDGET_EXCEEDED:'份额已被占用，请查来源账和原询价或转单记录。',
   COMMERCIAL_BASIS_UNRESOLVED:'请采购员补齐有效商业依据后重新预览。',
