@@ -36,6 +36,9 @@ public sealed class PostgreSqlOnlySourceTests
         "CP6.WebApi/BackgroundServices/SpaceIntegrationEventOccurredAtUtcBackfill.cs",
         "CP6.Tests/Space/SpaceIntegrationEventOccurredAtUtcPostgreSqlTests.cs",
         "CP6.WebApi/Seed/SpaceAuditPermissionSeed.cs",
+        "CP6.Space.Infrastructure/EfSpaceAiCapacityLedger.cs",
+        "CP6.Space.Infrastructure/SpaceAiRunRecoveryService.cs",
+        "CP6.Space.Infrastructure/SpaceAiWorkSlotQueries.cs",
     ];
 
     [Fact]

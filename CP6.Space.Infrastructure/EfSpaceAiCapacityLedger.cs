@@ -113,16 +113,7 @@ public sealed class EfSpaceAiCapacityLedger : ISpaceAiCapacityLedger
             catch (Exception exception) when (
                 retry + 1 < ConcurrencyRetries && IsRetryableWorkSlotFailure(exception))
             {
-                try
-                {
-                    await transaction.RollbackAsync(CancellationToken.None);
-                }
-                catch (InvalidOperationException) when (
-                    DatabaseFailureClassifier.Classify(exception).DatabaseErrorCode == 1205
-                    && transaction.GetDbTransaction().Connection is null)
-                {
-                    // SQL Server can already complete the entire native deadlock-victim transaction.
-                }
+                await transaction.RollbackAsync(CancellationToken.None);
                 _context.ChangeTracker.Clear();
                 // A new whole ReadCommitted transaction rereads every condition on the next attempt.
             }
@@ -203,8 +194,7 @@ public sealed class EfSpaceAiCapacityLedger : ISpaceAiCapacityLedger
             {
                 // Row locks alone cannot protect an empty period or a missing request key.
                 // ReadCommitted reads after the logical lock wait receive a fresh snapshot.
-                if (_context.Database.IsNpgsql() &&
-                    !await DatabaseResourceLocks.TryAcquireTransactionAsync(
+                if (!await DatabaseResourceLocks.TryAcquireTransactionAsync(
                         _context, $"space:ai-budget:{tenantId:D}", 15000, cancellationToken))
                 {
                     await transaction.CommitAsync(cancellationToken);
@@ -213,25 +203,15 @@ public sealed class EfSpaceAiCapacityLedger : ISpaceAiCapacityLedger
                 var now = RequireUtcNow();
                 var day = DateOnly.FromDateTime(now);
                 var month = day.Year * 100 + day.Month;
-                var existingQuery = _context.Database.IsNpgsql()
-                    ? _context.AiBudgetReservations.FromSqlInterpolated(
-                        $"""
-                        SELECT *
-                        FROM "Space_AiBudgetReservation"
-                        WHERE "TenantId" = {tenantId}
-                          AND "ProviderRequestKey" = {key}
-                          AND "IsDeleted" = FALSE
-                        FOR UPDATE
-                        """)
-                    : _context.AiBudgetReservations.FromSqlInterpolated(
-                        $"""
-                        SELECT *
-                        FROM [Space_AiBudgetReservation]
-                            WITH (UPDLOCK, HOLDLOCK, ROWLOCK)
-                        WHERE [TenantId] = {tenantId}
-                          AND [ProviderRequestKey] = {key}
-                          AND [IsDeleted] = CAST(0 AS bit)
-                        """);
+                var existingQuery = _context.AiBudgetReservations.FromSqlInterpolated(
+                    $"""
+                    SELECT *
+                    FROM "Space_AiBudgetReservation"
+                    WHERE "TenantId" = {tenantId}
+                      AND "ProviderRequestKey" = {key}
+                      AND "IsDeleted" = FALSE
+                    FOR UPDATE
+                    """);
                 var existing = await existingQuery.SingleOrDefaultAsync(cancellationToken);
                 if (existing is not null)
                 {
@@ -247,31 +227,18 @@ public sealed class EfSpaceAiCapacityLedger : ISpaceAiCapacityLedger
 
                 if (request.ReservedCostMinor > 0)
                 {
-                    var holdingsQuery = _context.Database.IsNpgsql()
-                        ? _context.AiBudgetReservations.FromSqlInterpolated(
-                            $"""
-                            SELECT *
-                            FROM "Space_AiBudgetReservation"
-                            WHERE "TenantId" = {tenantId}
-                              AND "Currency" = {limits.Currency}
-                              AND "IsDeleted" = FALSE
-                              AND (
-                                  "PeriodDay" = {day} OR
-                                  "PeriodMonth" = {month})
-                            FOR UPDATE
-                            """)
-                        : _context.AiBudgetReservations.FromSqlInterpolated(
-                            $"""
-                            SELECT *
-                            FROM [Space_AiBudgetReservation]
-                                WITH (UPDLOCK, HOLDLOCK, ROWLOCK)
-                            WHERE [TenantId] = {tenantId}
-                              AND [Currency] = {limits.Currency}
-                              AND [IsDeleted] = CAST(0 AS bit)
-                              AND (
-                                  [PeriodDay] = {day} OR
-                                  [PeriodMonth] = {month})
-                            """);
+                    var holdingsQuery = _context.AiBudgetReservations.FromSqlInterpolated(
+                        $"""
+                        SELECT *
+                        FROM "Space_AiBudgetReservation"
+                        WHERE "TenantId" = {tenantId}
+                          AND "Currency" = {limits.Currency}
+                          AND "IsDeleted" = FALSE
+                          AND (
+                              "PeriodDay" = {day} OR
+                              "PeriodMonth" = {month})
+                        FOR UPDATE
+                        """);
                     var holdings = await holdingsQuery.ToListAsync(cancellationToken);
                     foreach (var holding in holdings)
                         holding.ReleaseIfExpired(now);
@@ -361,25 +328,15 @@ public sealed class EfSpaceAiCapacityLedger : ISpaceAiCapacityLedger
             IsolationLevel.ReadCommitted,
             async transaction =>
             {
-                var reservationQuery = _context.Database.IsNpgsql()
-                    ? _context.AiBudgetReservations.FromSqlInterpolated(
-                        $"""
-                        SELECT *
-                        FROM "Space_AiBudgetReservation"
-                        WHERE "TenantId" = {tenantId}
-                          AND "Id" = {report.ReservationId}
-                          AND "IsDeleted" = FALSE
-                        FOR UPDATE
-                        """)
-                    : _context.AiBudgetReservations.FromSqlInterpolated(
-                        $"""
-                        SELECT *
-                        FROM [Space_AiBudgetReservation]
-                            WITH (UPDLOCK, HOLDLOCK, ROWLOCK)
-                        WHERE [TenantId] = {tenantId}
-                          AND [Id] = {report.ReservationId}
-                          AND [IsDeleted] = CAST(0 AS bit)
-                        """);
+                var reservationQuery = _context.AiBudgetReservations.FromSqlInterpolated(
+                    $"""
+                    SELECT *
+                    FROM "Space_AiBudgetReservation"
+                    WHERE "TenantId" = {tenantId}
+                      AND "Id" = {report.ReservationId}
+                      AND "IsDeleted" = FALSE
+                    FOR UPDATE
+                    """);
                 var reservation = await reservationQuery.SingleOrDefaultAsync(cancellationToken)
                     ?? throw new KeyNotFoundException(
                         "The AI budget reservation was not found.");
@@ -443,27 +400,16 @@ public sealed class EfSpaceAiCapacityLedger : ISpaceAiCapacityLedger
             IsolationLevel.ReadCommitted,
             async transaction =>
             {
-                var expiredQuery = _context.Database.IsNpgsql()
-                    ? _context.AiBudgetReservations.FromSqlInterpolated(
-                        $"""
-                        SELECT *
-                        FROM "Space_AiBudgetReservation"
-                        WHERE "TenantId" = {tenantId}
-                          AND "Status" = {SpaceAiBudgetReservationStatus.Reserved}
-                          AND "ExpiresAtUtc" <= {now}
-                          AND "IsDeleted" = FALSE
-                        FOR UPDATE SKIP LOCKED
-                        """)
-                    : _context.AiBudgetReservations.FromSqlInterpolated(
-                        $"""
-                        SELECT *
-                        FROM [Space_AiBudgetReservation]
-                            WITH (UPDLOCK, READPAST, ROWLOCK)
-                        WHERE [TenantId] = {tenantId}
-                          AND [Status] = {SpaceAiBudgetReservationStatus.Reserved}
-                          AND [ExpiresAtUtc] <= {now}
-                          AND [IsDeleted] = CAST(0 AS bit)
-                        """);
+                var expiredQuery = _context.AiBudgetReservations.FromSqlInterpolated(
+                    $"""
+                    SELECT *
+                    FROM "Space_AiBudgetReservation"
+                    WHERE "TenantId" = {tenantId}
+                      AND "Status" = {SpaceAiBudgetReservationStatus.Reserved}
+                      AND "ExpiresAtUtc" <= {now}
+                      AND "IsDeleted" = FALSE
+                    FOR UPDATE SKIP LOCKED
+                    """);
                 var expired = await expiredQuery.ToListAsync(cancellationToken);
                 var released = expired.Count(item => item.ReleaseIfExpired(now));
                 if (released > 0)
@@ -572,6 +518,8 @@ public sealed class EfSpaceAiCapacityLedger : ISpaceAiCapacityLedger
             throw new SpaceTenantScopeException(
                 "A verified Space tenant context is required.");
         }
+        if (!_context.Database.IsNpgsql())
+            throw new InvalidOperationException("空间 AI 容量管理需要 PostgreSQL。");
         return _context.CurrentTenantId;
     }
 
