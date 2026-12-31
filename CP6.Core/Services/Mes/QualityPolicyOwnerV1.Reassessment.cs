@@ -15,8 +15,10 @@ public sealed partial class QualityPolicyOwnerV1
         EnlistedPurchaseAdmission Admission);
 
     // 整单验收先为全部叶准备专业依据，最后统一持目录和政策头。单叶重评仍按原顺序立即持锁。
+    // Preview 只供锁前筛选，不取锁。Confirm 在锁内核对目录未变，再返回相同内容的准入。
     internal sealed record PendingPolicy(OperationsAccessV1 Reader, QualityFamilyCutV1 Family,
-        QualityPolicyResolutionV1 Resolution, Func<CancellationToken, Task<EnlistedPurchaseAdmission>> Confirm);
+        QualityPolicyResolutionV1 Resolution, Func<CancellationToken, Task<EnlistedPurchaseAdmission>> Preview,
+        Func<CancellationToken, Task<EnlistedPurchaseAdmission>> Confirm);
 
     internal async Task<(ReassessmentPlan Plan, PendingPolicy Pending)> PlanReassessment(OperationsAccessV1 caller,
         GoodsReceiptProviderV1.ReceiptAdmission held, GoodsReceiptProviderV1.ReassessmentSource corrected,
@@ -74,7 +76,12 @@ public sealed partial class QualityPolicyOwnerV1
         // Q48 先验证签发方全集，再按有效坐标选取实际成员。两份证明随重评原件保留。
         var policy = await ResolveCurrent(reader, Store(), population, ct, planned: true);
         if (policy.Mode != "REQUIRED" || policy.Plan == null || policy.Policy == null)
-            throw Error(policy.Reason ?? "IQC_INSPECTION_NOT_REQUIRED");
+        {
+            // 保留解析结论的来源。预留逐批取证要区分已返回的未知和同码的直接异常。
+            var error = Error(policy.Reason ?? "IQC_INSPECTION_NOT_REQUIRED");
+            if (policy.Mode == "UNKNOWN") error.Data[typeof(QualityPolicyResolutionV1)] = policy.Mode;
+            throw error;
+        }
         var context = task.Context with { PopulationQuantity = population.PopulationQuantity, PopulationRanges = canonical,
             LocalRanges = local, CanonicalRanges = canonical, DirectoryRevision = directory, DirectoryDigest = Digest(cut) };
         var current = context with { DirectoryRevision = live.Revision, DirectoryDigest = Digest(live) };
@@ -82,7 +89,7 @@ public sealed partial class QualityPolicyOwnerV1
             original.Membership!, context, policy, head, AdmissionDigest(evidence),
             new(evidence, new(policy, current), live, familyWriter));
         await qualify(plan, ct);
-        return (plan, new(reader, live, policy, async t =>
+        return (plan, new(reader, live, policy, _ => Task.FromResult(plan.Admission), async t =>
         {
             await Check(t, false);
             caller.AtCommit(final => Check(final, familyWriter));
@@ -117,8 +124,10 @@ public sealed partial class QualityPolicyOwnerV1
             basis.Population, source, control, part.ToString("D"));
         var reader = await caller.SourceAsync(OperationsOwnerV1.Quality, ct);
         var (_, plan) = await PlanPurchase(caller, reader, evidence, source, control, part, false, ct);
-        return new(reader, plan.Cut, plan.Resolution, async t =>
-            new(evidence, await ApplyMapping(reader, plan, null, false, t), plan.Cut, false));
+        return new(reader, plan.Cut, plan.Resolution, Admit, Admit);
+
+        async Task<EnlistedPurchaseAdmission> Admit(CancellationToken t) =>
+            new(evidence, await ApplyMapping(reader, plan, null, false, t), plan.Cut, false);
     }
 
     internal async Task<EnlistedPurchaseAdmission[]> HoldPlannedPolicies(PendingPolicy[] plans, bool writer, CancellationToken ct)

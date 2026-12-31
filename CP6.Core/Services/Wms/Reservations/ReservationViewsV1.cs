@@ -287,6 +287,7 @@ internal sealed partial class ReservationSessionV1
             Digest(e.Request)!=Digest(r.Source))reasons.Add("SOURCE_UNKNOWN");
         var use=new StockRequestedUseV1("ALLOCATE",r.Source.Dimensions.OriginPurposeRef,r.Source.DemandRef,
             r.Source.Dimensions.TechnicalIdentity.RevisionRef);
+        if(position.Open.Any(x=>x.Span!=null))await quality.Hold(r,pool,ct);
         foreach(var m in position.Open.Where(x=>x.Span!=null))
         {
             var span=m.Span!;
@@ -297,12 +298,17 @@ internal sealed partial class ReservationSessionV1
                     && r.Source.WarehouseIds.Contains(row.WarehouseId)))reasons.Add("NO_ROUTE");
             var proof=e.Eligibility.SingleOrDefault(x=>x.Root==span.RootId && x.Row==row.RowId);
             if(row.Blocked || proof==null || !proof.LocationReady)reasons.Add("MASTER_BLOCKED");
-            if(proof?.Quality!="ACCEPTED")reasons.Add("QUALITY_BLOCKED");
+            if(!quality.Inspected(span.RootId) && proof?.Quality!="ACCEPTED")reasons.Add("QUALITY_BLOCKED");
             if(proof?.TechnicalUseAllowed!=true || proof.Purpose!=use.PurposeRef)reasons.Add("TECH_USE_BLOCKED");
             var question=new StockAvailabilityQuestionV1(row.RowId,use.Action,use.PurposeRef.Id,use);
-            var restrictions=await authority.ReadAsync(db,access,question,cut,ct);
-            if(!restrictions.Select(c=>c.Kind).ToHashSet().SetEquals(Enum.GetValues<StockRestrictionKindV1>()) ||
+            var restrictions=await quality.Current(span.RootId,question,cut,ct);
+            if(restrictions.Length!=Enum.GetValues<StockRestrictionKindV1>().Length ||
+                !restrictions.Select(c=>c.Kind).ToHashSet().SetEquals(Enum.GetValues<StockRestrictionKindV1>()) ||
                 restrictions.Any(c=>c.Cut!=cut || c.Question!=question || !Ref(c.CompleteSource)))reasons.Add("SOURCE_UNKNOWN");
+            else if(quality.Inspected(span.RootId) && !dependencies.Any(d=>d.Kind=="ELIGIBILITY" && d.Key==row.RowId.ToString("D")))
+                dependencies.Add(new("ELIGIBILITY",row.RowId.ToString("D"),row.Revision,
+                    Hash("RSV-CURRENT-RESTRICTIONS-1",restrictions.OrderBy(c=>c.Kind)
+                        .Select(c=>new {c.Kind,c.CompleteSource,c.Blocked,c.NativeHead}))));
             if(restrictions.Any(c=>c.Blocked.Any(x=>Overlap(x,span))))reasons.Add("STOCK_RANGE_RESTRICTED");
             var holds=await StockControlRangesV1.Read(db,span,ct,cut);
             if(holds.Any(s=>s.Current.Any(x=>x.State=="HOLD")))reasons.Add("STOCK_RANGE_RESTRICTED");

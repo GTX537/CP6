@@ -22,8 +22,16 @@ internal sealed class StockIqcUseV1(CP6Context db, ScopeAuthorizationFenceV1 sco
     private Task Record(OperationsAccessV1 reader, IqcInspectionOwnerV1.StockGuard guard, CancellationToken ct) =>
         iqc.RecordEffectUseAsync(db, reader, guard, ct);
 
+    internal StockIqcRestrictionsV1? ReservationSource(CP6Context context, Guid environment) =>
+        ReferenceEquals(context, db) && scope.Owns(db) && iqc.StockEnvironment == environment &&
+        scope.EnvironmentId == environment && restrictions != null ? new(iqc, restrictions) : null;
+
+    internal Task<IqcInspectionOwnerV1.ReservationBatch> HoldReservation(OperationsAccessV1 reader, Guid[] roots,
+        ReturnStockUseV1 use, StockPostingSourceCutV1? address, Guid? command, ReturnStockSpanV1[] spans, CancellationToken ct) =>
+        iqc.HoldReservationAsync(db, reader, roots, use, address, command, spans, ct);
+
     internal async Task<Held?> ForControl(OperationsAccessV1 reader, StockControlAdmissionV1 plan, StockActionInputV1 request,
-        StockPostingSourceCutV1 address, Guid command, CancellationToken ct)
+        StockPostingSourceCutV1 address, Guid command, CancellationToken ct, IqcInspectionOwnerV1.ReservationBatch? reservation = null)
     {
         var field = request.WriteKind switch
         {
@@ -47,6 +55,14 @@ internal sealed class StockIqcUseV1(CP6Context db, ScopeAuthorizationFenceV1 sco
         }
         var use = input.GetProperty("requestedUse").Deserialize<ReturnStockUseV1>(RmaFormalStoreV1.Json) ?? throw Blocked();
         if (use.Action != "RESERVE" || plan.Environment != scope.EnvironmentId || plan.Mode != "REAL") throw Blocked();
+        if (plan.ReservationPool != null)
+        {
+            if (reservation == null || restrictions == null || plan.OriginalCommand != command ||
+                request.WriteKind is not ("CLAIM_CREATE" or "CLAIM_BACKING" or "CLAIM_ALLOCATE")) throw Blocked();
+            reservation.RequireEffect(spans);
+            var guard = await reservation.Begin(reader, address, command, use, ct);
+            return new(this, spans[0].RootId, guard);
+        }
         return await Begin(reader, address, spans, command, use with { Action = action }, ct);
     }
 

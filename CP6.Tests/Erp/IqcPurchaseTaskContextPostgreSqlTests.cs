@@ -212,7 +212,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
 
         private static async Task<IqcPolicyFixture> PrepareIqcPolicy(Harness h, QualityFixture professional,
-            string minimum = "40")
+            string minimum = "40", int technicalExtensionDays = 0)
         {
             var specification = await QualityApprove(h, professional, "REAL");
             foreach (var action in new[] { "query", "add", "policy-draft", "plan-approve", "policy-approve", "policy-control" })
@@ -227,7 +227,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var rule = new QualityCharacteristicV1(Assert.Single(source.Requirements).Id, "FULL_COUNT", document, "ALL", [], null);
             var terms = new QualitySourceOriginalV1(scope.Product, scope.Site, scope.Stage, scope.SourceKind, scope.Purpose,
                 scope.From, end, [document], document, document, "NONCONSUMPTIVE", [rule], null, scope);
-            var authority = await PublishedQualitySource(h, "MASTER", "QAP-REQ-TECHNICAL-NA-1", terms, mode: "REAL");
+            var authority = await PublishedQualitySource(h, "MASTER", "QAP-REQ-TECHNICAL-NA-1",
+                terms with { Until = end.AddDays(technicalExtensionDays) }, mode: "REAL");
             var standard = await PublishedQualitySource(h, "QUALITY", "QAP-STANDARD-1", terms, mode: "REAL");
             var binding = new QualityTechnicalBindingV1(scope, specification.Version.Reference, specification.ControlReference,
                 null, authority, null, null, NaControl(authority, 1, true));
@@ -250,13 +251,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         private static QualityPolicyOwnerV1 IqcPolicyOwner(Harness h, QualityFixture professional, GoodsReceiptProviderV1 provider,
             IqcFamilyEvidence? family = null, IQualityConsumerResultSourceV1? result = null,
             IQualityConsumerResultSourceV1? stockResult = null, IQualityTechnicalNaSourceV1? technical = null,
-            IQualityPolicyPopulationSourceV1? population = null)
+            IQualityPolicyPopulationSourceV1? population = null, TimeProvider? time = null)
         {
             var owner = PolicyAuthority(h);
             var fence = ScopeFence(h);
             var baseline = Baselines(h, professional.Files);
             return new(h.Db, owner, fence, new("REAL"), Specifications(h, professional.Files, "REAL"), baseline,
-                new(h.Db, owner, fence, baseline, new("REAL")), Documents(h, professional.Files),
+                new(h.Db, owner, fence, baseline, new("REAL")), Documents(h, professional.Files), time,
                 technicalAuthorities: [technical ?? new SimulatedMasterNa("REAL")], populationSources: [population ?? provider],
                 evidenceSources: family == null ? [] : [family], familySources: family == null ? [] : [family],
                 consumerResults: result == null ? [] : stockResult == null ? [result] : [result, stockResult]);

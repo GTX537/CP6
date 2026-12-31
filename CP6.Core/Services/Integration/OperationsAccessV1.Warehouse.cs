@@ -35,6 +35,7 @@ internal sealed partial class OperationsAccessV1
     // 其余访问器保持为空，使用类型时明确拒绝，不能静默漏掉最后一次读钟。
     internal LocationKindWindowV1? KindWindow { get; init; }
     internal (DateTimeOffset From, DateTimeOffset Until)? StockMoveWindow { get; set; }
+    internal Func<CancellationToken, Task>? CheckReservationWindow { get; set; }
 
     internal LocationKindWindowV1 RequireLocationKindRoot() =>
         KindWindow ?? throw new OrderPriceCorrectionException("LOCATION_KIND_WINDOW_ROOT_REQUIRED", 503);
@@ -50,6 +51,7 @@ internal sealed partial class OperationsAccessV1
         // 质量使用的所有来源必须一起覆盖最后一次授权等待。
         if (StockMoveWindow is { } move && !await new LocationKindStoreV1(db).ValidWindow(move.From, move.Until, ct))
             throw new OrderPriceCorrectionException("STOCK_MOVE_QUALITY_UNPROVEN", 409);
+        if (CheckReservationWindow is { } check) await check(ct);
     }
 
     internal IQueryable<Warehouse> MasterWarehouses()

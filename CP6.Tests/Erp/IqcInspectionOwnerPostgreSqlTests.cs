@@ -373,6 +373,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             internal bool ChangeFinalOnce;
             internal bool ChangedReviewAuthority;
             internal bool ChangedDecisionAuthority;
+            internal Guid? ReissuedDecisionTask;
+            internal Guid? ReissuedApprovalTask;
             internal string? WithdrawalState;
             internal string? RevokedAction;
             internal bool ChangedMethod;
@@ -415,7 +417,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                         request.InputDigest, source, h.User, AdditionalReader, false, null, null));
                 if (request.Action is "REVIEW_PACKET" or "DECIDE" or "FINAL_CURRENT" or "REASSESS_APPROVED" or "REASSESS_VERIFY")
                     return Task.FromResult<IqcProfessionalCutV1?>(new(h.Tenant, environment, actor, db.Database.CurrentTransaction!,
-                        request.InputDigest, source, h.User, AdditionalReader, !ChangedDecisionAuthority, null, null));
+                        request.InputDigest, request.Action == "FINAL_CURRENT" && request.Task == ReissuedDecisionTask ||
+                            request.Action == "REASSESS_VERIFY" && request.Task == ReissuedApprovalTask
+                                ? source with { Version = "SIM-REISSUED" } : source,
+                        h.User, AdditionalReader, !ChangedDecisionAuthority, null, null));
                 if (request.Action is "ASSIGN" or "START")
                     return Task.FromResult<IqcProfessionalCutV1?>(new(h.Tenant, environment, actor, db.Database.CurrentTransaction!,
                         request.InputDigest, source, null, null, request.QualificationSubject == h.User, null, null));

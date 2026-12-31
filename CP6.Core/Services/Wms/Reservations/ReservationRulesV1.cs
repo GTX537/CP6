@@ -14,6 +14,14 @@ internal static class RsvRules
     internal const string Zero="0.00000000";
     internal static OrderPriceCorrectionException Hidden()=>Error("RESERVATION_NOT_FOUND",404);
     internal static OrderPriceCorrectionException Invalid(string field="body")=>new("SCHEMA_INVALID",400){Data={["path"]=field}};
+    // 依据齐全时得出的结论，再交不会改变。冻结方案重算遇到它，登记确定拒绝。
+    internal static OrderPriceCorrectionException Settled(string code,int status=422)
+    {
+        var error=Error(code,status);
+        error.Data[typeof(RsvPlan)]=true;
+        return error;
+    }
+    internal static bool IsSettled(OrderPriceCorrectionException error)=>error.Data[typeof(RsvPlan)] is true;
     internal static bool Named(string? value,int max=160)=>!string.IsNullOrWhiteSpace(value) &&
         value.Length<=max && value.Trim()==value && !value.Any(char.IsControl);
     internal static bool Ref(FulfilmentRefV1? r)=>r!=null && Named(r.Owner,64) && Named(r.Id) && Named(r.Version,100) &&
@@ -166,10 +174,10 @@ internal static class RsvRules
             a.ClaimId!=(action.Kind==Create?(Guid?)null:action.ClaimId))
             throw Error("PLAN_APPROVAL_MISMATCH",409);
         var current=e.Approval??throw Error("APPROVAL_CURRENT_UNKNOWN",409);
-        if(current.Revoked || a.RevokeRef!=null)throw Error("APPROVAL_REVOKED");
-        if(current.Superseded || a.SupersedeRef!=null)throw Error("APPROVAL_SUPERSEDED");
-        if(!Valid(a.Validity,now))throw Error("APPROVAL_EXPIRED");
-        if(current.Snapshot!=a)throw Error("PLAN_APPROVAL_MISMATCH",409);
+        if(current.Revoked || a.RevokeRef!=null)throw Settled("APPROVAL_REVOKED");
+        if(current.Superseded || a.SupersedeRef!=null)throw Settled("APPROVAL_SUPERSEDED");
+        if(!Valid(a.Validity,now))throw Settled("APPROVAL_EXPIRED");
+        if(current.Snapshot!=a)throw Settled("PLAN_APPROVAL_MISMATCH",409);
         if(current.Approver==Guid.Empty || current.Approver==actor || current.Approver==action.Actor || !current.Qualified)
             throw Error("APPROVAL_AUTHORITY_INVALID",403);
     }

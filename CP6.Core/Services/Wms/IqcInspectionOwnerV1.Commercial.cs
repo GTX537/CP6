@@ -1,4 +1,5 @@
 using CP6.Core.EFDbContext;
+using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Mes;
 using CP6.Core.Services.Plm;
@@ -216,7 +217,8 @@ public sealed partial class IqcInspectionOwnerV1
 
     private async Task<(OperationsOwnerV1.Authority Gate, List<CommercialCheck> Batch)> HoldCommercialOriginals(
         CP6Context transaction, OperationsAccessV1 reader, GoodsReceiptProviderV1.ReceiptAdmission admission,
-        GoodsReceiptViewV1 receipt, GrAcceptanceSourceV1[] sources, CancellationToken ct)
+        GoodsReceiptViewV1 receipt, GrAcceptanceSourceV1[] sources, CancellationToken ct,
+        Action<Guid, string>? excludeReservationPart = null)
     {
         if (!ReferenceEquals(db, transaction) || !reader.OwnsContext(db) || !scope.Owns(db) ||
             !ReferenceEquals(admission.Provider, purchase) || admission.Actor != reader.ActorId) throw Hidden();
@@ -231,6 +233,16 @@ public sealed partial class IqcInspectionOwnerV1
         else posted = await inbound.HoldPostedPurchaseForAdmissionAsync(reader, purchase, admission, ct);
         var batch = new List<CommercialCheck>();
         foreach (var source in sources.OrderBy(s => s.PartId))
+        {
+            try { await ReadPart(source); }
+            catch (OrderPriceCorrectionException e) when (excludeReservationPart != null && LeafUnproven(e))
+            {
+                excludeReservationPart(source.PartId, e.Message);
+            }
+        }
+        return (gate, batch);
+
+        async Task ReadPart(GrAcceptanceSourceV1 source)
         {
             var task = TaskFrom(await Store.TaskAsync(source.TaskId, ct) ?? throw Hidden());
             var observations = await Store.Read(task, ct);
@@ -260,7 +272,6 @@ public sealed partial class IqcInspectionOwnerV1
             batch.Add(new(task, entry, snapshot, new(admission, basis, leaf, root.Request, root.Operation, root.Root),
                 history.Revision, trace, corrected));
         }
-        return (gate, batch);
     }
 
     private async Task RecheckAtCommit(OperationsAccessV1 reader, OperationsOwnerV1.Authority gate, CommercialCheck check,
