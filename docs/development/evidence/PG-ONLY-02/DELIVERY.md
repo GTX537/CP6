@@ -316,3 +316,121 @@ R1 从 2026-12-31T01:03:14.776704Z 续做，起始提交 2edfd45457ba211615bea99
 |02D，发布编排|同类调用在 `SpacePublishOrchestratorSqlServerTests.cs:1155–1159`。涉及第 24、28、215、443 行的 `Wms_timeout_keeps_production_and_automatic_retry_completes`、`Wms_retry_rejects_tampered_persisted_mutation_before_applying`、`Success_activates_runtime_and_partial_requires_reconciliation`、`Historical_version_is_republished_as_new_attempt_without_rewriting_history`。最后一条还要核第 601–623 行历史重发执行器及发布编排授权。|
 
 以上 9 条均在 `space-design-publish` 登记。共同依据为 `SpaceValidationInfrastructure.cs:492–504,576–600` 与 `SpaceArtifactWriteTransaction.cs:54–59`，历史重发另见 `SpaceHistoricalRepublishService.cs:485,554,605,624`。本轮只静态排查，未改、未跑，不推断它们从未被其他批执行或已实测失败。仅内存模式的 CAD 解析、Excel 预检和匹配用例不据此判为 PostgreSQL 失败。
+
+## PG-ONLY-02B 伙伴事件、重放、采购和库位
+
+本机 DEV-2，起点 `768eafc5c51171b2333933fa004927dfd1ef4666`，包含当时的 `origin/main`（`5e3ac29a7647786aebf8801468e6ac04863b219b`）。依据派工单第 46–65 行的裁定。交付时本地远端跟踪引用 origin/main 已前进至 6adace83134085ab85fce7b4aa613a94c2864ca4（#1615），其 Git 树与开工头相同。02B 仅交本地候选，尚无独立复核或远端采用结论。原件根目录为 `D:/CP6-test-artifacts/PG-ONLY-02/b-20261231T054540Z/`。开工对照使用十项目 Release 输出，产品和业务用例均取自起点，仅扩展原结构检查。
+
+### 范围和红态
+
+- opening-paths.txt、opening-hits.txt 覆盖原表 12 件。red-source.trx 及 red-source.log 第 6–26 行在 9 件本批文件发现 21 行旧实现，分别为 P19 六行、P20 四行、P22 九行、P25 两行。沿用 PostgreSqlOnlySourceTests 的单一断言，补入采购目录视图、旧会话号、方括号模式名和旧连接选项。最终按文件列入本轮 7 个产品源文件、7 个业务测试及夹具源文件，没有对整个模块作清零声明。
+- P19 保留现有 PostgreSQL 单次取锁的 10000 毫秒预算、超时码和租户约束。去掉只由旧提供程序生成的死锁包装分支。P20 伙伴按租户及 CRM 账号、派送按租户及定长单号执行 FOR UPDATE。未动报价工厂。P22 只保留 PostgreSQL 的回调目标锁与原轻量测试路径，采购并发测试改用受管隔离库。最后消费者迁出后，按明示授权移除 OaP0SharedStageSqlServer 空壳，见 last-consumer.txt。P25 以原条件更新同一租约取得写锁。采购回调及库位消费在轻量分支前拒绝其他提供程序。
+- 兼容项按路径保留。ErpDeliveryReplayService.cs:207、ErpInboxReplayService.cs:44、ErpRequestHandler.cs:340 的 `C03_REQUIRES_REAL_SQL_SERVER` 是已有异常码，本轮只改变提供程序判定。ErpSqlLock.cs:11 和 ErpOrderBridgeWorker.cs:43 的 `C03_REQUIRES_SQL_TRANSACTION` 不变。PurchaseRequestService.cs:231–234 和 WmsBinConsumer.cs:31–33 仅给既有 SQLite、InMemory 夹具留通路，轻量结果不计作 PostgreSQL 验收。
+- ADR-DEVOPS-001-RELEASE-AUTHORITY-AND-REGISTRY.md 第 84 行明确保留历史类名。WmsProductionSqlServerTests.cs 第 32–43、116 行和 WmsProductionLocalTransactionTests.cs 第 19 行是同一个使用 PostgreSQL 的分部类。保留原类名、文件名、方法、发布筛选和清单，未更改 WmsProductionFactAttribute 或其他批共用的关系夹具。未改迁移、依赖、历史证据、离线基准或工作流。
+
+**未纳入本批禁用检查的逐项核对。** 以下为开工头定位，均没有修改或豁免实际旧库执行语句。另行留待报价批的三件见剩余出口。
+
+|路径与行号|保留原因|
+|---|---|
+|CP6.Core/Services/Erp/BusinessPartnerWorkspaceV1.MappingCommands.cs:252、MappingRenewal.cs:223、321、MappingStore.cs:167、174、Use.cs:206、300、398（同前缀）|scope_identity 为范围身份列，另有原观察、修订和行版本，均非旧库函数|
+|CP6.Tests/Erp/BusinessPartnerMappingDecisionHttpPostgreSqlTests.cs:149、BusinessPartnerMappingRenewalMigrationPostgreSqlTests.cs:53、BusinessPartnerMappingRenewalPostgreSqlTests.cs:127、BusinessPartnerMappingRenewalRacePostgreSqlTests.cs:408–409、BusinessPartnerSupplementAuthorityPostgreSqlTests.cs:252|范围键查询、前滚、并发及授权样本使用原列|
+|CP6.Tests/Erp/Wp0511SourceCheckPostgreSqlTests.cs:307|伪造 Owner 的拒绝反例|
+|CP6.Tests/EstimateCalcServiceTests.cs:12–24、326–329|内存模型和历史列宽说明|
+|CP6.Core/Services/ErpIntegration/ErpOrderAuthoritativePartnerUseSource.cs:41、54、97|NpgsqlTransaction 和范围列|
+|CP6.Core/Services/Wms/MobileTaskV2Service.cs:487–492、1623，CP6.Entity/DomainModels/Wms/SlottingPlan.cs:50|轻量版本占位及关系事务。模型中的无界类型由 CP6.Core/Persistence/PostgreSqlModelConfiguration.cs:214–243、276 识别和转换|
+|CP6.Core/Services/Wms/StockMovementService.cs:85、94–100、225–229|轻量分支及外层事务复用，不改变库存写入|
+|CP6.Tests/WmsProductionLocalTransactionTests.cs:19、421、CP6.Tests/WmsProductionSqlServerTests.cs:32–43、116、CP6.Tests/Infra/WmsProductionFactAttribute.cs:22|发布合同的历史类名、Npgsql 物理会话及 CoreWms 选择器|
+
+### 从宿主到提交的权限和锁
+
+以下是本次变更前后相同的调用路径，按现有权限核对。未新增接口、跨 Owner 事务、角色或数据库对象，也没有声称完成普通角色的全链安装验收。
+
+1. **公共宿主。** 正式 HTTP 路径沿用 Program.cs 第 3907–3943 行的恢复准入、认证、租户和授权。普通库需 pg_catalog 的 USAGE、pg_database 的 SELECT 及 current_database、shobj_description 的 EXECUTE。带恢复标记另核 restore_admission、源和目标标识、网络地址、源认证根、范围环境、版本和 restore_outcomes，限恢复控制身份。人类会话沿用 Sys_Users、Sys_Tenants、Sys_TenantSsoConfigs、Sys_RefreshTokens，有会话族时还读 Sys_BrowserSessions，以及 cp6_authentication_v1 下 access_sessions、session_evidence、interactions。保持模式 USAGE、认证根 acquire 执行权、cp6_platform_admin_guard_v1 的 USAGE、environment 读权，涉及 fences 和根行锁时需 UPDATE 及查询列读权。业务长度约束仍需 cp6_cp936_length_v1 执行权。未新增 Space 控制器写请求、强制审计或 job_inputs 访问。后台作业不经网页登录。
+2. **人工重放。** ErpReplayController.cs 第 13–75 行和 ErpDeliveryReplayController.cs 第 12–91 行的 deadletters、delivery-deadletters 路由要求管理员身份、当前租户已配置，排除服务身份。集成运维路径经 IntegrationOpsController.cs 第 10–58 行和 ErpIntegrationOpsV1.cs 第 90–174 行，在 ReadCommitted 事务内绑定业务上下文、核读权和历史操作，再取认证根、复核当前人及动作权限、来源版本和资格，必要时由效果 Owner 保持准入。先锁操作，再按类别取消息及聚合、结果或桥接事务资源锁，重读资格，通过后才暂存。StageAsync 仍走既有同键 advisory 锁，未引入第二个业务根行锁。原件变化或冲突不能覆盖原决定。需原队列的 SELECT、状态 UPDATE、操作及审计 INSERT 和相关模式使用权。
+3. **服务直接调度。** 收件和派送各自的 ScheduleOnceAsync 先核提供程序、开启 Serializable、同事务绑定业务库、复核租户启用和期限。收件按租户与操作号锁、查 InboxReplayAudit，再按消息锁 CommandInbox。派送按租户锁、查 DeliveryReplayAudit，按结果标识或桥接键锁资源，再按租户和标识对 Cp6_OutboxMessage 或 OrderBridgeDispatch 取 FOR UPDATE，需 SELECT 和 UPDATE。结果核版本、摘要、原信封与唯一死信并写回，桥接核租约、次数、结果及 T_Order 原单读权。主记录和审计同事务。40001、40P01 在释放原上下文后最多再试两次。原键同体返回旧回执，异体冲突不重置。
+4. **入站与派送。** ErpIntegrationConfiguration.cs 第 107–130 行先验边车身份、主题、分区、类型和 1 MiB 上限。ErpRequestHandler.cs 第 25–146、184–224 行再验信封、租户和区域，进入 Serializable，人工续行先持认证根，切换伙伴路径先持 IAM。依次取消息、聚合锁，读写 CommandInbox、Aggregate、Request，核租户有效和伙伴写入资格，再对 T_WebBusinessPartner 取行锁并校验主数据，结果与业务同写。异体只累计冲突。40001、40P01 整笔再试一次，失败另开事务记录重试。桥接后台按租户、ReadCommitted、人工路径的授权根、桥接资源锁、派送行锁、租约及次数复核，人工路径再核原签发人、效果许可及来源，自动路径仍走原钩子。持锁时序、单次提交和十次耗尽条件不变。
+5. **采购。** PurchaseRequestController.cs 第 78–97 行经 pur-pr:submit 和 IAM 当前执行人，服务核本人、租户及数据范围，读取未删除草稿及明细，依序核绑定、活跃实例、已发布版本，随流程写入单据、实例、待办和历史。自有事务才自行提交。审批或驳回由引擎核任务和办理人后回调，先查 pr_heads，已登记来源按原规则写 pr_approval_quarantine 并拒绝。未登记按原跟踪状态复用本事务暂存实体，否则对 Pur_PurchaseRequest 按 TenantId、bpchar 单号及未删除条件 FOR UPDATE，必要时重载。须有目标 SELECT、UPDATE，流程表相应读写和隔离表 INSERT。审批关联号按 Guid 值比对。回调不自行提交，旧关联不能覆盖重送。
+6. **库位。** IntegrationEventDispatcher.cs 第 68–84 行的后台重试要求原租约，按事件标识传给 SpaceBridgeHook，不另造事件。WmsBinConsumer.cs 第 26–90 行在 Serializable 中按当前租户、事件、失败状态、租约和期限对 T_IntegrationEvent 条件 UPDATE，恰好一行后读取完成标记。普通发布继续使用原外层路径。读取 LocationDraftOwnerV1.cs 第 18–20 行的本租户隔离库位以及 SpaceBinAdoptionParticipantV1.cs 第 205–223 行的 anchors、reserved，两者均核身份或锚点。再批量读取库位、空间位置及相关库存，写 T_WmsBin 和原事件完成标记。需要相应模式 USAGE、查询 SELECT、事件 UPDATE、库位 INSERT 和 UPDATE。不改库存、不增全局锁、不在锁内新增外部访问。
+
+### 状态出路和原键
+
+本批没有新增状态或变更前端存档。下表区分原链已有的服务端处理，未对页面、真实外部投递或上线环境作判定。
+
+|状态或观测|办理人及下一步|原键和写入结果|
+|---|---|---|
+|原消息已处理、重复或异体|边车重送同体返回成功。异体由来源方核对消息，不能覆盖原业务|保留旧原件，同键异体只累计冲突，拒绝为其继续出具证明|
+|Processing、Pending 或调度成功|后台按原到期时间、租约与执行资格续办。原操作人按重放号读原决定和执行状态|首次受理记原键，已登记的同体重试读原回执。身份、原因或摘要不一致按冲突处理，不重置次数|
+|过期、失租、来源或版本变化|原操作者重读资格与当前原件，活动租约由原工作进程完成或到期接管。撤权后不得新发|登记前拒绝不写成功。已发请求结果未明时先核原键，不能把 404、权限不足或暂时冲突当作未提交|
+|故障、断线、UNKNOWN 或 NOT_OBSERVED|操作人按原号查询。确认故障回滚且条件仍满足才按原体重试，丢回包以持久回执为准|同键最多落一份审计。重放源失效不替换旧决定，不把暂时失败标为已完成|
+|完成、拒绝、Blocked 或耗尽|Completed 查看原结果，Denied 或 Blocked 查看拒绝原因，Exhausted 由获授权人员核实依赖和资格后再发起合规操作|不把受控拒绝算作成功。未证明可更换效果 Owner 或自动解除阻塞|
+|采购草稿、已送审、已批或驳回|申请人按权限送审，办理人审批或驳回。已批同关联幂等，驳回后原申请人可修改重送|并发读取同草稿的两次送审只保留一个活动实例。旧关联拒绝，约束失败回滚单据、任务、实例和历史|
+|库位租约有效、失效或已完成|后台持有者写库位并记完成，竞争者失租不写。同一租约已完成则只取原结果。隔离区由来源 Owner 完成初始化或受控采用|失败回滚库位及标记，下一次仍按原事件核租约。重复投递不另造事件或重复处理明细|
+
+### 原测试和替代判据
+
+|原类和方法|保留判据与调整|PostgreSQL 入口及证据组|
+|---|---|---|
+|PurchaseRequestApprovalSqlServerTests.P0_AC_P06_ConcurrentDoubleSubmitReturnsOneActiveInstance|原来两次提交均返回唯一活动实例。现在用同一保存拦截器等两个事务都读到草稿，再同时放行，另核一条待办、持久状态及其他有效租户与不存在单号同拒绝|PurchaseRequestApprovalPostgreSqlTests 的同名方法，pur-race。CoreBusinessFact 在受管隔离库实跑，不要求旧阶段库|
+|PurchaseRequestRelationalTests.Concurrent_double_submit_returns_one_native_active_instance|两个事务原版本相同，先后放行都得到同一实例|原类同名，pur-race|
+|PurchaseRequestRelationalTests.Native_callback_write_failure_rolls_back_purchase_and_workflow_transaction|原生 CHECK 错误从旧 547 收敛到 23514，核约束名、不可重试、行版本、审批关联、任务及历史回滚并核目录无残留|原类同名，pur-race|
+|PurchaseRequestRelationalTests.Callback_target_read_holds_native_lock_until_owning_workflow_transaction_finishes|不同后端会话，pg_blocking_pids 直接观察持有者，等待者解除后以 E-PUR-061 拒绝|原类同名，pur-race|
+|PurchaseRequestRelationalTests.Actual_flow_engine_dispatcher_callback_commits_purchase_and_workflow_together|实际流程引擎经分派器持久化单据和任务，版本长度不变|原类同名，pur-flow|
+|PurchaseRequestRelationalTests.Old_callback_cannot_overwrite_actual_rejected_then_resubmitted_correlation|驳回重送后旧审批号不能覆盖新关联|原类同名，pur-flow|
+|PurchaseRequestRelationalTests.Purchase_request_creation_persists_an_implicit_uuid_v4|原生创建后重读版本 4 标识|原类同名，pur-flow|
+|ErpHandlerRelationalTests.Real_preregistration_promotes_partner_with_atomic_inbox_journal_and_outbox、Missing_partner_has_stable_terminal_result_without_business_mutation|真实预登记、提升、收件、日志、结果以及缺失伙伴零订单。缺失用例基线已通过|原类同名，erp-native|
+|ErpReplaySerializationRelationalTests.Inbox_replay_restarts_the_owned_transaction_after_native_40001、Delivery_replay_restarts_the_owned_transaction_after_native_40001|原并发重放、原生序列化错误、重建事务、审计唯一和业务结果全部保留|原类同名，erp-native|
+|WmsBinConsumerRetryFenceTests.Fenced_consume_commits_bin_and_completion_marker_together、Fenced_consume_with_lost_lease_makes_no_wms_write、Fenced_consume_rolls_back_bin_and_marker_when_save_fails、Fenced_consume_holds_write_lock_until_marker_is_committed|原租约成功、失租、失败原子性和抢占阻塞，第一条增加新上下文同租约重投只返回完成标记且不再逐项处理|原类同名，wms-fence|
+
+**开工头对照。** opening-erp.log 第 30–75 行显示 4 条中 3 条在预登记阶段抛 AUTHORITY_FENCE_UNAVAILABLE。ErpScenario.cs:46 直接创建没有 OperationsOwnerV1 的服务，BusinessPartnerService.Owner.cs:12–14、62–76 在授权入口先拒绝。按派工单第 51 行修测试装配。仅上述两个测试类改用 ErpReplayPostgreSqlSetup，按租户准备启用的测试人员、普通角色、本人范围、伙伴名称字段目录和新增动作，以同一主体和上下文调用真实 Owner 和预登记服务，保留原状态、行版本、绑定、报价及建单路径。未改共用 ErpScenario、SqlDatabaseFixture、ErpRelationalFixture 和生产授权条件。服务测试使用受控身份，不是交互登录验证。opening-pur 4 条通过，计入对照，不计候选新增通过数。
+
+**筛选。** opening-list.log 和 green-list.log 两次各发现 32 条，filter-comparison.json 逐名核对。required-cases.json 第 263–266、305–308 行的 ERP 2＋2 名称不变。采购第 350–354 行为精确 5 条，另有原 UUID 用例和新类下的原 P06。verify-oa-p0.ps1 第 61 行 PurPr 旧筛选本来就不含该独立类，第 62、110 行 SqlServer 广筛不再覆盖迁出后的 P06。直接筛选 `FullyQualifiedName~PurchaseRequestApprovalPostgreSqlTests`，旧脚本切换由脚本批次接手，不改发布合同。WmsPostgreSql.psm1 第 56–82 行与 required-cases.json 第 438–468 行的 8 条主用例和 17 条 Bug163 精确名称、过滤条件、数量一致。该 25 条仅作发现对照，未重跑，不计业务通过。
+
+### HTTP 夹具对照
+
+erp-http 原先 8 条均在服务注册时因旧连接格式报错。opening-http 用留存的开工头 Release 程序集做对照，原分部文件 17 条均在进入断言前以同一原因失败。ErpHttpAuthorizationTests.cs 第 398–402、436–448、656 行改用 PostgreSQL 格式的无凭据环回占位。只在明确为内存队列的测试宿主中移除需要共享真实事务的可选 ErpIntegrationOpsV1，保持原有控制器直达服务的输入检查。生产注册和拒绝条件未变。真实库分部新增正式运维服务已注册断言，由 fix-ops、fix-message 分别实跑，内存结果不证明线上权限。
+
+同类名 ErpHttpAuthorizationTests，原方法均未改名，按 fix-http.filter 运行以下 17 条。另两条真实库分部各用独立 PostgreSQL 根目录执行。
+
+|原方法和现方法|判据|组|
+|---|---|---|
+|Csrf_enabled_cookie_free_event_ingress_reaches_its_sidecar_and_contract_checks，3 条|边车校验、无效消息丢弃、无新增请求|fix-http|
+|Csrf_event_exemption_does_not_include_adjacent_or_child_paths，2 条|相邻路径和子路径不豁免|fix-http|
+|Independent_service_scheme_validates_signature_issuer_audience_lifetime_and_claims_over_http|独立服务认证及无效身份拒绝|fix-http|
+|Read_rechecks_recorded_revocation_and_current_tenant_client_authority|撤销及当前租户、客户端复核|fix-http|
+|Request_metadata_is_single_valued_tenant_bound_and_not_overridden_by_query|请求元数据唯一且不能覆盖租户|fix-http|
+|All_read_routes_return_only_matching_tenant_key_and_allowlisted_projection_fields|仅读本租户原键及允许字段|fix-http|
+|Replay_requires_human_admin_and_never_accepts_service_read_credentials|人类管理员准入，拒服务身份，无效输入零审计|fix-http|
+|Delivery_replay_routes_reject_anonymous_nonadmin_and_nonhuman_actors，3 条|结果和桥接重放的角色、身份、租户拒绝|fix-http|
+|Delivery_replay_admin_bearers_reach_the_real_service_input_guard_with_csrf_enabled，2 条|管理员到达真实服务入参拒绝，审计为空|fix-http|
+|Delivery_replay_admin_cookies_require_csrf_before_the_real_service_input_guard，2 条|先验 CSRF 再验服务入参|fix-http|
+|Integration_ops_exposes_authenticated_main_catalog_on_postgresql|权限、期限、异体、故障回滚、丢回包、并发同键、同单双工作进程仅一个效果。测试效果 Owner 和外部投递为受控实现|fix-ops|
+|Business_partner_original_proof_matches_real_commands_and_denies_unverified_sources|原消息处理、同键异体冲突、跨租户和原件不符拒绝|fix-message|
+
+### 实跑和复用
+
+本机 PostgreSQL 18.6，端口限本席位的 55471–55479，使用新建的隔离库和已核归属的 WP4 测试库。未访问真实库。target.slnx 列出九个主项目和直接涉及的 ERP 关系测试项目。red-build.log 和 green-build.log 分别为开工对照及候选 Release /m:2，均 322 个警告、0 错误。为修正 HTTP 夹具和扩展结构检查，仅重编一次 CP6.Tests，fix-build.log 第 493–500 行为 244 个警告、0 错误，编译服务已经关闭。各步单独由 heavy-guard 执行。测试用 --no-build、--jobs 1，底层 VSTest MaxCpuCount=1。直接指定开工头 DLL 对照时 VSTest 忽略项目级编译参数，没有执行构建。证据见各组同名 .filter、.trx、.log、steps.txt、results.json、final-counts.json。
+
+|验证组|发现及结果|覆盖和复用依据|
+|---|---|---|
+|fix-source|1 通过|最终 14 个本批源文件进入原断言，含 HTTP 旧连接选项。此前 green-source 1 条不重复计数|
+|erp-native|4 通过|原处理器 2 条和原生 40001 两条。每轮竞争有两个后端等待者，失败后新建上下文及事务，最终两个提交仅一份操作审计。未单独注入 40P01|
+|fix-ops、fix-message|各 1 通过|HTTP 分部共用装配已变，新增运维授权注册断言。首轮 erp-ops、erp-message 各 1 条通过，不重复计数|
+|erp-use、erp-mapping|4 条中先通过 3 条，余 1 条补验通过|WP04-02 的原件、冻结及外层回滚。WP04-03 首次因运行器未传 DOTNET_ROOT 在启动前失败，按 run-cp6-tests.py 第 370 行补齐后只复验这一条|
+|fix-http|17 通过|原 10 个方法的全部轻量参数组合，启动失败及输入变更见上表|
+|pur-race、pur-flow|各 4 通过|P06、原 6 条关系用例及 PermissionsRelationalTests.Production_data_scope_filters_real_purchase_requests_and_preserves_tenant_boundary。pur-race.trx 记录真实阻塞、释放前未完成和检查约束分类|
+|pur-legacy|3 通过|WP07_02b2_rejects_modified_source_and_legacy_callback_is_quarantined、WP07_02b1_original_submission_round_stays_bound_after_simulated_rejection_and_new_revision、WP07_02w_quarantine_cannot_mask_current_round|
+|pur-unit|31 通过|PurchaseRequestApprovalP0Tests、PurchaseRequestServiceTests、PurApprovalTests、PurApprovalIntegrationTests 全类，保留轻量路径|
+|wms-fence、wms-isolation|4 和 2 通过|库位租约组及 LocationInitialization_real_bin_deactivator_and_publish_reader_fence_identity_and_anchor、SpaceBinAdoption_parent_child_commit_preserves_isolation_and_legacy_writers_cannot_consume|
+|wms-unit|16 通过|WmsBinConsumerTests 全类及 DeleteRack_ThenRepublishSameCode_BinRebuiltActive_NotRejected|
+
+去重后共 92 条通过，其中 PostgreSQL 27 条、轻量回归 64 条、源码检查 1 条，最终失败和跳过均为 0。最后一次重编只改变两个测试文件，未改 ERP 产品和独立测试程序集、伙伴映射、采购、库位的测试代码、依赖和相关运行参数，复用其同输入结果。用例发现不计通过。未跑全量、其余旧 ERP 矩阵、外部系统、真实浏览器、SQL Server、DEV、远端工作流或发布演练。未修改已合入的迁移，不将本机 18.6 的结果作为 18.7 发布证据。
+
+### 剩余出口和重估
+
+task-definitions.json 没有该清理专项的独立依赖边。按派工单划分工作，未写入台账。以下是后续工作的有效工时估计，不新增预算，不含等待与复核。
+
+|出口|现状及负责人|估计|
+|---|---|---|
+|P18、P20 报价工厂、P21|等待 WP04-12c2 合入后由主总控另派。OrderService.cs:139、ErpQuotationOrderFactory.cs:23、46–59、DocNumber.cs:31、52–80 保持原状。仍须核普通、欠交、CRM 和正式报价多行建单、伙伴不可见、跨入口 ORD 唯一和外层回滚。本次 ERP 单据样本不抵扣这一组|约 2–4 小时|
+|旧脚本和 ERP 共用夹具|P06 的旧广筛迁移、其余调用 ErpScenario.RegisterPartnerAsync 的旧场景和旧配置选择器由后续脚本及 ERP 夹具批次复核。只实跑本段所列的四条 ERP 独立关系用例，未改 03A 共用入口|约 1–3 小时，按后续实际消费者重估|
+|PG-ONLY-R2 已知发布阻塞|PG-ONLY-01/DELIVERY.md 第 157–169 行的移动部分完成、补货、来源范围、功能开关审批四个业务效果仍未接通。另有 Bug163 的 LPN 创建与标签命令加入或保留调用方本地及环境事务四项，以及 LPN 失败保留本地回滚与环境中止两项。原断言和登记数全部保留，不能用拒绝替代成功。发布前须由相应 Owner 和 PG-ONLY-R2 解决|按业务路径裁定后另估，本批未解除发布阻塞|
