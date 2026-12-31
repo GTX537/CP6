@@ -6,6 +6,7 @@ public static class SpaceExcelCadApplyVersions
     public const int LegacySchemaVersion = 1;
     public const int PayloadSchemaVersion = 2;
     public const int PinnedPayloadSchemaVersion = 3;
+    public const int ReviewedPayloadSchemaVersion = 4;
 }
 
 public static class SpaceExcelCadCompensationDirections
@@ -64,7 +65,11 @@ public sealed record SpaceExcelCadApplyDto(
     SpaceExcelCadApplyResultV1? Result,
     bool IdempotentReplay,
     string? LastErrorCode,
-    string? LastErrorSummary);
+    string? LastErrorSummary)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<SpaceImportReviewV1>? Reviews { get; init; }
+}
 
 public sealed record CompensateSpaceExcelCadApplyRequest(
     int SchemaVersion,

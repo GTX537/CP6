@@ -37,7 +37,20 @@ internal sealed class SpaceArtifactWriteAuthority(IServiceScopeFactory scopeFact
             throw Inactive();
     }
 
-    public async Task AuthorizeDesignActorAsync(SpaceContext space, Guid actor, SpaceJobType kind, CancellationToken ct)
+    public Task AuthorizeImportReviewerAsync(SpaceContext space, Guid actor, CancellationToken ct) =>
+        AuthorizeActorAsync(space, actor, ["model:read", "model:edit"], ct, reviewer: true);
+
+    public Task AuthorizeDesignActorAsync(SpaceContext space, Guid actor, SpaceJobType kind, CancellationToken ct) =>
+        AuthorizeActorAsync(space, actor, kind switch
+        {
+            SpaceJobType.CadParse or SpaceJobType.ExcelPreview => ["model:edit", "source:upload"],
+            SpaceJobType.BuildScene => ["model:generate-ai"],
+            SpaceJobType.ApplyGeneration => ["model:edit", "model:review-ai"],
+            _ => ["model:edit"]
+        }, ct);
+
+    private async Task AuthorizeActorAsync(SpaceContext space, Guid actor, string[] required, CancellationToken ct,
+        bool reviewer = false)
     {
         await using var scope = scopeFactory.CreateAsyncScope();
         var services = scope.ServiceProvider;
@@ -48,13 +61,6 @@ internal sealed class SpaceArtifactWriteAuthority(IServiceScopeFactory scopeFact
         try
         {
             var current = await PostgreSqlPermissionReader.ReadAsync(core, actor, ct);
-            string[] required = kind switch
-            {
-                SpaceJobType.CadParse or SpaceJobType.ExcelPreview => ["model:edit", "source:upload"],
-                SpaceJobType.BuildScene => ["model:generate-ai"],
-                SpaceJobType.ApplyGeneration => ["model:edit", "model:review-ai"],
-                _ => ["model:edit"]
-            };
             var enabled = await (from a in core.Sys_MenuActions.AsNoTracking() join m in core.Sys_Menus on a.MenuId equals m.MenuId
                 where m.Enable && m.MenuKey == "space" select a.ActionCode).ToArrayAsync(ct);
             if (required.All(action => current.ActionKeys.Contains("space:" + action) && enabled.Contains(action, StringComparer.Ordinal)))
@@ -62,8 +68,13 @@ internal sealed class SpaceArtifactWriteAuthority(IServiceScopeFactory scopeFact
         }
         catch (CurrentPermissionUnavailableException)
         {
+            // 权限读取器对停用账号也返回“不可核实”。仅在同一快照证实账号失效时给出明确拒绝。
+            if (reviewer && !await core.Sys_Users.AsNoTracking().AnyAsync(u =>
+                    u.TenantId == space.CurrentTenantId && u.Id == actor && u.Enable, ct))
+                throw new SpaceJobProcessingException(SpaceJobFailureKind.Security, "SPACE_DESIGN_ACCESS_REVOKED",
+                    "审核人账号已失效，请由有权限的设计员重新匹配并审核。");
             throw new SpaceJobProcessingException(SpaceJobFailureKind.Transient, "SPACE_DESIGN_AUTHORITY_REQUIRED",
-                "当前无法确认设计申请人，请稍后按原作业恢复。");
+                reviewer ? "暂时无法核实审核人权限，请稍后按原作业恢复。" : "当前无法确认设计申请人，请稍后按原作业恢复。");
         }
         throw new SpaceJobProcessingException(SpaceJobFailureKind.Security, "SPACE_DESIGN_ACCESS_REVOKED",
             "作业原申请人已无设计编辑权限。");
