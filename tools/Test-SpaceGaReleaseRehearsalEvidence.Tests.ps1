@@ -206,6 +206,29 @@ try {
         -ManifestPath $environmentPath -ShouldPass $false `
         -ExpectedError 'SPACE_GA_REHEARSAL_ENVIRONMENT_INVALID'
 
+    $wrongEngine = New-RehearsalTestManifest 'wrong-engine' {
+        param($manifest); $manifest.environment.databaseEngine = 'PostgreSQL'
+    }
+    Invoke-RehearsalCase -Name '旧版不接受 PostgreSQL 引擎' `
+        -ManifestPath $wrongEngine -ShouldPass $false `
+        -ExpectedError 'SPACE_GA_REHEARSAL_ENVIRONMENT_INVALID'
+
+    $wrongVersion = New-RehearsalTestManifest 'wrong-version' {
+        param($manifest); $manifest.schemaVersion = 2
+    }
+    Invoke-RehearsalCase -Name '旧原件仅改版本号不能成为新版' `
+        -ManifestPath $wrongVersion -ShouldPass $false `
+        -ExpectedError 'SPACE_GA_REHEARSAL_SCHEMA_INVALID'
+
+    $mixed = New-RehearsalTestManifest 'mixed' {
+        param($manifest)
+        $manifest | Add-Member -NotePropertyName databaseEngine -NotePropertyValue 'PostgreSQL'
+        $manifest | Add-Member -NotePropertyName evidenceKind -NotePropertyValue 'Synthetic'
+    }
+    Invoke-RehearsalCase -Name '拒绝新旧引擎身份并存' `
+        -ManifestPath $mixed -ShouldPass $false `
+        -ExpectedError 'SPACE_GA_REHEARSAL_SCHEMA_INVALID'
+
     $resultPath = New-RehearsalTestManifest 'result' {
         param($manifest); $manifest.results.publishAndWmsPassed = $false
     }

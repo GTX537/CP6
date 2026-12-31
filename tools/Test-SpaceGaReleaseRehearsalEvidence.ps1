@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory)][string]$ManifestPath,
     [string]$ExpectedOwnerName,
-    [switch]$AllowTestFixtures
+    [switch]$AllowTestFixtures,
+    [switch]$PostgreSqlCandidate
 )
 
 $ErrorActionPreference = 'Stop'
@@ -153,6 +154,15 @@ function Test-RehearsalEvidence {
     }
 }
 
+# v2 仅显式核对独立候选，不能通过正式索引的 v1 入口关闭 WP8。
+if ($PostgreSqlCandidate) {
+    . (Join-Path $PSScriptRoot 'SpaceGaPostgreSqlRehearsal.ps1')
+    Test-PgCandidate $manifestFullPath $ExpectedOwnerName $AllowTestFixtures.IsPresent
+    return
+}
+if ([IO.Path]::GetFileName($manifestFullPath) -ceq 'rehearsal-postgresql-v2.json') {
+    throw 'SPACE_GA_PG_VERSION：PostgreSQL 候选不能作为 v1 正式验收。'
+}
 if (!(Test-Path -LiteralPath $manifestFullPath -PathType Leaf)) {
     throw "Release rehearsal evidence manifest was not found: $manifestFullPath"
 }
@@ -164,7 +174,10 @@ if (!$manifestFullPath.StartsWith(
 
 $manifest = Get-Content -LiteralPath $manifestFullPath -Raw |
     ConvertFrom-SpaceGaJson
-if ($manifest.schemaVersion -ne 1 -or
+if (($manifest.schemaVersion -isnot [int] -and $manifest.schemaVersion -isnot [long]) -or
+    $manifest.schemaVersion -ne 1 -or
+    $null -ne $manifest.PSObject.Properties['databaseEngine'] -or
+    $null -ne $manifest.PSObject.Properties['evidenceKind'] -or
     $manifest.programId -ne 'CP6_SPACE_STUDIO_V1_CORE_GA' -or
     $manifest.deliveryMode -ne 'SoloDeveloper' -or
     $manifest.evidenceClass -ne 'WP8_RELEASE_REHEARSAL') {
@@ -230,7 +243,8 @@ elseif (!$AllowTestFixtures) {
 }
 if ($manifest.environment.mode -ne 'ControlledReleaseRehearsal' -or
     $manifest.environment.deploymentClass -ne 'LocalControlledNonProduction' -or
-    $manifest.environment.databaseEngine -ne 'SQLServer' -or
+    $manifest.environment.databaseEngine -isnot [string] -or
+    $manifest.environment.databaseEngine -cne 'SQLServer' -or
     $manifest.environment.wmsSystem -ne 'CP6_WMS' -or
     $manifest.environment.wmsAdapter -ne
         'CP6.Space.Infrastructure.Cp6SpaceWmsAdapter' -or
