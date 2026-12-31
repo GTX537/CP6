@@ -59,7 +59,7 @@ internal sealed class StockIqcResultSourceV1(CP6Context db, OperationsOwnerV1 ow
         {
             if (await store.Result(notice, await StockCommittedCutV1.Capture(db, ct), ct) is not
                 { Receipt.State: "APPLIED" or "APPLIED_WITH_NONCURRENT_SUBJECTS" } result) return null;
-            if (effect.StockAction == "MOVE_OUT")
+            if (effect.StockAction is "MOVE_OUT" or "RESERVE" or "ALLOCATE")
             {
                 var accepted = result.AcceptedOnHand();
                 if (result.Receipt.DecisionRef != notice.Decision.Reference || result.Receipt.PartId != notice.Task.Part ||
@@ -81,7 +81,8 @@ internal sealed class StockIqcResultSourceV1(CP6Context db, OperationsOwnerV1 ow
         var store = new StockIqcStoreV1(db, environment);
         var (key, command) = Identity(effect)!.Value;
         if (await store.Received(key, ct) is not { } notice || !Bound(notice, effect) ||
-            await store.Result(notice, effect.StockAction == "MOVE_OUT" ? await StockCommittedCutV1.Capture(db, ct) : null, ct) is not { } result ||
+            await store.Result(notice, effect.StockAction is "MOVE_OUT" or "RESERVE" or "ALLOCATE"
+                ? await StockCommittedCutV1.Capture(db, ct) : null, ct) is not { } result ||
             result.Receipt.State is not ("APPLIED" or "APPLIED_WITH_NONCURRENT_SUBJECTS")) return null;
         var pools = await store.Pools(notice.Task.StockRoot, await StockCommittedCutV1.Capture(db, ct), ct);
         if (pools.Length == 0 || await reader.InventoryStocks().CountAsync(stock => pools.Contains(stock.Id), ct) != pools.Length)
@@ -151,7 +152,11 @@ internal sealed class StockIqcResultSourceV1(CP6Context db, OperationsOwnerV1 ow
         }
         if (spans.Length == 0 || spans.Any(span => span.RootId != notice.Task.StockRoot) ||
             await reader.InventoryTransactions().CountAsync(item => movements.Contains(item.Id), ct) != movements.Length) return null;
-        var local = notice.Scale.InspectionForUse(notice.Task, StockIqcUseV1.Local(spans));
+        var physical = StockIqcUseV1.Local(spans);
+        if (effect.StockAction is "RESERVE" or "ALLOCATE" &&
+            (application.AcceptedOnHand() is not { Length: > 0 } accepted ||
+             !QualityEffectCoordinatesV1.Covers(accepted, physical))) return null;
+        var local = notice.Scale.InspectionForUse(notice.Task, physical);
         var mapping = notice.Task.Context.Mapping;
         var canonical = QualityEffectCoordinatesV1.Image(mapping, local, amount => amount, false);
         return new(effect, digest, mapping.LocalUnit, local, canonical, [new(Consumer, original.Id, "1", original.Digest)]);

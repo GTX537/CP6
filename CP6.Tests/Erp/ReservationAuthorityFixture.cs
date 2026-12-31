@@ -15,6 +15,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         ReturnStockSpanV1[] spans,Guid[] rows) : IReservationAuthorityV1
     {
         internal Guid[] Rows=>rows;
+        internal Guid Tenant=>h.Tenant;
         internal Guid SecondActor {get;init;}
         internal ReturnStockSpanV1[] Spans=>spans;
         internal Guid Warehouse=>warehouse;
@@ -26,6 +27,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         internal bool Readable {get;set;}=true;
         internal bool Technical {get;set;}=true;
         internal bool Partial {get;set;}
+        internal string Minimum {get;set;}="20";
         internal bool Simulation {get;set;}
         internal bool SimulationChange {get;set;}
         internal bool SimulationReceipt {get;set;}
@@ -40,6 +42,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         internal string Selector {get;set;}="1";
         internal DateTimeOffset? End {get;set;}=DateTimeOffset.UtcNow.AddDays(5);
         internal ReturnStockSpanV1[] Blocked {get;set;}=[];
+        internal ReturnStockSpanV1[] Recalled {get;set;}=[];
         internal Func<CP6Context,string,Task>? Observe {get;set;}
         internal static FulfilmentRefV1 Proof(string id)=>new("SIMULATED-SALES",id,"1",Hash("DEMO",new {id}));
         internal RsvValidity Validity=>new("FINITE",DateTimeOffset.UnixEpoch,End,Proof("time"));
@@ -49,7 +52,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             new(new("SIMULATED-SALES","order","1","share"),new(Text(Start),Text(Start+Qty(Quantity))),dimensions.BaseUomRef),
             Proof(Mode=="REAL" ? "grant/"+RequestNo : "grant"),StockReservationDomainV1.From(dimensions),Quantity,dimensions.BaseUomRef,null,Quantity,
             Logical?"LOGICAL_WITH_DEFERRED_BACKING":"BACKED_ONLY",Partial?"ALLOW_FINAL_PARTIAL":"REQUIRE_FULL",
-            Partial?"20":null,[warehouse],new("ANY",null),"SHIP",new("NOT_APPLICABLE",null,Proof("no-customer")),
+            Partial?Minimum:null,[warehouse],new("ANY",null),"SHIP",new("NOT_APPLICABLE",null,Proof("no-customer")),
             DateTimeOffset.UnixEpoch,Validity,Proof("domain"),Residual,Proof("control"),Proof("auth"),Simulation);
         internal FulfilmentRefV1 Reference
         {
@@ -93,8 +96,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                question.Purpose!=dimensions.OriginPurposeRef.Id)return Task.FromResult(Array.Empty<StockRestrictionCoverageV1>());
             _=cut.For(db);
             return Task.FromResult(Enum.GetValues<StockRestrictionKindV1>().Select(k=>new StockRestrictionCoverageV1(
-                k,question,cut,Proof(k.ToString()),k==StockRestrictionKindV1.Quality?
-                    Blocked.Where(x=>x.RootId==spans[index].RootId).ToArray():[])).ToArray());
+                k,question,cut,Proof(k.ToString()),(k==StockRestrictionKindV1.Quality?Blocked:
+                    k==StockRestrictionKindV1.Recall?Recalled:[]).Where(x=>x.RootId==spans[index].RootId).ToArray())).ToArray());
         }
     }
 }
