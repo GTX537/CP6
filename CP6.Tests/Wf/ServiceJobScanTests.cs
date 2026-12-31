@@ -16,7 +16,7 @@ namespace CP6.Tests.Wf;
 /// 覆盖：① reaper（P0-4，只回收过期租约）② lease 抢占 ③ 执行前状态闸（P0-5，撤回/token 离开 → Cancelled 不执行）
 /// ④ 成功 → ResumeServiceTokenAsync 推进 + Succeeded ⑤ 失败 → 指数退避重试（AttemptCount&lt;MaxAttempts），
 /// 耗尽 → FailServiceTokenAsync 路由（有错误边走错误边 + 写 wf.serviceError；无则 Suspend）⑥ timer 纯等待（actionKind=none）不调 executor 直接推进。
-/// nowUtc 注入实现确定性（退避/lease/due 全可测）。RowVersion 并发-skip 为 provider-dependent（InMemory 不触发 DbUpdateConcurrencyException）→ 本套行为级测试不依赖它，留 SQL Server 生产兜。</summary>
+/// 注入 nowUtc 验证退避和租约。内存库不模拟行版本冲突，抢占竞争由 PostgreSQL 关系测试验证。</summary>
 public class ServiceJobScanTests
 {
     // ── 可控执行器：成功/失败可配，记录调用次数（验状态闸"不执行"）──

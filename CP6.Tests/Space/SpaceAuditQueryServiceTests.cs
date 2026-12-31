@@ -1,5 +1,7 @@
 using System.Text.Json;
 using CP6.Core.EFDbContext;
+using CP6.Core.Persistence;
+using CP6.Tests.DatabaseCompatibility;
 using CP6.Core.Services.Common;
 using CP6.Core.Services.Space;
 using CP6.Core.Services.Space.Observability;
@@ -168,16 +170,14 @@ public sealed class SpaceAuditQueryServiceTests : IDisposable
     }
 
     [Fact]
-    public void Sql_server_projection_gates_evidence_with_datalength_case()
+    public void PostgreSql_projection_gates_evidence_with_utf16_length_case()
     {
         var tenant = new TenantContext
         {
             CurrentTenantId = TenantA,
         };
-        var options = new DbContextOptionsBuilder<CP6Context>()
-            .UseSqlServer(
-                "Server=(localdb)\\mssqllocaldb;Database=cp6-query-sql-oracle;Trusted_Connection=True")
-            .Options;
+        var options = DatabaseContextOptions.Configure(new DbContextOptionsBuilder<CP6Context>(),
+            new DatabaseOptions(DatabaseProvider.PostgreSql), "Host=localhost;Database=unused").Options;
         using var sqlDb = new CP6Context(options, tenant);
         var service = new SpaceAuditQueryService(sqlDb);
 
@@ -189,9 +189,13 @@ public sealed class SpaceAuditQueryServiceTests : IDisposable
                 50)
             .ToQueryString();
 
-        Assert.Contains("DATALENGTH", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("char_length", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("regexp_replace", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("bpcharsend", sql, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("CASE", sql, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("16384", sql, StringComparison.Ordinal);
+        Assert.Contains("8192", sql, StringComparison.Ordinal);
+        Assert.Contains("ORDER BY", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("LIMIT", sql, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("TenantId", sql, StringComparison.Ordinal);
         Assert.Contains("CorrelationId", sql, StringComparison.Ordinal);
 
@@ -800,6 +804,56 @@ public sealed class SpaceAuditQueryServiceTests : IDisposable
     public void Dispose() => _db.Dispose();
 }
 
+[Collection(CoreBusinessRelationalCollection.Name)]
+public sealed class SpaceAuditQueryPostgreSqlTests(CoreBusinessRelationalFixture fixture)
+{
+    [CoreBusinessFact]
+    public async Task Projection_and_page_preserve_utf16_boundary_and_hide_other_tenants()
+    {
+        Assert.Equal(DatabaseProvider.PostgreSql, fixture.Database.Provider);
+        var tenant = Guid.NewGuid();
+        var correlation = Guid.NewGuid();
+        var now = new DateTime(2026, 12, 30, 12, 0, 0, DateTimeKind.Utc);
+        const string prefix = "{\"permissionCode\":\"";
+        const string suffix = "\"}";
+        var code = new string('中', 8192 - prefix.Length - suffix.Length - 2) + "\U00020000";
+        var exact = prefix + code + suffix;
+        Assert.Equal(8192, exact.Length);
+        await using var db = fixture.CreateContext(tenant);
+        Space_AuditEvent Row(int offset, string? evidence) => new()
+        {
+            Id = Guid.NewGuid(), TenantId = tenant, CorrelationId = correlation, OccurredAtUtc = now.AddSeconds(offset),
+            ActorType = "User", ActorId = "audit-test", Action = "space.audit.test", ResourceType = "Floor",
+            Outcome = "Succeeded", TraceId = "0123456789abcdef0123456789abcdef", AuthorizationEvidenceJson = evidence,
+        };
+        db.SpaceAuditEvents.AddRange(Row(0, null), Row(1, exact), Row(2, prefix + code + "文" + suffix), Row(3, exact + " "));
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var service = new SpaceAuditQueryService(db);
+        var query = new SpaceAuditQueryDto(FromUtc: now, ToUtc: now.AddMinutes(1), CorrelationId: correlation, PageSize: 2);
+        var rows = await service.BuildAuditPageRowsQuery(
+            db.SpaceAuditEvents.AsNoTracking().Where(x => x.CorrelationId == correlation), 1, 2).ToListAsync();
+        Assert.Null(rows[0].AuthorizationEvidenceJson);
+        Assert.Equal(exact, rows[1].AuthorizationEvidenceJson);
+        var first = await service.QueryAsync(query);
+        Assert.Equal(4, first.Total);
+        Assert.Equal(2, first.Items.Count);
+        Assert.All(first.Items, x => Assert.Null(x.AuthorizationEvidence));
+        var second = await service.QueryAsync(query with { Page = 2 });
+        Assert.Equal(code, second.Items[0].AuthorizationEvidence?.PermissionCode);
+        Assert.Null(second.Items[1].AuthorizationEvidence);
+        Assert.Empty(db.ChangeTracker.Entries());
+
+        await using var other = fixture.CreateContext(Guid.NewGuid());
+        var denied = new SpaceAuditQueryService(other);
+        var hidden = await denied.QueryAsync(query);
+        var missing = await denied.QueryAsync(query with { CorrelationId = Guid.NewGuid() });
+        Assert.Empty(hidden.Items);
+        Assert.Equal(0, hidden.Total);
+        Assert.Equal(JsonSerializer.SerializeToUtf8Bytes(missing), JsonSerializer.SerializeToUtf8Bytes(hidden));
+        Assert.Empty(await denied.GetTimelineAsync(correlation));
+    }
+}
 public sealed class SpaceAuditControllerTests
 {
     private static readonly Guid Correlation =

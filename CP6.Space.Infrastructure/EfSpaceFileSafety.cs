@@ -226,6 +226,9 @@ public sealed class EfSpaceFileScanStateStore : ISpaceFileScanStateStore
     private async Task<LiveScan> LoadLiveScanAsync(SpaceJobLease lease, CancellationToken cancellationToken)
     {
         var postgres = _context.Database.IsNpgsql();
+        if (!postgres && _context.Database.ProviderName is not
+            ("Microsoft.EntityFrameworkCore.Sqlite" or "Microsoft.EntityFrameworkCore.InMemory"))
+            throw new InvalidOperationException("空间文件扫描需要 PostgreSQL。");
         var job = await ScanJobs(lease, lockForWrite: postgres).SingleOrDefaultAsync(cancellationToken)
             ?? throw LeaseLost();
         var attempt = await ScanAttempts(lease).SingleOrDefaultAsync(
@@ -594,22 +597,16 @@ internal static class SpaceFileReferenceLock
     {
         // The caller owns the transaction, including any whole-command recovery.
         // FOR UPDATE protects an existing file; a missing file is returned without a write.
-        var query = context.Database.IsNpgsql()
-            ? context.Files.FromSqlInterpolated(
-                $"""
-                 SELECT *
-                 FROM "Space_File"
-                 WHERE "TenantId" = {tenantId}
-                   AND "Id" = {fileId}
-                 FOR UPDATE
-                 """)
-            : context.Files.FromSqlInterpolated(
-                $"""
-                 SELECT *
-                 FROM [Space_File] WITH (UPDLOCK, HOLDLOCK, ROWLOCK)
-                 WHERE [TenantId] = {tenantId}
-                   AND [Id] = {fileId}
-                 """);
+        if (!context.Database.IsNpgsql())
+            throw new InvalidOperationException("空间文件引用需要 PostgreSQL 行锁。");
+        var query = context.Files.FromSqlInterpolated(
+            $"""
+             SELECT *
+             FROM "Space_File"
+             WHERE "TenantId" = {tenantId}
+               AND "Id" = {fileId}
+             FOR UPDATE
+             """);
         if (includeDeleted)
             query = query.IgnoreQueryFilters();
         return query.SingleOrDefaultAsync(cancellationToken);

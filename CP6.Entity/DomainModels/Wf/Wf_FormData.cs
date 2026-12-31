@@ -37,7 +37,6 @@ public class Wf_FormData : BaseTenantEntity
     public string? BizId { get; set; }
 
     /// <summary>字段值快照 JSON</summary>
-    [Column(TypeName = "nvarchar(max)")]
     public string DataJson { get; set; } = "{}";
 
     [Timestamp]

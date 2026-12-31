@@ -1,17 +1,13 @@
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Wf;
-using CP6.Tests.Infra;
+using CP6.Tests.DatabaseCompatibility;
 using Microsoft.EntityFrameworkCore;
 
 namespace CP6.Tests.Oa;
 
-public sealed class OaP0HistoricalSqlServerTests
+[Collection(CoreBusinessRelationalCollection.Name)]
+public sealed class OaP0HistoricalPostgreSqlTests(CoreBusinessRelationalFixture fixture)
 {
-    private readonly string? _connectionString =
-        OaP0SharedStageSqlServer.GetValidatedConnectionString();
-
-    private CP6Context NewContext() => new(new DbContextOptionsBuilder<CP6Context>()
-        .UseSqlServer(_connectionString!).Options);
 
     private static string Schema(Guid approver) =>
         $$"""
@@ -34,10 +30,17 @@ public sealed class OaP0HistoricalSqlServerTests
         }
         """;
 
-    [SqlServerFact]
+    [CoreBusinessFact]
     public async Task Historical_stage_keeps_v1_pin_and_supports_feature_rollback_without_downgrade()
     {
-        await using var db = NewContext();
+        var tenant = Guid.NewGuid();
+        await using var db = fixture.CreateContext(tenant);
+        Assert.True(db.Database.IsNpgsql());
+        var migrations = db.Database.GetMigrations().ToArray();
+        Assert.NotEmpty(migrations);
+        Assert.Equal(migrations, await db.Database.GetAppliedMigrationsAsync());
+        db.Sys_Tenants.Add(new() { Id = tenant, TenantCode = "oa-" + tenant.ToString("N"), TenantName = "流程版本回退测试" });
+        await db.SaveChangesAsync();
         var flowKey = $"oa-p0-pin-{Guid.NewGuid():N}";
         var v1Approver = Guid.NewGuid();
         var v2Approver = Guid.NewGuid();
@@ -63,8 +66,7 @@ public sealed class OaP0HistoricalSqlServerTests
         Assert.Equal(v2Approver,
             (await db.Wf_FlowTasks.SingleAsync(x => x.InstanceId == v2InstanceId)).AssigneeId);
 
-        // Feature/application rollback: close the new-entry path while preserving the
-        // expanded schema, pinned instances, and legacy head-table read contract.
+        // 停用新发起入口，已绑定的版本和旧版读取合同仍然有效。
         var head = await db.Wf_FlowDefs.SingleAsync(x => x.FlowKey == flowKey);
         head.Enable = false;
         await db.SaveChangesAsync();
@@ -89,10 +91,7 @@ public sealed class OaP0HistoricalSqlServerTests
         Assert.Equal(FlowInstanceStatus.Running, runningV2.Status);
         Assert.Equal(v2.VersionId, runningV2.FlowDefVersionId);
         Assert.Equal(2, await db.Wf_FlowDefVersions.CountAsync(x => x.FlowDefId == v1.DefinitionId));
-        Assert.Equal(
-            "20260724000423_OaP0DraftAccess",
-            await db.Database.SqlQueryRaw<string>(
-                    """SELECT TOP(1) [MigrationId] AS [Value] FROM [__EFMigrationsHistory] ORDER BY [MigrationId] DESC""")
-                .SingleAsync());
+        // 原阶段末项 20260724000423_OaP0DraftAccess 已归档。功能回退不得改变当前完整迁移链。
+        Assert.Equal(migrations, await db.Database.GetAppliedMigrationsAsync());
     }
 }

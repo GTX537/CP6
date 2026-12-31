@@ -1449,12 +1449,13 @@ public sealed class SpaceDesignSceneSqlServerTests(SpaceRelationalFixture databa
                 item => item.Id == draft.Id);
             currentVersion.TouchContent();
             await context.SaveChangesAsync();
-            var advancedReplay = await Assert.ThrowsAsync<SpaceProblemException>(() =>
-                service.ApplyElementCommandsAsync(
-                    draft.Id,
-                    floor.LogicalId,
-                    create));
-            Assert.Equal(SpaceErrorCodes.ParseChangesetStale, advancedReplay.Code);
+            // 原号读取已提交的结果，只有新号才按当前版本复核。
+            var before = await ReadWritesAsync();
+            var advancedReplay = await service.ApplyElementCommandsAsync(draft.Id, floor.LogicalId, create);
+            Assert.True(advancedReplay.IdempotentReplay);
+            Assert.Equal(JsonSerializer.Serialize(applied with { IdempotentReplay = true }),
+                JsonSerializer.Serialize(advancedReplay));
+            Assert.Equal(before, await ReadWritesAsync());
 
             var stale = create with
             {
@@ -1472,8 +1473,17 @@ public sealed class SpaceDesignSceneSqlServerTests(SpaceRelationalFixture databa
                     floor.LogicalId,
                     stale));
             Assert.Equal(SpaceErrorCodes.ParseChangesetStale, problem.Code);
-            Assert.Single(await context.ElementRevisions.AsNoTracking().ToListAsync());
-            Assert.Single(await context.ElementCommandBatches.AsNoTracking().ToListAsync());
+            Assert.Equal(before, await ReadWritesAsync());
+
+            async Task<string> ReadWritesAsync() => JsonSerializer.Serialize(new
+            {
+                Version = await context.Versions.AsNoTracking().SingleAsync(x => x.Id == draft.Id),
+                Floor = await context.FloorRevisions.AsNoTracking().SingleAsync(x => x.ModelVersionId == draft.Id),
+                Element = await context.ElementRevisions.AsNoTracking().SingleAsync(),
+                Attribute = await context.ElementAttributes.AsNoTracking().SingleAsync(),
+                Batch = await context.ElementCommandBatches.AsNoTracking().SingleAsync(),
+                Command = await context.ElementCommandRecords.AsNoTracking().SingleAsync()
+            });
         });
     }
 
