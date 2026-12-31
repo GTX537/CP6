@@ -26,7 +26,10 @@ internal static class SpaceIntegrationEventOccurredAtUtcBackfill
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(logger);
 
-        var usesDatabaseLock = db.Database.IsSqlServer() || db.Database.IsNpgsql();
+        var usesDatabaseLock = db.Database.IsNpgsql();
+        if (!usesDatabaseLock && db.Database.ProviderName is not
+            ("Microsoft.EntityFrameworkCore.Sqlite" or "Microsoft.EntityFrameworkCore.InMemory"))
+            throw new InvalidOperationException("空间事件时间回填需要 PostgreSQL。");
         DbConnection? lockConnection = null;
         var openedConnection = false;
         DatabaseSessionResourceLock? sessionLock = null;
@@ -43,17 +46,9 @@ internal static class SpaceIntegrationEventOccurredAtUtcBackfill
                     openedConnection = true;
                 }
 
-                try
-                {
-                    sessionLock = await DatabaseResourceLocks.TryAcquireSessionAsync(
-                        lockConnection,
-                        db.Database.IsSqlServer() ? DatabaseProvider.SqlServer : DatabaseProvider.PostgreSql,
-                        LockResource, LockTimeoutMilliseconds, ct);
-                }
-                catch (DatabaseResourceLockDeadlockException exception) when (exception.Provider == DatabaseProvider.SqlServer)
-                {
-                    throw new InvalidOperationException("SPACE_OCCURRED_AT_UTC_BACKFILL_LOCK_UNAVAILABLE", exception);
-                }
+                sessionLock = await DatabaseResourceLocks.TryAcquireSessionAsync(
+                    lockConnection, DatabaseProvider.PostgreSql,
+                    LockResource, LockTimeoutMilliseconds, ct);
                 if (sessionLock is null)
                 {
                     throw new InvalidOperationException(
