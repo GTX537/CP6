@@ -539,7 +539,9 @@ public sealed partial class FormalQuoteOwnerV1
         }
         void Capture(string evidence, BpUseReceipt receipt)
         {
-            vector = Digest(new { target.Seal.ETag, target.Control, target.Manifest, observed, evidence, voters,
+            // Q23 只比较已验证的证据和授权版本。租期仍由 HoldEvidence 在本次读和最终时点分别核实。
+            object? observation = validation.Preview == null ? observed : new { observed!.Evidence, observed.AuthorityVersion };
+            vector = Digest(new { target.Seal.ETag, target.Control, target.Manifest, observed = observation, evidence, voters,
                 session.Access.ReadScopeVersion, receipt.Bp, receipt.AccountId, receipt.Mapping, receipt.Currency,
                 receipt.Roles, receipt.DependencyRefs, body.MappingRenewalId, Previous = predecessor?.BusinessDigest });
             if (current == null && plan != null && plan.Vector != vector) throw Invalid("ACCEPTANCE_PLAN_CHANGED", 412);
@@ -1106,6 +1108,40 @@ public sealed partial class FormalQuoteOwnerV1
             return history.ToArray();
         }, ct);
 
+    private sealed record CurrentBasis(QuoteAcceptanceReceiptV1 First, QuoteAcceptanceInputV1 Request,
+        QuoteAcceptanceStoreV1.Plan Plan, QuotePartnerResultV1 Use, QuoteFactCorrectionReceiptV1? Amendment);
+
+    // Q28 与 Q23 共用原决定、用途、原计划和更正链。当前证据须在 ProtectAcceptance 内另行持有并复验。
+    private async Task<CurrentBasis> CurrentAcceptanceBasis(OfferSession session, AcceptanceTarget target, CancellationToken ct)
+    {
+        var root = target.Control.QuoteId;
+        var number = target.Control.VersionNo;
+        if (target.Control.Status != "ACCEPTED") throw Invalid("QUOTE_NOT_ACCEPTED", 409);
+        if (customerEvidence == null) throw NoEvidenceOwner();
+        var store = Acceptances(session);
+        var result = await store.Decision(root, number, ct) ?? throw OriginalUnavailable();
+        if (await store.Original(result.RecordedBy, result.CommandKey, ct) != result) throw OriginalUnavailable();
+        var use = await PartnerOriginal(db, protection, result.RecordedBy, result.CommandKey, ct);
+        var accepted = await session.Offers.Control(root, number, false, ct, 3) ?? throw OriginalUnavailable();
+        if (use == null || !MatchesAcceptance(result, use, target with { Control = accepted })) throw OriginalUnavailable();
+        var chain = await Impacts(session).Chain(result, ct);
+        var current = result.Request;
+        QuoteFactCorrectionReceiptV1? amendment = null;
+        if (chain.LastOrDefault() is { } last)
+        {
+            amendment = await store.OriginalCorrection(last.RecordedBy, last.CommandKey, ct) ?? throw OriginalUnavailable();
+            if (assessments == null) throw Invalid("ASSESSMENT_UNAVAILABLE", 503);
+            if (amendment.ControlTag != target.Control.ETag || amendment.Fact.Status != "PROVEN" ||
+                amendment.Request.Read.Assessment.Evidence is not { } evidence ||
+                evidence.Reference != amendment.Fact.Evidence) throw EvidenceChanged();
+            current = current with { Evidence = evidence };
+        }
+        else if (result.ControlTag != target.Control.ETag) throw EvidenceChanged();
+        var plan = await store.ReadPlan(result.RecordedBy, root, number, result.Request.PlanId, ct);
+        if (plan.Response.Request != result.Request || plan.Response.ControlTag != result.IfMatch) throw OriginalUnavailable();
+        return new(result, current, plan, use, amendment);
+    }
+
     internal async Task<QuoteCurrentReadV1> CurrentAcceptance(Guid root, long number, CancellationToken ct)
     {
         var unknown = new QuoteCurrentReadV1(root, number, "UNKNOWN");
@@ -1115,27 +1151,7 @@ public sealed partial class FormalQuoteOwnerV1
                 async (session, token) =>
                 {
                     var target = await AcceptanceVersion(session, root, number, token);
-                    if (customerEvidence == null || target.Control.Status != "ACCEPTED") return null;
-                    var store = Acceptances(session);
-                    var result = await store.Decision(root, number, token);
-                    if (result == null || await store.Original(result.RecordedBy, result.CommandKey, token) != result) return null;
-                    var use = await PartnerOriginal(db, protection, result.RecordedBy, result.CommandKey, token);
-                    var accepted = await session.Offers.Control(root, number, false, token, 3) ?? throw OriginalUnavailable();
-                    if (use == null || !MatchesAcceptance(result, use, target with { Control = accepted })) return null;
-                    var chain = await Impacts(session).Chain(result, token);
-                    var current = result.Request;
-                    QuoteFactCorrectionReceiptV1? amendment = null;
-                    if (chain.LastOrDefault() is { } last)
-                    {
-                        amendment = await store.OriginalCorrection(last.RecordedBy, last.CommandKey, token);
-                        if (assessments == null || amendment == null || amendment.ControlTag != target.Control.ETag ||
-                            amendment.Fact.Status != "PROVEN" || amendment.Request.Read.Assessment.Evidence is not { } evidence ||
-                            evidence.Reference != amendment.Fact.Evidence) return null;
-                        current = current with { Evidence = evidence };
-                    }
-                    else if (result.ControlTag != target.Control.ETag) return null;
-                    var plan = await store.ReadPlan(result.RecordedBy, root, number, result.Request.PlanId, token);
-                    if (plan.Response.Request != result.Request || plan.Response.ControlTag != result.IfMatch) return null;
+                    var (result, current, plan, use, amendment) = await CurrentAcceptanceBasis(session, target, token);
                     var voters = await approval.CheckQuoteVoters(target.Seal.State, token);
                     var key = Guid.NewGuid();
                     await session.Store.Hold("offer-command", QuoteIssueStoreV1.Address(session.Access.ActorId, key), token);

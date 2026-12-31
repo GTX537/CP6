@@ -55,8 +55,9 @@ internal sealed partial class QuoteAllocationStoreV1(CP6Context db, Guid environ
     internal Task<QuoteOrderBookV1> Prepare(Guid actor, QuoteOrderIntentV1 intent, CancellationToken ct) =>
         Append(actor, intent.QuoteId, intent, null, null, ct);
 
-    internal Task<QuoteOrderBookV1> SavePreview(Guid actor, Guid root, QuoteOrderPreviewV1 preview, CancellationToken ct) =>
-        Append(actor, root, null, preview, null, ct);
+    internal Task<QuoteOrderBookV1> SavePreview(Guid actor, Guid root, QuoteOrderPreviewV1 preview, CancellationToken ct,
+        Integration.OperationsAccessV1? access = null) =>
+        Append(actor, root, null, preview, null, ct, access);
 
     internal Task<QuoteOrderBookV1> AppendAllocation(Guid actor, Guid root, QuoteOrderClaimV1 claim, CancellationToken ct) =>
         Append(actor, root, null, null, claim, ct);
@@ -131,12 +132,20 @@ internal sealed partial class QuoteAllocationStoreV1(CP6Context db, Guid environ
     }
 
     private async Task<QuoteOrderBookV1> Append(Guid actor, Guid root, QuoteOrderIntentV1? intent,
-        QuoteOrderPreviewV1? preview, QuoteOrderClaimV1? claim, CancellationToken ct)
+        QuoteOrderPreviewV1? preview, QuoteOrderClaimV1? claim, CancellationToken ct,
+        Integration.OperationsAccessV1? access = null)
     {
         var ledger = await Load(root, ct);
         var entry = new Entry(Tenant, environment, root, ledger.Sequence + 1, ledger.Previous, actor, Guid.NewGuid(),
             intent, preview, claim, null);
-        return await Persist(ledger, entry, ct);
+        var book = await Persist(ledger, entry, ct);
+        if (access != null)
+            access.AtCommit(async last =>
+            {
+                if (Digest(await Original(root, entry.Id, true, last)) != ledger.Previous) throw Broken();
+                await VerifyRows(root, ledger.Rows, last);
+            });
+        return book;
     }
 
     private async Task<QuoteOrderBookV1> Persist(Ledger ledger, Entry entry, CancellationToken ct)
@@ -236,6 +245,18 @@ internal sealed partial class QuoteAllocationStoreV1(CP6Context db, Guid environ
         {
             if (preview.PlanId == Guid.Empty || !ledger.Plans.TryAdd(preview.PlanId, preview)) throw Broken();
             var source = ValidatePlan(ledger, preview);
+            if (preview.Sales is { } sales)
+            {
+                var subject = sales.Subject;
+                var prepared = ledger.Intents[preview.IntentId];
+                if (subject == null || subject.Actor != entry.Actor || subject.Tenant != Tenant ||
+                    subject.Environment != environment || subject.QuoteId != root ||
+                    subject.VersionNo != prepared.Intent.VersionNo || subject.SealDigest != source.Seal.Digest ||
+                    subject.IntentId != preview.IntentId || subject.IntentRevision != prepared.Revision ||
+                    subject.IntentDigest != preview.Expected.IntentDigest || subject.PlanDigest != Digest(preview.Plan) ||
+                    !Code(subject.SalesOrganization, 10) || subject.DepartmentId == Guid.Empty ||
+                    !FormalQuoteOwnerV1.ProvesSalesCreation(sales, subject)) throw Broken();
+            }
             if (writing) await RequireCurrent(source, preview.Expected, ct);
             rows.Add("order_previews", new { tenant_id = Tenant, quote_id = root, intent_id = preview.IntentId,
                 intent_revision = preview.Expected.IntentRevision, plan_id = preview.PlanId,
@@ -250,6 +271,8 @@ internal sealed partial class QuoteAllocationStoreV1(CP6Context db, Guid environ
             if (writing && plan.Plan.Vector.AllocationSetRevision != ledger.Set.AllocationSetRevision)
                 throw Invalid("QUOTE_STALE", 412);
             if (writing && ledger.Intents[plan.IntentId].State != "PREPARED") throw Invalid("QUOTE_STALE", 412);
+            // Q23 的完整计划不得通过只验账本的旧参加者采用。Q24 须在实际建单事务重取全部共同门。
+            if (writing && plan.Sales != null) throw Invalid("QUOTE_ORDER_ADMISSION_REQUIRED", 409);
             var source = ValidatePlan(ledger, plan);
             if (writing) await RequireCurrent(source, plan.Expected, ct);
             var prior = ledger.Intents[plan.IntentId];

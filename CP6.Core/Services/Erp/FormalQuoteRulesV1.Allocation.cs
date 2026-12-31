@@ -19,8 +19,8 @@ internal sealed record QuoteAllocationVectorV1(Guid QuoteId, long VersionNo, lon
         AllocationSetRevision == current.AllocationSetRevision && Stamps.SequenceEqual(current.Stamps);
 }
 
-internal sealed record QuoteAllocatedRangeV1(string From, string To, string Net, string Tax);
-internal sealed record QuoteAllocatedLineV1(Guid LineId, string RequestedQuantity, string UnitPrice,
+public sealed record QuoteAllocatedRangeV1(string From, string To, string Net, string Tax);
+public sealed record QuoteAllocatedLineV1(Guid LineId, string RequestedQuantity, string UnitPrice,
     string Net, string Tax, string Gross, string RoundingAdjustment, ImmutableArray<QuoteAllocatedRangeV1> Ranges);
 internal sealed record QuoteAllocationPlanV1(QuoteAllocationVectorV1 Vector, ImmutableArray<QuoteAllocatedLineV1> Lines);
 

@@ -70,7 +70,9 @@ internal sealed partial class QuoteIssueStoreV1
                     IntentRequestFor(actor, attempt))) || envelope.Request != IntentRequestFor(actor, attempt) ||
                 envelope.ResultDigest != Digest(payload) || reply.CommandKey != key || reply.Action != attempt.Action ||
                 reply.Intent.QuoteId != attempt.QuoteId || reply.Intent.QuoteId != row.Objects[0] ||
-                reply.Intent.OrderIntentId != row.Objects[2] ||
+                reply.Intent.OrderIntentId != row.Objects[2] || (attempt.Preview == null) != (reply.Preview == null) ||
+                attempt.Preview is { } preview && (preview.OrderIntentId != reply.Intent.OrderIntentId ||
+                    attempt.VersionNo != reply.Intent.VersionNo || reply.Preview!.SalesOrganization != preview.SalesOrganization) ||
                 !await db.Database.SqlQuery<bool>($"""
                     SELECT EXISTS(SELECT FROM cp6_main_owner_v1.operations WHERE tenant_id={Tenant}
                       AND owner={IntentOwner} AND operation_id={address}
