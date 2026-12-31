@@ -23,12 +23,18 @@ Assert-Order $lab @(
     'Backup-Cp6DevDatabase.ps1', '"240", "redis", "rabbitmq", "kafka"',
     'Assert-Cp6DevRoleManifest', '@("stop", "web", "api")', 'Assert-Cp6DevRoleManifest',
     '@("--profile", "migration", "run", "--rm", "db-init")',
-    'Grant-Cp6DevRuntime', 'Get-Cp6DevRoleManifest', '"240", "api"', 'Assert-ComposeServiceImage -Service "api"',
+    'Grant-Cp6DevRuntime', 'Get-Cp6DevRoleManifest', 'Save-Cp6DevPendingManifest', '"240", "api"', 'Assert-ComposeServiceImage -Service "api"',
     '/health/ready', '/health/release', '"240", "web"', 'Assert-ComposeServiceImage -Service "web"',
     '/release.json', 'Assert-Cp6DevEngine', 'Save-Cp6DevRoleManifest', '$deploymentMutex.ReleaseMutex()'
 )
 Assert-Order $pipeline @('lockBehavior: sequential','Revalidate automatic freshness','-Action Deploy','database-backup.json','backup-readiness.json','condition: always()')
 $pg = Read-Contract 'scripts/Cp6.DevPostgres.psm1'
+Assert-Order $pipeline @('resumeFirstDevDatabase','default: false','CP6_RESUME_FIRST_DEV_DATABASE:',
+    '$first -and $resume', '$env:CP6_TRIGGER_MODE -ne ''manual''', '-ResumeFirstDevDatabase:$resume',
+    'role-success.json','roleManifest = $roleManifest')
+Assert-Order $lab @('Get-Cp6DevRoleHistory','Initialize-Cp6DevRoles','Assert-Cp6DevRoleManifest',
+    'Backup-Cp6DevDatabase.ps1','Start-Cp6DevMigration','"--rm", "db-init"','Save-Cp6DevPendingManifest',
+    '/health/live','/release.json','Save-Cp6DevRoleManifest')
 Assert-Order $pg @('function Invoke-Cp6PgTool','Assert-Cp6DevContainer','New-Cp6PgProcess $ContainerId','CopyToAsync','GetAwaiter().GetResult()', '$process.WaitForExit()', 'Assert-Cp6DevEngine', 'return $output.Result.Trim()')
 Assert-Order $backup @('Assert-Cp6DevEvidence','Assert-Cp6DevResources','Assert-Cp6DevRoles','CreateDirectory','Get-Cp6DevFingerprint cp6_dev_pg','Write-Cp6DevEvidence')
 Assert-Order $gate @('Assert-Cp6DevEvidence','Assert-Cp6DevContainer','$answer = & $SqlProbe')
@@ -57,7 +63,7 @@ foreach ($block in [regex]::Matches($guide,'(?s)```powershell\s*(.*?)```')) {
     [Management.Automation.Language.Parser]::ParseInput($block.Groups[1].Value,[ref]$null,[ref]$errors) | Out-Null
     if ($errors) { throw '操作单 PowerShell 示例无法按原文解析。' }
 }
-foreach ($term in 'Get-PSDrive','临时恢复','快照之后','停应用之前','会丢失','firstDevDatabase') {
+foreach ($term in 'Get-PSDrive','临时恢复','快照之后','停应用之前','会丢失','firstDevDatabase','resumeFirstDevDatabase','失败以后怎么办','待验收清单','重装','role-success.json') {
     if (!$guide.Contains($term)) { throw "切换说明缺少 $term" }
 }
 foreach ($old in 'Cp6.Sqlcmd.psm1','Import-Cp6DevSnapshot.ps1','test-cp6-sqlcmd-resolution.ps1') {

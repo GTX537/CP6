@@ -51,7 +51,17 @@ $before = @(Get-ProtectedState $inventory)
 $before
 ```
 
-5. **区分首次与重发。** 将首份清单的 `$engineId` 原值登记为 Agent Readiness 和 DEV CD 共用的非秘密变量 `CP6_DEV_DOCKER_ENGINE_ID`，与批准记录核对，不得遇到不符就更新。先执行 `Assert-DeployEngine`，用 `docker --host $endpoint compose version` 确认支持 raw env 和 `!reset`。用 `docker --host $endpoint image inspect postgres:18.7 --format '{{.Id}}'` 核对预置镜像，缺少时另获准后在同一端点准备并重核。核对 `docker --host $endpoint volume ls --filter name=cp6-dev_pg-data` 和容器清单。只有获准首次切换且数据库服务容器、卷和旧权限清单均不存在时，才在两次手动运行中勾选 `firstDevDatabase`。重发保持默认关闭，容器、卷、清单缺任何一项即停。仅重发时用 `docker --host $endpoint volume inspect --format '{{.Driver}} {{index .Labels "com.docker.compose.project"}} {{index .Labels "com.docker.compose.volume"}}' cp6-dev_pg-data` 核对 `local cp6-dev pg-data`，用 `docker --host $endpoint ps -a --no-trunc --filter volume=cp6-dev_pg-data` 核对唯一使用者。每条命令检查退出码，任一失败即停，最后再执行 `Assert-DeployEngine`。禁止清卷或改用首次模式绕过故障。
+5. **登记引擎并选择运行方式。** 获授权的流水线管理员在 Azure 的 **Agent Readiness → Variables** 和 **DEV CD → Variables** 各登记一个非秘密变量 `CP6_DEV_DOCKER_ENGINE_ID`，两处都填首份清单的 `$engineId` 原值。只放在部署作业的变量组里，代理检查和镜像封装阶段都取不到。逐处与批准记录核对。重装或重置 Docker 后若编号变化，暂停两条流水线，保留旧记录。管理员核实新引擎的管道、数据盘、卷、容器归属和所有保护项目，用户另批后从第 2 步重取基线、同步登记两处并重跑就绪检查。不能确认原卷、历史和保护项时继续停，不能直接改号放行。
+
+   先执行 `Assert-DeployEngine`，用 `docker --host $endpoint compose version` 确认支持 raw env 和 `!reset`。用 `docker --host $endpoint image inspect postgres:18.7 --format '{{.Id}}'` 核对预置镜像，缺少时另获准后在同一端点准备并重核。核对 `docker --host $endpoint volume ls --filter name=cp6-dev_pg-data` 和容器清单。已有库时用 `docker --host $endpoint volume inspect --format '{{.Driver}} {{index .Labels "com.docker.compose.project"}} {{index .Labels "com.docker.compose.volume"}}' cp6-dev_pg-data` 核对 `local cp6-dev pg-data`，用 `docker --host $endpoint ps -a --no-trunc --filter volume=cp6-dev_pg-data` 核对唯一使用者。每条命令检查退出码，最后再执行 `Assert-DeployEngine`。任一不符即停。
+
+   | 要做的事 | Agent Readiness | DEV CD 手动运行 |
+   | --- | --- | --- |
+   | 首次，容器、卷和两份历史目录都没有 | 勾选 `firstDevDatabase` | 只勾选 `firstDevDatabase` |
+   | 续做首次，已有原容器、原卷及首次记录，从未验收成功 | 不勾首次，按已有库检查 | 只勾选 `resumeFirstDevDatabase` |
+   | 重发，已有成功清单 | 不勾首次 | 两项均不勾 |
+
+   自动触发只走重发。两项互斥。换选项须新开手动运行。续做不会建卷、清卷或重设角色，仍从第 1 步核对授权，使用新轮次重新备份、恢复核验。
 6. **核对容量和访问控制。** 管理员在 Docker Desktop 的磁盘映像位置设置中确认实际数据目录和虚拟磁盘可用容量。核实两条路径及其祖先均无重定向。按下列命令查看宿主各盘余量。按源库规模给转储和临时恢复副本分别预留含增长、索引、日志和安全余量的空间，同盘时相加。虚拟磁盘内部也必须放得下恢复副本。无法确认或不足则停止。
 
 ```powershell
@@ -75,7 +85,26 @@ Assert-DeployEngine
 if ($changes) { $changes; throw '保护项变化，暂停并交用户决定。' }
 ```
 
-**失败处置。** 备份、校验、恢复或清理失败时尚未停旧应用，禁止继续迁移。保留证据和卷，核对空间、登录、权限和写入活动后再获准重试。迁移开始后保持维护窗口，禁止自动套回旧 API。引擎身份不符或无法确认时停止一切操作。若应用身份不符或部分启动，仅在另获批准后，在原会话按项目和服务标签逐个核实运行中的 Web、API，跳过未启动的服务。先用 `Assert-DeployEngine` 和 `docker --host $endpoint ps --no-trunc --filter label=com.docker.compose.project=cp6-dev --filter "label=com.docker.compose.service=$service" --format '{{.ID}}'` 核实（`$service` 依次为 `web`、`api`）。命令失败、重复或归属不明即停。将已核实的唯一完整编号赋给 `$verifiedId`，再次执行 `Assert-DeployEngine` 后用 `docker --host $endpoint stop $verifiedId` 停止该服务，检查退出码并复核引擎和保护项。修复后前滚。临时库清理失败交管理员核查本轮实例，任何人工恢复、数据处置、重新部署都须另行授权。
+## 失败以后怎么办
+
+“可重跑”指原因已排除、用户已批准新一轮，仍从第 1 步开始。“未停”指本轮还没发停止命令，上一轮已停的服务保持停机。先保留原卷、两份历史目录、转储、旁文件和本轮证据。不要启动旧版应用，不要清卷、删记录或把现场权限补登为成功。
+
+| 失败点 | 旧应用 | 数据库里有什么 | 能否重跑、选哪项 | 何时交用户决定 |
+| --- | --- | --- | --- | --- |
+| 审批、制品、引擎、保护项或容量检查 | 未停 | 还没改库 | 排除原因后按原状态选 | 编号、归属、保护项或批准范围不明，先停 |
+| 首次建卷或启动数据库 | 未停 | 可能仅有卷、容器或部分初始化 | 只有两者和历史目录都未生成才可选首次 | 只建成一部分或创建结果不明 |
+| 建角色或登记首次空库失败 | 未停 | 角色可能不齐，首次记录可能不全 | 无法证明已完整初始化时不能重跑 | 管理员核对原件，不能自动补建 |
+| 就绪、备份、校验、恢复或清理失败 | 未停 | 仍为原数据，可能另有临时库 | 排除故障后，从未成功选续做首次，已有成功选重发 | 临时库归属或清理不明、权限或内容变化 |
+| 缓存、消息服务启动或停机前复核失败 | 未停 | 原数据，已有本轮备份 | 排除故障且原件相符，按有无成功清单选重发或续做首次 | 发现漂移、备份或登录不可信 |
+| 停 Web/API 或迁移前复核失败 | 可能部分停止 | 本轮尚未迁移 | 确认停机状态和清单后按原模式，首次已建库选续做首次 | 停止结果不明或复核不符 |
+| 迁移、授权或写待验收清单中断 | 已停 | 可能已提交部分或全部迁移 | 有迁移开始记录却没有完整待验收清单时不能直接重跑 | 必须按下文保全并另案决定 |
+| 新 API/Web 启动、镜像、健康或版本检查失败 | 已停，新版可能部分启动 | 已迁移和授权，有待验收清单 | 排除故障并核对清单后，从未成功选续做首次，已有成功选重发 | 首次出现非种子数据、历史断开或权限变化 |
+| 登记成功或回读失败 | 已停，新版可能在运行 | 已迁移，成功登记情况待查 | 完整成功记录经核实后选重发，只有完整待验收记录则按上一行 | 存在残件、末序号或摘要不一致 |
+| 宿主成功后 Azure 复验或证据发布失败 | 已停，新版已启动 | 成功记录已留在本机 | 先核实实际运行版本和证据，确需再部署选重发 | 现场与成功记录不符、不能排除证据遗失 |
+
+**迁移已提交但待验收清单没写成。** 保持停机。授权管理员只读保全原卷、最后一份成功清单（首次则保全空库记录）、迁移开始记录、既有待验收清单、转储和部署证据，记下运行编号、轮次、源码 SHA、镜像摘要。数据库管理员对照同一已核准制品，在另获准的隔离副本从可信备份前滚，逐项对照四套迁移历史、对象、三角色权限及首次种子。由独立复核人确认差异和数据影响，用户决定是否另案恢复。能从独立原件恢复本轮完整待验收记录时，核对其前一份成功清单、摘要和现场，再按表复入。确实未写成时，须另案批准并复核前滚修复与缺失记录的恢复方案，恢复到可验证的完整待验收或成功状态后才从第 1 步重新进入。无可信依据就继续停机。本脚本不补签、不倒退迁移。
+
+**新版部分启动。** 引擎身份不符或无法确认时停止一切操作。仅在另获批准后，在原会话按项目和服务标签逐个核实运行中的 Web、API，跳过未启动的服务。先用 `Assert-DeployEngine` 和 `docker --host $endpoint ps --no-trunc --filter label=com.docker.compose.project=cp6-dev --filter "label=com.docker.compose.service=$service" --format '{{.ID}}'` 核实（`$service` 依次为 `web`、`api`）。命令失败、重复或归属不明即停。将已核实的唯一完整编号赋给 `$verifiedId`，再次执行 `Assert-DeployEngine` 后用 `docker --host $endpoint stop $verifiedId` 停止该服务，检查退出码并复核引擎和保护项。修复后前滚。任何人工恢复、数据处置、重新部署都须另行授权。
 
 ## 自动和手动模式
 
@@ -111,7 +140,11 @@ Azure `lockBehavior: sequential` 取得环境锁后再次检查 main。宿主互
 
 **三角色权限清单。** `scripts/Cp6.DevPostgres.psm1` 的 `Get-Cp6DevRoleManifest` 在同一只读快照内，按角色、模式、表、列、序列、函数签名逐项列出有效权限和转授权限。包含系统目录，排除内部 TOAST 和临时模式。按 `C` 顺序输出 UTF-8 JSON 行，换行固定为 LF。只存对象标识和权限，不存数据或函数正文。清单按连续十位序号和内容 SHA-256 命名，排他新建到 `C:\CP6Backups\cp6-dev-pg\role-manifests`。仅部署身份、SYSTEM 和本机管理员可访问，不上传、不覆盖、不自动清理。保留整套清单及父目录的访问控制。现场用 `icacls C:\CP6Backups\cp6-dev-pg\role-manifests` 核对。
 
-显式首次无旧清单。普通重发先核实末份清单及其摘要，接着在登录核查后、停 Web/API 前和迁移前比对。增加或失去任一有效权限都停止，保留原授权，不尝试自动补授。迁移和授权结束后重新采样，宿主锁内 API/Web 镜像、健康和版本检查通过，再复核引擎和权限，写入并回读本次成功部署的清单。Azure 后续验证及证据发布单独记录。目录异常、缺失、跳号、摘要不符、中断残件或迁移后验收未通过，均交管理员核查，禁止用现场权限直接重建基线或回退选取旧清单。若已经停机，保持维护窗口。
+**续做首次。** 第一次建好角色后，脚本在备份前登记空库和原容器编号。已有成功清单即不能再选续做。空库必须仍为空。已迁移时，四套历史按本次核准源码 SHA 逐条核对，只能是各自有序的前缀，还须与首次待验收记录的迁移摘要、有效权限以及启动 API 前的逐表种子摘要一致。即使行数相同，内容变了也要停。没有完整原件或有外来数据时请用户决定。
+
+**重发。** 在登录核查后、停 Web/API 前和迁移前，核对上次成功清单，或者紧接该成功记录的最新一份待验收清单。权限和迁移历史必须同时匹配同一份，不能混用，选定后本轮固定。日常业务数据可以变化。迁移开始前另存开始记录。迁移和授权完成后，立即在 `role-manifests` 排他新建 `*.pending.json`，记录运行、轮次、源码、两份镜像、权限与历史摘要、上一成功序号和摘要。只有宿主锁内 API/Web 镜像、健康、版本都通过并复核现场无漂移，才登记成功清单。Azure 复验和发布证据另计。任一记录损坏都不得跳过。
+
+**核对末份。** 同级受限目录 `deployment-records` 逐次保留空库、迁移开始、待验收和成功记录，每份都连到前一份的 SHA-256。两个目录一起保全，分别核对访问控制。对照最近一次 Azure 证据中的 `role-success.json`（成功序号 `SuccessNumber`、权限摘要 `SuccessDigest`）与本机末份 `.jsonl` 的文件名和 SHA-256。失败轮另核 `role-pending.json` 的 `Number`、`Digest` 和待验收文件。两个目录交叉检查可以识别单边丢尾。两个目录一起回退时须靠独立留存的部署证据识别。上传失败则先由管理员保全本轮原件，不能凭更早的 Azure 记录放行。
 
 备份身份经 TCP 使用 `pg_dump --format=custom`。转储保留在独立目录，不上传 Azure，不自动清理。脚本只创建随机临时库，撤销公共访问，使用迁移身份执行 `pg_restore --exit-on-error --transaction-size=200`。分批避免耗尽共享锁，全部成功后才核对表数据、迁移历史与文件 SHA-256。无论成败，只删除本次创建的临时库。临时库不重新导入角色和 ACL。源库并发改变导致核对不符时按失败处理。没有成功证据的转储不得用于恢复。原 sqlcmd 查找和 .bak 导入已移除，旧导出脚本也不再适用。
 
@@ -153,6 +186,6 @@ StartedAt `2026-08-25T15:07:03Z`。这些是旧链当日证据。#95/#120/#121 �
 
 ## 每次发布的留存项
 
-流水线证据只使用 `$(Pipeline.Workspace)\cp6-dev-evidence\run-$(Build.BuildId)\attempt-$(System.StageAttempt)`。每轮只创建固定名称的新文件，已有目录、意外条目或重定向均停止。仅发布本轮已核实目录，早退未产生证据时保留任务日志。另存引擎编号、保护项前后清单和比较结果，权限清单只留本机。
+流水线证据只使用 `$(Pipeline.Workspace)\cp6-dev-evidence\run-$(Build.BuildId)\attempt-$(System.StageAttempt)`。每轮只创建固定名称的新文件，已有目录、意外条目或重定向均停止。仅发布本轮已核实目录，早退未产生证据时保留任务日志。另存引擎编号、保护项前后清单和比较结果。完整权限清单只留本机，部署证据只带编号、摘要及制品标识，`deployment.json` 的 `roleManifest` 对应本轮成功凭据。
 
 保存 Azure Run ID、Environment 部署历史和 `cp6-dev-evidence-attempt-<N>`。其中 `backup-readiness.json` 记录内存、登录和连续计数，`database-backup.json` 记录文件长度、SHA-256、真实恢复核对和临时库清理，`deployment.json` 记录触发模式、CI/CD Run、镜像 ID、迁移和健康身份。`<N>` 使用只读的 `System.StageAttempt`。重试保留上轮证据，不能复用上次备份放行。

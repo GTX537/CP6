@@ -9,6 +9,10 @@ parameters:
   displayName: '仅已批准的首次 DEV 空库切换勾选'
   type: boolean
   default: false
+- name: resumeFirstDevDatabase
+  displayName: '续做首次 DEV 切换（从未验收成功，不能同时勾选首次）'
+  type: boolean
+  default: false
 
 resources:
   pipelines:
@@ -303,6 +307,7 @@ stages:
               CP6_DEV_DB_BACKUP_PASSWORD: '$(CP6_DEV_DB_BACKUP_PASSWORD)'
               CP6_EVIDENCE_DIRECTORY: '$(Pipeline.Workspace)\cp6-dev-evidence\run-$(Build.BuildId)\attempt-$(System.StageAttempt)'
               CP6_FIRST_DEV_DATABASE: '${{ parameters.firstDevDatabase }}'
+              CP6_RESUME_FIRST_DEV_DATABASE: '${{ parameters.resumeFirstDevDatabase }}'
               CP6_TRIGGER_MODE: '$(CP6_RELEASE_TRIGGER_MODE)'
               CP6_DEV_DOCKER_DATA_PATH: '$(CP6_DEV_DOCKER_DATA_PATH)'
               CP6_DEV_DOCKER_ENGINE_ID: '$(CP6_DEV_DOCKER_ENGINE_ID)'
@@ -327,11 +332,14 @@ stages:
                 }
 
                 $first = [bool]::Parse($env:CP6_FIRST_DEV_DATABASE)
-                if ($first -and $env:CP6_TRIGGER_MODE -ne 'manual') { throw '首次空库只允许手动发布。' }
+                $resume = [bool]::Parse($env:CP6_RESUME_FIRST_DEV_DATABASE)
+                if ($first -and $resume) { throw '首次与续做首次互斥。' }
+                if (($first -or $resume) -and $env:CP6_TRIGGER_MODE -ne 'manual') { throw '首次与续做首次只允许手动发布。' }
                 & .\scripts\Invoke-Cp6LabEnvironment.ps1 `
                     -Environment dev `
                     -Action Deploy `
                     -FirstDevDatabase:$first `
+                    -ResumeFirstDevDatabase:$resume `
                     -DatabaseProvider PostgreSql `
                     -EvidenceDirectory $env:CP6_EVIDENCE_DIRECTORY `
                     -AllowPromotedGitSha `
@@ -448,6 +456,11 @@ stages:
                 $backupReadiness = Get-Content `
                     -LiteralPath (Join-Path $env:CP6_EVIDENCE_DIRECTORY 'backup-readiness.json') `
                     -Raw | ConvertFrom-Json
+                $roleManifest = Get-Content -LiteralPath (Join-Path $env:CP6_EVIDENCE_DIRECTORY 'role-success.json') -Raw | ConvertFrom-Json
+                if ($roleManifest.Run -cne $env:BUILD_BUILDID -or $roleManifest.Attempt -cne $env:SYSTEM_STAGEATTEMPT -or
+                    $roleManifest.SuccessNumber -lt 1 -or $roleManifest.SuccessDigest -cnotmatch '^[A-F0-9]{64}$' -or
+                    $roleManifest.GitSha -ne $env:CP6_CI_SOURCE_COMMIT -or $roleManifest.ApiImage -cne $apiImageId -or
+                    $roleManifest.WebImage -cne $webImageId) { throw '本轮成功清单证据与部署不符。' }
 
                 $deployment = [ordered]@{
                     schemaVersion = 3
@@ -472,6 +485,7 @@ stages:
                     }
                     backupReadiness = $backupReadiness
                     databaseBackup = $databaseBackup
+                    roleManifest = $roleManifest
                     images = [ordered]@{
                         api = [ordered]@{
                             tag = $apiImageTag

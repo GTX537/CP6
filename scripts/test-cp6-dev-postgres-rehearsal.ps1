@@ -2,8 +2,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [ValidateSet('All','Forward','Backup','Failure','Preflight','Drift','Redeploy')][string]$Scenario = 'All',
-    [ValidateScript({ $_ -in 55471..55479 -or $_ -in 55850..55899 })][int]$Port = 55471,
+    [ValidateSet('All','Forward','Backup','Failure','Preflight','Drift','Redeploy','ResumeBackup','ResumeHealth')][string]$Scenario = 'All',
+    [ValidateScript({ $_ -in 55471..55479 -or $_ -in 55850..55899 -or $_ -in 55952..55999 })][int]$Port = 55471,
     [string]$PgBin = 'C:\Program Files\PostgreSQL\18\bin'
 )
 $ErrorActionPreference = 'Stop'
@@ -25,6 +25,7 @@ $container = 'a' * 64
 $env:PIPELINE_WORKSPACE = $root
 $env:BUILD_BUILDID = '123'
 $env:SYSTEM_STAGEATTEMPT = '1'
+$env:CP6_TRIGGER_MODE = 'manual'
 $env:CP6_DEV_DOCKER_DATA_PATH = $root
 $env:CP6_DEV_DUMP_MIB = '32'
 $env:CP6_DEV_RESTORE_MIB = '256'
@@ -36,6 +37,7 @@ $env:CP6_DEV_DOCKER_ENGINE_ID = '01234567-89ab-cdef-0123-456789abcdef'
 $global:DevChecks = 0
 $global:DevDeployment = $false
 $global:DevMigrationCount = 0
+$global:DevScenario = $Scenario
 function global:docker {
     $global:LASTEXITCODE = 0
     if ($args[0] -cne '--host' -or $args[1] -cne 'npipe:////./pipe/dockerDesktopLinuxEngine') { throw '错误端点。' }
@@ -83,7 +85,7 @@ function global:docker {
             if ($args[-1] -eq 'db-init') {
                 $global:DevMigrationCount++
                 Invoke-TestInit
-                if ($global:DevMigrationCount -eq 2) {
+                if ($global:DevScenario -eq 'Redeploy' -and $global:DevMigrationCount -eq 2) {
                     Read-TestDb 'CREATE TABLE public."New,Table" ("MixedCase" int GENERATED ALWAYS AS IDENTITY (SEQUENCE NAME public."NewSequence"))' cp6_dev_migrator | Out-Null
                 }
             }
@@ -155,11 +157,16 @@ if ($Scenario -eq 'Preflight') {
                   else { $failures.Add($Name); '失败' }
         Write-Host "$status $Name 编排或建卷 $($global:DevComposeCalls.Count) 次，连接或传值 $global:DevConnections 次"
     }
+    Test-Denial '首次和续做互斥' '互斥' { & "$PSScriptRoot/Invoke-Cp6LabEnvironment.ps1" @deploy -FirstDevDatabase -ResumeFirstDevDatabase }
+    $env:CP6_TRIGGER_MODE = 'automatic'
+    Test-Denial '自动不得续做' '手动' { & "$PSScriptRoot/Invoke-Cp6LabEnvironment.ps1" @deploy -ResumeFirstDevDatabase }
+    $env:CP6_TRIGGER_MODE = 'manual'
     $env:DOCKER_HOST = 'npipe:////./pipe/other'
     Test-Denial '端点不一致' 'Docker.*端点' { & "$PSScriptRoot/Invoke-Cp6LabEnvironment.ps1" @deploy }
     $env:DOCKER_HOST = 'npipe:////./pipe/dockerDesktopLinuxEngine'
     $env:CP6_DEV_DOCKER_ENGINE_ID = 'other-engine'
     Test-Denial '与清单身份不一致' 'Docker.*引擎' { & "$PSScriptRoot/Invoke-Cp6LabEnvironment.ps1" @deploy }
+    Test-Denial '续做引擎不符' 'Docker.*引擎' { & "$PSScriptRoot/Invoke-Cp6LabEnvironment.ps1" @deploy -ResumeFirstDevDatabase }
     $env:CP6_DEV_DOCKER_ENGINE_ID = '01234567-89ab-cdef-0123-456789abcdef'
     foreach ($case in '身份缺失','引擎变化') {
         $global:DevFault = $case
@@ -172,6 +179,7 @@ if ($Scenario -eq 'Preflight') {
         $env:CP6_DEV_RESTORE_MIB = if ($case -eq '数据盘不足') { '99999999' } else { '256' }
         $expected = if ($case -match '不足') { '空间不足' } elseif ($case -eq '低内存') { '内存不足' } else { '容器|卷|镜像' }
         Test-Denial $case $expected { & "$PSScriptRoot/Invoke-Cp6LabEnvironment.ps1" @deploy }
+        Test-Denial "续做 $case" $expected { & "$PSScriptRoot/Invoke-Cp6LabEnvironment.ps1" @deploy -ResumeFirstDevDatabase }
     }
     $env:CP6_DEV_RESTORE_MIB = '256'
     $global:DevFault = '已有卷'
@@ -296,19 +304,87 @@ try {
     $version = Read-TestDb 'SHOW server_version' postgres postgres
     Write-Host "隔离 PostgreSQL $version，端口 $Port"
     Read-TestDb 'CREATE DATABASE cp6_dev_pg' postgres postgres | Out-Null
-    if ($Scenario -eq 'Redeploy') {
+    if ($Scenario -in 'Redeploy','ResumeBackup','ResumeHealth') {
         # 只替换引擎和 HTTP。首次、重发均经过真实停机前检查、备份恢复、初始化、授权和成功登记。
         function Invoke-RestMethod([string]$Uri) {
             if ($Uri -notmatch '^http://127\.0\.0\.1:(19991|18080)/') { throw '禁止访问其他服务。' }
+            if ($global:DevFailHealth -and $Uri.EndsWith('/health/ready')) { return [pscustomobject]@{status='Unhealthy'} }
             [pscustomobject]@{ status='Healthy'; version='0.0.0-lab'; gitSha=$env:CP6_GIT_SHA }
+        }
+        function Set-Attempt([int]$Number) {
+            $env:SYSTEM_STAGEATTEMPT = [string]$Number
+            $deploy.EvidenceDirectory = Join-Path $root "cp6-dev-evidence/run-123/attempt-$Number"
+            $global:DevComposeCalls.Clear()
+        }
+        function Test-BlockedRun([string]$Name, [string]$Reason, [hashtable]$Options, [switch]$BeforeBackup) {
+            $global:DevComposeCalls.Clear()
+            $blocked = $false
+            try { & "$PSScriptRoot/Invoke-Cp6LabEnvironment.ps1" @deploy @Options | Out-Null }
+            catch { if ($_.Exception.Message -notmatch $Reason) { throw }; $blocked = $true }
+            Assert-Test ($blocked -and (!$BeforeBackup -or (!(Test-Path $deploy.EvidenceDirectory) -and
+                !($global:DevComposeCalls -match '建卷|stop|db-init')))) $Name
+        }
+        function Assert-VerifiedBackup {
+            $proof = Get-Content -LiteralPath "$($deploy.EvidenceDirectory)/database-backup.json" -Raw | ConvertFrom-Json
+            Assert-Test ($proof.restoreVerified -and $proof.temporaryDatabaseRemoved -and
+                $proof.sha256 -eq (Get-FileHash -LiteralPath $proof.backupPath).Hash -and
+                (Test-Path "$($deploy.EvidenceDirectory)/backup-readiness.json")) "第 $env:SYSTEM_STAGEATTEMPT 轮独立备份和恢复"
         }
         $global:DevDeployment = $true
         $global:DevFault = '首次'
+        $manifest = Join-Path $deploy.DevBackupRoot 'role-manifests'
+        $global:DevFailHealth = $false
+        if ($Scenario -in 'ResumeBackup','ResumeHealth') {
+            $resume = @{ResumeFirstDevDatabase=$true}
+            if ($Scenario -eq 'ResumeBackup') {
+                & $pg { $script:Fault = 'pg_dump' }
+                Test-BlockedRun '首次备份失败，尚未停旧应用' 'pg_dump 失败' @{FirstDevDatabase=$true}
+                & $pg { $script:Fault = '' }
+                Assert-Test (!($global:DevComposeCalls -match 'stop|db-init') -and $global:DevMigrationCount -eq 0) '无停机或迁移'
+                Set-Attempt 2
+                Read-TestDb 'ALTER ROLE cp6_dev_runtime NOINHERIT' | Out-Null
+                Test-BlockedRun '续做拒绝角色属性被改' '漂移' $resume -BeforeBackup
+                Read-TestDb 'ALTER ROLE cp6_dev_runtime INHERIT' | Out-Null
+                Read-TestDb 'CREATE TABLE public.stray(id int); INSERT INTO public.stray VALUES (1)' cp6_dev_migrator | Out-Null
+                Test-BlockedRun '续做拒绝非空目标' '漂移|空库' $resume -BeforeBackup
+                Read-TestDb 'DROP TABLE public.stray' cp6_dev_migrator | Out-Null
+            } else {
+                $global:DevFailHealth = $true
+                Test-BlockedRun '首次迁移后健康检查失败' 'did not become healthy' @{FirstDevDatabase=$true}
+                $global:DevFailHealth = $false
+                Assert-VerifiedBackup
+                Assert-Test (@(Get-ChildItem $manifest -Filter '*.pending.json').Count -eq 1 -and
+                    !(Get-ChildItem $manifest -Filter '*.jsonl')) '首次待验收不能算作成功'
+                Set-Attempt 2
+                Test-BlockedRun '无成功记录时普通重发拒绝' '缺少.*成功' @{} -BeforeBackup
+                $seedQuery = 'SELECT md5(string_agg(row_to_json(t)::text, $$$$)) FROM public."Sys_Tenants" t'
+                $seedBefore = Read-TestDb $seedQuery
+                $revision = 'SELECT count(*) FROM cp6_dict_v1.revisions WHERE type_code=''resume_probe'''
+                Assert-Test ((Read-TestDb $revision) -ceq '0') '本次隔离字典探针尚无修订'
+                Read-TestDb 'INSERT INTO public."Sys_DictTypes" ("Id","TypeCode","TypeName","Enable","OrderNo","CreateDate") VALUES (-4567,''resume_probe'',''续做探针'',true,1,now())' cp6_dev_migrator | Out-Null
+                Test-BlockedRun '首次已有非种子业务行，禁止续做' '种子|漂移' $resume -BeforeBackup
+                Read-TestDb 'DELETE FROM public."Sys_DictTypes" WHERE "Id"=-4567' cp6_dev_migrator | Out-Null
+                # 业务行删除时触发器仍会留下修订。确认它独自足以阻断后，仅撤销本轮隔离探针的修订。
+                Assert-Test ((Read-TestDb $revision) -ceq '1') '字典删除触发器保留了修订'
+                Test-BlockedRun '首次仅剩探针修订仍拒绝续做' '种子|漂移' $resume -BeforeBackup
+                Read-TestDb 'DELETE FROM cp6_dict_v1.revisions WHERE type_code=''resume_probe''' cp6_dev_migrator | Out-Null
+                Read-TestDb 'INSERT INTO public."__EFMigrationsHistory" VALUES (''20990101000000_Foreign'', ''10.0'')' cp6_dev_migrator | Out-Null
+                Test-BlockedRun '拒绝制品外历史' '迁移历史|前缀' $resume -BeforeBackup
+                Read-TestDb 'DELETE FROM public."__EFMigrationsHistory" WHERE "MigrationId"=''20990101000000_Foreign''' cp6_dev_migrator | Out-Null
+            }
+            & "$PSScriptRoot/Invoke-Cp6LabEnvironment.ps1" @deploy @resume | Out-Null
+            Assert-VerifiedBackup
+            Assert-Test (!($global:DevComposeCalls -match '建卷') -and
+                (Read-TestDb 'SELECT (SELECT count(*) FROM public."Sys_Users"), (SELECT count(*) FROM public."Sys_Tenants")') -ceq '1|1' -and
+                ($Scenario -eq 'ResumeBackup' -or (Read-TestDb $seedQuery) -ceq $seedBefore) -and
+                @(Get-ChildItem $manifest -Filter '*.jsonl').Count -eq 1) "$Scenario 续做成功，原卷、管理员和租户各一份"
+            Set-Attempt 3
+            Test-BlockedRun '已有成功清单禁止续做首次' '已有.*成功' $resume -BeforeBackup
+            return
+        }
         & "$PSScriptRoot/Invoke-Cp6LabEnvironment.ps1" @deploy -FirstDevDatabase | Out-Null
         Assert-Test ($global:DevMigrationCount -eq 1) '首次隔离部署完成'
-        $manifest = Join-Path $deploy.DevBackupRoot 'role-manifests'
-        $env:SYSTEM_STAGEATTEMPT = '2'
-        $deploy.EvidenceDirectory = Join-Path $root 'cp6-dev-evidence/run-123/attempt-2'
+        Set-Attempt 2
         function Test-RoleChange([string]$Change, [string]$Undo, [string]$Check) {
             $migrationCount = $global:DevMigrationCount
             Read-TestDb $Change | Out-Null
@@ -328,20 +404,62 @@ try {
         Test-RoleChange 'REVOKE SELECT ON cp6_platform_admin_guard_v1.root FROM cp6_dev_migrator' 'GRANT SELECT ON cp6_platform_admin_guard_v1.root TO cp6_dev_migrator' "NOT has_table_privilege('cp6_dev_migrator','cp6_platform_admin_guard_v1.root','SELECT')"
         Test-RoleChange 'REVOKE EXECUTE ON FUNCTION cp6_platform_admin_guard_v1.acquire() FROM cp6_dev_runtime' 'GRANT EXECUTE ON FUNCTION cp6_platform_admin_guard_v1.acquire() TO cp6_dev_runtime' "NOT has_function_privilege('cp6_dev_runtime','cp6_platform_admin_guard_v1.acquire()','EXECUTE')"
         Test-RoleChange 'GRANT SELECT ON cp6_platform_admin_guard_v1.root TO cp6_dev_runtime WITH GRANT OPTION' 'REVOKE GRANT OPTION FOR SELECT ON cp6_platform_admin_guard_v1.root FROM cp6_dev_runtime' "has_table_privilege('cp6_dev_runtime','cp6_platform_admin_guard_v1.root','SELECT WITH GRANT OPTION')"
-        $first = @(Get-ChildItem -LiteralPath $manifest -File)
+        $first = @(Get-ChildItem -LiteralPath $manifest -File -Filter '*.jsonl')
         Assert-Test ($first.Count -eq 1) '拒绝未新增清单'
         $hash = (Get-FileHash -LiteralPath $first[0].FullName).Hash
-        & "$PSScriptRoot/Invoke-Cp6LabEnvironment.ps1" @deploy | Out-Null
-        $env:SYSTEM_STAGEATTEMPT = '3'
-        $deploy.EvidenceDirectory = Join-Path $root 'cp6-dev-evidence/run-123/attempt-3'
+        $global:DevFailHealth = $true
+        Test-BlockedRun '重发新增对象后健康失败' 'did not become healthy' @{}
+        $global:DevFailHealth = $false
+        Assert-VerifiedBackup
+        $pending = Get-ChildItem $manifest -Filter '*.pending.json' | Sort-Object Name | Select-Object -Last 1
+        $record = Get-Content -LiteralPath $pending.FullName -Raw | ConvertFrom-Json
+        Assert-Test ($record.SuccessNumber -eq 1 -and $record.SuccessDigest -ceq $hash -and $record.Run -ceq '123' -and
+            $record.Attempt -ceq '2' -and $record.GitSha -ceq $env:CP6_GIT_SHA -and $record.ApiImage -ceq $deploy.ApiImage -and
+            $record.WebImage -ceq $deploy.WebImage -and $record.MigrationDigest -cmatch '^[0-9A-F]{64}$' -and
+            $record.RoleDigest -cne $hash -and !(Test-Path "$($deploy.EvidenceDirectory)/role-success.json")) '待验收绑定制品和上一份成功清单'
+        Set-Attempt 3
+        # 只在隔离副本注入损坏，保留真实演练生成的原件。跳接时连文件摘要一起重算。
+        function Test-BrokenHistory([string]$Fault) {
+            $copy = Join-Path $root "$Fault/cp6-dev-pg"
+            foreach ($folder in 'role-manifests','deployment-records') {
+                $source = Get-Item -LiteralPath (Join-Path $deploy.DevBackupRoot $folder)
+                $target = [IO.DirectoryInfo]::new((Join-Path $copy $folder))
+                [IO.FileSystemAclExtensions]::Create($target,[IO.FileSystemAclExtensions]::GetAccessControl($source))
+                foreach ($file in $source.EnumerateFiles()) {
+                    if ($Fault -eq '丢失成功末份' -and $file.Name -clike '0000000003-*.jsonl') { continue }
+                    if ($Fault -eq '待验收未写成' -and $file.Name.StartsWith($pending.Name.Substring(0,10))) { continue }
+                    if ($Fault -eq '待验收损坏' -and $file.Name -ceq $pending.Name) {
+                        [IO.File]::WriteAllText((Join-Path $target.FullName $file.Name),'{}')
+                    } elseif ($Fault -eq '待验收跳接' -and $file.Name.StartsWith($pending.Name.Substring(0,10))) {
+                        $changed = Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json
+                        $changed.SuccessNumber = 0
+                        $bytes = [Text.Encoding]::UTF8.GetBytes(($changed | ConvertTo-Json -Compress))
+                        $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
+                        [IO.File]::WriteAllBytes((Join-Path $target.FullName ($file.Name -creplace '[A-F0-9]{64}',$digest)),$bytes)
+                    } else { $file.CopyTo((Join-Path $target.FullName $file.Name)) | Out-Null }
+                }
+            }
+            $old = $deploy.DevBackupRoot
+            $deploy.DevBackupRoot = $copy
+            try { Test-BlockedRun $Fault '损坏|跳接|中断|缺失|未完成' @{} -BeforeBackup }
+            finally { $deploy.DevBackupRoot = $old }
+        }
+        foreach ($fault in '待验收损坏','待验收跳接','待验收未写成') { Test-BrokenHistory $fault }
         Test-RoleChange 'GRANT UPDATE ON SEQUENCE public."NewSequence" TO cp6_dev_runtime' 'REVOKE UPDATE ON SEQUENCE public."NewSequence" FROM cp6_dev_runtime' 'has_sequence_privilege(''cp6_dev_runtime'',''public."NewSequence"'',''UPDATE'')'
         & "$PSScriptRoot/Invoke-Cp6LabEnvironment.ps1" @deploy | Out-Null
-        $files = @(Get-ChildItem -LiteralPath $manifest -File | Sort-Object Name)
-        Assert-Test ($files.Count -eq 3 -and $global:DevMigrationCount -eq 3 -and
+        Assert-VerifiedBackup
+        Set-Attempt 4
+        & "$PSScriptRoot/Invoke-Cp6LabEnvironment.ps1" @deploy | Out-Null
+        $files = @(Get-ChildItem -LiteralPath $manifest -File -Filter '*.jsonl' | Sort-Object Name)
+        Assert-Test ($files.Count -eq 3 -and $global:DevMigrationCount -eq 4 -and
             (Get-FileHash -LiteralPath $files[0].FullName).Hash -ceq $hash -and
             (Get-FileHash -LiteralPath $files[1].FullName).Hash -cne $hash -and
             (Get-FileHash -LiteralPath $files[2].FullName).Hash -ceq (Get-FileHash -LiteralPath $files[1].FullName).Hash
         ) '迁移新增表和序列后再次重发成功，原件未覆盖'
+        $tip = Get-Content -LiteralPath "$($deploy.EvidenceDirectory)/role-success.json" -Raw | ConvertFrom-Json
+        Assert-Test ($tip.SuccessNumber -eq 3 -and $tip.SuccessDigest -ceq (Get-FileHash $files[-1].FullName).Hash) '部署证据保存末份序号和摘要'
+        Set-Attempt 5
+        Test-BrokenHistory '丢失成功末份'
         $history = Get-Cp6DevRoleHistory -BackupRoot $deploy.DevBackupRoot
         $new = Get-Cp6DevRoleManifest -ContainerId $container
         $obsolete = $history.PSObject.Copy()
@@ -349,7 +467,7 @@ try {
         $blocked = $false
         try { Save-Cp6DevRoleManifest $container $deploy.DevBackupRoot $obsolete $new }
         catch { $blocked = $_.Exception.Message -match '漂移' }
-        Assert-Test ($blocked -and @(Get-ChildItem -LiteralPath $manifest -File).Count -eq 3) '旧轮次不能追加清单'
+        Assert-Test ($blocked -and @(Get-ChildItem -LiteralPath $manifest -File -Filter '*.jsonl').Count -eq 3) '旧轮次不能追加清单'
         $broken = Join-Path $manifest ('0000000004-' + ('A' * 64) + '.jsonl')
         '中断残件' | Out-File -LiteralPath $broken -NoClobber
         $blocked = $false

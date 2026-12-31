@@ -21,6 +21,7 @@ param(
     [string]$EvidenceDirectory = "",
     [string]$DevBackupRoot = "C:\CP6Backups\cp6-dev-pg",
     [switch]$FirstDevDatabase,
+    [switch]$ResumeFirstDevDatabase,
     [int]$SqlPort = 0,
     [string]$SqlHost = "host.docker.internal",
     [string]$DbVaultPath = (Join-Path `
@@ -43,7 +44,12 @@ $composePath = Join-Path $repoRoot "deploy\lab\compose\compose.yaml"
 $composeFiles = @("-f", $composePath)
 $isDev = $Environment -eq "dev"
 $dockerEndpoint = @()
-if ($FirstDevDatabase -and (!$isDev -or $Action -ne 'Deploy')) { throw '首次建库仅适用于 DEV 部署。' }
+if ($FirstDevDatabase -and $ResumeFirstDevDatabase) { throw '首次与续做首次互斥。' }
+if ($FirstDevDatabase -or $ResumeFirstDevDatabase) {
+    if (!$isDev -or $Action -ne 'Deploy' -or $env:CP6_TRIGGER_MODE -ne 'manual') {
+        throw '首次和续做首次仅适用于手动 DEV 部署。'
+    }
+}
 if ($isDev) {
     if ($DatabaseProvider -cne 'PostgreSql' -or
         ($null -ne $env:Database__Provider -and $env:Database__Provider -cne 'PostgreSql') -or
@@ -715,7 +721,7 @@ try {
         $before = Get-Cp6DevTarget -First:$FirstDevDatabase -AllowStopped
         Assert-Cp6DevResources -BackupRoot $DevBackupRoot
         Assert-Cp6DevEvidence -Directory $EvidenceDirectory -NewAttempt
-        $roleHistory = Get-Cp6DevRoleHistory -BackupRoot $DevBackupRoot -First:$FirstDevDatabase
+        $roleHistory = Get-Cp6DevRoleHistory -BackupRoot $DevBackupRoot -First:$FirstDevDatabase -ResumeFirst:$ResumeFirstDevDatabase
     }
     Protect-SecretDirectory -Path $temporaryRoot
     $resolvedPort = if ($isDev) { 5432 } else { Get-SqlPort }
@@ -739,6 +745,9 @@ try {
                     if ($LASTEXITCODE -or $version -notmatch '\b18\.7\b') { throw "DEV 容器内 $tool 版本不符。" }
                 }
                 Initialize-Cp6DevRoles -ContainerId $containerId -BackupRoot $DevBackupRoot -First:$FirstDevDatabase
+                if ($FirstDevDatabase) {
+                    $roleHistory = Initialize-Cp6DevFirstRecord -ContainerId $containerId -History $roleHistory
+                }
                 Assert-Cp6DevRoleManifest -ContainerId $containerId -History $roleHistory
                 $readiness = & (Join-Path $PSScriptRoot 'Wait-Cp6DevBackupReadiness.ps1') `
                     -ContainerId $containerId -MinimumFreeMemoryMiB 2048 -RequiredConsecutiveSuccesses 3 `
@@ -763,12 +772,15 @@ try {
                 Assert-Cp6DevContainer -ContainerId $containerId
                 Assert-Cp6DevRoles -ContainerId $containerId
                 Assert-Cp6DevRoleManifest -ContainerId $containerId -History $roleHistory
+                $roleHistory = Start-Cp6DevMigration -ContainerId $containerId -History $roleHistory
             }
             Invoke-Compose -Arguments @("--profile", "migration", "run", "--rm", "db-init")
             if ($isDev) {
                 Grant-Cp6DevRuntime -ContainerId $containerId
                 Assert-Cp6DevRoles -ContainerId $containerId
                 $manifest = Get-Cp6DevRoleManifest -ContainerId $containerId
+                $roleHistory = Save-Cp6DevPendingManifest -ContainerId $containerId -History $roleHistory `
+                    -Manifest $manifest -EvidenceDirectory $EvidenceDirectory
             }
             Invoke-Compose -Arguments @("up", "-d", "--wait", "--wait-timeout", "240", "api")
             Assert-ComposeServiceImage -Service "api" -ExpectedImage $ApiImage
@@ -794,7 +806,8 @@ try {
             if ($isDev) {
                 Assert-Cp6DevEngine
                 Assert-Cp6DevRoles -ContainerId $containerId
-                Save-Cp6DevRoleManifest -ContainerId $containerId -BackupRoot $DevBackupRoot -History $roleHistory -Manifest $manifest
+                Save-Cp6DevRoleManifest -ContainerId $containerId -BackupRoot $DevBackupRoot -History $roleHistory `
+                    -Manifest $manifest -EvidenceDirectory $EvidenceDirectory
             }
             [pscustomobject]@{
                 Environment = $Environment
