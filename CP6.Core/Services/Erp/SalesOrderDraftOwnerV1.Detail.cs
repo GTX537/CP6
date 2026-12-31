@@ -18,7 +18,7 @@ public sealed partial class SalesOrderDraftOwnerV1
                 : await FindSnapshot(id, version, token);
             if (snapshot is null) throw Missing();
             if (version != root.EditingVersion && version != root.EffectiveVersion)
-                await ReviewSources(access.Actor, root.Create, snapshot.Content, null, token);
+                await ReviewSources(access.Actor, root.Create, snapshot.Content, null, token, root.Quote);
             var line = snapshot.Content.Lines.SingleOrDefault(row => row.OrderLineId == query.OrderLineId);
             if (query.OrderLineId is not null && line is null) throw Missing();
             if (query.ScheduleId is { } key && (line is null || !snapshot.Content.Schedules.Any(
