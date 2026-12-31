@@ -41,6 +41,8 @@ stages:
 
     - task: PowerShell@2
       displayName: '验证部署身份、Docker 和 DEV PostgreSQL 工具'
+      env:
+        CP6_DEV_DOCKER_ENGINE_ID: '$(CP6_DEV_DOCKER_ENGINE_ID)'
       inputs:
         targetType: 'inline'
         pwsh: true
@@ -82,21 +84,23 @@ stages:
               throw "npm is unavailable to the deployment agent."
           }
 
-          # The service account does not use the interactive user's Docker context.
-          # Address Docker Desktop's Linux engine explicitly instead.
-          $env:DOCKER_HOST = 'npipe:////./pipe/dockerDesktopLinuxEngine'
-
-          $dockerServerVersion = (& docker version --format '{{.Server.Version}}').Trim()
+          # 本任务不签出仓库，独立核对操作单记录的管道和引擎编号。
+          $endpoint = 'npipe:////./pipe/dockerDesktopLinuxEngine'
+          function Assert-DeployEngine {
+              if ($env:DOCKER_HOST -and $env:DOCKER_HOST -cne $endpoint) { throw 'Docker 端点不符。' }
+              $engine = @(& docker --host $endpoint info --format '{{.OSType}}|{{.ID}}')
+              if ($LASTEXITCODE -or $engine.Count -ne 1 -or
+                  $env:CP6_DEV_DOCKER_ENGINE_ID -cnotmatch '^[a-zA-Z0-9][a-zA-Z0-9:-]+$' -or
+                  $engine[0] -cne "linux|$env:CP6_DEV_DOCKER_ENGINE_ID") { throw 'Docker 引擎与首份清单不符。' }
+          }
+          Assert-DeployEngine
+          Write-Host "部署引擎 $env:CP6_DEV_DOCKER_ENGINE_ID"
+          $dockerServerVersion = (& docker --host $endpoint version --format '{{.Server.Version}}').Trim()
           if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($dockerServerVersion)) {
               throw "The deployment agent cannot reach the Docker Desktop Linux engine."
           }
 
-          $dockerOsType = (& docker info --format '{{.OSType}}').Trim()
-          if ($LASTEXITCODE -ne 0 -or $dockerOsType -ne 'linux') {
-              throw "Expected the Docker Desktop Linux engine, but received '$dockerOsType'."
-          }
-
-          $composeVersion = (& docker compose version --short).Trim()
+          $composeVersion = (& docker --host $endpoint compose version --short).Trim()
           if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($composeVersion)) {
               throw "Docker Compose is unavailable to the deployment agent."
           }
@@ -104,17 +108,17 @@ stages:
           Get-Command pwsh.exe -ErrorAction Stop | Out-Null
           & pwsh.exe -NoProfile -Command 'if ($PSVersionTable.PSVersion -lt [version]"7.4") { exit 1 }'
           if ($LASTEXITCODE -ne 0) { throw 'DEV 部署要求 PowerShell 7.4 或更高版本。' }
-          $image = & docker image inspect --format '{{.Id}}' postgres:18.7
+          $image = & docker --host $endpoint image inspect --format '{{.Id}}' postgres:18.7
           if ($LASTEXITCODE -ne 0 -or $image -cnotmatch '^sha256:[a-f0-9]{64}$') {
               throw '缺少本机 postgres:18.7 镜像，请先按切换步骤准备。'
           }
           if (-not (Test-Path -LiteralPath 'C:\CP6Backups\cp6-dev-pg' -PathType Container)) {
               throw '请先准备独立的 DEV PostgreSQL 备份目录。'
           }
-          $instances = @(& docker ps -a --no-trunc --filter 'label=com.docker.compose.project=cp6-dev' `
+          $instances = @(& docker --host $endpoint ps -a --no-trunc --filter 'label=com.docker.compose.project=cp6-dev' `
               --filter 'label=com.docker.compose.service=postgres' --format '{{.ID}}')
           if ($LASTEXITCODE -ne 0) { throw '无法识别 DEV PostgreSQL 服务。' }
-          $volumes = @(& docker volume ls --filter 'name=cp6-dev_pg-data' --format '{{.Name}}' | Where-Object { $_ -ceq 'cp6-dev_pg-data' })
+          $volumes = @(& docker --host $endpoint volume ls --filter 'name=cp6-dev_pg-data' --format '{{.Name}}' | Where-Object { $_ -ceq 'cp6-dev_pg-data' })
           if ($LASTEXITCODE -ne 0) { throw '无法读取 DEV 数据卷清单。' }
           if ([bool]::Parse('${{ parameters.firstDevDatabase }}')) {
               if ($instances.Count -or $volumes.Count) { throw '首次要求容器和卷均不存在。' }
@@ -122,28 +126,30 @@ stages:
           } else {
               if ($instances.Count -ne 1 -or $instances[0] -cnotmatch '^[a-f0-9]{64}$' -or
                   $volumes.Count -ne 1 -or $volumes[0] -cne 'cp6-dev_pg-data') { throw '重发要求唯一现存容器和卷。' }
-              $meta = & docker volume inspect --format '{{.Name}}|{{.Driver}}|{{if .Options}}{{len .Options}}{{else}}0{{end}}|{{index .Labels "com.docker.compose.project"}}|{{index .Labels "com.docker.compose.volume"}}' cp6-dev_pg-data
+              $meta = & docker --host $endpoint volume inspect --format '{{.Name}}|{{.Driver}}|{{if .Options}}{{len .Options}}{{else}}0{{end}}|{{index .Labels "com.docker.compose.project"}}|{{index .Labels "com.docker.compose.volume"}}' cp6-dev_pg-data
               if ($LASTEXITCODE -or $meta -cne 'cp6-dev_pg-data|local|0|cp6-dev|pg-data') { throw 'DEV 卷归属或驱动不符。' }
-              $users = @(& docker ps -a --no-trunc --filter 'volume=cp6-dev_pg-data' --format '{{.ID}}')
+              $users = @(& docker --host $endpoint ps -a --no-trunc --filter 'volume=cp6-dev_pg-data' --format '{{.ID}}')
               if ($LASTEXITCODE -or $users.Count -ne 1 -or $users[0] -cne $instances[0]) { throw 'DEV 卷使用者不符。' }
-              $running = & docker inspect --format '{{.State.Status}}|{{.Config.Image}}|{{.Image}}|{{range .Mounts}}{{.Type}}:{{.Name}}@{{.Destination}}:{{.RW}}{{end}}' $instances[0]
+              $running = & docker --host $endpoint inspect --format '{{.State.Status}}|{{.Config.Image}}|{{.Image}}|{{range .Mounts}}{{.Type}}:{{.Name}}@{{.Destination}}:{{.RW}}{{end}}' $instances[0]
               if ($LASTEXITCODE -or $running -cnotmatch '^(running|exited|created)\|postgres:18\.7\|(sha256:[a-f0-9]{64})\|volume:cp6-dev_pg-data@/var/lib/postgresql:true$' -or
                   $Matches[2] -cne $image) { throw 'DEV PostgreSQL 状态、镜像或挂载不符。' }
               if ($Matches[1] -ne 'running') {
                   Write-Host '已核实停止容器，工具版本和就绪检查留待锁内启动后执行。'
               } else {
-                  $health = & docker inspect --format '{{.State.Health.Status}}' $instances[0]
+                  $health = & docker --host $endpoint inspect --format '{{.State.Health.Status}}' $instances[0]
                   if ($LASTEXITCODE -or $health -cne 'healthy') { throw 'DEV PostgreSQL 健康状态不符。' }
                   foreach ($tool in 'psql','pg_dump','pg_restore') {
-                      $version = & docker exec --user postgres $instances[0] $tool --version
+                      Assert-DeployEngine
+                      $version = & docker --host $endpoint exec --user postgres $instances[0] $tool --version
                       if ($LASTEXITCODE -ne 0 -or $version -notmatch '\b18\.7\b') { throw "容器内 $tool 版本不符。" }
                   }
               }
           }
           Write-Host "Deploy agent identity: $actualIdentity"
-          Write-Host "Docker server: $dockerServerVersion ($dockerOsType)"
+          Write-Host "Docker 服务版本 $dockerServerVersion (linux)"
           Write-Host "Docker Compose: $composeVersion"
           Write-Host ".NET SDK: $dotnetVersion"
           Write-Host "Node.js: $nodeVersion"
           Write-Host "npm: $npmVersion"
+          Assert-DeployEngine
           Write-Host "CP6 deploy agent readiness passed."

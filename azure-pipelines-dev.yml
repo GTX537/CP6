@@ -176,10 +176,11 @@ stages:
         CP6_CI_RUN_ID: '$(resources.pipeline.cp6ci.runID)'
         CP6_CI_SOURCE_COMMIT: '$(resources.pipeline.cp6ci.sourceCommit)'
         CP6_PIPELINE_WORKSPACE: '$(Pipeline.Workspace)'
+        CP6_DEV_DOCKER_ENGINE_ID: '$(CP6_DEV_DOCKER_ENGINE_ID)'
         DOCKER_HOST: 'npipe:////./pipe/dockerDesktopLinuxEngine'
       inputs:
         targetType: 'inline'
-        pwsh: false
+        pwsh: true
         script: |
           $ErrorActionPreference = 'Stop'
           $candidateRoot = Join-Path $env:CP6_PIPELINE_WORKSPACE 'cp6-selected-source'
@@ -304,6 +305,7 @@ stages:
               CP6_FIRST_DEV_DATABASE: '${{ parameters.firstDevDatabase }}'
               CP6_TRIGGER_MODE: '$(CP6_RELEASE_TRIGGER_MODE)'
               CP6_DEV_DOCKER_DATA_PATH: '$(CP6_DEV_DOCKER_DATA_PATH)'
+              CP6_DEV_DOCKER_ENGINE_ID: '$(CP6_DEV_DOCKER_ENGINE_ID)'
               CP6_DEV_DUMP_MIB: '$(CP6_DEV_DUMP_MIB)'
               CP6_DEV_RESTORE_MIB: '$(CP6_DEV_RESTORE_MIB)'
               CP6_DB_MIGRATOR_PASSWORD: '$(CP6_DEV_DB_MIGRATOR_PASSWORD)'
@@ -357,6 +359,7 @@ stages:
               CP6_TRIGGER_MODE: '$(CP6_RELEASE_TRIGGER_MODE)'
               CP6_AUTO_ENABLED: '$(CP6_RELEASE_AUTO_ENABLED)'
               CP6_PUBLIC_VERIFICATION_ENABLED: '$(CP6_DEV_PUBLIC_VERIFICATION_ENABLED)'
+              CP6_DEV_DOCKER_ENGINE_ID: '$(CP6_DEV_DOCKER_ENGINE_ID)'
               CP6_EVIDENCE_DIRECTORY: '$(Pipeline.Workspace)\cp6-dev-evidence\run-$(Build.BuildId)\attempt-$(System.StageAttempt)'
               DOCKER_HOST: 'npipe:////./pipe/dockerDesktopLinuxEngine'
             inputs:
@@ -366,6 +369,8 @@ stages:
                 $ErrorActionPreference = 'Stop'
                 Import-Module .\scripts\Cp6.DevPostgres.psm1
                 Assert-Cp6DevEvidence -Directory $env:CP6_EVIDENCE_DIRECTORY
+                Assert-Cp6DevEngine
+                $endpoint = 'npipe:////./pipe/dockerDesktopLinuxEngine'
                 $releaseVersion = "0.0.0-dev.$($env:CP6_CI_SOURCE_COMMIT)"
                 $apiImageTag = "cp6-api:dev-$($env:CP6_CI_SOURCE_COMMIT)"
                 $webImageTag = "cp6-web:dev-$($env:CP6_CI_SOURCE_COMMIT)"
@@ -403,16 +408,16 @@ stages:
                     }
                 }
 
-                $inspectedApiId = (& docker image inspect --format '{{.Id}}' $apiImageId).Trim()
+                $inspectedApiId = (& docker --host $endpoint image inspect --format '{{.Id}}' $apiImageId).Trim()
                 if ($LASTEXITCODE -ne 0 -or $inspectedApiId -ne $apiImageId) {
                     throw "Cannot inspect immutable API image '$apiImageId'."
                 }
-                $inspectedWebId = (& docker image inspect --format '{{.Id}}' $webImageId).Trim()
+                $inspectedWebId = (& docker --host $endpoint image inspect --format '{{.Id}}' $webImageId).Trim()
                 if ($LASTEXITCODE -ne 0 -or $inspectedWebId -ne $webImageId) {
                     throw "Cannot inspect immutable Web image '$webImageId'."
                 }
 
-                $apiContainerIds = @(& docker ps `
+                $apiContainerIds = @(& docker --host $endpoint ps `
                     --filter 'label=com.docker.compose.project=cp6-dev' `
                     --filter 'label=com.docker.compose.service=api' `
                     --format '{{.ID}}')
@@ -420,12 +425,12 @@ stages:
                     throw 'Expected exactly one running cp6-dev API container.'
                 }
                 $apiContainerId = $apiContainerIds[0].Trim()
-                $runningApiImageId = (& docker inspect --format '{{.Image}}' $apiContainerId).Trim()
+                $runningApiImageId = (& docker --host $endpoint inspect --format '{{.Image}}' $apiContainerId).Trim()
                 if ($LASTEXITCODE -ne 0 -or $runningApiImageId -ne $apiImageId) {
                     throw 'The running cp6-dev API container does not use the built immutable image ID.'
                 }
 
-                $webContainerIds = @(& docker ps `
+                $webContainerIds = @(& docker --host $endpoint ps `
                     --filter 'label=com.docker.compose.project=cp6-dev' `
                     --filter 'label=com.docker.compose.service=web' `
                     --format '{{.ID}}')
@@ -433,7 +438,7 @@ stages:
                     throw 'Expected exactly one running cp6-dev Web container.'
                 }
                 $webContainerId = $webContainerIds[0].Trim()
-                $runningWebImageId = (& docker inspect --format '{{.Image}}' $webContainerId).Trim()
+                $runningWebImageId = (& docker --host $endpoint inspect --format '{{.Image}}' $webContainerId).Trim()
                 if ($LASTEXITCODE -ne 0 -or $runningWebImageId -ne $webImageId) {
                     throw 'The running cp6-dev Web container does not use the built immutable image ID.'
                 }
@@ -447,6 +452,7 @@ stages:
                 $deployment = [ordered]@{
                     schemaVersion = 3
                     environment = 'cp6-dev'
+                    dockerEngineId = $env:CP6_DEV_DOCKER_ENGINE_ID
                     deployedAtUtc = [DateTime]::UtcNow.ToString('o')
                     releaseVersion = $releaseVersion
                     sourceBranch = $env:CP6_CI_SOURCE_BRANCH
@@ -491,6 +497,7 @@ stages:
                         public = $publicVerification
                     }
                 }
+                Assert-Cp6DevEngine
                 Write-Cp6DevEvidence -Name 'deployment.json' -Path (Join-Path $env:CP6_EVIDENCE_DIRECTORY 'deployment.json') -Value $deployment
 
                 Write-Host "Verified CP6 DEV $releaseVersion in $($env:CP6_TRIGGER_MODE) mode."

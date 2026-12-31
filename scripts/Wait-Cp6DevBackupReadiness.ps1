@@ -75,6 +75,9 @@ for ($poll = 0; $poll -le $limit; $poll++) {
         try {
             $answer = & $SqlProbe
             $ok = $answer -is [bool] -and $answer
+        } catch [IO.InvalidDataException] {
+            # 登录子进程前后发现端点或引擎不符时，不能按瞬时登录失败继续轮询。
+            throw
         } catch { $ok = $false }
     }
     if ($ok) { $consecutive++ } else { $consecutive = 0 }

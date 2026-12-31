@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [ValidateSet('All','Forward','Backup','Failure','Preflight','Drift')][string]$Scenario = 'All',
+    [ValidateSet('All','Forward','Backup','Failure','Preflight','Drift','Redeploy')][string]$Scenario = 'All',
     [ValidateScript({ $_ -in 55471..55479 -or $_ -in 55850..55899 })][int]$Port = 55471,
     [string]$PgBin = 'C:\Program Files\PostgreSQL\18\bin'
 )
@@ -31,8 +31,15 @@ $env:CP6_DEV_RESTORE_MIB = '256'
 $global:DevFault = ''
 $global:DevConnections = 0
 $global:DevComposeCalls = [Collections.Generic.List[string]]::new()
+$env:DOCKER_HOST = 'npipe:////./pipe/dockerDesktopLinuxEngine'
+$env:CP6_DEV_DOCKER_ENGINE_ID = '01234567-89ab-cdef-0123-456789abcdef'
+$global:DevChecks = 0
+$global:DevDeployment = $false
+$global:DevMigrationCount = 0
 function global:docker {
     $global:LASTEXITCODE = 0
+    if ($args[0] -cne '--host' -or $args[1] -cne 'npipe:////./pipe/dockerDesktopLinuxEngine') { throw '错误端点。' }
+    $args = $args[2..($args.Count - 1)]
     $id = 'a' * 64
     if ($args[0] -eq 'ps') {
         if ($args -notcontains '-a' -or $args -notcontains '--no-trunc') { throw '遗漏停止容器或完整编号。' }
@@ -57,15 +64,35 @@ function global:docker {
         }
         throw '不应建卷。'
     }
-    if ($args[0] -eq 'info') { $global:LASTEXITCODE = 0; return }
+    if ($args[0] -eq 'info') {
+        $global:DevChecks++
+        if ($global:DevFault -eq '引擎变化' -and $global:DevChecks -gt 1) { return 'linux|another-engine' }
+        if ($global:DevFault -eq '身份缺失') { return 'linux|' }
+        return 'linux|01234567-89ab-cdef-0123-456789abcdef'
+    }
     if ($args[0] -eq 'exec' -and $args[-1] -eq '--version' -and $args[-3] -ceq $id) { return 'PostgreSQL 18.7' }
     if ($args[0] -eq 'compose') {
         $global:DevComposeCalls.Add($args -join ' ')
         $global:LASTEXITCODE = 0
-        if ($args -contains 'ps') { return 'a' * 64 }
-        if ($args[-1] -eq 'postgres') { return }
+        if ($args -contains 'ps') { return $(if ($args[-1] -eq 'api') { '1' * 64 } else { '2' * 64 }) }
+        if ($args[-1] -eq 'postgres') {
+            if ($global:DevFault -eq '已建卷') { $global:DevFault = '' }
+            return
+        }
+        if ($global:DevDeployment) {
+            if ($args[-1] -eq 'db-init') {
+                $global:DevMigrationCount++
+                Invoke-TestInit
+                if ($global:DevMigrationCount -eq 2) {
+                    Read-TestDb 'CREATE TABLE public."New,Table" ("MixedCase" int GENERATED ALWAYS AS IDENTITY (SEQUENCE NAME public."NewSequence"))' cp6_dev_migrator | Out-Null
+                }
+            }
+            return
+        }
         throw '备份失败后仍调用了后续编排。'
     }
+    if ($global:DevDeployment -and $args[0] -eq 'image' -and $args[-1] -cmatch '^sha256:[12]{64}$') { return $args[-1] }
+    if ($global:DevDeployment -and $args[0] -eq 'inspect' -and $args[-1] -cmatch '^[12]{64}$') { return "sha256:$($args[-1])" }
     if ($args[0] -eq 'inspect' -and $args[-1] -ceq ('a' * 64)) {
         $global:LASTEXITCODE = 0
         $project = if ($global:DevFault -eq '其他项目') { 'other' } else { 'cp6-dev' }
@@ -128,6 +155,17 @@ if ($Scenario -eq 'Preflight') {
                   else { $failures.Add($Name); '失败' }
         Write-Host "$status $Name 编排或建卷 $($global:DevComposeCalls.Count) 次，连接或传值 $global:DevConnections 次"
     }
+    $env:DOCKER_HOST = 'npipe:////./pipe/other'
+    Test-Denial '端点不一致' 'Docker.*端点' { & "$PSScriptRoot/Invoke-Cp6LabEnvironment.ps1" @deploy }
+    $env:DOCKER_HOST = 'npipe:////./pipe/dockerDesktopLinuxEngine'
+    $env:CP6_DEV_DOCKER_ENGINE_ID = 'other-engine'
+    Test-Denial '与清单身份不一致' 'Docker.*引擎' { & "$PSScriptRoot/Invoke-Cp6LabEnvironment.ps1" @deploy }
+    $env:CP6_DEV_DOCKER_ENGINE_ID = '01234567-89ab-cdef-0123-456789abcdef'
+    foreach ($case in '身份缺失','引擎变化') {
+        $global:DevFault = $case
+        $global:DevChecks = 0
+        Test-Denial $case 'Docker.*引擎' { & "$PSScriptRoot/Invoke-Cp6LabEnvironment.ps1" @deploy }
+    }
     foreach ($case in '停止错卷','缺卷','空库','错归属','共用卷','错镜像','其他项目','低内存','备份盘不足','数据盘不足') {
         $global:DevFault = $case
         $env:CP6_DEV_DUMP_MIB = if ($case -eq '备份盘不足') { '99999999' } else { '32' }
@@ -138,6 +176,8 @@ if ($Scenario -eq 'Preflight') {
     $env:CP6_DEV_RESTORE_MIB = '256'
     $global:DevFault = '已有卷'
     Test-Denial '首次已有卷' '首次.*卷' { & "$PSScriptRoot/Invoke-Cp6LabEnvironment.ps1" @deploy -FirstDevDatabase }
+    $global:DevFault = ''
+    Test-Denial '已有库缺权限清单' '缺少.*权限清单' { & "$PSScriptRoot/Invoke-Cp6LabEnvironment.ps1" @deploy }
     $global:DevFault = '其他项目'
     Test-Denial '独立角色初始化' '容器' { Initialize-Cp6DevRoles -ContainerId $container }
     Test-Denial '独立备份' '容器' { & "$PSScriptRoot/Backup-Cp6DevDatabase.ps1" -ContainerId $container -BackupRoot $deploy.DevBackupRoot }
@@ -256,7 +296,86 @@ try {
     $version = Read-TestDb 'SHOW server_version' postgres postgres
     Write-Host "隔离 PostgreSQL $version，端口 $Port"
     Read-TestDb 'CREATE DATABASE cp6_dev_pg' postgres postgres | Out-Null
-    Initialize-Cp6DevRoles -ContainerId $container -First -BackupRoot $deploy.DevBackupRoot
+    if ($Scenario -eq 'Redeploy') {
+        # 只替换引擎和 HTTP。首次、重发均经过真实停机前检查、备份恢复、初始化、授权和成功登记。
+        function Invoke-RestMethod([string]$Uri) {
+            if ($Uri -notmatch '^http://127\.0\.0\.1:(19991|18080)/') { throw '禁止访问其他服务。' }
+            [pscustomobject]@{ status='Healthy'; version='0.0.0-lab'; gitSha=$env:CP6_GIT_SHA }
+        }
+        $global:DevDeployment = $true
+        $global:DevFault = '首次'
+        & "$PSScriptRoot/Invoke-Cp6LabEnvironment.ps1" @deploy -FirstDevDatabase | Out-Null
+        Assert-Test ($global:DevMigrationCount -eq 1) '首次隔离部署完成'
+        $manifest = Join-Path $deploy.DevBackupRoot 'role-manifests'
+        $env:SYSTEM_STAGEATTEMPT = '2'
+        $deploy.EvidenceDirectory = Join-Path $root 'cp6-dev-evidence/run-123/attempt-2'
+        function Test-RoleChange([string]$Change, [string]$Undo, [string]$Check) {
+            $migrationCount = $global:DevMigrationCount
+            Read-TestDb $Change | Out-Null
+            $global:DevComposeCalls.Clear()
+            $denied = $false
+            try { & "$PSScriptRoot/Invoke-Cp6LabEnvironment.ps1" @deploy | Out-Null }
+            catch { $denied = $_.Exception.Message -match '漂移' }
+            Assert-Test ($denied -and !(Test-Path $deploy.EvidenceDirectory) -and
+                !($global:DevComposeCalls -match 'stop|db-init') -and $global:DevMigrationCount -eq $migrationCount -and
+                (Read-TestDb "SELECT $Check") -ceq 't') "在停机前拒绝且保留 $Change"
+            Read-TestDb $Undo | Out-Null
+        }
+        Test-RoleChange 'GRANT DELETE ON cp6_platform_admin_guard_v1.root TO cp6_dev_runtime' 'REVOKE DELETE ON cp6_platform_admin_guard_v1.root FROM cp6_dev_runtime' "has_table_privilege('cp6_dev_runtime','cp6_platform_admin_guard_v1.root','DELETE')"
+        Test-RoleChange 'GRANT INSERT ON cp6_space_gate_v1.job_inputs TO cp6_dev_runtime' 'REVOKE INSERT ON cp6_space_gate_v1.job_inputs FROM cp6_dev_runtime' "has_table_privilege('cp6_dev_runtime','cp6_space_gate_v1.job_inputs','INSERT')"
+        Test-RoleChange 'REVOKE UPDATE(revision) ON cp6_platform_admin_guard_v1.root FROM cp6_dev_runtime' 'GRANT UPDATE(revision) ON cp6_platform_admin_guard_v1.root TO cp6_dev_runtime' "NOT has_column_privilege('cp6_dev_runtime','cp6_platform_admin_guard_v1.root','revision','UPDATE')"
+        Test-RoleChange 'GRANT UPDATE(revision) ON cp6_platform_admin_guard_v1.root TO cp6_dev_backup' 'REVOKE UPDATE(revision) ON cp6_platform_admin_guard_v1.root FROM cp6_dev_backup' "has_column_privilege('cp6_dev_backup','cp6_platform_admin_guard_v1.root','revision','UPDATE')"
+        Test-RoleChange 'REVOKE SELECT ON cp6_platform_admin_guard_v1.root FROM cp6_dev_migrator' 'GRANT SELECT ON cp6_platform_admin_guard_v1.root TO cp6_dev_migrator' "NOT has_table_privilege('cp6_dev_migrator','cp6_platform_admin_guard_v1.root','SELECT')"
+        Test-RoleChange 'REVOKE EXECUTE ON FUNCTION cp6_platform_admin_guard_v1.acquire() FROM cp6_dev_runtime' 'GRANT EXECUTE ON FUNCTION cp6_platform_admin_guard_v1.acquire() TO cp6_dev_runtime' "NOT has_function_privilege('cp6_dev_runtime','cp6_platform_admin_guard_v1.acquire()','EXECUTE')"
+        Test-RoleChange 'GRANT SELECT ON cp6_platform_admin_guard_v1.root TO cp6_dev_runtime WITH GRANT OPTION' 'REVOKE GRANT OPTION FOR SELECT ON cp6_platform_admin_guard_v1.root FROM cp6_dev_runtime' "has_table_privilege('cp6_dev_runtime','cp6_platform_admin_guard_v1.root','SELECT WITH GRANT OPTION')"
+        $first = @(Get-ChildItem -LiteralPath $manifest -File)
+        Assert-Test ($first.Count -eq 1) '拒绝未新增清单'
+        $hash = (Get-FileHash -LiteralPath $first[0].FullName).Hash
+        & "$PSScriptRoot/Invoke-Cp6LabEnvironment.ps1" @deploy | Out-Null
+        $env:SYSTEM_STAGEATTEMPT = '3'
+        $deploy.EvidenceDirectory = Join-Path $root 'cp6-dev-evidence/run-123/attempt-3'
+        Test-RoleChange 'GRANT UPDATE ON SEQUENCE public."NewSequence" TO cp6_dev_runtime' 'REVOKE UPDATE ON SEQUENCE public."NewSequence" FROM cp6_dev_runtime' 'has_sequence_privilege(''cp6_dev_runtime'',''public."NewSequence"'',''UPDATE'')'
+        & "$PSScriptRoot/Invoke-Cp6LabEnvironment.ps1" @deploy | Out-Null
+        $files = @(Get-ChildItem -LiteralPath $manifest -File | Sort-Object Name)
+        Assert-Test ($files.Count -eq 3 -and $global:DevMigrationCount -eq 3 -and
+            (Get-FileHash -LiteralPath $files[0].FullName).Hash -ceq $hash -and
+            (Get-FileHash -LiteralPath $files[1].FullName).Hash -cne $hash -and
+            (Get-FileHash -LiteralPath $files[2].FullName).Hash -ceq (Get-FileHash -LiteralPath $files[1].FullName).Hash
+        ) '迁移新增表和序列后再次重发成功，原件未覆盖'
+        $history = Get-Cp6DevRoleHistory -BackupRoot $deploy.DevBackupRoot
+        $new = Get-Cp6DevRoleManifest -ContainerId $container
+        $obsolete = $history.PSObject.Copy()
+        $obsolete.Count--
+        $blocked = $false
+        try { Save-Cp6DevRoleManifest $container $deploy.DevBackupRoot $obsolete $new }
+        catch { $blocked = $_.Exception.Message -match '漂移' }
+        Assert-Test ($blocked -and @(Get-ChildItem -LiteralPath $manifest -File).Count -eq 3) '旧轮次不能追加清单'
+        $broken = Join-Path $manifest ('0000000004-' + ('A' * 64) + '.jsonl')
+        '中断残件' | Out-File -LiteralPath $broken -NoClobber
+        $blocked = $false
+        try { Get-Cp6DevRoleHistory -BackupRoot $deploy.DevBackupRoot | Out-Null }
+        catch { $blocked = $_.Exception.Message -match '损坏' }
+        Assert-Test $blocked '末份清单损坏不得回退到旧基线'
+        return
+    }
+    if ($Scenario -in 'All','Failure') {
+        # 无历史清单的空库必须走显式首次，在本轮初始化后让真实 pg_dump 拒绝 SET ROLE。
+        & $pg { $script:Fault = 'pg_dump' }
+        $global:DevFault = '首次'
+        $blocked = $false
+        try { & "$PSScriptRoot/Invoke-Cp6LabEnvironment.ps1" @deploy -FirstDevDatabase | Out-Null }
+        catch {
+            if (!$_.Exception.Message.Contains('pg_dump 失败')) { throw }
+            $blocked = $true
+        }
+        Assert-Test ($blocked -and $global:DevComposeCalls.Count -eq 2 -and
+            !($global:DevComposeCalls -match 'stop|db-init') -and !(Test-Path "$($deploy.EvidenceDirectory)/database-backup.json") -and
+            !(Test-Path "$($deploy.DevBackupRoot)/role-manifests") -and
+            (Read-TestDb "SELECT count(*) FROM pg_tables WHERE schemaname='public'") -eq '0') '真实备份失败阻断停机和迁移，不建立清单'
+        & $pg { $script:Fault = '' }
+    } else {
+        Initialize-Cp6DevRoles -ContainerId $container -First -BackupRoot $deploy.DevBackupRoot
+    }
     if ($Scenario -in 'All','Drift') {
         Read-TestDb 'CREATE TABLE public.drift_probe(id int)' cp6_dev_migrator | Out-Null
         $bad = 0
@@ -287,17 +406,6 @@ try {
         Assert-Test (!$bad) '复用前识别角色漂移'
     }
     if ($Scenario -in 'All','Failure') {
-        # 以实际 pg_dump 拒绝 SET ROLE，验证完整编排停在停机和迁移之前。
-        & $pg { $script:Fault = 'pg_dump' }
-        $blocked = $false
-        try { & "$PSScriptRoot/Invoke-Cp6LabEnvironment.ps1" @deploy | Out-Null }
-        catch {
-            if (!$_.Exception.Message.Contains('pg_dump 失败')) { throw }
-            $blocked = $true
-        }
-        Assert-Test ($blocked -and $global:DevComposeCalls.Count -eq 1 -and
-            !($global:DevComposeCalls -match 'stop|db-init') -and !(Test-Path "$($deploy.EvidenceDirectory)/database-backup.json") -and
-            (Read-TestDb "SELECT count(*) FROM pg_tables WHERE schemaname='public'") -eq '0') '真实备份失败阻断停机和迁移'
         & $pg { $script:Fault = 'pg_restore' }
         $blocked = $false
         try { Test-Backup 'fault' } catch {

@@ -62,6 +62,14 @@ try {
     $options.MemoryProbe = { [pscustomobject]@{ FreeMemoryMiB = 4096 } }
     Assert-Failure { & $gate @options } 'FreeMemoryMiB'
     $options.MemoryProbe = { [pscustomobject]$sample }.GetNewClosure()
+    $priorHost = $env:DOCKER_HOST
+    try {
+        $env:DOCKER_HOST = 'npipe:////./pipe/other'
+        $options.SqlProbe = { Assert-Cp6DevEngine }
+        $sleeps = $counter.Sleep
+        Assert-Failure { & $gate @options } 'Docker 端点'
+        if ($counter.Sleep -ne $sleeps) { throw '引擎不符禁止按登录失败重试。' }
+    } finally { $env:DOCKER_HOST = $priorHost }
     $options.SqlProbe = { throw 'synthetic-error-detail' }
     Assert-Failure { & $gate @options -EvidencePath $path } '证据'
     $env:SYSTEM_STAGEATTEMPT = '2'

@@ -6,16 +6,33 @@
 
 1. **用户本人确认窗口和权限。** 核对本次部署批准、Azure `cp6-dev` 的 Exclusive lock、专用非管理员代理、无旧任务排队和可用的同 SHA 成功 main 制品。核实 `cp6-dev-secrets` 中原迁移、运行、备份、RabbitMQ、JWT 五项锁定值可用。三个数据库值须不同，不要展开或抄到命令行。手动核准 Azure 流水线运行，自动开关和触发器保持原状。若存在未批准的排队任务，先不要启用代理。
 2. **先离线核查自启风险。** 查上次关机前的全量清单、显式停止回执和之后的变更记录，按容器编号核对旧 DEV、私人根项目、演示站和 Tunnel 的最后状态与重启策略。对照 `deploy/lab/compose/compose.yaml`、根 `docker-compose.yml` 和 `deploy/demo/compose.yaml` 的 `restart`。采用 `unless-stopped` 的容器在引擎退出前若仍在运行，可能自行恢复并访问旧库。仅凭编排文件、引擎关闭或历史计数无法证明容器已显式停止。缺记录、记录过期、策略为 `always` 或有自启可能时，保持引擎和代理关闭，说明风险，请用户决定如何处理。不得为取证启动任何服务。
-3. **获准后由用户本人启动 Docker Desktop。** 启动后的第一件事是在 PowerShell 7.4 以上执行下列只读清单。引擎本来就在运行时也先执行。逐项对照离线记录，发现意外启动、编号不明、缺记录或命令失败，暂停并交用户决定，不自动停止、重启或改策略。
+3. **获准后由用户本人启动 Docker Desktop。** 引擎本来就在运行时也先执行下列只读核查。使用同一 PowerShell 7.4 以上会话，固定到部署代理的本机 Linux 管道，不切换全局上下文。先保存时间、端点、引擎编号，再取首份清单。逐项对照离线记录（含引擎编号），发现意外启动、编号不符、缺记录或命令失败，暂停并交用户决定，不自动停止、重启或改策略。不得为取证启动服务或把另一引擎的清单作为基线。
 
 ```powershell
+$ErrorActionPreference = 'Stop'
+$endpoint = 'npipe:////./pipe/dockerDesktopLinuxEngine'
+function Get-DeployEngine {
+    if ($endpoint -cne 'npipe:////./pipe/dockerDesktopLinuxEngine') { throw '部署端点变化。' }
+    $result = @(docker --host $endpoint info --format '{{.OSType}}|{{.ID}}')
+    if ($LASTEXITCODE -or $result.Count -ne 1 -or $result[0] -cnotmatch '^linux\|([a-zA-Z0-9][a-zA-Z0-9:-]+)$') {
+        throw '无法核实本机 Linux 引擎。'
+    }
+    $Matches[1]
+}
+function Assert-DeployEngine {
+    if ((Get-DeployEngine) -cne $engineId) { throw '引擎编号不符，停止操作。' }
+}
+$engineId = Get-DeployEngine
+[pscustomobject]@{ utc=[DateTime]::UtcNow; endpoint=$endpoint; engineId=$engineId }
 function Get-ContainerInventory {
-    $ids = @(docker ps -a --no-trunc --format '{{.ID}}')
+    Assert-DeployEngine
+    $ids = @(docker --host $endpoint ps -a --no-trunc --format '{{.ID}}')
     if ($LASTEXITCODE) { throw '无法列出全部容器。' }
     foreach ($id in $ids) {
-        docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}|{{.Name}}|{{.Id}}|{{.HostConfig.RestartPolicy.Name}}|{{.State.Status}}|{{.State.StartedAt}}|{{.RestartCount}}' $id
+        docker --host $endpoint inspect --format '{{index .Config.Labels "com.docker.compose.project"}}|{{.Name}}|{{.Id}}|{{.HostConfig.RestartPolicy.Name}}|{{.State.Status}}|{{.State.StartedAt}}|{{.RestartCount}}' $id
         if ($LASTEXITCODE) { throw '无法核实容器状态。' }
     }
+    Assert-DeployEngine
 }
 $inventory = @(Get-ContainerInventory)
 $inventory
@@ -34,7 +51,7 @@ $before = @(Get-ProtectedState $inventory)
 $before
 ```
 
-5. **区分首次与重发。** 用 `docker info --format '{{.OSType}}'` 和 `docker compose version` 确认 Linux 与支持 raw env、`!reset` 的 Compose。用 `docker image inspect postgres:18.7 --format '{{.Id}}'` 核对预置镜像，缺少时另获准后拉取并重核。核对 `docker volume ls --filter name=cp6-dev_pg-data` 和上面的容器清单。只有获准首次切换且数据库服务容器和卷都不存在时，才在 Agent Readiness 和 DEV CD 两次手动运行中勾选 `firstDevDatabase`。重发保持默认关闭，容器和卷缺一即停。用 `docker volume inspect --format '{{.Driver}} {{index .Labels "com.docker.compose.project"}} {{index .Labels "com.docker.compose.volume"}}' cp6-dev_pg-data` 核对 `local cp6-dev pg-data`，用 `docker ps -a --no-trunc --filter volume=cp6-dev_pg-data` 核对唯一使用者。禁止清卷或改用首次模式绕过故障。
+5. **区分首次与重发。** 将首份清单的 `$engineId` 原值登记为 Agent Readiness 和 DEV CD 共用的非秘密变量 `CP6_DEV_DOCKER_ENGINE_ID`，与批准记录核对，不得遇到不符就更新。先执行 `Assert-DeployEngine`，用 `docker --host $endpoint compose version` 确认支持 raw env 和 `!reset`。用 `docker --host $endpoint image inspect postgres:18.7 --format '{{.Id}}'` 核对预置镜像，缺少时另获准后在同一端点准备并重核。核对 `docker --host $endpoint volume ls --filter name=cp6-dev_pg-data` 和容器清单。只有获准首次切换且数据库服务容器、卷和旧权限清单均不存在时，才在两次手动运行中勾选 `firstDevDatabase`。重发保持默认关闭，容器、卷、清单缺任何一项即停。仅重发时用 `docker --host $endpoint volume inspect --format '{{.Driver}} {{index .Labels "com.docker.compose.project"}} {{index .Labels "com.docker.compose.volume"}}' cp6-dev_pg-data` 核对 `local cp6-dev pg-data`，用 `docker --host $endpoint ps -a --no-trunc --filter volume=cp6-dev_pg-data` 核对唯一使用者。每条命令检查退出码，任一失败即停，最后再执行 `Assert-DeployEngine`。禁止清卷或改用首次模式绕过故障。
 6. **核对容量和访问控制。** 管理员在 Docker Desktop 的磁盘映像位置设置中确认实际数据目录和虚拟磁盘可用容量。核实两条路径及其祖先均无重定向。按下列命令查看宿主各盘余量。按源库规模给转储和临时恢复副本分别预留含增长、索引、日志和安全余量的空间，同盘时相加。虚拟磁盘内部也必须放得下恢复副本。无法确认或不足则停止。
 
 ```powershell
@@ -46,16 +63,19 @@ Get-CimInstance Win32_OperatingSystem | Select-Object @{Name='可用内存MiB'; 
 
    将该现存目录、转储和恢复各自的正整数 MiB 预算写入非秘密流水线变量 `CP6_DEV_DOCKER_DATA_PATH`、`CP6_DEV_DUMP_MIB`、`CP6_DEV_RESTORE_MIB`。按现场规模核定，不能套用开发演练阈值。确认目标和容量后，管理员仅在独立目录不存在时执行 `New-Item -ItemType Directory C:\CP6Backups\cp6-dev-pg`，限部署身份和授权管理员读写，用 `icacls C:\CP6Backups\cp6-dev-pg` 核对 ACL。转储未加密，由授权管理员按敏感数据留存，不能上传或自动删除。
 
-7. **执行获准的检查和发布。** 用户在 `services.msc` 启用登记代理并确认 Online。按第 5 步运行 Agent Readiness，核实身份、工具、镜像和目录。仅在单独获准的 DEV CD 中从 Run pipeline → Resources 选择同 SHA 成功 main 制品。锁内先核实目标、内存、两盘预算和证据路径，再启动数据库。检查连续三次独立登录、`backup-readiness.json` 和 `database-backup.json`，确认 `restoreVerified` 和 `temporaryDatabaseRemoved` 都为真。用 `Get-FileHash -Algorithm SHA256 -LiteralPath <转储路径>` 对照旁文件和证据。
-8. **验收并复核保护项。** 核对 `docker ps --filter label=com.docker.compose.project=cp6-dev`。用 `Invoke-RestMethod` 请求 `http://127.0.0.1:19991/health/live` 和 `/health/ready`，均应为 Healthy。核对 `/health/release` 与 `http://127.0.0.1:18080/release.json` 的版本、SHA 和证据中两个镜像的构建及运行编号。确认管理员可登录，保持公网验证关闭。无论成功或失败，在原 PowerShell 会话执行下列复查，保存两份清单。原本缺失仍须缺失，原本停止仍须停止，编号、启动时间、重启次数和服务集合必须零变化。差异或无法取证均不通过，交用户决定。
+7. **执行获准的检查和发布。** 用户在 `services.msc` 启用登记代理并确认 Online。按第 5 步运行 Agent Readiness，核实引擎编号、身份、工具、镜像和目录。仅在单独获准的 DEV CD 中从 Run pipeline → Resources 选择同 SHA 成功 main 制品。锁内先核实目标、内存、两盘预算和证据路径，再启动数据库。检查连续三次独立登录、`backup-readiness.json` 和 `database-backup.json`，确认 `restoreVerified` 和 `temporaryDatabaseRemoved` 都为真。将证据中核实的本轮路径赋给 `$dumpPath`，用 `Get-FileHash -Algorithm SHA256 -LiteralPath $dumpPath` 对照旁文件和证据。
+8. **验收并复核保护项。** 执行 `Assert-DeployEngine`，核对 `docker --host $endpoint ps --filter label=com.docker.compose.project=cp6-dev`，命令失败即停。用 `Invoke-RestMethod` 请求 `http://127.0.0.1:19991/health/live` 和 `/health/ready`，均应为 Healthy。核对 `/health/release` 与 `http://127.0.0.1:18080/release.json` 的版本、SHA 和证据中两个镜像的构建及运行编号。确认管理员可登录，保持公网验证关闭。无论成功或失败，在原 PowerShell 会话执行下列复查，保存两份清单和引擎身份。原本缺失仍须缺失，原本停止仍须停止，编号、启动时间、重启次数和服务集合必须零变化。差异或无法取证均不通过，交用户决定。
 
 ```powershell
 $after = @(Get-ProtectedState @(Get-ContainerInventory))
 $after
-Compare-Object -ReferenceObject $before -DifferenceObject $after -CaseSensitive
+$changes = Compare-Object -ReferenceObject $before -DifferenceObject $after -CaseSensitive
+Assert-DeployEngine
+[pscustomobject]@{ utc=[DateTime]::UtcNow; endpoint=$endpoint; engineId=$engineId }
+if ($changes) { $changes; throw '保护项变化，暂停并交用户决定。' }
 ```
 
-**失败处置。** 备份、校验、恢复或清理失败时尚未停旧应用，禁止继续迁移。保留证据和卷，核对空间、登录、权限和写入活动后再获准重试。迁移开始后保持维护窗口，禁止自动套回旧 API。身份不符或新应用部分启动时，经批准按项目及服务标签核实唯一容器，再用 `docker stop <已核实的 Web 容器 ID> <已核实的 API 容器 ID>` 停止对外服务。修复后前滚。临时库清理失败交管理员核查本轮实例，任何人工恢复、数据处置、重新部署都须另行授权。
+**失败处置。** 备份、校验、恢复或清理失败时尚未停旧应用，禁止继续迁移。保留证据和卷，核对空间、登录、权限和写入活动后再获准重试。迁移开始后保持维护窗口，禁止自动套回旧 API。引擎身份不符或无法确认时停止一切操作。若应用身份不符或部分启动，仅在另获批准后，在原会话按项目和服务标签逐个核实运行中的 Web、API，跳过未启动的服务。先用 `Assert-DeployEngine` 和 `docker --host $endpoint ps --no-trunc --filter label=com.docker.compose.project=cp6-dev --filter "label=com.docker.compose.service=$service" --format '{{.ID}}'` 核实（`$service` 依次为 `web`、`api`）。命令失败、重复或归属不明即停。将已核实的唯一完整编号赋给 `$verifiedId`，再次执行 `Assert-DeployEngine` 后用 `docker --host $endpoint stop $verifiedId` 停止该服务，检查退出码并复核引擎和保护项。修复后前滚。临时库清理失败交管理员核查本轮实例，任何人工恢复、数据处置、重新部署都须另行授权。
 
 ## 自动和手动模式
 
@@ -88,6 +108,10 @@ GitHub `client-contract` 在 hosted Runner 完成 API/Web/客户端/Android/R2 s
 Azure `lockBehavior: sequential` 取得环境锁后再次检查 main。宿主互斥量覆盖数据库准备、就绪、转储、恢复、基础设施、停应用、迁移、运行授权和健康检查。就绪要求可用内存至少 2048 MiB，间隔 10 秒，最多 600 秒，连续 3 次新建 psql 连接。登录与查询各限 5 秒。失败或低内存重新计数。
 
 容器内管理员使用 peer，仅首次空库建立三种登录。重发前核对角色完整性、成员关系、有效写权、对象所有权和建对象能力，任何漂移或登录不符立即交授权管理员核查，不自动修复。独立集群内，只有专用备份登录拥有 `pg_read_all_data` 和 `BYPASSRLS`，保证含行级安全策略的表不漏行。不得将该身份用于 API。运行和迁移登录都没有这项豁免。
+
+**三角色权限清单。** `scripts/Cp6.DevPostgres.psm1` 的 `Get-Cp6DevRoleManifest` 在同一只读快照内，按角色、模式、表、列、序列、函数签名逐项列出有效权限和转授权限。包含系统目录，排除内部 TOAST 和临时模式。按 `C` 顺序输出 UTF-8 JSON 行，换行固定为 LF。只存对象标识和权限，不存数据或函数正文。清单按连续十位序号和内容 SHA-256 命名，排他新建到 `C:\CP6Backups\cp6-dev-pg\role-manifests`。仅部署身份、SYSTEM 和本机管理员可访问，不上传、不覆盖、不自动清理。保留整套清单及父目录的访问控制。现场用 `icacls C:\CP6Backups\cp6-dev-pg\role-manifests` 核对。
+
+显式首次无旧清单。普通重发先核实末份清单及其摘要，接着在登录核查后、停 Web/API 前和迁移前比对。增加或失去任一有效权限都停止，保留原授权，不尝试自动补授。迁移和授权结束后重新采样，宿主锁内 API/Web 镜像、健康和版本检查通过，再复核引擎和权限，写入并回读本次成功部署的清单。Azure 后续验证及证据发布单独记录。目录异常、缺失、跳号、摘要不符、中断残件或迁移后验收未通过，均交管理员核查，禁止用现场权限直接重建基线或回退选取旧清单。若已经停机，保持维护窗口。
 
 备份身份经 TCP 使用 `pg_dump --format=custom`。转储保留在独立目录，不上传 Azure，不自动清理。脚本只创建随机临时库，撤销公共访问，使用迁移身份执行 `pg_restore --exit-on-error --transaction-size=200`。分批避免耗尽共享锁，全部成功后才核对表数据、迁移历史与文件 SHA-256。无论成败，只删除本次创建的临时库。临时库不重新导入角色和 ACL。源库并发改变导致核对不符时按失败处理。没有成功证据的转储不得用于恢复。原 sqlcmd 查找和 .bak 导入已移除，旧导出脚本也不再适用。
 
@@ -129,6 +153,6 @@ StartedAt `2026-08-25T15:07:03Z`。这些是旧链当日证据。#95/#120/#121 �
 
 ## 每次发布的留存项
 
-本地只使用 `$(Pipeline.Workspace)\cp6-dev-evidence\run-$(Build.BuildId)\attempt-$(System.StageAttempt)`。每轮只创建固定名称的新文件，已有目录、意外条目或重定向均停止。仅发布本轮已核实目录，早退未产生证据时保留任务日志。另存本次保护项前后清单和比较结果。
+流水线证据只使用 `$(Pipeline.Workspace)\cp6-dev-evidence\run-$(Build.BuildId)\attempt-$(System.StageAttempt)`。每轮只创建固定名称的新文件，已有目录、意外条目或重定向均停止。仅发布本轮已核实目录，早退未产生证据时保留任务日志。另存引擎编号、保护项前后清单和比较结果，权限清单只留本机。
 
 保存 Azure Run ID、Environment 部署历史和 `cp6-dev-evidence-attempt-<N>`。其中 `backup-readiness.json` 记录内存、登录和连续计数，`database-backup.json` 记录文件长度、SHA-256、真实恢复核对和临时库清理，`deployment.json` 记录触发模式、CI/CD Run、镜像 ID、迁移和健康身份。`<N>` 使用只读的 `System.StageAttempt`。重试保留上轮证据，不能复用上次备份放行。

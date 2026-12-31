@@ -42,6 +42,7 @@ else {
 $composePath = Join-Path $repoRoot "deploy\lab\compose\compose.yaml"
 $composeFiles = @("-f", $composePath)
 $isDev = $Environment -eq "dev"
+$dockerEndpoint = @()
 if ($FirstDevDatabase -and (!$isDev -or $Action -ne 'Deploy')) { throw '首次建库仅适用于 DEV 部署。' }
 if ($isDev) {
     if ($DatabaseProvider -cne 'PostgreSql' -or
@@ -51,9 +52,8 @@ if ($isDev) {
         throw 'DEV 只允许项目内 PostgreSQL，不接受其他数据库类型、旧 SQL Server 地址或外部连接。'
     }
     $composeFiles += @("-f", (Join-Path $repoRoot "deploy\lab\compose\dev.yaml"))
-    if ($Action -ne 'Build') {
-        Import-Module (Join-Path $PSScriptRoot 'Cp6.DevPostgres.psm1')
-    }
+    Import-Module (Join-Path $PSScriptRoot 'Cp6.DevPostgres.psm1')
+    $dockerEndpoint = @('--host','npipe:////./pipe/dockerDesktopLinuxEngine')
     if ($Action -eq 'Deploy' -and ($ApiImage -cnotmatch '^sha256:[a-f0-9]{64}$' -or
         $WebImage -cnotmatch '^sha256:[a-f0-9]{64}$' -or ![IO.Path]::IsPathFullyQualified($EvidenceDirectory))) {
         throw 'DEV PostgreSQL 部署必须指定固定 API/Web 镜像 ID 和独立证据目录的绝对路径。'
@@ -363,7 +363,7 @@ function Get-ImageDigestOrPlaceholder {
     if ($Action -eq 'Config') { return 'sha256:' + ('0' * 64) }
     if ($isDev -and $Action -eq 'Deploy') { return $Image }
     $ErrorActionPreference = "Continue"
-    $output = & docker image inspect --format "{{.Id}}" $Image 2>&1
+    $output = & docker @dockerEndpoint image inspect --format "{{.Id}}" $Image 2>&1
     if ($LASTEXITCODE -eq 0 -and $output -match "^sha256:[0-9a-f]{64}$") {
         return $output.Trim()
     }
@@ -433,10 +433,12 @@ function Set-ComposeEnvironment {
 function Invoke-Compose {
     param([Parameter(Mandatory = $true)][string[]]$Arguments)
 
-    & docker compose @composeFiles -p $settings.ProjectName @Arguments
+    if ($isDev -and $Action -ne 'Config') { Assert-Cp6DevEngine }
+    & docker @dockerEndpoint compose @composeFiles -p $settings.ProjectName @Arguments
     if ($LASTEXITCODE -ne 0) {
-        throw "docker compose failed with exit code $LASTEXITCODE."
+        throw "Compose 执行失败，退出码 $LASTEXITCODE。"
     }
+    if ($isDev -and $Action -ne 'Config') { Assert-Cp6DevEngine }
 }
 
 function Assert-ComposeServiceImage {
@@ -445,13 +447,13 @@ function Assert-ComposeServiceImage {
         [Parameter(Mandatory = $true)][string]$ExpectedImage
     )
 
-    $expectedImageId = @(& docker image inspect --format "{{.Id}}" $ExpectedImage 2>$null) |
+    $expectedImageId = @(& docker @dockerEndpoint image inspect --format "{{.Id}}" $ExpectedImage 2>$null) |
         Select-Object -First 1
     if ($LASTEXITCODE -ne 0 -or $expectedImageId -notmatch '^sha256:[0-9a-f]{64}$') {
         throw "Unable to resolve the immutable image ID for '$ExpectedImage'."
     }
 
-    $containerId = @(& docker compose `
+    $containerId = @(& docker @dockerEndpoint compose `
         @composeFiles `
         -p $settings.ProjectName `
         ps -q $Service 2>$null) | Select-Object -First 1
@@ -459,7 +461,7 @@ function Assert-ComposeServiceImage {
         throw "Compose service '$Service' does not have a running container."
     }
 
-    $runningImageId = @(& docker inspect --format "{{.Image}}" $containerId 2>$null) |
+    $runningImageId = @(& docker @dockerEndpoint inspect --format "{{.Image}}" $containerId 2>$null) |
         Select-Object -First 1
     if ($LASTEXITCODE -ne 0 -or
         -not ([string]$runningImageId).Equals(
@@ -470,7 +472,12 @@ function Assert-ComposeServiceImage {
 }
 
 function Assert-DockerDaemon {
-    & docker info --format "{{.ServerVersion}}" 1>$null 2>$null
+    if ($isDev) {
+        Assert-Cp6DevEngine
+        Write-Host "DEV 部署引擎 $env:CP6_DEV_DOCKER_ENGINE_ID"
+        return
+    }
+    & docker @dockerEndpoint info --format "{{.ServerVersion}}" 1>$null 2>$null
     if ($LASTEXITCODE -ne 0) {
         throw "Docker Desktop Linux engine is not running. Start Docker Desktop and retry."
     }
@@ -635,7 +642,8 @@ if ($Action -eq "Build") {
         $apiRuntimeTag = if ($apiTargetFramework -ceq "net10.0") { "10.0.15" } else { "8.0" }
         $apiBuildArguments += @("--build-arg", "ASPNET_RUNTIME_TAG=$apiRuntimeTag")
         $apiBuildArguments += $apiRuntimeContext
-        & docker @apiBuildArguments
+        if ($isDev) { Assert-Cp6DevEngine }
+        & docker @dockerEndpoint @apiBuildArguments
         if ($LASTEXITCODE -ne 0) { throw "API runtime image packaging failed." }
 
         $webBuildArguments = @(
@@ -647,8 +655,10 @@ if ($Action -eq "Build") {
             $webBuildArguments += @("--iidfile", [IO.Path]::GetFullPath($WebImageIdFile))
         }
         $webBuildArguments += $webRuntimeContext
-        & docker @webBuildArguments
+        if ($isDev) { Assert-Cp6DevEngine }
+        & docker @dockerEndpoint @webBuildArguments
         if ($LASTEXITCODE -ne 0) { throw "Web runtime image packaging failed." }
+        if ($isDev) { Assert-Cp6DevEngine }
         Write-Host "Built '$ApiImage' and '$WebImage' from $releaseGitSha."
         exit 0
     }
@@ -700,11 +710,12 @@ try {
         }
     }
 
+    if ($isDev -and $Action -ne 'Config') { Assert-DockerDaemon }
     if ($isDev -and $Action -eq 'Deploy') {
-        Assert-DockerDaemon
         $before = Get-Cp6DevTarget -First:$FirstDevDatabase -AllowStopped
         Assert-Cp6DevResources -BackupRoot $DevBackupRoot
         Assert-Cp6DevEvidence -Directory $EvidenceDirectory -NewAttempt
+        $roleHistory = Get-Cp6DevRoleHistory -BackupRoot $DevBackupRoot -First:$FirstDevDatabase
     }
     Protect-SecretDirectory -Path $temporaryRoot
     $resolvedPort = if ($isDev) { 5432 } else { Get-SqlPort }
@@ -723,10 +734,12 @@ try {
                 $containerId = Get-Cp6DevTarget
                 if (!$FirstDevDatabase -and $before -cne $containerId) { throw '重发前后数据库容器编号变化，停止部署。' }
                 foreach ($tool in 'psql','pg_dump','pg_restore') {
-                    $version = & docker exec --user postgres $containerId $tool --version
+                    Assert-Cp6DevEngine
+                    $version = & docker @dockerEndpoint exec --user postgres $containerId $tool --version
                     if ($LASTEXITCODE -or $version -notmatch '\b18\.7\b') { throw "DEV 容器内 $tool 版本不符。" }
                 }
                 Initialize-Cp6DevRoles -ContainerId $containerId -BackupRoot $DevBackupRoot -First:$FirstDevDatabase
+                Assert-Cp6DevRoleManifest -ContainerId $containerId -History $roleHistory
                 $readiness = & (Join-Path $PSScriptRoot 'Wait-Cp6DevBackupReadiness.ps1') `
                     -ContainerId $containerId -MinimumFreeMemoryMiB 2048 -RequiredConsecutiveSuccesses 3 `
                     -MaxWaitSeconds 600 -PollIntervalSeconds 10 `
@@ -740,17 +753,22 @@ try {
                 }
             }
             Invoke-Compose -Arguments @("up", "-d", "--wait", "--wait-timeout", "240", "redis", "rabbitmq", "kafka")
-            # Keep the schema transition inside an explicit maintenance window.
-            # Never run a forward-only migration while the old API/Web are serving traffic.
+            # 备份期间也可能有授权变动，必须在停应用前复核。
+            if ($isDev) {
+                Assert-Cp6DevRoles -ContainerId $containerId
+                Assert-Cp6DevRoleManifest -ContainerId $containerId -History $roleHistory
+            }
             Invoke-Compose -Arguments @("stop", "web", "api")
             if ($isDev) {
                 Assert-Cp6DevContainer -ContainerId $containerId
                 Assert-Cp6DevRoles -ContainerId $containerId
+                Assert-Cp6DevRoleManifest -ContainerId $containerId -History $roleHistory
             }
             Invoke-Compose -Arguments @("--profile", "migration", "run", "--rm", "db-init")
             if ($isDev) {
                 Grant-Cp6DevRuntime -ContainerId $containerId
                 Assert-Cp6DevRoles -ContainerId $containerId
+                $manifest = Get-Cp6DevRoleManifest -ContainerId $containerId
             }
             Invoke-Compose -Arguments @("up", "-d", "--wait", "--wait-timeout", "240", "api")
             Assert-ComposeServiceImage -Service "api" -ExpectedImage $ApiImage
@@ -772,6 +790,11 @@ try {
             if ($webRelease.version -ne $ReleaseVersion -or
                 $webRelease.gitSha -ne $env:CP6_GIT_SHA) {
                 throw "Web release identity does not match the promoted candidate."
+            }
+            if ($isDev) {
+                Assert-Cp6DevEngine
+                Assert-Cp6DevRoles -ContainerId $containerId
+                Save-Cp6DevRoleManifest -ContainerId $containerId -BackupRoot $DevBackupRoot -History $roleHistory -Manifest $manifest
             }
             [pscustomobject]@{
                 Environment = $Environment

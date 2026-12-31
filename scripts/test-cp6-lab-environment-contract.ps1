@@ -124,7 +124,8 @@ try {
     $dockerClient = (Get-Command docker -CommandType Application | Select-Object -First 1).Source
     $capture = @{}
     function docker {
-        if ($args[0] -ne 'compose' -or $args[-2] -ne 'config' -or $args[-1] -ne '--quiet') {
+        if ($args[0] -cne '--host' -or $args[1] -cne 'npipe:////./pipe/dockerDesktopLinuxEngine' -or
+            $args[2] -ne 'compose' -or $args[-2] -ne 'config' -or $args[-1] -ne '--quiet') {
             throw '离线合同只允许渲染。'
         }
         $flags = $args[0..($args.Count - 3)]

@@ -2,6 +2,19 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+$script:DevDockerHost = 'npipe:////./pipe/dockerDesktopLinuxEngine'
+function Assert-Cp6DevEngine {
+    if ($env:DOCKER_HOST -and $env:DOCKER_HOST -cne $script:DevDockerHost) {
+        throw [IO.InvalidDataException]::new('Docker 端点与部署代理不符。')
+    }
+    $engine = @(& docker --host $script:DevDockerHost info --format '{{.OSType}}|{{.ID}}' 2>$null)
+    if ($LASTEXITCODE -or $engine.Count -ne 1 -or
+        $env:CP6_DEV_DOCKER_ENGINE_ID -cnotmatch '^[a-zA-Z0-9][a-zA-Z0-9:-]+$' -or
+        $engine[0] -cne "linux|$env:CP6_DEV_DOCKER_ENGINE_ID") {
+        throw [IO.InvalidDataException]::new('Docker 引擎身份无法核实或与首份清单不符。')
+    }
+}
+
 function New-Cp6DevConnection {
     param([ValidateSet('cp6_dev_migrator','cp6_dev_runtime')][string]$Account,
           [Parameter(Mandatory)][string]$Value)
@@ -17,11 +30,11 @@ function New-Cp6DevConnection {
 
 function Assert-Cp6DevVolume([string]$OnlyUser) {
     $format = '{{.Name}}|{{.Driver}}|{{if .Options}}{{len .Options}}{{else}}0{{end}}|{{index .Labels "com.docker.compose.project"}}|{{index .Labels "com.docker.compose.volume"}}'
-    $metadata = @(& docker volume inspect --format $format cp6-dev_pg-data 2>$null)
+    $metadata = @(& docker --host $script:DevDockerHost volume inspect --format $format cp6-dev_pg-data 2>$null)
     if ($LASTEXITCODE -or $metadata.Count -ne 1 -or $metadata[0] -cne 'cp6-dev_pg-data|local|0|cp6-dev|pg-data') {
         throw 'DEV PostgreSQL 卷归属、驱动或挂载选项不符。'
     }
-    $users = @(& docker ps -a --no-trunc --filter 'volume=cp6-dev_pg-data' --format '{{.ID}}' 2>$null)
+    $users = @(& docker --host $script:DevDockerHost ps -a --no-trunc --filter 'volume=cp6-dev_pg-data' --format '{{.ID}}' 2>$null)
     if ($LASTEXITCODE -or $users.Count -ne [int][bool]$OnlyUser -or ($OnlyUser -and $users[0] -cne $OnlyUser)) {
         throw 'DEV PostgreSQL 数据卷使用者不符。'
     }
@@ -30,11 +43,12 @@ function Assert-Cp6DevVolume([string]$OnlyUser) {
 function Get-Cp6DevTarget {
     param([switch]$First, [switch]$AllowStopped)
     # 仅请求必要字段，不读取容器环境。清单查询失败不能当作空清单。
-    $image = @(& docker image inspect --format '{{.Id}}' postgres:18.7 2>$null)
+    Assert-Cp6DevEngine
+    $image = @(& docker --host $script:DevDockerHost image inspect --format '{{.Id}}' postgres:18.7 2>$null)
     if ($LASTEXITCODE -or $image.Count -ne 1 -or $image[0] -cnotmatch '^sha256:[a-f0-9]{64}$') { throw 'DEV PostgreSQL 镜像身份不明。' }
-    $ids = @(& docker ps -a --no-trunc --filter 'label=com.docker.compose.project=cp6-dev' --filter 'label=com.docker.compose.service=postgres' --format '{{.ID}}' 2>$null)
+    $ids = @(& docker --host $script:DevDockerHost ps -a --no-trunc --filter 'label=com.docker.compose.project=cp6-dev' --filter 'label=com.docker.compose.service=postgres' --format '{{.ID}}' 2>$null)
     if ($LASTEXITCODE) { throw '无法核对 DEV PostgreSQL 容器清单。' }
-    $volumes = @(& docker volume ls --filter 'name=cp6-dev_pg-data' --format '{{.Name}}' 2>$null | Where-Object { $_ -ceq 'cp6-dev_pg-data' })
+    $volumes = @(& docker --host $script:DevDockerHost volume ls --filter 'name=cp6-dev_pg-data' --format '{{.Name}}' 2>$null | Where-Object { $_ -ceq 'cp6-dev_pg-data' })
     if ($LASTEXITCODE) { throw '无法核对 DEV PostgreSQL 数据卷清单。' }
     if ($First) {
         if ($ids.Count -or $volumes.Count) { throw '首次空库要求 DEV PostgreSQL 容器和数据卷均不存在。' }
@@ -44,7 +58,7 @@ function Get-Cp6DevTarget {
         $volumes.Count -ne 1 -or $volumes[0] -cne 'cp6-dev_pg-data') { throw 'DEV PostgreSQL 容器或卷缺失、重复或不符，禁止重发。' }
     Assert-Cp6DevVolume -OnlyUser $ids[0]
     $format = '{{.State.Status}}|{{index .Config.Labels "com.docker.compose.project"}}|{{index .Config.Labels "com.docker.compose.service"}}|{{.Config.Image}}|{{.Image}}|{{range .Mounts}}{{.Type}}:{{.Name}}@{{.Destination}}:{{.RW}}{{end}}'
-    $actual = @(& docker inspect --format $format $ids[0] 2>$null)
+    $actual = @(& docker --host $script:DevDockerHost inspect --format $format $ids[0] 2>$null)
     if ($LASTEXITCODE -or $actual.Count -ne 1 -or
         $actual[0] -cnotmatch '^(running|exited|created)\|cp6-dev\|postgres\|postgres:18\.7\|(sha256:[a-f0-9]{64})\|volume:cp6-dev_pg-data@/var/lib/postgresql:true$' -or
         $Matches[2] -cne $image[0] -or (!$AllowStopped -and $Matches[1] -cne 'running')) {
@@ -58,7 +72,8 @@ function New-Cp6DevVolume {
     if (!$First) { throw '只有显式首次空库才允许创建 DEV 卷。' }
     Get-Cp6DevTarget -First
     Assert-Cp6DevResources -BackupRoot $BackupRoot
-    $created = @(& docker volume create --driver local --label 'com.docker.compose.project=cp6-dev' --label 'com.docker.compose.volume=pg-data' cp6-dev_pg-data 2>$null)
+    Assert-Cp6DevEngine
+    $created = @(& docker --host $script:DevDockerHost volume create --driver local --label 'com.docker.compose.project=cp6-dev' --label 'com.docker.compose.volume=pg-data' cp6-dev_pg-data 2>$null)
     if ($LASTEXITCODE -or $created.Count -ne 1 -or $created[0] -cne 'cp6-dev_pg-data') { throw '首次创建 DEV 数据卷失败，请核查实际状态。' }
     Assert-Cp6DevVolume
 }
@@ -151,8 +166,9 @@ function Assert-Cp6DevResources([string]$BackupRoot) {
 }
 
 function New-Cp6PgProcess($ContainerId, $Tool, $Variables) {
+    Assert-Cp6DevEngine
     $info = [Diagnostics.ProcessStartInfo]::new('docker')
-    foreach ($arg in 'exec','-i','--user','postgres') { $info.ArgumentList.Add($arg) }
+    foreach ($arg in '--host',$script:DevDockerHost,'exec','-i','--user','postgres') { $info.ArgumentList.Add($arg) }
     # 仅传变量名。值限制在本次子进程内，不在命令行、文件或日志里展开。
     foreach ($key in $Variables.Keys) {
         $info.Environment[$key] = $Variables[$key]
@@ -220,6 +236,7 @@ function Invoke-Cp6PgTool {
             $suffix = if ($state) { "，SQLSTATE $state" } else { '' }
             throw "DEV PostgreSQL $Tool 失败，退出码 $($process.ExitCode)$suffix。"
         }
+        Assert-Cp6DevEngine
         if (!$WriteFile) { return $output.Result.Trim() }
     }
     finally {
@@ -284,6 +301,124 @@ COMMIT;
 '@
     $valid = Invoke-Cp6PgTool -ContainerId $ContainerId -Probe -Sql $check
     if ($valid -cne 't') { throw 'DEV 数据库角色权限或所有权漂移，请管理员核查。' }
+}
+
+function Get-Cp6DevRoleManifest([string]$ContainerId) {
+    # 同一只读快照。保留模式、对象、列或重载签名及各角色的有效权限，不读业务行或函数正文。
+    # 不以 OID 或数据库区域设置排序。名称用 JSON 转义，避免分隔符、大小写和换行混淆。
+    $sql = @'
+BEGIN READ ONLY;
+SET LOCAL search_path = pg_catalog;
+WITH roles AS (
+  SELECT rolname, oid FROM pg_roles WHERE rolname IN ('cp6_dev_migrator','cp6_dev_runtime','cp6_dev_backup')
+), schemas AS (
+  SELECT oid, nspname FROM pg_namespace WHERE nspname !~ '^pg_(temp_|toast)'
+), relations AS (
+  SELECT c.oid, n.nspname, c.relname, c.relkind FROM pg_class c JOIN schemas n ON n.oid=c.relnamespace
+  WHERE c.relkind IN ('r','p','v','m','f','S')
+), objects(kind, ns, obj, detail, id, att, rights) AS (
+  SELECT 'schema', nspname, NULL::name, NULL::text, oid, NULL::smallint, ARRAY['USAGE','CREATE'] FROM schemas
+  UNION ALL
+  SELECT 'table', nspname, relname, relkind::text, oid, NULL,
+         ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN']
+    FROM relations WHERE relkind <> 'S'
+  UNION ALL
+  SELECT 'column', c.nspname, c.relname, a.attname::text, c.oid, a.attnum,
+         ARRAY['SELECT','INSERT','UPDATE','REFERENCES']
+    FROM relations c JOIN pg_attribute a ON a.attrelid=c.oid
+   WHERE c.relkind <> 'S' AND a.attnum>0 AND NOT a.attisdropped
+  UNION ALL
+  SELECT 'sequence', nspname, relname, NULL, oid, NULL, ARRAY['SELECT','UPDATE','USAGE']
+    FROM relations WHERE relkind='S'
+  UNION ALL
+  SELECT 'function', n.nspname, p.proname, oidvectortypes(p.proargtypes), p.oid, NULL, ARRAY['EXECUTE']
+    FROM pg_proc p JOIN schemas n ON n.oid=p.pronamespace
+), entries AS (
+  SELECT json_build_array(r.rolname,o.kind,o.ns,o.obj,o.detail,ARRAY(
+    SELECT priv FROM unnest(o.rights) AS base(right_name)
+    CROSS JOIN LATERAL (VALUES (right_name), (right_name || ' WITH GRANT OPTION')) AS options(priv)
+    WHERE CASE o.kind
+      WHEN 'schema' THEN has_schema_privilege(r.oid,o.id,priv)
+      WHEN 'table' THEN has_table_privilege(r.oid,o.id,priv)
+      WHEN 'column' THEN has_column_privilege(r.oid,o.id,o.att,priv)
+      WHEN 'sequence' THEN has_sequence_privilege(r.oid,o.id,priv)
+      WHEN 'function' THEN has_function_privilege(r.oid,o.id,priv)
+    END
+    ORDER BY priv COLLATE "C"
+  ))::text AS entry
+  FROM roles r CROSS JOIN objects o
+)
+SELECT entry FROM entries ORDER BY entry COLLATE "C";
+COMMIT;
+'@
+    $rows = Invoke-Cp6PgTool -ContainerId $ContainerId -Sql $sql
+    if (!$rows) { throw 'DEV 权限清单为空，停止部署。' }
+    $bytes = [Text.Encoding]::UTF8.GetBytes($rows.Replace("`r`n","`n") + "`n")
+    [pscustomobject]@{ Bytes = $bytes; Digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)) }
+}
+
+function Get-Cp6DevRoleHistory([string]$BackupRoot, [switch]$First) {
+    $directory = [IO.DirectoryInfo]::new([IO.Path]::Combine($BackupRoot,'role-manifests'))
+    Assert-Cp6DevDirectory $directory.FullName
+    $history = [pscustomobject]@{ Directory=$directory; Count=0; Digest='' }
+    if ($First) {
+        if ($directory.Exists) { throw '首次部署已有权限清单目录，请管理员核查。' }
+        return $history
+    }
+    if (!$directory.Exists) { throw '重发缺少上次成功部署的权限清单，请管理员核查。' }
+    $allowed = @([Security.Principal.WindowsIdentity]::GetCurrent().User.Value,'S-1-5-18','S-1-5-32-544')
+    $acl = [IO.FileSystemAclExtensions]::GetAccessControl($directory)
+    if (!$acl.AreAccessRulesProtected -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $allowed -or
+        ($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]) |
+            Where-Object { $_.AccessControlType -eq 'Allow' -and $_.IdentityReference.Value -notin $allowed })) {
+        throw 'DEV 权限清单目录访问控制不符，请管理员核查。'
+    }
+    # 成功次序只认连续编号，拒绝跳号、重复、意外文件和重定向。不按文件时间回退。
+    foreach ($entry in ($directory.EnumerateFileSystemInfos() | Sort-Object Name)) {
+        $history.Count++
+        if (($entry.Attributes -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Directory)) -or
+            $entry.Name -cnotmatch '^([0-9]{10})-([A-F0-9]{64})\.jsonl$' -or [long]$Matches[1] -ne $history.Count) {
+            throw 'DEV 权限清单序号、类型或路径异常，请管理员核查。'
+        }
+        $history.Digest = $Matches[2]
+        $latest = $entry.FullName
+    }
+    if (!$history.Count -or (Get-FileHash -LiteralPath $latest -Algorithm SHA256 -ErrorAction Stop).Hash -cne $history.Digest) {
+        throw 'DEV 上次成功部署的权限清单缺失或损坏，请管理员核查。'
+    }
+    return $history
+}
+
+function Assert-Cp6DevRoleManifest([string]$ContainerId, $History) {
+    if ($History.Count -and (Get-Cp6DevRoleManifest $ContainerId).Digest -cne $History.Digest) {
+        throw 'DEV 有效权限清单漂移，禁止停机、迁移或补授，请管理员核查。'
+    }
+}
+
+function Save-Cp6DevRoleManifest([string]$ContainerId, [string]$BackupRoot, $History, $Manifest) {
+    $current = Get-Cp6DevRoleHistory -BackupRoot $BackupRoot -First:(!$History.Count)
+    if ($current.Count -ne $History.Count -or $current.Digest -cne $History.Digest -or
+        (Get-Cp6DevRoleManifest $ContainerId).Digest -cne $Manifest.Digest) {
+        throw 'DEV 验收期间权限或清单漂移，不登记新基线，请管理员核查。'
+    }
+    Assert-Cp6DevEngine
+    if (!$current.Count) {
+        # 目录从创建起禁止继承宽松的宿主权限。仅部署身份、SYSTEM 和本机管理员有权访问。
+        $acl = [Security.AccessControl.DirectorySecurity]::new()
+        $acl.SetAccessRuleProtection($true,$false)
+        foreach ($sid in [Security.Principal.WindowsIdentity]::GetCurrent().User.Value,'S-1-5-18','S-1-5-32-544') {
+            $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+                [Security.Principal.SecurityIdentifier]::new($sid),'FullControl','ContainerInherit, ObjectInherit','None','Allow'))
+        }
+        [IO.FileSystemAclExtensions]::Create($current.Directory,$acl)
+    }
+    Assert-Cp6DevDirectory $current.Directory.FullName
+    $name = '{0:D10}-{1}.jsonl' -f ($current.Count + 1),$Manifest.Digest
+    $path = [IO.Path]::Combine($current.Directory.FullName,$name)
+    $stream = [IO.File]::Open($path,'CreateNew','Write','None')
+    try { $stream.Write($Manifest.Bytes); $stream.Flush($true) } finally { $stream.Dispose() }
+    $saved = Get-Cp6DevRoleHistory -BackupRoot $BackupRoot
+    if ($saved.Count -ne $current.Count + 1 -or $saved.Digest -cne $Manifest.Digest) { throw 'DEV 权限清单回读失败。' }
 }
 
 function Initialize-Cp6DevRoles {
@@ -388,6 +523,7 @@ SELECT current_user = 'cp6_dev_runtime'
     }
 }
 
-Export-ModuleMember -Function New-Cp6DevConnection,Get-Cp6DevTarget,New-Cp6DevVolume,Assert-Cp6DevContainer,
+Export-ModuleMember -Function Assert-Cp6DevEngine,New-Cp6DevConnection,Get-Cp6DevTarget,New-Cp6DevVolume,Assert-Cp6DevContainer,
+    Get-Cp6DevRoleHistory,Get-Cp6DevRoleManifest,Assert-Cp6DevRoleManifest,Save-Cp6DevRoleManifest,
     Assert-Cp6DevDirectory,Assert-Cp6DevEvidence,Write-Cp6DevEvidence,Assert-Cp6DevResources,
     Invoke-Cp6PgTool,Assert-Cp6DevRoles,Initialize-Cp6DevRoles,Grant-Cp6DevRuntime

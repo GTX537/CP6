@@ -19,16 +19,17 @@ $gate = Read-Contract 'scripts/Wait-Cp6DevBackupReadiness.ps1'
 Assert-Order $lab @(
     '$deploymentMutex.WaitOne(0)', 'Assert-DockerDaemon', 'Get-Cp6DevTarget', 'Assert-Cp6DevResources',
     'Protect-SecretDirectory -Path $temporaryRoot', 'New-Cp6DevVolume', '--no-recreate',
-    '"240", "postgres"', 'Initialize-Cp6DevRoles', 'Wait-Cp6DevBackupReadiness.ps1',
+    '"240", "postgres"', 'Initialize-Cp6DevRoles', 'Assert-Cp6DevRoleManifest', 'Wait-Cp6DevBackupReadiness.ps1',
     'Backup-Cp6DevDatabase.ps1', '"240", "redis", "rabbitmq", "kafka"',
-    '@("stop", "web", "api")', '@("--profile", "migration", "run", "--rm", "db-init")',
-    'Grant-Cp6DevRuntime', '"240", "api"', 'Assert-ComposeServiceImage -Service "api"',
+    'Assert-Cp6DevRoleManifest', '@("stop", "web", "api")', 'Assert-Cp6DevRoleManifest',
+    '@("--profile", "migration", "run", "--rm", "db-init")',
+    'Grant-Cp6DevRuntime', 'Get-Cp6DevRoleManifest', '"240", "api"', 'Assert-ComposeServiceImage -Service "api"',
     '/health/ready', '/health/release', '"240", "web"', 'Assert-ComposeServiceImage -Service "web"',
-    '/release.json', '$deploymentMutex.ReleaseMutex()'
+    '/release.json', 'Assert-Cp6DevEngine', 'Save-Cp6DevRoleManifest', '$deploymentMutex.ReleaseMutex()'
 )
 Assert-Order $pipeline @('lockBehavior: sequential','Revalidate automatic freshness','-Action Deploy','database-backup.json','backup-readiness.json','condition: always()')
 $pg = Read-Contract 'scripts/Cp6.DevPostgres.psm1'
-Assert-Order $pg @('function Invoke-Cp6PgTool','Assert-Cp6DevContainer','New-Cp6PgProcess $ContainerId','CopyToAsync','GetAwaiter().GetResult()', '$process.WaitForExit()')
+Assert-Order $pg @('function Invoke-Cp6PgTool','Assert-Cp6DevContainer','New-Cp6PgProcess $ContainerId','CopyToAsync','GetAwaiter().GetResult()', '$process.WaitForExit()', 'Assert-Cp6DevEngine', 'return $output.Result.Trim()')
 Assert-Order $backup @('Assert-Cp6DevEvidence','Assert-Cp6DevResources','Assert-Cp6DevRoles','CreateDirectory','Get-Cp6DevFingerprint cp6_dev_pg','Write-Cp6DevEvidence')
 Assert-Order $gate @('Assert-Cp6DevEvidence','Assert-Cp6DevContainer','$answer = & $SqlProbe')
 foreach ($source in $pipeline,$gate,$backup) {
@@ -42,7 +43,20 @@ foreach ($term in 'Build.BuildId','System.StageAttempt','firstDevDatabase','-Fir
 if ($pipeline.Contains('$(Pipeline.Workspace)\cp6-dev-evidence''') -or
     !$pipeline.Contains('cp6-dev-evidence\run-$(Build.BuildId)\attempt-$(System.StageAttempt)')) { throw '本地证据未按运行和轮次隔离。' }
 $guide = Read-Contract 'docs/devops/DEV-AUTOMATIC-DEPLOYMENT.md'
-Assert-Order $guide @('unless-stopped','启动 Docker Desktop','docker ps -a','RestartPolicy','StartedAt','RestartCount','Compare-Object')
+Assert-Order $guide @('unless-stopped','启动 Docker Desktop','docker --host $endpoint info','docker --host $endpoint ps -a','RestartPolicy','StartedAt','RestartCount','Compare-Object')
+foreach ($source in $guide,$pipeline,$pg,$lab,(Read-Contract 'azure-pipelines-deploy-agent-readiness.yml')) {
+    if ($source -cmatch '\bdocker\s+(?!(?:--host |@dockerEndpoint ))(?:info|compose|ps|exec|version|inspect|image|volume|stop|context|@\w+BuildArguments)\b') {
+        throw '发现未锁定端点的 Docker 调用。'
+    }
+    if (!$source.Contains('npipe:////./pipe/dockerDesktopLinuxEngine')) { throw '未锁定本机引擎管道。' }
+}
+Assert-Order $pg @('function New-Cp6PgProcess','Assert-Cp6DevEngine',"'--host'", "'exec'")
+Assert-Order $pipeline @('Verify release identity and write evidence','Assert-Cp6DevEngine','docker --host','Assert-Cp6DevEngine','Write-Cp6DevEvidence')
+foreach ($block in [regex]::Matches($guide,'(?s)```powershell\s*(.*?)```')) {
+    $errors = $null
+    [Management.Automation.Language.Parser]::ParseInput($block.Groups[1].Value,[ref]$null,[ref]$errors) | Out-Null
+    if ($errors) { throw '操作单 PowerShell 示例无法按原文解析。' }
+}
 foreach ($term in 'Get-PSDrive','临时恢复','快照之后','停应用之前','会丢失','firstDevDatabase') {
     if (!$guide.Contains($term)) { throw "切换说明缺少 $term" }
 }
@@ -79,6 +93,32 @@ foreach ($legacy in 'CP6_DEV','cp6-dev-pg') {
 # 只在子进程内生成无业务含义的字节。固定容量流模拟写满，不能等仍持有管道的进程自行退出。
 $module = Import-Module "$PSScriptRoot/Cp6.DevPostgres.psm1" -PassThru
 try {
+    # 仅构造子进程参数，不启动 Docker，不传入数据库配置。
+    & $module {
+        function docker {
+            if (($args -join ' ') -cne '--host npipe:////./pipe/dockerDesktopLinuxEngine info --format {{.OSType}}|{{.ID}}') {
+                throw '引擎身份查询未使用代理管道。'
+            }
+            $global:LASTEXITCODE = 0
+            'linux|test-engine'
+        }
+        $oldHost = $env:DOCKER_HOST
+        $oldEngine = $env:CP6_DEV_DOCKER_ENGINE_ID
+        try {
+            $env:DOCKER_HOST = 'npipe:////./pipe/dockerDesktopLinuxEngine'
+            $env:CP6_DEV_DOCKER_ENGINE_ID = 'test-engine'
+            foreach ($tool in 'psql','pg_dump','pg_restore') {
+                $info = New-Cp6PgProcess ('a'*64) $tool @{}
+                if (($info.ArgumentList[0..2] -join ' ') -cne '--host npipe:////./pipe/dockerDesktopLinuxEngine exec') {
+                    throw "数据库工具 $tool 未锁定代理管道。"
+                }
+            }
+            Write-Host '通过 三种数据库子进程显式指定代理管道'
+        } finally {
+            $env:DOCKER_HOST = $oldHost
+            $env:CP6_DEV_DOCKER_ENGINE_ID = $oldEngine
+        }
+    }
     & $module {
         function script:Get-Cp6DevTarget { 'a' * 64 }
         function script:New-Cp6PgProcess {
