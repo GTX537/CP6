@@ -7,7 +7,6 @@ using CP6.WebApi.Controllers.Internal;
 using CP6.WebApi.Services;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.Data.SqlClient;
 
 namespace CP6.WebApi.Configuration;
 
@@ -43,10 +42,9 @@ public static class CrmIdentityConfiguration
         ServiceRevocationTenancy.ServiceRevocationConfiguration.Register(services, configuration, oidc, options, database);
         if (!options.Enabled) return services;
         if (!oidc.Enabled) throw new InvalidOperationException("C02_REQUIRES_ENABLED_CRM_ISSUER");
+        database.EnsurePostgreSql();
         var connection = configuration.GetConnectionString("DefaultConnection")!;
         using var validatedConnection = new DatabaseConnectionFactory(database).Create(connection);
-        if (database.Provider == DatabaseProvider.SqlServer && new SqlConnectionStringBuilder(connection).MultipleActiveResultSets)
-            throw new InvalidOperationException("C02_REQUIRES_SQL_SAVEPOINTS_DISABLE_MARS");
         options.Issuer = oidc.Issuer;
         options.PasswordMaxAgeDays = configuration.GetValue<int>("Security:Password:ExpiryDays");
         if (options.Tenants.Any(t => !oidc.Organizations.Any(o => o.TenantId == t.Key && o.Region == t.Value && o.CrmEnabled)) ||

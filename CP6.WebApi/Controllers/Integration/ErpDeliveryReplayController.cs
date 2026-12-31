@@ -18,11 +18,12 @@ public sealed class ErpDeliveryReplayController(ITenantContext tenant, ErpIntegr
     [HttpGet]
     public async Task<IActionResult> List(CancellationToken ct)
     {
-        if (runtime is null || replay is null) return NotFound();
-        if (Actor() is null || !runtime.Options.Enabled || !runtime.Options.Tenants.ContainsKey(tenant.CurrentTenantId)) return Forbid();
+        if (runtime is null || !runtime.Options.Enabled) return NotFound();
+        if (Actor() is null || !runtime.Options.Tenants.ContainsKey(tenant.CurrentTenantId)) return Forbid();
+        if (ops is null || replay is null) return StatusCode(503, new { code = "C03_ERP_UNAVAILABLE" });
         try
         {
-            if (ops is not null) await ops.RequireLegacyListReadAsync(tenant.CurrentTenantId, ct);
+            await ops.RequireLegacyListReadAsync(tenant.CurrentTenantId, ct);
             var items = await replay.ListAsync(tenant.CurrentTenantId, ct);
             return Ok(new { items = items.Select(x => x with
             { ErrorCode = x.ErrorCode is null ? null : IntegrationOpsDirectoryV1.SafeCode(x.ErrorCode) }) });
@@ -35,23 +36,19 @@ public sealed class ErpDeliveryReplayController(ITenantContext tenant, ErpIntegr
 
     [HttpPost("results/{outboxId:guid}/replay")]
     public Task<IActionResult> ScheduleResult(Guid outboxId, [FromBody] ErpReplayRequest input, CancellationToken ct) =>
-        Schedule(IntegrationOpsContractV1.Outbox, outboxId.ToString("D"), input,
-            actor => replay!.ScheduleResultAsync(tenant.CurrentTenantId, outboxId, input, actor, ct), ct);
+        Schedule(IntegrationOpsContractV1.Outbox, outboxId.ToString("D"), input, ct);
 
     [HttpPost("bridges/{orderKey}/replay")]
     public Task<IActionResult> ScheduleBridge(string orderKey, [FromBody] ErpReplayRequest input, CancellationToken ct) =>
-        Schedule(IntegrationOpsContractV1.Bridge, orderKey, input,
-            actor => replay!.ScheduleBridgeAsync(tenant.CurrentTenantId, orderKey, input, actor, ct), ct);
+        Schedule(IntegrationOpsContractV1.Bridge, orderKey, input, ct);
 
-    private async Task<IActionResult> Schedule(string type, string id, ErpReplayRequest input,
-        Func<string, Task<ErpDeliveryReplayScheduled>> operation, CancellationToken ct)
+    private async Task<IActionResult> Schedule(string type, string id, ErpReplayRequest input, CancellationToken ct)
     {
-        if (runtime is null || replay is null) return NotFound();
-        var actor = Actor();
-        if (actor is null || !runtime.Options.Enabled || !runtime.Options.Tenants.ContainsKey(tenant.CurrentTenantId)) return Forbid();
+        if (runtime is null || !runtime.Options.Enabled) return NotFound();
+        if (Actor() is null || !runtime.Options.Tenants.ContainsKey(tenant.CurrentTenantId)) return Forbid();
+        if (ops is null) return StatusCode(503, new { code = "C03_ERP_UNAVAILABLE" });
         try
         {
-            if (ops is null) return Accepted(await operation(actor));
             var admission = await ops.ScheduleLegacyAsync(tenant.CurrentTenantId, type, id, input, ct);
             return admission.Receipt.Status == "Blocked"
                 ? Conflict(new { code = admission.Receipt.SafeCode, operationId = input.OperationId })
@@ -64,8 +61,7 @@ public sealed class ErpDeliveryReplayController(ITenantContext tenant, ErpIntegr
         catch (DbUpdateConcurrencyException) { return Conflict(new { code = "C03_DELIVERY_REPLAY_PRECONDITION_FAILED" }); }
         catch (Exception ex) when (IntegrationOpsContractV1.IsUnavailable(ex))
         {
-            return ops is null ? StatusCode(503, new { code = "C03_ERP_UNAVAILABLE" }) :
-                StatusCode(503, new { code = "C03_ERP_UNAVAILABLE", status = "UNKNOWN", operationId = input.OperationId });
+            return StatusCode(503, new { code = "C03_ERP_UNAVAILABLE", status = "UNKNOWN", operationId = input.OperationId });
         }
     }
 

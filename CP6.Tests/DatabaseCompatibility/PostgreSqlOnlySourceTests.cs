@@ -62,6 +62,13 @@ public sealed class PostgreSqlOnlySourceTests
         "eng/crm/erp-integration-tests/ErpReplaySerializationRelationalTests.cs",
         "eng/crm/erp-integration-tests/ErpReplayPostgreSqlSetup.cs",
         "CP6.Tests/ErpIntegration/ErpHttpAuthorizationTests.cs",
+        "CP6.Tests/ErpIntegration/ErpBusinessPartnerOriginalPostgreSqlTests.cs",
+        "CP6.Tests/ErpIntegration/IntegrationOpsPostgreSqlTests.cs",
+        "CP6.Tests/ErpIntegration/ErpLegacyReplayPostgreSqlTests.cs",
+        "CP6.WebApi/Controllers/Integration/ErpReplayController.cs",
+        "CP6.WebApi/Controllers/Integration/ErpDeliveryReplayController.cs",
+        "CP6.WebApi/Configuration/CrmIdentityConfiguration.cs",
+        "CP6.WebApi/Configuration/ErpIntegrationConfiguration.cs",
         "CP6.Core/Services/Pur/PurchaseRequestService.cs",
         "CP6.Tests/DatabaseCompatibility/PurchaseRequestRelationalTests.cs",
         "CP6.Tests/Pur/PurchaseRequestApprovalPostgreSqlTests.cs",
@@ -129,9 +136,15 @@ public sealed class PostgreSqlOnlySourceTests
                 foreach (var text in File.ReadLines(file))
                 {
                     line++;
+                    // 仅允许宿主拒绝测试显式构造已退役的选项。
+                    if (source == "CP6.Tests/ErpIntegration/ErpHttpAuthorizationTests.cs" &&
+                        text.Trim() == "var retired = new DatabaseOptions(DatabaseProvider.SqlServer);") continue;
                     var match = forbidden.Match(text);
                     if (match.Success)
                         violations.Add($"{Path.GetRelativePath(root.FullName, file)}:{line} {match.Value}");
+                    if (source.StartsWith("CP6.WebApi/Controllers/Integration/Erp", StringComparison.Ordinal) &&
+                        Regex.IsMatch(text, @"\bSchedule(?:Result|Bridge)?Async\s*\(|if\s*\(ops is not null\)"))
+                        violations.Add($"{source}:{line} 重放不可绕过运维授权");
                 }
             }
         }

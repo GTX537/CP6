@@ -26,7 +26,7 @@ public sealed partial class ErpHttpAuthorizationTests
     private const string SimulatedOwner = "Fixture.OtherOwner";
     private const string MissingOwner = "Fixture.Offline";
     private const string PrivateMarker = "模拟隐私: alice@fixture.invalid";
-    private static readonly Guid Operator = Guid.Parse("16b01171-6f85-4f2c-882c-fc92b7229bb2");
+    internal static readonly Guid Operator = Guid.Parse("16b01171-6f85-4f2c-882c-fc92b7229bb2");
     private readonly ITestOutputHelper opsOutput;
 
     public ErpHttpAuthorizationTests(ITestOutputHelper output) => opsOutput = output;
@@ -340,7 +340,7 @@ public sealed partial class ErpHttpAuthorizationTests
         alternate.Available = true;
     }
 
-    private static async Task ExpectOpsError(HttpResponseMessage response, HttpStatusCode status, string code)
+    internal static async Task ExpectOpsError(HttpResponseMessage response, HttpStatusCode status, string code)
     {
         var text = await response.Content.ReadAsStringAsync();
         Assert.Equal(status, response.StatusCode);
@@ -349,9 +349,9 @@ public sealed partial class ErpHttpAuthorizationTests
         Assert.DoesNotContain(PrivateMarker, text);
     }
 
-    private sealed record OpsCounts(int InboxAudits, int DeliveryAudits, int Receipts, int Orders, int Requests);
+    internal sealed record OpsCounts(int InboxAudits, int DeliveryAudits, int Receipts, int Orders, int Requests);
 
-    private sealed class OpsClock : TimeProvider
+    internal sealed class OpsClock : TimeProvider
     {
         private long ticks = DateTimeOffset.UtcNow.Ticks / 10 * 10;
         public override DateTimeOffset GetUtcNow() => new(Interlocked.Read(ref ticks), TimeSpan.Zero);
@@ -388,7 +388,7 @@ public sealed partial class ErpHttpAuthorizationTests
         }
     }
 
-    private sealed class SimulatedEffectOwner : IErpIntegrationEffectOwnerV1
+    internal sealed class SimulatedEffectOwner : IErpIntegrationEffectOwnerV1
     {
         public async Task<IntegrationEffectHoldV1?> EvaluateAndHoldAsync(CP6Context db, IntegrationEffectIntentV1 intent,
             bool executing, CancellationToken ct)
@@ -422,9 +422,9 @@ public sealed partial class ErpHttpAuthorizationTests
         }
     }
 
-    private sealed partial class Fixture
+    internal sealed partial class Fixture
     {
-        private const int IntegrationRole = 19023;
+        internal const int IntegrationRole = 19023;
         private static readonly string[] OpsActions = ["query", "evidence", "replay", "deliver", "audit"];
 
         public async Task SeedOpsAuthorityAsync()
@@ -468,10 +468,15 @@ public sealed partial class ErpHttpAuthorizationTests
             });
 
         public async Task<HttpResponseMessage> OpsRequest(HttpMethod method, string path, object? input = null, bool drop = false,
-            Guid? tenant = null)
+            Guid? tenant = null, Guid? actor = null, string role = "Admin")
         {
             using var request = new HttpRequestMessage(method, path);
-            request.Headers.Authorization = new("Bearer", OpsToken(tenant));
+            var subject = actor is null ? OpsToken(tenant) : NativeToken(role, tenant: tenant, change: claims =>
+            {
+                claims.RemoveAll(c => c.Type == "sub");
+                claims.Add(new Claim("sub", actor.Value.ToString("D")));
+            });
+            request.Headers.Authorization = new("Bearer", subject);
             if (input is not null) request.Content = JsonContent.Create(input);
             if (drop) request.Headers.Add("x-fixture-drop-response", "1");
             return await http.SendAsync(request);

@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using CP6.Core.EFDbContext;
+using CP6.Core.Persistence;
 using CP6.Core.Services.Common;
 using CP6.Core.Services.ErpIntegration;
 using CP6.Core.Services.Sys;
@@ -45,11 +46,11 @@ public sealed partial class ErpHttpAuthorizationTests
 {
     private const string Issuer = "https://identity.cp6.test";
     private const string NativeIssuer = "https://native.cp6.test";
-    private static readonly Guid First = Guid.Parse("aaaaaaaa-1111-4111-8111-111111111111");
-    private static readonly Guid Second = Guid.Parse("bbbbbbbb-2222-4222-8222-222222222222");
+    internal static readonly Guid First = Guid.Parse("aaaaaaaa-1111-4111-8111-111111111111");
+    internal static readonly Guid Second = Guid.Parse("bbbbbbbb-2222-4222-8222-222222222222");
     private const string PartnerPath = "/internal/erp/v1/business-partners/BP-FIRST";
-    private const string ReplayPath = "/api/erp-integration/deadletters";
-    private const string DeliveryReplayPath = "/api/erp-integration/delivery-deadletters";
+    internal const string ReplayPath = "/api/erp-integration/deadletters";
+    internal const string DeliveryReplayPath = "/api/erp-integration/delivery-deadletters";
     private const string DeliveryResultReplayPath = DeliveryReplayPath + "/results/cccccccc-3333-4333-8333-333333333333/replay";
     private const string DeliveryBridgeReplayPath = DeliveryReplayPath + "/bridges/SO-FIRST/replay";
 
@@ -267,22 +268,12 @@ public sealed partial class ErpHttpAuthorizationTests
         }
         foreach (var role in new[] { "Admin", "1" })
         {
-            using var list = await fixture.ReplayAsync(HttpMethod.Get, fixture.NativeToken(role));
-            Assert.Equal(HttpStatusCode.OK, list.StatusCode);
-            using var body = await JsonDocument.ParseAsync(await list.Content.ReadAsStreamAsync());
-            var item = Assert.Single(body.RootElement.GetProperty("items").EnumerateArray());
-            Assert.Equal("first-deadletter", item.GetProperty("messageId").GetString());
-            Assert.False(item.TryGetProperty("payload", out _));
-            Assert.DoesNotContain("OTHER_PRIVATE", body.RootElement.ToString());
-            // An invalid command proves the actual admin action was reached without pretending to perform a SQL replay.
+            // 授权读和两租户投影由 ErpLegacyReplayPostgreSqlTests 用真实队列验证。
             using var post = await fixture.ReplayAsync(HttpMethod.Post, fixture.NativeToken(role));
             Assert.Equal(HttpStatusCode.BadRequest, post.StatusCode);
             using var error = await JsonDocument.ParseAsync(await post.Content.ReadAsStreamAsync());
-            Assert.Equal("C03_REPLAY_INPUT_INVALID", error.RootElement.GetProperty("code").GetString());
+            Assert.Equal("REPLAY_INPUT_INVALID", error.RootElement.GetProperty("code").GetString());
         }
-        using var otherList = await fixture.ReplayAsync(HttpMethod.Get, fixture.NativeToken("Admin", tenant: Second));
-        using var other = await JsonDocument.ParseAsync(await otherList.Content.ReadAsStreamAsync());
-        Assert.Equal("second-deadletter", Assert.Single(other.RootElement.GetProperty("items").EnumerateArray()).GetProperty("messageId").GetString());
         await using var queue = fixture.Queue.CreateDbContext();
         Assert.Empty(await queue.ReplayAudits.ToArrayAsync());
         Assert.Equal(2, await queue.Inbox.CountAsync(x => x.Status == ErpInboxStatus.DeadLettered));
@@ -330,10 +321,9 @@ public sealed partial class ErpHttpAuthorizationTests
             using var response = await fixture.DeliveryReplayAsync(HttpMethod.Post, path, fixture.NativeToken(role));
             Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
             using var body = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
-            Assert.Equal("C03_DELIVERY_REPLAY_INPUT_INVALID", body.RootElement.GetProperty("code").GetString());
+            Assert.Equal("REPLAY_INPUT_INVALID", body.RootElement.GetProperty("code").GetString());
         }
-        // The real service rejects only the empty operation id before creating a SQL context or changing a delivery.
-        // SQL listing/rescheduling is exercised by its separate real-SQL suite, not by this HTTP fixture.
+        // 运维服务在开启事务前拒绝空操作编号。
         await using var queue = fixture.Queue.CreateDbContext();
         Assert.Empty(await queue.Set<ErpDeliveryReplayAudit>().ToArrayAsync());
     }
@@ -356,13 +346,29 @@ public sealed partial class ErpHttpAuthorizationTests
             using var allowed = await fixture.DeliveryReplayAsync(HttpMethod.Post, path, token, cookie: true, csrfToken: "csrf-fixture");
             Assert.Equal(HttpStatusCode.BadRequest, allowed.StatusCode);
             using var allowedBody = await JsonDocument.ParseAsync(await allowed.Content.ReadAsStreamAsync());
-            Assert.Equal("C03_DELIVERY_REPLAY_INPUT_INVALID", allowedBody.RootElement.GetProperty("code").GetString());
+            Assert.Equal("REPLAY_INPUT_INVALID", allowedBody.RootElement.GetProperty("code").GetString());
         }
         await using var queue = fixture.Queue.CreateDbContext();
         Assert.Empty(await queue.Set<ErpDeliveryReplayAudit>().ToArrayAsync());
     }
 
-    private sealed partial class Fixture : IAsyncDisposable
+    [Fact]
+    public async Task Enabled_hosts_reject_explicit_retired_provider_before_opening_a_connection()
+    {
+        await using var fixture = new Fixture();
+        var config = new ConfigurationBuilder().AddInMemoryCollection(Fixture.ConfigurationValues()).Build();
+        var retired = new DatabaseOptions(DatabaseProvider.SqlServer);
+        var services = new ServiceCollection();
+        Assert.Equal(DatabaseOptions.RetiredProviderMessage, Assert.Throws<InvalidOperationException>(() =>
+            services.AddCrmIdentityEvents(config, fixture.Oidc, retired)).Message);
+        Assert.Equal(DatabaseOptions.RetiredProviderMessage, Assert.Throws<InvalidOperationException>(() =>
+            services.AddErpIntegration(config, fixture.Oidc, retired)).Message);
+        Assert.DoesNotContain(services, d => d.ServiceType == typeof(ErpIntegrationRuntime));
+    }
+
+    internal enum ReplayHost { Normal, Disabled, MissingOps }
+
+    internal sealed partial class Fixture : IAsyncDisposable
     {
         private readonly RSA rsa = RSA.Create(2048);
         private DbContextOptions<CP6Context> dbOptions = new DbContextOptionsBuilder<CP6Context>()
@@ -390,12 +396,13 @@ public sealed partial class ErpHttpAuthorizationTests
         }
 
         private async Task InitializeAsync(bool csrfEnabled, string? proofConnection = null,
-            Action<IServiceCollection>? configure = null)
+            Action<IServiceCollection>? configure = null, ReplayHost mode = ReplayHost.Normal)
         {
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development", Args = [] });
             builder.Logging.ClearProviders();
-            builder.WebHost.UseUrls("http://127.0.0.1:0");
+            builder.WebHost.UseUrls(OwnedHttpPort.Url());
             var configuration = ConfigurationValues();
+            if (mode == ReplayHost.Disabled) configuration["ErpIntegration:Enabled"] = "false";
             configuration["Database:Provider"] = "PostgreSql";
             if (proofConnection is not null)
             {
@@ -435,17 +442,9 @@ public sealed partial class ErpHttpAuthorizationTests
             });
             builder.Services.AddErpIntegration(builder.Configuration, Oidc);
             configure?.Invoke(builder.Services);
-            // 内存夹具验证旧控制器对身份、CSRF 和原服务入参的处理。
-            // 需要共享 PostgreSQL 事务的运维授权由真实库分部按正式注册验证。
-            if (proofConnection is null)
-            {
-                Assert.IsType<QueueFactory>(Queue);
-                builder.Services.RemoveAll<ErpIntegrationOpsV1>();
-            }
-            else
-            {
+            if (mode != ReplayHost.Disabled)
                 Assert.Contains(builder.Services, service => service.ServiceType == typeof(ErpIntegrationOpsV1));
-            }
+            if (mode == ReplayHost.MissingOps) builder.Services.RemoveAll<ErpIntegrationOpsV1>();
             // HTTP boundary tests must not start SQL, sidecar or bridge workers.
             foreach (var registration in builder.Services.Where(d => d.ServiceType == typeof(IHostedService) &&
                          d.ImplementationType?.Namespace == "CP6.WebApi.BackgroundServices").ToArray())
@@ -646,7 +645,7 @@ public sealed partial class ErpHttpAuthorizationTests
         private static CrmOidcServiceClient ServiceClient(string client, Guid tenant) => new()
         { ClientId = client, TenantId = tenant, Enabled = true, AllowedScopes = ["cp6.services"] };
 
-        private static Dictionary<string, string?> ConfigurationValues() => new()
+        internal static Dictionary<string, string?> ConfigurationValues() => new()
         {
             ["ErpIntegration:Enabled"] = "true", ["ErpIntegration:Tenants:" + First] = "us", ["ErpIntegration:Tenants:" + Second] = "eu",
             ["ErpIntegration:ReaderClientIds:0"] = "reader-a", ["ErpIntegration:ReaderClientIds:1"] = "reader-b",

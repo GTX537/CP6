@@ -16,7 +16,6 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
 namespace CP6.WebApi.Configuration;
@@ -47,10 +46,9 @@ public static class ErpIntegrationConfiguration
             options.ReaderClientIds.Any(id => !oidc.ServiceClients.Any(c => c.ClientId == id && c.Enabled &&
                 options.Tenants.ContainsKey(c.TenantId) && c.AllowedScopes.Contains("cp6.services", StringComparer.Ordinal))))
             throw new InvalidOperationException("C03_REQUIRES_RECORDED_C01_C02_SERVICE_IDENTITY");
+        database.EnsurePostgreSql();
         var connection = configuration.GetConnectionString("DefaultConnection")!;
         using var validatedConnection = new DatabaseConnectionFactory(database).Create(connection);
-        if (database.Provider == DatabaseProvider.SqlServer && new SqlConnectionStringBuilder(connection).MultipleActiveResultSets)
-            throw new InvalidOperationException("C03_REQUIRES_SQL_SAVEPOINTS_DISABLE_MARS");
         foreach (var endpoint in new[] { options.DaprHttpEndpoint, options.DaprGrpcEndpoint })
             if (!Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) || !uri.IsLoopback || uri.Scheme is not ("http" or "https") ||
                 uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0 || uri.AbsolutePath != "/")

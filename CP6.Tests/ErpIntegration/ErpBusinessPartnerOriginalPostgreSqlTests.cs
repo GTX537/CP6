@@ -78,9 +78,9 @@ public sealed partial class ErpHttpAuthorizationTests
         finally { await server.DisposeAsync(); }
     }
 
-    private sealed record OriginalSample(ErpBusinessPartnerRequested Command, Cp6OutboxEnvelope Envelope);
+    internal sealed record OriginalSample(ErpBusinessPartnerRequested Command, Cp6OutboxEnvelope Envelope);
 
-    private sealed partial class Fixture
+    internal sealed partial class Fixture
     {
         private sealed class PostgreSqlQueue(DbContextOptions<ErpIntegrationContext> options) : IDbContextFactory<ErpIntegrationContext>
         {
@@ -96,7 +96,7 @@ public sealed partial class ErpHttpAuthorizationTests
         }
 
         public static async Task<Fixture> StartPostgreSqlAsync(string connection,
-            Action<IServiceCollection>? configure = null)
+            Action<IServiceCollection>? configure = null, ReplayHost mode = ReplayHost.Normal)
         {
             var fixture = new Fixture
             {
@@ -109,7 +109,7 @@ public sealed partial class ErpHttpAuthorizationTests
                 await core.Database.MigrateAsync();
                 await using var queue = fixture.Queue.CreateDbContext();
                 await queue.Database.MigrateAsync();
-                await fixture.InitializeAsync(false, connection, configure);
+                await fixture.InitializeAsync(false, connection, configure, mode);
                 return fixture;
             }
             catch { await fixture.DisposeAsync(); throw; }

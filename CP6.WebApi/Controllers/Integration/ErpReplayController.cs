@@ -14,17 +14,17 @@ namespace CP6.WebApi.Controllers.Integration;
 [Route("api/erp-integration/deadletters")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class ErpReplayController(ITenantContext tenant, ErpIntegrationRuntime? runtime = null,
-    IDbContextFactory<ErpIntegrationContext>? factory = null, ErpInboxReplayService? replay = null,
-    ErpIntegrationOpsV1? ops = null) : ControllerBase
+    IDbContextFactory<ErpIntegrationContext>? factory = null, ErpIntegrationOpsV1? ops = null) : ControllerBase
 {
     [HttpGet]
     public async Task<IActionResult> List(CancellationToken ct)
     {
-        if (runtime is null || factory is null) return NotFound();
+        if (runtime is null || !runtime.Options.Enabled) return NotFound();
         if (Actor() is null || !runtime.Options.Tenants.ContainsKey(tenant.CurrentTenantId)) return Forbid();
+        if (ops is null || factory is null) return StatusCode(503, new { code = "C03_ERP_UNAVAILABLE" });
         try
         {
-            if (ops is not null) await ops.RequireLegacyListReadAsync(tenant.CurrentTenantId, ct);
+            await ops.RequireLegacyListReadAsync(tenant.CurrentTenantId, ct);
             await using var db = await factory.CreateDbContextAsync(ct);
             var items = await db.Inbox.AsNoTracking().Where(x => x.TenantId == tenant.CurrentTenantId && x.Status == ErpInboxStatus.DeadLettered)
                 .OrderBy(x => x.ReceivedAtUtc).ThenBy(x => x.MessageId).Take(100)
@@ -42,12 +42,11 @@ public sealed class ErpReplayController(ITenantContext tenant, ErpIntegrationRun
     [HttpPost("{messageId}/replay")]
     public async Task<IActionResult> Schedule(string messageId, [FromBody] ErpReplayRequest input, CancellationToken ct)
     {
-        if (runtime is null || replay is null) return NotFound();
-        var actor = Actor();
-        if (actor is null || !runtime.Options.Tenants.ContainsKey(tenant.CurrentTenantId)) return Forbid();
+        if (runtime is null || !runtime.Options.Enabled) return NotFound();
+        if (Actor() is null || !runtime.Options.Tenants.ContainsKey(tenant.CurrentTenantId)) return Forbid();
+        if (ops is null) return StatusCode(503, new { code = "C03_ERP_UNAVAILABLE" });
         try
         {
-            if (ops is null) return Accepted(await replay.ScheduleAsync(tenant.CurrentTenantId, messageId, input, actor, ct));
             var admission = await ops.ScheduleLegacyAsync(tenant.CurrentTenantId, IntegrationOpsContractV1.Inbox, messageId, input, ct);
             return admission.Receipt.Status == "Blocked"
                 ? Conflict(new { code = admission.Receipt.SafeCode, operationId = input.OperationId })
@@ -67,8 +66,7 @@ public sealed class ErpReplayController(ITenantContext tenant, ErpIntegrationRun
         }
         catch (Exception ex) when (IntegrationOpsContractV1.IsUnavailable(ex))
         {
-            return ops is null ? StatusCode(503, new { code = "C03_ERP_UNAVAILABLE" }) :
-                StatusCode(503, new { code = "C03_ERP_UNAVAILABLE", status = "UNKNOWN", operationId = input.OperationId });
+            return StatusCode(503, new { code = "C03_ERP_UNAVAILABLE", status = "UNKNOWN", operationId = input.OperationId });
         }
     }
 

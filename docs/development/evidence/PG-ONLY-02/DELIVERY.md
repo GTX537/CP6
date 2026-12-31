@@ -964,3 +964,62 @@ DEV-2 按本机专项派工单第 59–92 行执行。开工头 `020948a83f46606
 |SpaceSqlServerTests|`Published_version_cannot_be_mutated_through_the_context`（631）|已发布版本不可经上下文修改|space-base|
 |SpaceSqlServerTests|`Common_elements_and_attributes_persist_with_tenant_isolation`（670）|通用元素及属性按租户隔离|space-base|
 |SpaceSqlServerTests|`Rack_levels_persist_independent_specifications_with_tenant_isolation`（814）|货架层规格独立持久化且按租户隔离|space-base|
+
+## PG-ONLY-02E1 第一段　重放入口与启用配置
+
+DEV-2 从 34518f223aa7ecf7b6257e1c6ac5d8b6f8c5b1cd 交本地候选。证据根 D:/CP6-test-artifacts/PG-ONLY-02/e1-20261231T091921Z/。本节接替 02B 内存宿主中卸载授权服务的做法。没有改登记、包、迁移、工作进程、原生重放服务或运维服务的事务实现。
+
+### 请求、身份与拒绝
+
+- 两个列表都在投影前调用 RequireLegacyListReadAsync。三条 POST 只调用 ScheduleLegacyAsync，退掉无服务直读和直接调用 ScheduleAsync、ScheduleResultAsync、ScheduleBridgeAsync 的通路。原生服务留给运维和后台流程。正常停用无运行时，返回 404。已启用的合法管理员缺少运维装配时，在读队列或排程之前返回 503 和单一 code=C03_ERP_UNAVAILABLE。已进入排程后遇到不可用仍返回 503、UNKNOWN 和原 operationId。
+- 正式路径的空编号或非法版本由 ErpIntegrationOpsV1.Validate / ScheduleLegacyAsync 返回 400 REPLAY_INPUT_INVALID。02B 的夹具卸载运维服务才会得到 C03_REPLAY_INPUT_INVALID 或 C03_DELIVERY_REPLAY_INPUT_INVALID。没有改变正式错误码。没有改变角色、CSRF、路由、摘要、版本、Blocked 与原回执。配置禁用仍提前退出，启用时连显式构造的选项也经 EnsurePostgreSql，再用 DatabaseConnectionFactory 校验。移除两个宿主的旧客户端和 MARS 分支，保留租户、签发方、服务身份、回环边车、共享连接和保存点。
+- 宿主入口及条件权限按 Program.cs、PrivacyRestoreAdmissionV1、IntegrationOpsAuthorityV1 和 PostgreSqlPermissionReader 核对。下列模式均需 USAGE，查询需 SELECT，函数需 EXECUTE。普通请求先读 pg_catalog.pg_database，执行 current_database()、shobj_description(oid,text)。恢复标记另查目标 cp6_privacy_disposition_v1.restore_admission、两侧数据库身份，控制端取认证根并读 cp6_scope_authorization_v1.environment、restore_epoch、restore_outcomes，仅恢复控制身份具备这些条件权限。证据异常返回 503，由恢复负责人核对。
+- 认证及会话链按身份读 public.Sys_Users、Sys_Tenants、Sys_TenantSsoConfigs、Sys_RefreshTokens，带网页会话族还读 Sys_BrowserSessions，涉及 cp6_authentication_v1.access_sessions、session_evidence、interactions。租户从登录身份取得。角色为 1 或 Admin 的人类用户，拒绝服务身份、无主体、越租户和伪造请求。匿名或身份无效 401，非管理员、非人、缺 CSRF 或租户不符 403。两 GET、三 POST 均不属于 Space 强制审计，也不取范围 fences 或作业锁。
+- 两个列表和三条排程共用 Main 当前权。读有效租户、用户、部门、角色、用户角色、角色菜单、菜单、菜单动作、角色动作、角色数据范围、字段权限。要求 integration-ops 的 query、全租户范围，列表另需 evidence 和 NativeEvidence 可见。新排程还需可见证据及对应动作。运维查回先检查当前读权，字段撤权按原合同遮蔽。认证根涉及 cp6_authentication_v1.acquire() → cp6_platform_admin_guard_v1.acquire()，后者读 root.singleton、revision 并 UPDATE revision，两个模式都要 USAGE。排程读取 cp6_main_owner_v1.operations、两类旧审计，写原件时 INSERT operations，资源锁用 pg_try_advisory_xact_lock。写侧约束需要 public.cp6_cp936_length_v1 和 PostgreSQL 编码、长度函数。
+
+|既有入口与办理人|授权之后读写和次序|
+|---|---|
+|GET deadletters，当前管理员|队列绑定 Main、验明细读权，按租户只读 erp_integration.CommandInbox。取 100 项以内，不返回载荷，错误码经 SafeCode|
+|GET delivery-deadletters，同一读权|再核活动租户，读 Cp6_OutboxMessage 和 OrderBridgeDispatch，各最多 100，合并排序再取 100，错误码同样过滤|
+|POST deadletters/{messageId}/replay，replay|读 CommandInbox、Request、Aggregate。Owner 保护成立后锁消息再锁聚合，更新 CommandInbox，插入 InboxReplayAudit|
+|POST delivery-deadletters/results/{outboxId}/replay，deliver|读 Request 验原结果。锁结果，Cp6_OutboxMessage FOR UPDATE，读写该表和 Cp6_DeadLetterRecord，插入 DeliveryReplayAudit|
+|POST delivery-deadletters/bridges/{orderKey}/replay，replay|读 Request 和 public.T_Order，验来源及保护，锁桥接，OrderBridgeDispatch FOR UPDATE 并更新，插入 DeliveryReplayAudit|
+|后台服务|原处理器、投递及桥接 worker 按原队列、租约及当前授权再核执行资格。不是后台代用户提交。外部效果 Owner 缺证时登记 Blocked，不写排程。没有修改 worker 身份和授权|
+
+三条 POST 在 RC 队列事务绑定同连接 Main。先验现权、查原号，设 10 秒锁等待、取认证根，再核现权和原号，查原生证据及适用保护，再取 operation 锁复读。未阻塞才锁上表目标并重核路由、资格、版本和来源。写侧涉及的 FOR UPDATE 需要 SELECT 和 UPDATE，原生阶段重入同一事务资源锁；行版本触发器 cp6_storage_erp.set_rowversion_v1 使用 rowversion_v1 序列 USAGE 和 nextval、int8send。保存队列后写操作原件及审计，同笔提交。没有新增锁、外呼或随列表增长的写入。实测权限是隔离库内真实业务授权，数据库连接由夹具 Owner 建立，未模拟最小 SQL 登录、生产会话准入或恢复控制端。
+
+|服务答复|首次发送|此前发送结果未明后重试|操作员出路|
+|---|---|---|---|
+|400 输入无效、401/403、停用 404、缺装配 503|当前未送入写入，可在纠正后重新发起|保原号和原正文，不能由拒绝推断上一笔未登记|管理员修复权限或装配后查 /api/integration-ops/v1/replays/{operationId}，无读权由权限负责人恢复|
+|409 NATIVE_VERSION_CHANGED、ORIGINAL_IDENTITY_CONFLICT、NATIVE_NOT_ELIGIBLE|刷新原件，核实无登记后再形成新请求|仍按原号核后再办|来源 Owner 核版本、摘要、租约和原动作，禁止仅改摘要强行重放|
+|409 REPLAY_OPERATION_CONFLICT|原号已占用，核本人原件|不覆盖他人或异体的决定|原办理人按原号同体核实，不能换人冒领|
+|409 Blocked|已登记，保原号，未排程|同号同体读原决定|来源 Owner 补足保护，运维人员重新核实资格后再发起|
+|202 Scheduled 或其重复答复|保存原号对账|查同一份回执，不追加任务|按 CurrentExecution 核后台执行、业务结果或再次耗尽，排程不代表业务完成|
+|数据库失败、临时争锁、断线、迟到回包|保原号原体，先查|保原号原体，先查|读到 NOT_OBSERVED 仍须考虑在途提交，恢复权限后仅本人同号同体续试，不能据此自动换号|
+
+本段未新增网页存储、原号结束操作或核对端点。查回沿用现行观察合同，NOT_OBSERVED 只说明本次未观察到，不提供预判所有新提交条件的承诺。旧接口没有另发资格票期限，运维新接口仍按票据过期规则刷新。无新状态，原审计、运维目录、同号查回、效果执行及任务查询沿用原表。
+
+### 逐项对照和实测
+
+门禁检索见 methods.txt 和 selectors.txt。run-cp6-tests.py:27–30 的两个单列方法保留，新增真实库类登记到 CurrentPermissionPostgres 集合。Controllers.Integration 没有单列 GET 反射清单，ErpPermissionAttributeTests:46 只枚举 Controllers.Erp。本次用 ErpLegacyReplayPostgreSqlTests 的两个 GET 路由清单逐一校验当前证据权，整类实跑，并跑完原 ERP 权限类。未新增任何反射豁免。
+
+以下 17 项原类 ErpHttpAuthorizationTests、方法名和参数组合均保留。green-discovery.log:38–54 发现，green-unit.trx 实跑。凭据相关参数只写情形，未摘录其内容。
+
+|序号|原方法与候选方法（同名）|对应判据及补充位置|
+|---|---|---|
+|1、2、3|Csrf_enabled_cookie_free_event_ingress_reaches_its_sidecar_and_contract_checks|合法边车请求进入合同丢弃，错误与缺失各 401，队列未新增|
+|4、5|Csrf_event_exemption_does_not_include_adjacent_or_child_paths|相邻、子路径各 403 E-SEC-010|
+|6|Independent_service_scheme_validates_signature_issuer_audience_lifetime_and_claims_over_http|签发方、受众、时效、身份、签名|
+|7|Read_rechecks_recorded_revocation_and_current_tenant_client_authority|当前撤销、租户和客户端状态|
+|8|Request_metadata_is_single_valued_tenant_bound_and_not_overridden_by_query|不可借查询或重复请求头覆盖租户|
+|9|All_read_routes_return_only_matching_tenant_key_and_allowlisted_projection_fields|三类读投影、跨租户和软删|
+|10|Replay_requires_human_admin_and_never_accepts_service_read_credentials|拒绝匿名、非人、非管理员、错租户；两种管理员均到真实格式拒绝。跨租户正向读、无载荷、仅死信与脱敏转入 green-legacy，核对数据库原值|
+|11、12、13|Delivery_replay_routes_reject_anonymous_nonadmin_and_nonhuman_actors|列表、结果、桥接逐路由拒绝服务身份、主体伪造和租户错误，零审计|
+|14、15|Delivery_replay_admin_bearers_reach_the_real_service_input_guard_with_csrf_enabled|结果、桥接均从两种管理员到 400 REPLAY_INPUT_INVALID|
+|16、17|Delivery_replay_admin_cookies_require_csrf_before_the_real_service_input_guard|结果、桥接各验 CSRF 缺失拒绝、正确后真实格式拒绝|
+
+- first-red-build.log 为开工产品加新断言，red-host.log:7–26 先抓到两个旧配置、两处可选读和三个直排，red-close.log:7–12 真实库缺服务时旧列表返回 200。first-green-build.log:508–515 为十项目 Release /m:2，247 警告、0 错误，已关闭编译服务。green-unit 共 53 通过，含上述 17、显式旧选项拒绝 1、结构 1、CrmIdentityConfigurationTests 18 和 ErpPermissionAttributeTests 16。结构检查只给显式拒绝旧选项的指定测试行豁免，不允许产品使用。
+- green-legacy 三条均通过。Disabled_and_missing_ops_close_both_lists_and_all_three_commands 验停用 404、缺装配 503 同体且 no-store、业务及原件计数不变。Legacy_lists_require_current_evidence_and_commands_recheck_revocation 验两租户两列表、两种角色、原摘要和版本、动作撤销、字段隐藏与三个空编号。Legacy_replay_preserves_origin_rollback_lost_response_and_competing_actors 验三种原版与摘要变更、最后落账失败回滚、丢回包查回、同号同体、两人同号竞争和换人冲突，最终一条入站、两条交付审计和三份回执。外部效果保护使用模拟 Owner，回包在测试宿主提交后断开。
+- green-ops、green-message 各通过 1 条，对应上文 02B 表的 Integration_ops_exposes_authenticated_main_catalog_on_postgresql 和 Business_partner_original_proof_matches_real_commands_and_denies_unverified_sources。覆盖目录、动作和字段撤销、同号恢复、争锁超时、Blocked、后台再验、重启查回、原件与消息一致性。未启浏览器。
+- 02B 后 Core 迁移及 WebApi 依赖有变化。沿用 02B 的独立测试项目与筛选，green-native.trx 复验 ErpHandlerRelationalTests 两条（缺伙伴、预登记成功），ErpReplaySerializationRelationalTests 两条（入站和交付并发下原生 40001 后重开事务），4 条全部通过。未执行 03A 的全矩阵或 BridgeWorkerSqlTests。
+- 首段去重 62 条通过、失败和跳过均为 0。所有步骤独立加锁，步骤、筛选、日志和 TRX 见 steps.txt 及各同名文件。只验证本机候选。无真实库、旧库、外部 ERP、发布或远端采用。剩余出口按本卡第二段及后继清单，专项在 task-definitions.json 无独立边。
