@@ -1061,6 +1061,7 @@ public sealed partial class FormalQuoteOwnerV1
     private async Task RequireTerminated(OfferSession s, Guid root, long through, CancellationToken ct)
     {
         var decisions = Acceptances(s);
+        QuoteOrderBookV1? history = null;
         for (long n = 1; n <= through; n++)
         {
             var seal = (await s.Store.Version(root, n, ct))?.Receipt.State.Version;
@@ -1081,7 +1082,13 @@ public sealed partial class FormalQuoteOwnerV1
                 if (await decisions.IsActive(accepted, ct) ||
                     await decisions.Original(accepted.RecordedBy, accepted.CommandKey, ct) != accepted)
                     throw Invalid("ACCEPTANCE_TERMINATION_UNPROVEN", 409);
-                if ((await Impacts(s).Read(accepted, ct)).Orders.Length != 0) throw Invalid("QUOTE_SOURCE_IN_USE", 409);
+                var inventory = await Impacts(s).Read(accepted, ct);
+                // 采用清单是永久的通知依据。只有每一笔都能复验对应的整单释放时，才可封存或接受后继。
+                history ??= await IntentStore().ReadHistory(root, ct);
+                var released = history.Releases.Select(x => x.AllocationId).ToHashSet();
+                if (inventory.Orders.Any(x => !released.Contains(x.AllocationId)))
+                    throw Invalid("QUOTE_SOURCE_IN_USE", 409);
+                CheckAdoptions(inventory, history);
             }
         }
     }

@@ -36,7 +36,7 @@ public sealed partial class SalesOrderDraftOwnerV1
     {
         var s = gate.Subject;
         var root = s.QuoteId;
-        var book = await gate.Store.Read(root, ct) ?? throw AdmissionRequired();
+        var book = await gate.Store.SalesBook(root, ct);
         var intent = book.Intents.SingleOrDefault(x => x.Intent.IntentId == s.IntentId);
         var preview = book.Previews.SingleOrDefault(x => x.PlanId == gate.Prior!.PlanId);
         if (intent is not { State: "PREPARED" } || Digest(intent) != Digest(gate.Intent) ||

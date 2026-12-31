@@ -5,8 +5,6 @@ namespace CP6.Core.Services.Erp;
 
 public sealed partial class FormalQuoteOwnerV1
 {
-    private sealed class OrderAlreadyAdopted : Exception { }
-
     internal async Task<QuoteIntentCommandV1> RequestOrderSource(Guid root, long version, QuoteOrderSourceInputV1 input,
         QuoteOfferHeadersV1 headers, CancellationToken ct)
     {
@@ -18,7 +16,7 @@ public sealed partial class FormalQuoteOwnerV1
         Task<QuoteIntentCommandV1> Run() => OfferRun((s, last) => OrderCommand(s, attempt, headers, last),
             ct, intent: IntentAccess.Write);
         try { return await Run(); }
-        catch (OrderAlreadyAdopted)
+        catch (OfferRolledBack error) when (error.Refusal.Message == "QUOTE_ORDER_ALREADY_ADOPTED")
         {
             // 另一命令先在报价根内完成。退出本次源门后从本人历史重新定位，不能持根回取来源。
             return await Run();
@@ -42,15 +40,24 @@ public sealed partial class FormalQuoteOwnerV1
 
     private async Task<QuoteIntentCommandV1> PriorOrder(OfferSession s, QuoteIntentAttemptV1 attempt, CancellationToken ct)
     {
-        var saved = await s.Offers.OrderForIntent(s.Access.ActorId, attempt.QuoteId, attempt.Order!.OrderIntentId, ct);
+        var actor = await s.Offers.OrderActor(attempt.QuoteId, attempt.Order!.OrderIntentId, ct);
+        var saved = await s.Offers.OrderForIntent(actor, attempt.QuoteId, attempt.Order.OrderIntentId, ct);
+        if (actor != s.Access.ActorId)
+        {
+            // 仅在本人计划、当前报价和整单销售披露均已通过时说明已有订单，不返他人原号。
+            await DiscloseOrder(s, saved.Result, ct, actor);
+            throw Invalid("QUOTE_ORDER_CREATED_BY_OTHER", 409);
+        }
         await DiscloseIntent(s, saved.Result, ct);
-        if ((saved.Attempt with { CommandKey = attempt.CommandKey }) != attempt)
+        if (attempt.IntentIfMatch != saved.Attempt.IntentIfMatch && attempt.IntentIfMatch != saved.Result.Intent.ETag)
+            throw Invalid("QUOTE_STALE", 412);
+        if ((saved.Attempt with { CommandKey = attempt.CommandKey, IntentIfMatch = attempt.IntentIfMatch }) != attempt)
             throw Invalid("QUOTE_ORDER_SOURCE_CONFLICT", 409);
         // 异号只指回原单及其真实命令号。不会登记第二个成功命令。
         return saved.Result;
     }
 
-    private static QuoteOrderReceiptV1 OrderReceipt(Sale sale, BpUseReceipt use, QuoteAllocationV1 allocation)
+    internal static QuoteOrderReceiptV1 OrderReceipt(Sale sale, BpUseReceipt use, QuoteAllocationV1 allocation)
     {
         var source = sale.Source;
         var subject = source.Subject;
@@ -107,13 +114,14 @@ public sealed partial class FormalQuoteOwnerV1
         return result;
     }
 
-    private async Task<QuoteIntentCommandV1> DiscloseOrder(OfferSession s, QuoteIntentCommandV1 result, CancellationToken ct)
+    private async Task<QuoteIntentCommandV1> DiscloseOrder(OfferSession s, QuoteIntentCommandV1 result, CancellationToken ct,
+        Guid? creator = null)
     {
         var order = result.Order!;
         var i = result.Intent;
         await RequireIntentRead(s.Access, ct);
         var seal = await IntentVersion(s, i.QuoteId, i.VersionNo, null, ct);
-        var department = await SalesDepartment(s.Access, order.Source.SalesOrganization, false, ct);
+        await SalesDepartment(s.Access, order.Source.SalesOrganization, false, ct);
         var first = await Acceptances(s).Decision(i.QuoteId, i.VersionNo, ct, history: true) ?? throw OriginalUnavailable();
         await DiscloseAcceptance(s, first, ct, audit: true);
         var evidence = order.Source.AcceptanceFact.EffectiveEvidence;
@@ -131,13 +139,13 @@ public sealed partial class FormalQuoteOwnerV1
         }
         var book = await IntentStore().ReadHistory(i.QuoteId, ct);
         var plan = book.Previews.SingleOrDefault(p => p.PlanId == order.PlanId) ?? throw OriginalUnavailable();
-        if (plan.Sales?.Subject is not { } subject || subject.Actor != s.Access.ActorId ||
-            subject.DepartmentId != department || salesCreation is not SalesOrderDraftOwnerV1 sales) throw Missing();
+        if (plan.Sales?.Subject is not { } subject || subject.Actor != (creator ?? s.Access.ActorId) ||
+            subject.SalesOrganization != order.Source.SalesOrganization || salesCreation is not SalesOrderDraftOwnerV1 sales) throw Missing();
         var revision = book.Intents.SingleOrDefault(x => x.Intent.IntentId == i.OrderIntentId) ?? throw OriginalUnavailable();
-        var allocation = book.Set.Allocations.SingleOrDefault(x => x.AllocationId == order.AllocationId) ?? throw OriginalUnavailable();
+        var allocation = QuoteAllocationStoreV1.OriginalAllocation(book, order.AllocationId);
         var inventory = await Impacts(s).Read(first, ct);
         CheckAdoptions(inventory, book);
-        var sale = await sales.ReadQuoteHistory(db, Native, s.Offers, subject, order.OrderId, ct);
+        var sale = await sales.ReadQuoteHistory(db, Native, s.Offers, subject, order.OrderId, s.Access.ActorId, ct);
         var use = await new BpUseParticipant(db, protection, time).ReadQuoteSale(sale, ct);
         var fact = sale.Source.AcceptanceFact;
         if (Digest(IntentView(seal, revision)) != Digest(i) || !book.Claims.Contains(sale.Claim) ||

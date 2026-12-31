@@ -80,10 +80,10 @@ public sealed partial class SalesOrderDraftOwnerV1
         }
     }
 
-    private static void ValidateSchedule(SalesDraftScheduleV1 schedule, SalesDraftLineV1 parent)
+    private static void ValidateSchedule(SalesDraftScheduleV1 schedule, SalesDraftLineV1 parent, bool quote = false)
     {
         Quantity(schedule.Quantity);
-        if (parent.Quantity is { } quantity && !SameReference(quantity.Uom, schedule.Quantity.Uom))
+        if (!quote && parent.Quantity is { } quantity && !SameReference(quantity.Uom, schedule.Quantity.Uom))
             throw Invalid("ORDER_DRAFT_SCHEDULE_UOM_MISMATCH");
         Date(schedule.RequiredDate);
         Date(schedule.PromisedDate);
@@ -120,7 +120,6 @@ public sealed partial class SalesOrderDraftOwnerV1
             throw Invalid("ORDER_DRAFT_SOURCE_INVALID");
 
         var oldLines = previous.Lines.ToDictionary(line => line.OrderLineId!.Value);
-        var oldSchedules = previous.Schedules.ToDictionary(schedule => schedule.ScheduleId!.Value);
         var lines = new Dictionary<Guid, SalesDraftLineV1>();
         var sequences = new HashSet<int>();
         var currency = incoming.Currency;
@@ -139,12 +138,24 @@ public sealed partial class SalesOrderDraftOwnerV1
                 throw Invalid("ORDER_DRAFT_DUPLICATE_LINE");
         }
 
+        return incoming with
+        {
+            SupplementalSourceEvidence = supplemental,
+            Lines = lines.Values.OrderBy(line => line.DisplaySequence).ToArray(),
+            Schedules = AssignSchedules(incoming, previous, lines, false)
+        };
+    }
+
+    private static SalesDraftScheduleV1[] AssignSchedules(SalesDraftSaveV1 incoming, SalesDraftSaveV1 previous,
+        Dictionary<Guid, SalesDraftLineV1> lines, bool quote)
+    {
+        var oldSchedules = previous.Schedules.ToDictionary(schedule => schedule.ScheduleId!.Value);
         var schedules = new Dictionary<Guid, SalesDraftScheduleV1>();
         foreach (var schedule in incoming.Schedules)
         {
             if (!lines.TryGetValue(schedule.OrderLineId, out var parent))
                 throw Invalid("ORDER_DRAFT_SCHEDULE_PARENT_INVALID");
-            ValidateSchedule(schedule, parent);
+            ValidateSchedule(schedule, parent, quote);
             if (schedule.ScheduleId is Guid existing && (!oldSchedules.TryGetValue(existing, out var prior)
                     || prior.OrderLineId != schedule.OrderLineId))
                 throw Invalid("ORDER_DRAFT_SCHEDULE_ID_INVALID");
@@ -153,15 +164,10 @@ public sealed partial class SalesOrderDraftOwnerV1
                 throw Invalid("ORDER_DRAFT_DUPLICATE_SCHEDULE");
         }
         foreach (var group in schedules.Values.GroupBy(schedule => schedule.OrderLineId))
-            if (lines[group.Key].Quantity is { } total && group.Sum(schedule => Quantity(schedule.Quantity)) > Quantity(total))
+            if (lines[group.Key].Quantity is { } total &&
+                group.Sum(schedule => Quantity(schedule.Quantity)) > (quote ? Amount(total.Value) : Quantity(total)))
                 throw Invalid("ORDER_DRAFT_SCHEDULE_QUANTITY_MISMATCH");
-
-        return incoming with
-        {
-            SupplementalSourceEvidence = supplemental,
-            Lines = lines.Values.OrderBy(line => line.DisplaySequence).ToArray(),
-            Schedules = schedules.Values.ToArray()
-        };
+        return schedules.Values.ToArray();
     }
 
     internal static SalesDraftConditionV1[] MissingConditions(SalesDraftCreateV1 source, SalesDraftSaveV1 content)

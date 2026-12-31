@@ -13,7 +13,7 @@ namespace CP6.Core.Services.Erp;
 
 // 外层先取得 IAM、命令及来源门。这里仅参加同连接事务，按报价根串行重放完整历史。
 internal sealed partial class QuoteAllocationStoreV1(CP6Context db, Guid environment, string mode,
-    IDataProtectionProvider protection, IQuoteReleaseHistoryV1? history = null)
+    IDataProtectionProvider protection)
 {
     private const string Owner = "Main.Erp.QuoteAllocation.v1";
     private const string Contract = "QTN-ALLOCATION/1";
@@ -51,6 +51,36 @@ internal sealed partial class QuoteAllocationStoreV1(CP6Context db, Guid environ
         var ledger = await Load(root, ct);
         return ledger.Sequence == 0 ? null : ledger.Book;
     }
+
+    // 仅给这次 Q23/Q24 的同一实例留一份重放结果。重新确认根锁、未暂写、全投影和原件数，
+    // 不能把保存点回退前或其他事务的视图带进本次采用。
+    private (Guid Transaction, Guid Root, Ledger Ledger, string Digest)? protectedPlan;
+
+    internal async Task<QuoteOrderBookV1> ReadForPlan(Guid root, CancellationToken ct)
+    {
+        var ledger = await Load(root, ct);
+        if (ledger.Sequence == 0) throw Broken();
+        var book = ledger.Book;
+        protectedPlan = (db.Database.CurrentTransaction!.TransactionId, root, ledger, Digest(book));
+        return book;
+    }
+
+    private async Task<Ledger> HeldPlan(Guid root, CancellationToken ct)
+    {
+        if (protectedPlan is not { } saved || saved.Root != root ||
+            db.Database.CurrentTransaction?.TransactionId != saved.Transaction) throw Broken();
+        await formal.Hold("root", root, ct);
+        await EngineeringQuoteStoreV1.RequireCommitted(db, ct);
+        if (Digest(saved.Ledger.Book) != saved.Digest || await db.Database.SqlQuery<long>($"""
+            SELECT count(*) AS "Value" FROM cp6_main_owner_v1.operations
+            WHERE tenant_id={Tenant} AND owner={Owner} AND object_ids[1]={root}
+            """).SingleAsync(ct) != saved.Ledger.Sequence) throw Broken();
+        await VerifyRows(root, saved.Ledger.Rows, ct);
+        return saved.Ledger;
+    }
+
+    internal async Task<QuoteOrderBookV1> SalesBook(Guid root, CancellationToken ct) =>
+        (await HeldPlan(root, ct)).Book;
 
     private sealed record PlanOriginal(Guid Operation, byte[] Input);
 
@@ -106,7 +136,7 @@ internal sealed partial class QuoteAllocationStoreV1(CP6Context db, Guid environ
             gate.Prior == null || gate.Proof?.SameBasis(gate.Prior.Sales) != true) throw Broken();
         var subject = gate.Subject;
         var root = subject.QuoteId;
-        var ledger = await Load(root, ct);
+        var ledger = await HeldPlan(root, ct);
         if (!ledger.Plans.TryGetValue(gate.Prior.PlanId, out var plan) || Digest(plan) != Digest(gate.Prior) ||
             Digest(ledger.Intents[subject.IntentId]) != Digest(gate.Intent)) throw Broken();
         await RequireCurrent(ValidatePlan(ledger, plan), gate.Expected, ct);
@@ -209,7 +239,7 @@ internal sealed partial class QuoteAllocationStoreV1(CP6Context db, Guid environ
         QuoteOrderPreviewV1? preview, QuoteOrderClaimV1? claim, CancellationToken ct,
         Integration.OperationsAccessV1? access = null)
     {
-        var ledger = await Load(root, ct);
+        var ledger = preview != null && protectedPlan.HasValue ? await HeldPlan(root, ct) : await Load(root, ct);
         var entry = new Entry(Tenant, environment, root, ledger.Sequence + 1, ledger.Previous, actor, Guid.NewGuid(),
             intent, preview, claim, null);
         var book = await Persist(ledger, entry, ct);
@@ -223,10 +253,10 @@ internal sealed partial class QuoteAllocationStoreV1(CP6Context db, Guid environ
     }
 
     private async Task<QuoteOrderBookV1> Persist(Ledger ledger, Entry entry, CancellationToken ct,
-        SalesOrderDraftOwnerV1.QuoteDraftReceipt? sale = null)
+        SalesOrderDraftOwnerV1.QuoteDraftReceipt? sale = null, QuoteOrderCorrectionEvidenceV1? correction = null)
     {
         var root = entry.Root;
-        var rows = await Apply(ledger, entry, true, ct, sale);
+        var rows = await Apply(ledger, entry, true, ct, sale, correction);
         var bytes = vault.Seal($"allocation/{entry.Id:D}", entry);
         await new Journal(db).Store(Owner, Contract, entry.Id, entry.Actor, bytes, Digest(entry), [root, environment],
             new { entry.Sequence }, ct);
@@ -308,7 +338,7 @@ internal sealed partial class QuoteAllocationStoreV1(CP6Context db, Guid environ
     }
 
     private async Task<Projection> Apply(Ledger ledger, Entry entry, bool writing, CancellationToken ct,
-        SalesOrderDraftOwnerV1.QuoteDraftReceipt? sale = null)
+        SalesOrderDraftOwnerV1.QuoteDraftReceipt? sale = null, QuoteOrderCorrectionEvidenceV1? correction = null)
     {
         if (entry.Sequence != ledger.Sequence + 1 || entry.Previous != ledger.Previous || entry.Actor == Guid.Empty ||
             new object?[] { entry.Intent, entry.Preview, entry.Claim, entry.Release, entry.Cancellation }.Count(x => x != null) != 1)
@@ -403,13 +433,14 @@ internal sealed partial class QuoteAllocationStoreV1(CP6Context db, Guid environ
         else if (entry.Release is { } release)
         {
             // 历史释放必须精确对应整份原占用。独立证明缺失、未决或有任何后续效果均不可采用。
-            if (writing || history == null || !ledger.Claims.TryGetValue(release.AllocationId, out var original) ||
+            if (writing != (correction != null) || !ledger.Claims.TryGetValue(release.AllocationId, out var original) ||
                 !ledger.Allocations.TryGetValue(release.AllocationId, out var held) || held.State != "COMMITTED" ||
                 release.ProofId == Guid.Empty || release.OrderId != original.OrderId || release.ReceiptId != original.ReceiptId ||
                 release.SourceDigest != original.SourceDigest || release.AllocationDigest != held.Digest ||
                 !release.WholeOrderCancelled || !release.NeverConfirmed || !release.NoUnknownEffect ||
-                !release.NoDemand || !release.NoStock ||
-                await history.ReadCommitted(db, environment, root, release.ProofId, ct) != release) throw Broken();
+                !release.NoDemand || !release.NoStock) throw Broken();
+            await new QuoteCorrectionStoreV1(db, vault).Verify(environment, root, entry.Id, entry.Actor,
+                release, held, original, ledger.Plans[original.PlanId], correction, ct);
             ledger.Releases.Add(release);
             ledger.Allocations[held.AllocationId] = held with
             {

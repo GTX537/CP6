@@ -36,6 +36,11 @@ export const salesDraftMessages = {
       ORDER_DRAFT_DECIMAL_INVALID: '请填写精确十进制数，最多 18 位整数、6 位小数。',
       ORDER_DRAFT_SCHEDULE_QUANTITY_MISMATCH: '交期量和明细量不一致。',
       ORDER_DRAFT_SCHEDULE_UOM_MISMATCH: '交期量和明细量的单位不一致。',
+      ORDER_DRAFT_QUOTE_UNIT_UNPROVEN: '请单位档案负责人核对报价与销售的单位代码、量纲、精度和有效版本，再补录交期。',
+      ORDER_DRAFT_SOURCE_LINE_IMMUTABLE: '原报价行不能替换或用导入覆盖。建错整单时请销售经办人核实后作废草稿。',
+      ALLOCATION_RELEASE_UNPROVEN: '原报价占量已保留。请销售经办人查原命令，由确认、需求和库存负责人核实在途效果与交期引用。',
+      QUOTE_ALLOCATION_EVIDENCE_UNAVAILABLE: '占量原件不完整，请销售和报价负责人按原号核对整单、分配和取消证明。',
+      ORDER_DRAFT_ORIGINAL_UNAVAILABLE: '无法核实销售原件，请销售负责人核对订单历史和原命令。确认前保留原占量。',
       ORDER_DRAFT_CONVERSION_REQUIRED: '缺少交易单位、计价单位或供给单位之间的准确换算。',
     },
     conditions: {

@@ -118,7 +118,9 @@ public sealed class QuoteAcceptanceController(FormalQuoteOwnerV1 owner) : Contro
     {
         "ORDER_PARTICIPANT_UNPROVEN" or "QUOTE_ORDER_ADMISSION_REQUIRED" =>
             "销售方未能核实建单事务，请销售和报价负责人按原号核对来源、占用和回执。",
-        "QUOTE_ORDER_SOURCE_CONFLICT" => "该意图已用于其他来源，请原经办人核对原订单和回执。",
+        "QUOTE_ORDER_SOURCE_CONFLICT" => "该意图已建单，本次计划或控制版本与原请求不符。请原经办人按原号查回。",
+        "QUOTE_ORDER_CREATED_BY_OTHER" => "其他经办人已用该意图建单，请到销售订单核对，无需重复提交。",
+        "PRECONDITION_REQUIRED" => "请销售经办人刷新报价控制标签和意图标签，带上两项原标签再提交。",
         "QUOTE_SALES_CREATION_UNPROVEN" => "尚不能预览。请销售订单负责人核实报价转单的建单资格证明。",
         "QUOTE_SALES_CREATION_DENIED" => "销售方已拒绝本次建单资格，请销售订单负责人核实该意图的建单条件。",
         "QUOTE_SALES_CREATION_CHANGED" or "QUOTE_SALES_CREATION_EXPIRED" => "建单资格已变化或过期，请销售负责人核实后重新预览。",
