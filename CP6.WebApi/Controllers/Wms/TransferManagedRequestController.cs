@@ -4,6 +4,8 @@ using CP6.WebApi.Controllers.Erp;
 using CP6.WebApi.Controllers.Plm;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
+using Microsoft.AspNetCore.Mvc.ModelBinding.Validation;
 
 namespace CP6.WebApi.Controllers.Wms;
 
@@ -27,6 +29,18 @@ public sealed class TransferManagedRequestController(TransferRequestOwnerV1 owne
         return StatusCode(201, original);
     }
 
+    private async Task<IActionResult> Edit(Guid id, TransferManagedEditV1 command, CancellationToken ct)
+    {
+        RequireOperation(command.OperationId);
+        var tags = Request.Headers.IfMatch;
+        if (tags.Count == 0) throw new OrderPriceCorrectionException("TRANSFER_EXPECTED_REQUIRED", 428);
+        if (tags.Count != 1 || tags[0] != command.Etag)
+            throw new OrderPriceCorrectionException("TRANSFER_REQUEST_CHANGED", 412);
+        var result = await owner.EditManagedAsync(id, command, ct);
+        Response.Headers.ETag = result.Request.Etag;
+        return Ok(result);
+    }
+
     [HttpGet("requests/{id:guid}")]
     public async Task<IActionResult> Read(Guid id, CancellationToken ct)
     {
@@ -36,13 +50,16 @@ public sealed class TransferManagedRequestController(TransferRequestOwnerV1 owne
     }
 
     [HttpPost("requests/{id:guid}/decisions/{actionCode}"), RequestSizeLimit(2097152)]
-    public async Task<IActionResult> Decide(Guid id, string actionCode, TransferManagedDecisionV1 command, CancellationToken ct)
+    public async Task<IActionResult> Decide(Guid id, string actionCode,
+        [ModelBinder(BinderType = typeof(TransferDecisionBinder))] object command, CancellationToken ct)
     {
-        RequireOperation(command.OperationId);
+        if (command is TransferManagedEditV1 edit) return await Edit(id, edit, ct);
+        var decision = (TransferManagedDecisionV1)command;
+        RequireOperation(decision.OperationId);
         var tags = Request.Headers.IfMatch;
-        if (tags.Count != 0 && (tags.Count != 1 || tags[0] != command.Etag))
+        if (tags.Count != 0 && (tags.Count != 1 || tags[0] != decision.Etag))
             throw new OrderPriceCorrectionException("TRANSFER_REQUEST_CHANGED", 412);
-        var result = await owner.DecideManagedAsync(id, actionCode, command, ct);
+        var result = await owner.DecideManagedAsync(id, actionCode, decision, ct);
         Response.Headers.ETag = result.Request.Etag;
         return Ok(result);
     }
@@ -54,4 +71,23 @@ public sealed class TransferManagedRequestController(TransferRequestOwnerV1 owne
     [HttpGet("material-links/{source:guid}")]
     public async Task<IActionResult> Material(Guid source, CancellationToken ct) =>
         Ok(await owner.ReadManagedMatLinkAsync(source, ct));
+}
+
+// 按已登记动作选择封闭正文，仍由 MVC 原有格式化器处理未知字段、必填项和模型错误。
+internal sealed class TransferDecisionBinder(IModelMetadataProvider metadata, IModelBinderFactory factory) : IModelBinder
+{
+    public async Task BindModelAsync(ModelBindingContext context)
+    {
+        var type = context.ActionContext.RouteData.Values["actionCode"] is "EDIT"
+            ? typeof(TransferManagedEditV1) : typeof(TransferManagedDecisionV1);
+        var model = metadata.GetMetadataForType(type);
+        var info = new BindingInfo { BindingSource = BindingSource.Body };
+        var binder = factory.CreateBinder(new() { Metadata = model, BindingInfo = info });
+        var body = DefaultModelBindingContext.CreateBindingContext(context.ActionContext, context.ValueProvider,
+            model, info, context.ModelName);
+        await binder.BindModelAsync(body);
+        context.Result = body.Result;
+        if (body.Result.Model is { } value)
+            context.ValidationState[value] = new ValidationStateEntry { Metadata = model };
+    }
 }

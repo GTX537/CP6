@@ -3859,6 +3859,7 @@
     "20270119100000_PurchaseRequestMovementsV1",
     "20270123100000_QuoteSalesOrderSourceV1",
     "20270124100000_QuoteOrderCorrectionV1",
-    "20270125100000_QuoteOrderEffectFenceV1"
+    "20270125100000_QuoteOrderEffectFenceV1",
+    "20270126100000_TransferReservedNumbersV1"
   ]
 }

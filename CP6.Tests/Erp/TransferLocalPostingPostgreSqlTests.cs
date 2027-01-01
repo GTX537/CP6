@@ -583,9 +583,20 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 """).SingleAsync());
             Assert.Equal((80m, 0m), await TransferCostBalance(h, "RMA-Q", birth.LotCode));
             Assert.Equal((20m, 20m), await TransferCostBalance(h, "B1-B", birth.LotCode));
+            // 先让同来源第二版扩至 40，首版已完成的 20 和未停的 10 仍占用，只有新增 10 可用。
+            var firstLine = local.Create.Lines.Single();
+            var route = firstLine.Route with { SourceRef = firstLine.Route.SourceRef with { Version = "2", Digest = new string('b', 64) } };
+            var id = route.SourceRef.Id;
+            local.Rules.Rules[id] = local.Rules.Rules[id] with { Route = route, PreviousVersion = "1", Quantity = "40.00000000" };
+            var additional = firstLine with { Request = firstLine.Request with { InputQuantity = "10.00000000" },
+                Route = route with { RootFrom = "30.00000000", DemandFrom = "110.00000000" } };
+            await owner.CreateManagedAsync(local.Create with { OperationId = Guid.NewGuid(), DraftKey = "扩版新增", Lines = [additional] });
             var stopped = (await owner.DecideManagedAsync(current.Id, "STOP", ManagedCommand(current))).Request;
             Assert.Equal(("CLOSED", "20.00000000"), (stopped.State, stopped.Completed));
+            Assert.Equal("2", stopped.Lines.Single().Request.DemandRef.Version);
+            Assert.Equal(TransferJson(original), TransferJson(await owner.ManagedOperationAsync(execute.OperationId)));
             var fresh = local.Create with { OperationId = Guid.NewGuid(), DraftKey = "同源原范围" };
+            fresh = fresh with { Lines = [firstLine with { Route = route }] };
             await ManagedFailure("SOURCE_BUDGET_CONFLICT", () => owner.CreateManagedAsync(fresh));
             var line = fresh.Lines.Single();
             var tail = line with { Request = line.Request with { InputQuantity = "10.00000000" },

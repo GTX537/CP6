@@ -225,6 +225,33 @@ internal sealed partial class TransferDemandBudgetV1
         return result;
     }
     private sealed record Original(string Key,Guid Request,Guid Line,byte[] Input,byte[] Result,string State);
+    // 已持有这一批预算键的事务锁。改稿或收尾只能处理原申请行的准确绑定。
+    internal async Task RequireBinding(Guid request, TransferRequestLineV1 line, CancellationToken ct)
+    {
+        Require(line.BudgetKey);
+        var original = await ReadBinding(line.BindingId, ct);
+        if (original is not { State: "ACTIVE" } || original.Key != line.BudgetKey ||
+            original.Request != request || original.Line != line.Id ||
+            !original.Result.AsSpan().SequenceEqual(Encoding.UTF8.GetBytes(line.BindingOriginalJson)))
+            throw Error("TRANSFER_SOURCE_BINDING_CLOSED");
+    }
+
+    internal async Task<SavedDemand> CurrentLocal(string key, CancellationToken ct)
+    {
+        Require(key);
+        await using var cmd = Command("""
+            SELECT b.demand_id,b.current_version,d.digest,d.body_bytes
+            FROM cp6_transfer_local_v1.budgets b
+            JOIN cp6_transfer_local_v1.demand_versions d USING(environment_id,sandbox_id,tenant_id,budget_key)
+            WHERE b.environment_id=@e AND b.sandbox_id=@s AND b.tenant_id=@t AND b.budget_key=@key
+              AND b.mode=@mode AND d.version=b.current_version AND d.state='OPEN'
+            """, ("key", key), ("mode", space.Mode));
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct)) throw Error("TRANSFER_SOURCE_NOT_OPEN");
+        return new(new("WMS_TRANSFER", reader.GetGuid(0), reader.GetInt64(1).ToString(CultureInfo.InvariantCulture),
+            reader.GetString(2)), Encoding.UTF8.GetString(reader.GetFieldValue<byte[]>(3)));
+    }
+
     private async Task<Original?> ReadBinding(Guid id,CancellationToken ct)
     {
         await using var cmd=Command("""

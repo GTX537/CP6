@@ -60,8 +60,23 @@ internal sealed class TransferManagedStoreV1(CP6Context db, TransferDeploymentV1
               AND writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
             """).SingleOrDefaultAsync(ct);
 
+    internal Task<string> WriterXid(CancellationToken ct) =>
+        db.Database.SqlQueryRaw<string>("""SELECT pg_current_xact_id()::text AS "Value" """).SingleAsync(ct);
+
     // 保存点可能给日志行分配子事务 xmin。原结果和别名都必须指向另一个顶层事务已提交的准确修订。
     internal Task<bool> Committed(TransferManagedResultV1 result, CancellationToken ct) =>
+        result.Outcome == "NO_CHANGE" ? db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS(SELECT FROM cp6_transfer_request_v1.managed_versions v
+                JOIN cp6_main_owner_v1.operations j ON j.tenant_id=v.tenant_id AND j.owner={JournalOwner}
+                  AND j.operation_id={result.OperationId} AND j.contract={JournalContract} AND j.state='COMMITTED'
+                  AND j.result_bytes={MainOwnerOperationJournalV1.Encode(result)}
+                  AND j.audit_json->>'permission'='edit' AND j.audit_json->>'Outcome'='NO_CHANGE'
+                  AND j.audit_json->>'writerXid' IS NOT NULL
+                  AND j.audit_json->>'writerXid' IS DISTINCT FROM pg_current_xact_id_if_assigned()::text
+                WHERE v.tenant_id={Tenant} AND v.environment_id={space.EnvironmentId} AND v.sandbox_id={Sandbox}
+                  AND v.id={result.Request.Id} AND v.revision={long.Parse(result.Request.Revision, CultureInfo.InvariantCulture)}
+                  AND v.body={Store.Bytes(result.Request)} AND v.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()) AS "Value"
+            """).SingleAsync(ct) :
         db.Database.SqlQuery<bool>($"""
             SELECT EXISTS(SELECT FROM cp6_transfer_request_v1.managed_versions
                 WHERE tenant_id={Tenant} AND environment_id={space.EnvironmentId} AND sandbox_id={Sandbox}

@@ -60,6 +60,11 @@ public sealed class TransferDemandBudgetPostgreSqlTests(TenantManagementPostgres
         await using var db=server.Context(new TenantContext {CurrentTenantId=Guid.NewGuid()});
         await using var tx=await db.Database.BeginTransactionAsync();var d=Demand();var store=await Open(db,Simulation,[d.BudgetKey]);
         var one=await store.RegisterLocal(d,"0");await store.Bind(d.BudgetKey,Bind(one.Ref));
+        foreach (var other in new[] { d with { Id = Guid.NewGuid() }, d with { DocumentId = Guid.NewGuid() },
+            d with { LineId = Guid.NewGuid() }, d with { ProductRef = Evidence("PRODUCT") },
+            d with { BaseUomRef = new("KG", "1") } })
+            Assert.Equal("TRANSFER_SOURCE_IDENTITY_CONFLICT", (await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                store.RegisterLocal(other with { Version = "2" }, "1"))).Message);
         Assert.Equal("TRANSFER_SOURCE_VERSION_CONFLICT",(await Assert.ThrowsAsync<InvalidOperationException>(()=>
             store.RegisterLocal(d with {State="STOPPED"},"0"))).Message);
         Assert.Equal("TRANSFER_SOURCE_STALE",(await Assert.ThrowsAsync<InvalidOperationException>(()=>
@@ -67,6 +72,8 @@ public sealed class TransferDemandBudgetPostgreSqlTests(TenantManagementPostgres
         Assert.Equal("SOURCE_BUDGET_CONFLICT",(await Assert.ThrowsAsync<InvalidOperationException>(()=>
             store.RegisterLocal(d with {Version="2",AuthorizedRanges=[new("2000.00000000","2010.00000000")]},"1"))).Message);
         var two=await store.RegisterLocal(d with {Version="2"},"1");
+        Assert.Equal(two, await store.CurrentLocal(d.BudgetKey, default));
+        Assert.Equal(two, await store.RegisterLocal(d with { Version = "2" }, "1"));
         Assert.Equal(one,await store.RegisterLocal(d,"0")); // Original read does not move current head backwards.
         Assert.Equal("TRANSFER_SOURCE_STALE",(await Assert.ThrowsAsync<InvalidOperationException>(()=>store.Bind(d.BudgetKey,Bind(one.Ref)))).Message);
         Assert.Equal("SOURCE_BUDGET_CONFLICT",(await Assert.ThrowsAsync<InvalidOperationException>(()=>store.Bind(d.BudgetKey,Bind(two.Ref)))).Message);

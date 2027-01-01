@@ -41,7 +41,8 @@ public sealed partial class TransferRequestOwnerV1
         catch (ScopeAuthorizationExceptionV1 ex) when (ex.Message is "SCOPE_AUTHORITY_CHANGED" or "SCOPE_MAPPING_DISABLED")
         { throw HiddenManaged(); }
         catch (InvalidOperationException ex) when (ex.Message is "SOURCE_BUDGET_CONFLICT" or "TRANSFER_SOURCE_STALE"
-            or "TRANSFER_SOURCE_IDENTITY_CONFLICT" or "TRANSFER_SOURCE_VERSION_CONFLICT" or "TRANSFER_SOURCE_NOT_OPEN")
+            or "TRANSFER_SOURCE_IDENTITY_CONFLICT" or "TRANSFER_SOURCE_VERSION_CONFLICT" or "TRANSFER_SOURCE_NOT_OPEN"
+            or "TRANSFER_SOURCE_BINDING_CLOSED" or "TRANSFER_SOURCE_CLOSED")
         { throw Error(ex.Message, 409); }
     }
 
@@ -121,18 +122,32 @@ public sealed partial class TransferRequestOwnerV1
         Command(input.OperationId, input.Reason);
         var c = OperationsOwnerV1.Freeze(input);
         if (string.IsNullOrWhiteSpace(c.DraftKey) || c.DraftKey.Length > 200) throw Error("TRANSFER_DRAFT_KEY_INVALID", 400);
-        if (c.Lines is not { Length: > 0 and <= ManagedLineLimit } || c.Lines.Any(l => l?.Request == null || l.Route == null))
+        c = c with { Lines = ManagedInputs(c.Lines) };
+        // 命令号是日志槽的键。创建正文去掉该键后用于同一主体和草稿的别名核对。
+        return WriteManaged(c.OperationId, "add", c.DraftKey, new { Action = "CREATE", Command = c with { OperationId = Guid.Empty } },
+            async (a, registration, _, t) => new(c.OperationId, await CreateManagedDraft(a, registration, c, t)), ct);
+    }
+
+    private static TransferManagedLineInputV1[] ManagedInputs(TransferManagedLineInputV1[] lines)
+    {
+        if (lines is not { Length: > 0 and <= ManagedLineLimit } || lines.Any(l => l?.Request == null || l.Route == null))
             throw Error("TRANSFER_LINES_INVALID", 400);
-        var ordered = Inputs(c.Lines.Select(l => l.Request).ToArray());
-        var byKey = c.Lines.ToDictionary(l => l.Request.ClientLineKey, StringComparer.Ordinal);
-        c = c with { Lines = ordered.Select(l =>
+        var ordered = Inputs(lines.Select(l => l.Request).ToArray());
+        var byKey = lines.ToDictionary(l => l.Request.ClientLineKey, StringComparer.Ordinal);
+        return ordered.Select(l =>
         {
             var line = byKey[l.ClientLineKey];
             return line with { Route = CanonicalManagedRoute(line.Route) };
-        }).ToArray() };
-        // 命令号是日志槽的键。创建正文去掉该键后用于同一主体和草稿的别名核对。
-        return WriteManaged(c.OperationId, "add", c.DraftKey, new { Action = "CREATE", Command = c with { OperationId = Guid.Empty } },
-            (a, registration, _, t) => CreateManagedDraft(a, registration, c, t), ct);
+        }).ToArray();
+    }
+
+    public Task<TransferManagedResultV1> EditManagedAsync(Guid id, TransferManagedEditV1 input, CancellationToken ct = default)
+    {
+        Command(input.OperationId, input.Reason);
+        var c = OperationsOwnerV1.Freeze(input);
+        c = c with { Lines = ManagedInputs(c.Lines) };
+        return WriteManaged(c.OperationId, "edit", null, new { Action = "EDIT", Id = id, Command = c },
+            (a, registration, store, t) => EditManagedDraft(a, registration, store, id, c, t), ct);
     }
 
     public Task<TransferManagedResultV1> DecideManagedAsync(Guid id, string action, TransferManagedDecisionV1 input,
@@ -143,7 +158,7 @@ public sealed partial class TransferRequestOwnerV1
             return MoveManaged(id, action, OperationsOwnerV1.Freeze(input), ct);
         var permission = action switch
         {
-            "SUBMIT" => "submit", "APPROVE" or "REJECT" => "approve",
+            "SUBMIT" => "submit", "APPROVE" or "REJECT" => "approve", "WITHDRAW" => "withdraw",
             "ALLOCATE" or "MARK_UNKNOWN" => "managed-stage", "STOP" or "STOP_STAGE" => "managed-stop",
             "NO_EFFECT" => "managed-confirm", _ => throw Error("TRANSFER_ACTION_INVALID", 400)
         };
@@ -155,7 +170,7 @@ public sealed partial class TransferRequestOwnerV1
         c = c with { Lines = c.Lines.OrderBy(l => l.RequestLineId).ThenBy(l => l.RequestFrom, StringComparer.Ordinal)
             .ThenBy(l => l.StockId).ToArray() };
         return WriteManaged(c.OperationId, permission, null, new { Action = action, Id = id, Command = c },
-            (a, registration, store, t) => ChangeManaged(a, registration, store, id, action, c, t), ct);
+            async (a, registration, store, t) => new(c.OperationId, await ChangeManaged(a, registration, store, id, action, c, t)), ct);
     }
 
     private async Task RequireUnreserved(OperationsAccessV1 a, TransferManagedStoreV1 store, Guid operation,
@@ -168,7 +183,7 @@ public sealed partial class TransferRequestOwnerV1
     }
 
     private Task<TransferManagedResultV1> WriteManaged(Guid operation, string permission, string? draft, object command,
-        Func<OperationsAccessV1, TransferEnvironmentRegistrationV1, TransferManagedStoreV1, CancellationToken, Task<TransferManagedViewV1>> change,
+        Func<OperationsAccessV1, TransferEnvironmentRegistrationV1, TransferManagedStoreV1, CancellationToken, Task<TransferManagedResultV1>> change,
         CancellationToken ct)
     {
         var bytes = Journal.Encode(command);
@@ -189,12 +204,15 @@ public sealed partial class TransferRequestOwnerV1
             {
                 await a.ActionAsync(OperationsOwnerV1.TransferRequest, permission, t);
                 if (draft != null) await RequireUnreserved(a, store, operation, t);
-                var view = await change(a, registration, store, t);
-                result = new(operation, view);
-                await store.Append(result, t);
+                result = await change(a, registration, store, t);
+                if (result.Outcome != "NO_CHANGE") await store.Append(result, t);
             }
+            // 等值命令没有自己的业务修订，单独记录顶层事务，排除保存点内的自写。
+            object audit = result.Outcome == "NO_CHANGE"
+                ? new { permission, result.Request.Revision, result.Outcome, writerXid = await store.WriterXid(t) }
+                : new { permission, result.Request.Revision, originalOperation = result.OperationId };
             await journal.Store(JournalOwner, JournalContract, operation, a.ActorId, bytes, result, [result.Request.Id],
-                new { permission, result.Request.Revision, originalOperation = result.OperationId }, t);
+                audit, t);
             return result;
         }, ct);
     }

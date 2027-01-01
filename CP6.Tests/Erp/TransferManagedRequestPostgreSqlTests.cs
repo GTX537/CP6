@@ -533,6 +533,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await using var h = await Seed();
         var f = await ManagedSetup(h);
         var original = await f.Service(h).CreateManagedAsync(f.Command);
+        var edit = EditDraft(original.Request, f.Command.Lines);
+        var equal = await f.Service(h).EditManagedAsync(original.Request.Id, edit);
         var settings = await DocumentHostSettings(new());
         settings["QualitySpecification__EvidenceMode"] = "DEMO";
         settings["TransferEnvironment__Mode"] = "SIMULATION";
@@ -567,12 +569,43 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.Equal(TransferJson(original), TransferJson(Assert.IsType<TransferManagedResultV1>(body201)));
         }
         var submit = ManagedCommand(original.Request);
+        foreach (var (action, payload) in new[] { ("SUBMIT", (object)edit), ("EDIT", (object)submit) })
+        {
+            using var mismatch = OperationsRequest(cookies, HttpMethod.Post, root + request + "/decisions/" + action, payload);
+            mismatch.Headers.Add("Idempotency-Key", (action == "EDIT" ? submit.OperationId : edit.OperationId).ToString("D"));
+            mismatch.Headers.IfMatch.ParseAdd(original.Request.Etag);
+            using var rejection = await host.Send(mismatch);
+            Assert.Equal(HttpStatusCode.BadRequest, rejection.StatusCode);
+        }
         using var wrong = OperationsRequest(cookies, HttpMethod.Post, root + request + "/decisions/SUBMIT", submit);
         wrong.Headers.Add("Idempotency-Key", submit.OperationId.ToString("D"));
         wrong.Headers.IfMatch.ParseAdd("*");
         using (var rejected = await host.Send(wrong))
             Assert.Equal(HttpStatusCode.PreconditionFailed, rejected.StatusCode);
         var body = await Hidden("operations/" + Guid.NewGuid());
+        async Task<byte[]> Edit(TransferManagedEditV1 command, string[] tags, HttpStatusCode status)
+        {
+            using var m = OperationsRequest(cookies, HttpMethod.Post, root + request + "/decisions/EDIT", command);
+            m.Headers.Add("Idempotency-Key", command.OperationId.ToString("D"));
+            if (tags.Length > 0) m.Headers.TryAddWithoutValidation("If-Match", tags);
+            using var response = await host.Send(m);
+            Assert.Equal(status, response.StatusCode);
+            return await response.Content.ReadAsByteArrayAsync();
+        }
+        await Edit(edit, [], (HttpStatusCode)428);
+        foreach (var tags in new[] { new[] { "*" }, new[] { "W/" + edit.Etag }, new[] { edit.Etag, edit.Etag } })
+            await Edit(edit, tags, HttpStatusCode.PreconditionFailed);
+        var recovered = await Edit(edit, [edit.Etag], HttpStatusCode.OK);
+        Assert.Equal(TransferJson(equal), TransferJson(JsonSerializer.Deserialize<TransferManagedResultV1>(
+            recovered, new JsonSerializerOptions(JsonSerializerDefaults.Web))!));
+        var withdraw = ManagedCommand(original.Request);
+        using (var m = OperationsRequest(cookies, HttpMethod.Post, root + request + "/decisions/WITHDRAW", withdraw))
+        {
+            m.Headers.Add("Idempotency-Key", withdraw.OperationId.ToString("D"));
+            m.Headers.IfMatch.ParseAdd(withdraw.Etag);
+            using var response = await host.Send(m);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
         Assert.Equal(body, await Hidden("requests/" + Guid.NewGuid()));
         await using var foreign = await Seed();
         var other = await ManagedSetup(foreign);
@@ -580,11 +613,15 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(body, await Hidden("requests/" + otherResult.Request.Id));
         Assert.Equal(body, await Hidden("operations/" + other.Command.OperationId));
         await h.Db.WmsRoleScopes.ExecuteUpdateAsync(x => x.SetProperty(v => v.AreaCd, "A"));
+        Assert.Equal(body, await Hidden("operations/" + edit.OperationId));
+        Assert.Equal(body, await Hidden("operations/" + withdraw.OperationId));
+        Assert.Equal(body, await Edit(edit with { Reason = "不可披露异体" }, [edit.Etag], HttpStatusCode.NotFound));
         Assert.Equal(body, await Hidden(operation));
         Assert.Equal(body, await Hidden(request));
         await h.Db.WmsRoleScopes.ExecuteUpdateAsync(x => x.SetProperty(v => v.AreaCd, "*"));
         await RevokeTransferAction(h, "wms-transfer-request", "query");
         Assert.Equal(body, await Hidden(operation));
+        Assert.Equal(body, await Hidden("operations/" + edit.OperationId));
         Assert.Equal(body, await Hidden(request));
         Assert.Equal(body, await Hidden("operations/" + Guid.NewGuid()));
     }
@@ -861,6 +898,18 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var v = (await owner.CreateManagedAsync(f.Command)).Request;
             probe.Path = "RECOVER";
             Assert.Equal(v.Id, (await owner.ManagedOperationAsync(f.Command.OperationId)).Request.Id);
+            probe.Path = "EDIT_EQUAL";
+            var equal = await owner.EditManagedAsync(v.Id, EditDraft(v, f.Command.Lines));
+            Assert.Equal("NO_CHANGE", equal.Outcome);
+            probe.Path = "EDIT_RECOVER";
+            Assert.Equal(TransferJson(equal), TransferJson(await owner.ManagedOperationAsync(equal.OperationId)));
+            probe.Path = "EDIT";
+            v = (await owner.EditManagedAsync(v.Id, EditDraft(v, Portion(f.Command.Lines[0], 20)))).Request;
+            Assert.Equal("2", v.Version);
+            probe.Path = "WITHDRAW";
+            Assert.Equal("CLOSED", (await owner.DecideManagedAsync(v.Id, "WITHDRAW", ManagedCommand(v))).Request.State);
+            probe.Path = "CREATE";
+            v = (await owner.CreateManagedAsync(f.Command with { DraftKey = "撤稿后", OperationId = Guid.NewGuid() })).Request;
             probe.Path = "SUBMIT";
             Assert.Equal("SUBMITTED", (await owner.DecideManagedAsync(v.Id, "SUBMIT", ManagedCommand(v))).Request.State);
             probe.Path = "STOP";

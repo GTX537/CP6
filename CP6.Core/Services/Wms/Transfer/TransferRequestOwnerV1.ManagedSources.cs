@@ -151,6 +151,9 @@ public sealed partial class TransferRequestOwnerV1
             if (rule.MatLink != null || rule.Kind is "WO" or "MATERIAL_OBLIGATION" or "MAT_ISSUE" or "MAT_RETURN")
                 throw Error("TRANSFER_MAT_REFERENCE_ONLY", 422);
             if (rule.Kind != "LOCAL") throw Error("TRANSFER_SOURCE_UNAVAILABLE");
+            var predecessor = long.Parse(rule.Route.SourceRef.Version, CultureInfo.InvariantCulture) - 1;
+            if (rule.PreviousVersion != predecessor.ToString(CultureInfo.InvariantCulture))
+                throw Error("TRANSFER_SOURCE_STALE", 409);
             if (rule.Route with { DemandFrom = route.DemandFrom, RootFrom = route.RootFrom } != route
                 || rule.Catalogue != input.Request.ProductCatalogueRef
                 || route.Origin == null || route.Destination == null || route.Transit == null
@@ -218,31 +221,100 @@ public sealed partial class TransferRequestOwnerV1
     private async Task<TransferManagedViewV1> CreateManagedDraft(OperationsAccessV1 a, TransferEnvironmentRegistrationV1 registration,
         TransferManagedCreateV1 command, CancellationToken ct)
     {
-        var allowed = await a.TransferDepartments(ct);
-        if (command.DepartmentId is { } dept ? !allowed.Departments.Any(d => d.Id == dept) : !allowed.AllowsUnbound)
-            throw HiddenManaged();
+        await RequireManagedDepartment(a, command.DepartmentId, ct);
         var id = Guid.NewGuid();
         var resolved = await ResolveManaged(a, registration, command.Lines, id, [], ct);
         var space = registration.Original.Deployment;
         var budget = await Budget(space, resolved.Select(r => r.BudgetKey), ct);
-        var lines = new List<TransferManagedLineV1>();
+        var lines = await BindManaged(budget, id, command.Lines, resolved, [], ct);
+        var digest = Store.Digest(new { schema = "TF_LOCAL_1", space, id, command.DepartmentId, version = "1", lines });
+        var view = SealManaged(new(id, command.DraftKey, a.ActorId, command.DepartmentId, space, "1", "1", "DRAFT",
+            digest, "", lines, null, null, [], Zero, Zero, Zero));
+        await ManagedVisible(a, view, ct);
+        return view;
+    }
+
+    private static async Task RequireManagedDepartment(OperationsAccessV1 a, Guid? department, CancellationToken ct)
+    {
+        var allowed = await a.TransferDepartments(ct);
+        if (department is { } dept ? !allowed.Departments.Any(d => d.Id == dept) : !allowed.AllowsUnbound)
+            throw HiddenManaged();
+    }
+
+    private static void ExpectedManaged(TransferManagedViewV1 v, string revision, string etag, string digest)
+    {
+        if (string.IsNullOrEmpty(revision) || string.IsNullOrEmpty(etag)) throw Error("TRANSFER_EXPECTED_REQUIRED", 428);
+        if (v.Revision != revision || v.Etag != etag) throw Error("TRANSFER_REQUEST_CHANGED", 412);
+        if (v.ContentDigest != digest) throw Error("TRANSFER_CONTENT_CHANGED", 412);
+    }
+
+    private async Task<TransferManagedResultV1> EditManagedDraft(OperationsAccessV1 a, TransferEnvironmentRegistrationV1 registration,
+        TransferManagedStoreV1 store, Guid id, TransferManagedEditV1 command, CancellationToken ct)
+    {
+        var v = await store.Current(id, ct);
+        await ManagedVisible(a, v, ct);
+        await RequireUnreserved(a, store, command.OperationId, ct);
+        ExpectedManaged(v, command.ExpectedRevision, command.Etag, command.ContentDigest);
+        if (string.IsNullOrEmpty(command.ExpectedVersion)) throw Error("TRANSFER_EXPECTED_REQUIRED", 428);
+        if (command.ExpectedVersion != v.Version) throw Error("TRANSFER_REQUEST_CHANGED", 412);
+        if (v.State != "DRAFT" || v.Stages.Length != 0 || v.Approval != null || v.SubmitterId != null)
+            throw Error("TRANSFER_STATE_CONFLICT", 409);
+        await RequireManagedDepartment(a, command.DepartmentId, ct);
+        var previous = v.Lines.Select(l => l.Request).ToArray();
+        var resolved = await ResolveManaged(a, registration, command.Lines, id, previous, ct);
+        var space = v.Deployment;
+        var budget = await Budget(space, previous.Select(l => l.BudgetKey).Concat(resolved.Select(r => r.BudgetKey)), ct);
+        foreach (var line in previous) await budget.RequireBinding(id, line, ct);
+        if (v.DepartmentId == command.DepartmentId && command.Lines.SequenceEqual(
+            v.Lines.Select(l => new TransferManagedLineInputV1(l.Request.Input, CanonicalManagedRoute(l.Route)))))
+        {
+            RequireCurrentLines(v, resolved);
+            foreach (var line in previous)
+            {
+                var head = await budget.CurrentLocal(line.BudgetKey, ct);
+                if (head.Body != line.DemandOriginalJson || head.Ref.Digest != line.DemandRef.Digest)
+                    throw Error("TRANSFER_SOURCE_STALE", 409);
+            }
+            return new(command.OperationId, v, "NO_CHANGE");
+        }
+        var version = Next(v.Version);
+        var lines = await BindManaged(budget, id, command.Lines, resolved, previous, ct);
+        var digest = Store.Digest(new { schema = "TF_LOCAL_1", space, id, command.DepartmentId, version, lines });
+        var changed = SealManaged(v with { AuthorId = a.ActorId, DepartmentId = command.DepartmentId,
+            Version = version, Revision = Next(v.Revision), ContentDigest = digest, Lines = lines });
+        await ManagedVisible(a, changed, ct);
+        return new(command.OperationId, changed, "CHANGED");
+    }
+
+    private static async Task<TransferManagedLineV1[]> BindManaged(TransferDemandBudgetV1 budget, Guid id,
+        TransferManagedLineInputV1[] inputs, ManagedSource[] resolved, TransferRequestLineV1[] previous, CancellationToken ct)
+    {
+        // 必须先用全部旧绑定校验每一份新授权，再在同一锁集内替换。缩量不能先撤掉待核的旧份额。
+        var demands = new List<TransferDemandBudgetV1.SavedDemand>();
         foreach (var source in resolved)
         {
             var l = source.Line;
             var p = l.Product;
-            var route = command.Lines[lines.Count].Route;
-            var origin = route.SourceRef;
-            // 预算身份取签发的来源，不能随申请、草稿、操作号或重试改变。
+            var origin = source.Rule.Route.SourceRef;
             var start = source.Rule.Route.DemandFrom;
             var full = new TransferDemandBudgetV1.Interval(start, Amount(Q(N(start) + N(source.Rule.Quantity))));
-            var range = new TransferDemandBudgetV1.Interval(route.DemandFrom, Q(N(route.DemandFrom) + N(l.BaseQuantity)));
-            var demand = new TransferDemandBudgetV1.LocalDemand(origin.Id, source.BudgetKey, "1", origin.Id, origin.Id,
+            var demand = new TransferDemandBudgetV1.LocalDemand(origin.Id, source.BudgetKey, origin.Version, origin.Id, origin.Id,
                 new(p.ProductRef.Owner, p.ProductRef.Id, p.ProductRef.Version, p.ProductRef.Digest),
                 new(p.BaseUomRef.Id, p.BaseUomRef.Version), l.SourceSiteRef.Id, l.DestinationSiteRef.Id,
                 new(p.OriginPurposeRef.Id, p.OriginPurposeRef.Version),
                 [new(l.Input.DestinationWarehouseId, l.Input.DestinationLocationId)], source.Rule.Quantity, [full], "OPEN",
                 new(origin.Owner, origin.Id, origin.Version, origin.Digest));
-            var saved = await budget.RegisterLocal(demand, "0", ct);
+            demands.Add(await budget.RegisterLocal(demand, source.Rule.PreviousVersion, ct));
+        }
+        foreach (var line in previous) await budget.Release(line.BudgetKey, line.BindingId, id, line.Id, ct);
+        var lines = new List<TransferManagedLineV1>();
+        foreach (var source in resolved)
+        {
+            var l = source.Line;
+            var p = l.Product;
+            var route = inputs[lines.Count].Route;
+            var saved = demands[lines.Count];
+            var range = new TransferDemandBudgetV1.Interval(route.DemandFrom, Q(N(route.DemandFrom) + N(l.BaseQuantity)));
             var binding = Guid.NewGuid();
             var original = await budget.Bind(source.BudgetKey, new(binding, id, l.Id, saved.Ref, l.BaseQuantity,
                 [new("whole", new(Zero, l.BaseQuantity), range)]), ct);
@@ -250,10 +322,6 @@ public sealed partial class TransferRequestOwnerV1
                 new(saved.Ref.Owner, saved.Ref.Id, saved.Ref.Version, saved.Ref.Digest), saved.Body, binding, original),
                 route, source.Transit, source.Rule.StockRows, source.Rule.Identity));
         }
-        var digest = Store.Digest(new { schema = "TF_LOCAL_1", space, id, command.DepartmentId, version = "1", lines });
-        var view = SealManaged(new(id, command.DraftKey, a.ActorId, command.DepartmentId, space, "1", "1", "DRAFT",
-            digest, "", [.. lines], null, null, [], Zero, Zero, Zero));
-        await ManagedVisible(a, view, ct);
-        return view;
+        return [.. lines];
     }
 }

@@ -60,7 +60,8 @@ public sealed partial class TransferRequestOwnerV1
     private async Task RequireManagedApproval(OperationsAccessV1 a, TransferManagedViewV1 v, CancellationToken ct)
     {
         if (v.Approval is not { Decision: "APPROVED" } approved || approved.ContentDigest != v.ContentDigest
-            || approved.RequestVersion != v.Version || approved.ActorId == v.CreatorId || approved.ActorId == v.SubmitterId)
+            || approved.RequestVersion != v.Version || approved.ActorId == v.CreatorId || approved.ActorId == v.AuthorId
+            || approved.ActorId == v.SubmitterId)
             throw Error("TRANSFER_APPROVAL_REQUIRED", 409);
         async Task Check(CancellationToken t)
         {
@@ -80,19 +81,18 @@ public sealed partial class TransferRequestOwnerV1
         await ManagedVisible(a, v, ct);
         if (c.StageId is { } stageId && !v.Stages.Any(s => s.Id == stageId)) throw HiddenManaged();
         await RequireUnreserved(a, store, c.OperationId, ct);
-        if (string.IsNullOrEmpty(c.ExpectedRevision) || string.IsNullOrEmpty(c.Etag)) throw Error("TRANSFER_EXPECTED_REQUIRED", 428);
-        if (v.Revision != c.ExpectedRevision || v.Etag != c.Etag) throw Error("TRANSFER_REQUEST_CHANGED", 412);
-        if (v.ContentDigest != c.ContentDigest) throw Error("TRANSFER_CONTENT_CHANGED", 412);
+        ExpectedManaged(v, c.ExpectedRevision, c.Etag, c.ContentDigest);
         var valid = action switch
         {
             "SUBMIT" => v.State == "DRAFT",
             "APPROVE" or "REJECT" => v.State == "SUBMITTED",
+            "WITHDRAW" => v.State is "DRAFT" or "SUBMITTED" && v.Stages.Length == 0 && v.Approval == null,
             "STOP" => v.State is "DRAFT" or "SUBMITTED" or "APPROVED",
             "NO_EFFECT" => v.State is "APPROVED" or "STOPPING",
             _ => v.State == "APPROVED"
         };
         if (!valid) throw Error("TRANSFER_STATE_CONFLICT", 409);
-        if (action is "APPROVE" or "REJECT" && (v.CreatorId == a.ActorId || v.SubmitterId == a.ActorId))
+        if (action is "APPROVE" or "REJECT" && (v.CreatorId == a.ActorId || v.AuthorId == a.ActorId || v.SubmitterId == a.ActorId))
             throw Error("TRANSFER_INDEPENDENT_APPROVER_REQUIRED", 403);
 
         // 撤回、停止和未发生确认只收窄已有份额，不因签发依据过期而阻断收尾。
@@ -106,10 +106,13 @@ public sealed partial class TransferRequestOwnerV1
         }
         var budget = await Budget(v.Deployment, v.Lines.Select(l => l.Request.BudgetKey), ct);
         foreach (var line in v.Lines.Select(l => l.Request))
-            if (await budget.ReadState(line.BudgetKey, line.BindingId, ct) != "ACTIVE") throw Error("TRANSFER_SOURCE_BINDING_CLOSED", 409);
+            await budget.RequireBinding(v.Id, line, ct);
 
         switch (action)
         {
+            case "WITHDRAW":
+                v = v with { State = "CLOSED" };
+                break;
             case "SUBMIT":
                 v = v with { State = "SUBMITTED", SubmitterId = a.ActorId };
                 break;
@@ -192,10 +195,13 @@ public sealed partial class TransferRequestOwnerV1
                             new(Q(start), Q(offset)), new(piece.DemandFrom, piece.DemandTo));
                     }).ToArray();
                     var next = Guid.NewGuid();
-                    var d = line.DemandRef;
+                    // 旧审批可能先完成部分移动，再发生来源换版。仅用现版重绑已完成段。
+                    var currentDemand = await budget.CurrentLocal(line.BudgetKey, ct);
+                    var d = currentDemand.Ref;
                     var result = await budget.Bind(line.BudgetKey, new(next, view.Id, line.Id,
-                        new(d.Owner, d.Id, d.Version, d.Digest), Q(total), segments), ct);
-                    line = line with { BindingId = next, BindingOriginalJson = result };
+                        d, Q(total), segments), ct);
+                    line = line with { BindingId = next, BindingOriginalJson = result,
+                        DemandRef = new(d.Owner, d.Id, d.Version, d.Digest), DemandOriginalJson = currentDemand.Body };
                 }
             }
             lines.Add(current with { Request = line });
