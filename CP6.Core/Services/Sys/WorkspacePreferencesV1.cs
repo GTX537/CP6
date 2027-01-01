@@ -114,7 +114,8 @@ public sealed class WorkspacePreferencesV1(CP6Context db, OperationsOwnerV1 auth
         {
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
             await db.Database.ExecuteSqlRawAsync("SET LOCAL lock_timeout='10s'", ct);
-            await AuthenticationCompletionGateV1.AcquireAsync(db, ct);
+            if (write) await AuthenticationCompletionGateV1.AcquireAsync(db, ct);
+            else await OperationsOwnerV1.HoldReadAuthorityFenceAsync(db, ct);
             var tenant = db.CurrentTenantId;
             var subject = await authority.CurrentSubjectAsync(ct);
             var result = await action(tenant, subject, ct);
@@ -129,7 +130,8 @@ public sealed class WorkspacePreferencesV1(CP6Context db, OperationsOwnerV1 auth
         {
             throw new WorkspacePreferenceExceptionV1(error.Status, error.Message, error);
         }
-        catch (Exception error) when (error is NpgsqlException or TimeoutException or OperationCanceledException)
+        catch (Exception error) when (error is NpgsqlException or TimeoutException
+            or OperationCanceledException or CurrentPermissionUnavailableException)
         {
             if (committing && write)
                 throw new WorkspacePreferenceExceptionV1(503, "WORKSPACE_PREFERENCE_OUTCOME_UNKNOWN", error);

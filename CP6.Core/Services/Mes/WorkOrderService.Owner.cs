@@ -11,12 +11,12 @@ public partial class WorkOrderService
     private OperationsOwnerV1 Owner=>_owner?.Owns(_db)==true && _seq is MesSequenceService seq && seq.Owns(_db)?_owner:throw new OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE",503);
     public Task<WorkOrderDto?> GetByNoAsync(string number)=>!_db.Database.IsNpgsql()?GetByNoCoreAsync(number):
         Owner.ExecuteAsync(OperationsOwnerV1.Mes,"query",false,async (a,ct)=>
-        {await a.RequireWorkOrder(number,false,ct);return await GetByNoCoreAsync(number);});
+        {await a.RequireWorkOrder(number,false,ct);return await GetByNoCoreAsync(number);},readOnlyAuthorityFence:true);
     public Task<PagedResultDto<WorkOrderDto>> SearchAsync(WorkOrderSearchQuery q)
     {
         if(!_db.Database.IsNpgsql())return SearchCoreAsync(q);
         var frozen=OperationsOwnerV1.Freeze(q);
-        return Owner.ExecuteAsync(OperationsOwnerV1.Mes,"query",false,(a,ct)=>SearchCoreAsync(frozen,a.WorkOrders()));
+        return Owner.ExecuteAsync(OperationsOwnerV1.Mes,"query",false,(a,ct)=>SearchCoreAsync(frozen,a.WorkOrders()),readOnlyAuthorityFence:true);
     }
     public Task<string> NextSequenceAsync()=>!_db.Database.IsNpgsql()?_seq.NextAsync(WorkOrderSeqKey):
         Owner.ExecuteAsync(OperationsOwnerV1.Mes,"add",true,(_,ct)=>_seq.NextAsync(WorkOrderSeqKey));

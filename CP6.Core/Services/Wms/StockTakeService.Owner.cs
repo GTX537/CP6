@@ -18,7 +18,7 @@ public partial class StockTakeService
             var rows=await SearchCoreAsync(frozen,a.StockTakes());
             if(!a.AmountReadable)foreach(var row in rows)row.ApprovalThresholdAmount=null;
             return rows;
-        });
+        },readOnlyAuthorityFence:true);
     }
     public Task<StockTakeDto?> GetAsync(string no)=>!_db.Database.IsNpgsql()?GetCoreAsync(no):
         Owner.ExecuteAsync(OperationsOwnerV1.StockTake,"query",false,async(a,ct)=>
@@ -34,7 +34,7 @@ public partial class StockTakeService
                 }
             }
             return dto;
-        });
+        },readOnlyAuthorityFence:true);
     public Task<string> CreatePlanAsync(StockTakePlanDto dto,string? userName)
     {
         if(!_db.Database.IsNpgsql())return CreatePlanCoreAsync(dto,userName);

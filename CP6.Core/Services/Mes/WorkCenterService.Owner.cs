@@ -16,10 +16,10 @@ public partial class WorkCenterService
         ? rows : rows.Where(x => x.WgCd.Contains(keyword) || x.WgName != null && x.WgName.Contains(keyword));
     public Task<List<WorkCenter>> ListAsync(string? keyword) => !_db.Database.IsNpgsql() ? ListCoreAsync(keyword) :
         Owner.ExecuteAsync(OperationsOwnerV1.WorkCenter, "query", false,
-            (a, ct) => Filter(a.WorkCenters(), keyword).OrderBy(x => x.WgCd).ToListAsync(ct));
+            (a, ct) => Filter(a.WorkCenters(), keyword).OrderBy(x => x.WgCd).ToListAsync(ct), readOnlyAuthorityFence: true);
     public Task<WorkCenter?> GetAsync(string code) => !_db.Database.IsNpgsql() ? GetCoreAsync(code) :
         Owner.ExecuteAsync<WorkCenter?>(OperationsOwnerV1.WorkCenter, "query", false, async (a, ct) =>
-            await a.WorkCenters().SingleOrDefaultAsync(x => x.WgCd == code, ct) ?? throw Error("OBJECT_FORBIDDEN", 403));
+            await a.WorkCenters().SingleOrDefaultAsync(x => x.WgCd == code, ct) ?? throw Error("OBJECT_FORBIDDEN", 403), readOnlyAuthorityFence: true);
     public async Task<List<WorkCenterOwnerV1>> ListOwnerAsync(string? filter) => (await ListAsync(filter)).Select(Project).ToList();
     public async Task<WorkCenterOwnerV1?> GetOwnerAsync(string code) => await GetAsync(code) is { } row ? Project(row) : null;
     public Task UpsertAsync(WorkCenter dto, string? user) => !_db.Database.IsNpgsql() ? UpsertCoreAsync(dto, user) : SaveOwnerAsync(Project(dto));

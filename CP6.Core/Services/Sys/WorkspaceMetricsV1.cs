@@ -80,13 +80,14 @@ public sealed class WorkspaceMetricsV1(CP6Context db, OrderReadOwnerV1 orders, O
             {
                 "todayOrders" or "monthOrders" => await orders.ReadAsync("order-list", FieldPermissionUseV1.Read,
                     false, (access, token) => Count(access.Headers.Where(x => x.CreateDate >= window!.Value)
-                        .Select(x => new Projection { Id = x.Id, Version = x.RowVersion, Owner = Order }), access.SubjectId, access.ReadScopeVersion, token), ct),
+                        .Select(x => new Projection { Id = x.Id, Version = x.RowVersion, Owner = Order }), access.SubjectId, access.ReadScopeVersion, token), ct,
+                    readOnlyAuthorityFence: true),
                 "activeWorkOrders" or "monthCompleted" => await owner.ExecuteAsync(OperationsOwnerV1.Mes, "query", false,
                     (access, token) => Count(WorkOrders(access).Select(x => new Projection { Id = x.Id, Version = x.RowVersion, Owner = Mes }),
-                        access.ActorId, access.ReadScopeVersion, token), ct),
+                        access.ActorId, access.ReadScopeVersion, token), ct, readOnlyAuthorityFence: true),
                 "pendingOutbound" => await owner.ExecuteAsync(OperationsOwnerV1.Outbound, "query", false,
                     (access, token) => Count(access.Outbounds().Where(x => x.Status >= 1 && x.Status <= 3)
-                        .Select(x => new Projection { Id = x.Id, Version = x.RowVersion, Owner = Outbound }), access.ActorId, access.ReadScopeVersion, token), ct),
+                        .Select(x => new Projection { Id = x.Id, Version = x.RowVersion, Owner = Outbound }), access.ActorId, access.ReadScopeVersion, token), ct, readOnlyAuthorityFence: true),
                 "stockWarnings" => await stock.ReadAsync<Reading>(async (access, token) => await Count(access.InventoryStocks()
                     .Where(x => x.AvailableQty <= 0m).Select(x => new Projection { Id = x.Id, Version = x.RowVersion, Owner = Stock }),
                     access.ActorId, access.ReadScopeVersion, token, cacheable: false), ct),
@@ -97,10 +98,10 @@ public sealed class WorkspaceMetricsV1(CP6Context db, OrderReadOwnerV1 orders, O
                     var stockTakes = takes.StockTakes().Where(x => x.Status == 3).Select(x => new { x.Id, x.RowVersion, Owner = StockTake });
                     var rows = products.Concat(stockTakes).Select(x => new Projection { Id = x.Id, Version = x.RowVersion, Owner = x.Owner });
                     return await Count(rows, access.ActorId, access.ReadScopeVersion + "/" + takes.ReadScopeVersion, token);
-                }, ct),
+                }, ct, readOnlyAuthorityFence: true),
                 "totalProducts" => await owner.ExecuteAsync(OperationsOwnerV1.Product, "query", false,
                     (access, token) => Count(access.Products().Select(x => new Projection { Id = x.Id, Version = x.RowVersion, Owner = Product }),
-                        access.ActorId, access.ReadScopeVersion, token), ct),
+                        access.ActorId, access.ReadScopeVersion, token), ct, readOnlyAuthorityFence: true),
                 _ => throw new InvalidOperationException("工作台指标缺少查询定义。")
             };
 

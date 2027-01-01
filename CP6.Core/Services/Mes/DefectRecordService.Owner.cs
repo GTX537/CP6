@@ -10,16 +10,16 @@ public partial class DefectRecordService
     private OperationsOwnerV1 Owner=>_owner?.Owns(_db)==true?_owner:throw new OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE",503);
     public Task<DefectRecordDto?> GetByNoAsync(string no)=>!_db.Database.IsNpgsql()?GetByNoCoreAsync(no):
         Owner.ExecuteAsync(OperationsOwnerV1.Defect,"query",false,async(a,ct)=>
-            await GetByNoCoreAsync(no,a.Defects(await a.SourceAsync(OperationsOwnerV1.Mes,ct))));
+            await GetByNoCoreAsync(no,a.Defects(await a.SourceAsync(OperationsOwnerV1.Mes,ct))),readOnlyAuthorityFence:true);
     public Task<PagedResultDto<DefectRecordDto>> SearchAsync(DefectRecordSearchQuery query)
     {
         if(!_db.Database.IsNpgsql())return SearchCoreAsync(query);
         var frozen=OperationsOwnerV1.Freeze(query);
         return Owner.ExecuteAsync(OperationsOwnerV1.Defect,"query",false,async(a,ct)=>
-            await SearchCoreAsync(frozen,a.Defects(await a.SourceAsync(OperationsOwnerV1.Mes,ct))));
+            await SearchCoreAsync(frozen,a.Defects(await a.SourceAsync(OperationsOwnerV1.Mes,ct))),readOnlyAuthorityFence:true);
     }
     public Task<List<DefectCategoryDto>> GetAllCategoriesAsync()=>!_db.Database.IsNpgsql()?GetAllCategoriesCoreAsync():
-        Owner.ExecuteAsync(OperationsOwnerV1.Defect,"query",false,(a,ct)=>GetAllCategoriesCoreAsync());
+        Owner.ExecuteAsync(OperationsOwnerV1.Defect,"query",false,(a,ct)=>GetAllCategoriesCoreAsync(),readOnlyAuthorityFence:true);
     public async Task<string> CreateAsync(DefectRecordDto dto,string? userName)
     {
         if(!_db.Database.IsNpgsql())return await CreateCoreAsync(dto,userName);

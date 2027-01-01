@@ -15,7 +15,7 @@ public partial class PlanAchievementService
         if (!_db.Database.IsNpgsql()) return GetSummaryCoreAsync(query, ct);
         var frozen = OperationsOwnerV1.Freeze(query ?? new());
         return Owner.ExecuteAsync(OperationsOwnerV1.Achievement, "query", false,
-            async (a, token) => await GetSummaryCoreAsync(frozen, token, await a.PlanningOrders(token)), ct);
+            async (a, token) => await GetSummaryCoreAsync(frozen, token, await a.PlanningOrders(token)), ct, readOnlyAuthorityFence: true);
     }
 
     public Task<byte[]> ExportCsvAsync(PlanAchievementQuery query, CancellationToken ct = default)
@@ -26,6 +26,6 @@ public partial class PlanAchievementService
         {
             await a.SourceAsync(OperationsOwnerV1.Achievement, token); // Export does not invent query authority.
             return await ExportCsvCoreAsync(frozen, token, await a.PlanningOrders(token));
-        }, ct);
+        }, ct, readOnlyAuthorityFence: true);
     }
 }

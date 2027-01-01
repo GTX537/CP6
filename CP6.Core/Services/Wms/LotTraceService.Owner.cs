@@ -16,7 +16,7 @@ public partial class LotTraceService
     public Task<LotTraceResult> TraceForwardAsync(string productCd, string lotNo) => !_db.Database.IsNpgsql() ? TraceForwardCoreAsync(productCd, lotNo) : LegacyRead<LotTraceResult>();
     public Task<LotTraceResult> TraceBackwardAsync(string productCd, string lotNo) => !_db.Database.IsNpgsql() ? TraceBackwardCoreAsync(productCd, lotNo) : LegacyRead<LotTraceResult>();
     public Task<LotStockSummary?> GetStockSummaryAsync(string productCd, string lotNo) => !_db.Database.IsNpgsql() ? GetStockSummaryCoreAsync(productCd, lotNo) : LegacyRead<LotStockSummary?>();
-    private Task<T> LegacyRead<T>() => Owner.ExecuteAsync<T>(OperationsOwnerV1.LotTrace, "query", false, (_, _) => throw Error("OWNER_READ_VERSION_REQUIRED", 409));
+    private Task<T> LegacyRead<T>() => Owner.ExecuteAsync<T>(OperationsOwnerV1.LotTrace, "query", false, (_, _) => throw Error("OWNER_READ_VERSION_REQUIRED", 409), readOnlyAuthorityFence: true);
     public Task<int> SetRecallFlagAsync(string productCd, string lotNo, bool flag, string? userName) => !_db.Database.IsNpgsql() ? SetRecallFlagCoreAsync(productCd, lotNo, flag, userName) :
         Owner.ExecuteAsync<int>(OperationsOwnerV1.LotTrace, "recall", true, (_, _) => throw Error("ROW_VERSION_REQUIRED", 409));
 
@@ -64,7 +64,7 @@ public partial class LotTraceService
                     RelatedNo = t.RelatedNo, RelatedType = t.RelatedType, OperatorCd = a.LotFieldReadable("OperatorCd") ? t.OperatorCd : null,
                     Remark = a.LotFieldReadable("Remark") ? t.Remark : null }).ToList()
             };
-        });
+        }, readOnlyAuthorityFence: true);
 
     private async Task<List<LotCustomerV1>> ReadCustomers(OperationsAccessV1 a, IQueryable<StockTransaction> transactions, CancellationToken ct)
     {

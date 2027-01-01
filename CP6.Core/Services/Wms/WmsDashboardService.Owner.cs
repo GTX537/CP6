@@ -31,12 +31,12 @@ public partial class WmsDashboardService
         return new(a.InventoryStocks(stocks.InventoryStocks()),a.InventoryTransactions(stocks.InventoryTransactions()),inboundRows,outboundRows,takeRows);
     }
     public Task<WmsKpiDto> GetKpiAsync()=>!_db.Database.IsNpgsql()?GetKpiCoreAsync():
-        Owner.ExecuteAsync(OperationsOwnerV1.WmsDashboard,"query",false,async(a,ct)=>await GetKpiCoreAsync(await Data(a,true,true,true,ct)));
+        Owner.ExecuteAsync(OperationsOwnerV1.WmsDashboard,"query",false,async(a,ct)=>await GetKpiCoreAsync(await Data(a,true,true,true,ct)),readOnlyAuthorityFence:true);
     public Task<List<WmsTrendPoint>> GetTransactionTrendAsync(int days=30)=>!_db.Database.IsNpgsql()?GetTransactionTrendCoreAsync(days):
-        Owner.ExecuteAsync(OperationsOwnerV1.WmsDashboard,"query",false,async(a,ct)=>await GetTransactionTrendCoreAsync(days,await Data(a,false,false,false,ct)));
+        Owner.ExecuteAsync(OperationsOwnerV1.WmsDashboard,"query",false,async(a,ct)=>await GetTransactionTrendCoreAsync(days,await Data(a,false,false,false,ct)),readOnlyAuthorityFence:true);
     public Task<List<WmsWarehouseValueDto>> GetWarehouseValueAsync()=>!_db.Database.IsNpgsql()?GetWarehouseValueCoreAsync():
         Owner.ExecuteAsync(OperationsOwnerV1.WmsDashboard,"query",false,async(a,ct)=>await GetWarehouseValueCoreAsync(
-            await Data(a,true,false,false,ct),codes=>a.WarehouseNamesAsync(codes,ct)));
+            await Data(a,true,false,false,ct),codes=>a.WarehouseNamesAsync(codes,ct)),readOnlyAuthorityFence:true);
     public Task<WmsAlertSummaryDto> GetAlertsAsync()=>!_db.Database.IsNpgsql()?GetAlertsCoreAsync():
-        Owner.ExecuteAsync(OperationsOwnerV1.WmsDashboard,"query",false,async(a,ct)=>await GetAlertsCoreAsync(await Data(a,false,true,false,ct)));
+        Owner.ExecuteAsync(OperationsOwnerV1.WmsDashboard,"query",false,async(a,ct)=>await GetAlertsCoreAsync(await Data(a,false,true,false,ct)),readOnlyAuthorityFence:true);
 }

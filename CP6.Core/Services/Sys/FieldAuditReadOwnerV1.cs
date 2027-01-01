@@ -54,7 +54,7 @@ public sealed class FieldAuditReadOwnerV1(CP6Context db, OperationsOwnerV1 owner
                     evidence?.EntityVersion is null || evidence.PermissionVersion is null || evidence.ActorKind == "UNBOUND", evidence);
             }).ToArray();
             return new Page(projected, native.Count > take ? projected[^1].Id : null, MappingVersion);
-        }, ct);
+        }, ct, readOnlyAuthorityFence: true);
     }
 
     private async Task<UserPermissionContext> RequireAuditAction(Guid subject, CancellationToken ct)

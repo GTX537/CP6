@@ -45,7 +45,7 @@ public partial class OrderService
             var (rows, total) = await SearchOrdersCoreAsync(query, access.Rows);
             MaskOrderRows(rows, access.Price, access.Amount);
             return (rows, total);
-        });
+        }, readOnlyAuthorityFence: true);
     }
 
     private Task<byte[]> ReadOrderCsvAsync(OrderQueryDto input)
@@ -55,7 +55,7 @@ public partial class OrderService
         {
             GuardSort(query, access);
             return ExportListCsvCoreAsync(query, access.Rows, access.Price, access.Amount);
-        });
+        }, readOnlyAuthorityFence: true);
     }
 
     private Task<OrderDto?> ReadOrderAsync(string number, bool deleted) =>

@@ -25,7 +25,7 @@ public sealed class PlateMoldWriteOwnerV1(CP6Context db,OperationsOwnerV1 owner,
     public Task<PlateMoldWriterScopeV1> ScopeAsync(CancellationToken ct=default)=>Authority.ExecuteAsync(
         OperationsOwnerV1.PlateMold,"query",false,(a,_)=>Task.FromResult(new PlateMoldWriterScopeV1(db.CurrentTenantId,a.ActorId,NewControl)),ct,readOnlyAuthorityFence:true);
     internal Task<T> ReadNative<T>(Func<IQueryable<PlateMold>,CancellationToken,Task<T>> read,string action="query",CancellationToken ct=default)
-        =>Authority.ExecuteAsync(OperationsOwnerV1.PlateMold,action,false,(a,token)=>read(a.PlateMolds(true),token),ct);
+        =>Authority.ExecuteAsync(OperationsOwnerV1.PlateMold,action,false,(a,token)=>read(a.PlateMolds(true),token),ct,readOnlyAuthorityFence:true);
     private async Task<(OperationsAccessV1 Query,PlateMoldSourceStoreV1 Store)> Source(OperationsAccessV1 a,CancellationToken ct)
     {var query=await a.SourceAsync(OperationsOwnerV1.PlateMold,ct);var store=new PlateMoldSourceStoreV1(db);await store.Fence(ct);return(query,store);}
     private async Task<ToolNativeOrderRefV1> OriginalOrder(OperationsAccessV1 a,PlateMold tool,CancellationToken ct)

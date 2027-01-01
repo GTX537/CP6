@@ -26,13 +26,13 @@ public partial class BusinessPartnerService
     public Task<BusinessPartnerDto?> GetByCdAsync(string bpCd, bool includeDeleted = false)
         => _db.Database.IsNpgsql()
             ? Owner.ExecuteAsync(Resource, ProfileQuery, false,
-                async (access, ct) => await ReadAsync(await LegacyProjection(access, ct, includeDeleted), bpCd, access.BusinessPartnerNameReadable, ct))
+                async (access, ct) => await ReadAsync(await LegacyProjection(access, ct, includeDeleted), bpCd, access.BusinessPartnerNameReadable, ct), readOnlyAuthorityFence: true)
             : ReadAsync(LegacyRows(includeDeleted), bpCd, true, default);
 
     public Task<bool> ExistsAsync(string bpCd)
         => _db.Database.IsNpgsql()
             ? Owner.ExecuteAsync(Resource, "query", false,
-                async (access, ct) => await (await LegacyProjection(access, ct)).AnyAsync(row => row.BpCd == bpCd, ct))
+                async (access, ct) => await (await LegacyProjection(access, ct)).AnyAsync(row => row.BpCd == bpCd, ct), readOnlyAuthorityFence: true)
             : LegacyRows().AnyAsync(row => row.BpCd == bpCd);
 
     public Task<(List<BpListItemDto> Rows, int Total)> SearchAsync(BpQueryDto query)
@@ -40,7 +40,7 @@ public partial class BusinessPartnerService
         if (!_db.Database.IsNpgsql()) return SearchCoreAsync(LegacyRows(), query, true, default);
         var input = OperationsOwnerV1.Freeze(query);
         return Owner.ExecuteAsync(Resource, ProfileQuery, false,
-            async (access, ct) => await SearchCoreAsync(await LegacyProjection(access, ct), input, access.BusinessPartnerNameReadable, ct));
+            async (access, ct) => await SearchCoreAsync(await LegacyProjection(access, ct), input, access.BusinessPartnerNameReadable, ct), readOnlyAuthorityFence: true);
     }
 
     public async Task<byte[]> ExportListCsvAsync(BpQueryDto query)
@@ -56,7 +56,7 @@ public partial class BusinessPartnerService
         {
             var (rows, _) = await SearchCoreAsync(await LegacyProjection(access, ct), input, access.BusinessPartnerNameExportable, ct, export: true);
             return EncodeCsv(rows);
-        });
+        }, readOnlyAuthorityFence: true);
     }
 
     public async Task<BusinessPartnerDto?> CreateAsync(BusinessPartnerDto dto, string? userName, bool preRegister = false)

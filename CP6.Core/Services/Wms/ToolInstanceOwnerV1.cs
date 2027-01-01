@@ -48,7 +48,7 @@ public sealed class ToolInstanceOwnerV1(CP6Context db,OperationsOwnerV1 owner)
         {
             if(number!=null&&!await (await a.ScopedToolInstances(t)).AnyAsync(x=>x.PlateNo==number,t))throw Error("TOOL_INSTANCE_NOT_FOUND",404);
             throw Error(action=="query"?"OWNER_READ_VERSION_REQUIRED":action=="edit"?"TOOL_PROFILE_VERSION_REQUIRED":"TOOL_LIFECYCLE_ADOPTION_UNPROVEN",action is "query" or "edit"?409:503);
-        },ct);
+        },ct,readOnlyAuthorityFence:true);
     private static ToolInstanceCommandV1 Validate(ToolInstanceCommandV1 input)
     {
         if(input==null||input.OperationId==Guid.Empty||input.Expected==null||input.Expected.Owner!=Owner||input.Expected.Id==Guid.Empty

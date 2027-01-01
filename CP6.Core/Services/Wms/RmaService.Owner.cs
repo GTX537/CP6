@@ -13,7 +13,7 @@ public partial class RmaService
     public Task<RmaCapabilitiesV1> GetCapabilitiesAsync() => !_db.Database.IsNpgsql()
         ? Task.FromResult(new RmaCapabilitiesV1(true, "LEGACY"))
         : Owner.ExecuteAsync(OperationsOwnerV1.Rma, "query", false, (_, _) =>
-            Task.FromResult(new RmaCapabilitiesV1(false, "RMA_OWNER_ADOPTION_UNPROVEN")));
+            Task.FromResult(new RmaCapabilitiesV1(false, "RMA_OWNER_ADOPTION_UNPROVEN")), readOnlyAuthorityFence: true);
 
     public Task<PagedResult<RmaHeader>> SearchPageAsync(RmaSearchQuery query)
     {
@@ -27,7 +27,7 @@ public partial class RmaService
                 joined => joined.OrderByDescending(r => r.Item!.AppliedDate).ThenBy(r => r.Item!.Id));
             foreach (var row in result.Items) ProjectListRow(row);
             return result;
-        });
+        }, readOnlyAuthorityFence: true);
     }
 
     public Task<List<RmaHeader>> SearchAsync(RmaSearchQuery query)
@@ -42,7 +42,7 @@ public partial class RmaService
             // The ordinary list needs customer reference only. Do not disclose free text or actor names.
             foreach (var row in rows) ProjectListRow(row);
             return rows;
-        });
+        }, readOnlyAuthorityFence: true);
     }
 
     private static void ProjectListRow(RmaHeader row)
@@ -57,7 +57,7 @@ public partial class RmaService
             var value = await GetCoreAsync(number, access.Rmas(), ct);
             if (value is not null) access.ProjectRma(value);
             return value;
-        });
+        }, readOnlyAuthorityFence: true);
 
     // The old commands conflate application/authorization and locally manufacture receipt,
     // disposition and commercial effects. No PostgreSQL call may reach them without the
@@ -67,7 +67,7 @@ public partial class RmaService
         {
             if (number is not null) await access.RequireRma(number, ct);
             throw new OrderPriceCorrectionException("RMA_OWNER_ADOPTION_UNPROVEN", 503);
-        });
+        }, readOnlyAuthorityFence: true);
 
     public Task<string> CreateAsync(RmaDto dto, string? userName) => !_db.Database.IsNpgsql()
         ? CreateCoreAsync(dto, userName) : RejectUnadopted<string>("add");

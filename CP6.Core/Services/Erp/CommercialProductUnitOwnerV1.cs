@@ -30,7 +30,7 @@ public sealed class CommercialProductUnitOwnerV1(CP6Context db, OperationsOwnerV
                 result.Add(new(row.Id, row.ProductCd, source.Version, source.Source.GetProperty("qtyUnitCode").GetString()));
             }
             return result.ToArray();
-        }, ct);
+        }, ct, readOnlyAuthorityFence: true);
     }
     private static async Task RequireProduct(OperationsAccessV1 access, Guid id, CancellationToken ct)
     {

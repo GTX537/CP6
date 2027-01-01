@@ -21,7 +21,7 @@ public sealed partial class EngineeringIterationService(CP6Context db,Operations
             a.RequireEngineeringIterationFields(false);var source=await a.SourceAsync(OperationsOwnerV1.PhysicalSite,t);source.RequirePhysicalSiteSourceAccess(db);
             var ids=await db.Space_Sites.AsNoTracking().Where(x=>!x.IsDeleted && x.Enable && x.SiteCode.Contains(search)).OrderBy(x=>x.SiteCode).ThenBy(x=>x.Id).Take(50).Select(x=>x.Id).ToArrayAsync(t);
             var result=new List<EngineeringSiteChoiceV1>();foreach(var id in ids)result.Add(await PhysicalSiteIdentityReaderV1.ReadOwnedAsync(db,source,id,t));return result.ToArray();
-        },ct);
+        },ct,readOnlyAuthorityFence:true);
     }
     public Task<RequirementSetScopeV1> ScopeAsync(CancellationToken ct=default)=>Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"query",false,
         async(a,t)=>{await scope.Root(t);if(sets.EvidenceMode is not("REAL" or "DEMO"))throw Error("ITERATION_ENVIRONMENT_UNAVAILABLE",503);return new RequirementSetScopeV1(scope.EnvironmentId,db.CurrentTenantId,a.ActorId,sets.EvidenceMode);},ct,readOnlyAuthorityFence:true);
@@ -32,7 +32,7 @@ public sealed partial class EngineeringIterationService(CP6Context db,Operations
         if(search?.Length>256)throw Error("ITERATION_QUERY_INVALID",400);
         return Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"query",false,async(a,t)=>
         {a.RequireEngineeringIterationFields(false);return await db.Sys_Users.AsNoTracking().Where(u=>u.Enable && (search==null || u.UserName.Contains(search)))
-            .OrderBy(u=>u.UserName).ThenBy(u=>u.Id).Take(50).Select(u=>new IterationMemberChoiceV1(u.Id,u.UserName)).ToArrayAsync(t);},ct);
+            .OrderBy(u=>u.UserName).ThenBy(u=>u.Id).Take(50).Select(u=>new IterationMemberChoiceV1(u.Id,u.UserName)).ToArrayAsync(t);},ct,readOnlyAuthorityFence:true);
     }
     public Task<EngineeringIterationSnapshotV1[]> ListAsync(string? kind=null,Guid? projectId=null,string? search=null,int page=1,CancellationToken ct=default)
     {

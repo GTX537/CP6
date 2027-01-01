@@ -20,7 +20,7 @@ public partial class InboundService
     {
         if(!_db.Database.IsNpgsql())return SearchOrdersCoreAsync(q);
         var frozen=OperationsOwnerV1.Freeze(q);
-        return Owner.ExecuteAsync(OperationsOwnerV1.Inbound,"query",false,(a,ct)=>SearchOrdersCoreAsync(frozen,a.Inbounds()));
+        return Owner.ExecuteAsync(OperationsOwnerV1.Inbound,"query",false,(a,ct)=>SearchOrdersCoreAsync(frozen,a.Inbounds()),readOnlyAuthorityFence:true);
     }
     public Task<InboundOrderDto?> GetOrderAsync(string no)=>!_db.Database.IsNpgsql()?GetOrderCoreAsync(no):
         Owner.ExecuteAsync(OperationsOwnerV1.Inbound,"query",false,async(a,ct)=>
@@ -28,7 +28,7 @@ public partial class InboundService
             await a.RequireInbound(no,false,ct);var dto=await GetOrderCoreAsync(no);
             if(dto!=null && !a.PriceReadable)foreach(var d in dto.Details)d.UnitPrice=null;
             return dto;
-        });
+        },readOnlyAuthorityFence:true);
     public Task<string> CreateOrderAsync(InboundOrderDto dto,string? userName)
     {
         if(!_db.Database.IsNpgsql())return CreateOrderCoreAsync(dto,userName);
@@ -82,7 +82,7 @@ public partial class InboundService
     {
         if(!_db.Database.IsNpgsql())return SearchReceiptsCoreAsync(q);
         var frozen=OperationsOwnerV1.Freeze(q);
-        return Owner.ExecuteAsync(OperationsOwnerV1.Receipt,"query",false,(a,ct)=>SearchReceiptsCoreAsync(frozen,a.Receipts()));
+        return Owner.ExecuteAsync(OperationsOwnerV1.Receipt,"query",false,(a,ct)=>SearchReceiptsCoreAsync(frozen,a.Receipts()),readOnlyAuthorityFence:true);
     }
     public Task<InboundReceiptDto?> GetReceiptAsync(string no)=>!_db.Database.IsNpgsql()?GetReceiptCoreAsync(no):
         Owner.ExecuteAsync(OperationsOwnerV1.Receipt,"query",false,async(a,ct)=>
@@ -90,7 +90,7 @@ public partial class InboundService
             await a.RequireReceipt(no,ct);var dto=await GetReceiptCoreAsync(no);
             if(dto!=null && !a.PriceReadable)foreach(var d in dto.Details)d.UnitPrice=null;
             return dto;
-        });
+        },readOnlyAuthorityFence:true);
     public async Task<string> ConfirmReceiptAsync(InboundReceiptDto dto,string? userName)
     {
         if(!_db.Database.IsNpgsql())return await ConfirmReceiptCoreAsync(dto,userName);

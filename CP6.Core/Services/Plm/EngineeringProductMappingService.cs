@@ -42,7 +42,7 @@ public sealed partial class EngineeringProductMappingService(CP6Context db, Oper
                 access.AtCommit(last => RequireBusiness(product, row.Id, last));
             }
             return result.ToArray();
-        }, ct);
+        }, ct, readOnlyAuthorityFence: true);
     }
     public Task<EngineeringSiteChoiceV1[]> SiteChoicesAsync(string search, CancellationToken ct = default)
     {
@@ -55,7 +55,7 @@ public sealed partial class EngineeringProductMappingService(CP6Context db, Oper
             var result = new List<EngineeringSiteChoiceV1>();
             foreach (var id in ids) result.Add(await PhysicalSiteIdentityReaderV1.ReadOwnedAsync(db, sites, id, token));
             return result.ToArray();
-        }, ct);
+        }, ct, readOnlyAuthorityFence: true);
     }
     private static async Task RequireBusiness(OperationsAccessV1 access, Guid id, CancellationToken ct)
     { if (!await access.Products(includeDeleted: true).AnyAsync(row => row.Id == id, ct)) throw Error("OBJECT_FORBIDDEN", 403); }

@@ -18,7 +18,7 @@ public partial class OrderService
                 .ToArrayAsync(ct);
             if (rows.Any(row => !row.Allowed)) throw new OrderPriceCorrectionException("OBJECT_FORBIDDEN", 403);
             return CreditResult(rows.Sum(row => row.Amount ?? 0m), amount);
-        });
+        }, readOnlyAuthorityFence: true);
 
     private Task<bool> ReadConsignedCheckAsync(string number, int detail, decimal quantity) =>
         ReadOwner.ReadAsync("erp-order", FieldPermissionUseV1.Read, false, async (access, ct) =>
@@ -31,5 +31,5 @@ public partial class OrderService
             if (row == null) return true;
             if (!row.Allowed) throw new OrderPriceCorrectionException("OBJECT_FORBIDDEN", 403);
             return quantity <= (row.Quantity ?? 0m);
-        });
+        }, readOnlyAuthorityFence: true);
 }

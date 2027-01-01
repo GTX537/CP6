@@ -58,7 +58,7 @@ public sealed class ToolOrderLinkOwnerV1(CP6Context db, OperationsOwnerV1 owner,
             var applicable=!native.IsDeleted && !order.Deleted && current.Reference==link.Tool
                 && current.CurrentNativeRowVersion==link.NativeToolRowVersion && order==link.Order && native.ArrangeNo==link.Order.ArrangeNumber;
             return new ToolOrderLinkViewV1(link,applicable,applicable?"CURRENT":"ORIGINAL_CHANGED");
-        },ct);
+        },ct,readOnlyAuthorityFence:true);
     public Task<ToolOrderLinkReceiptV1> CreateOrLinkAsync(ToolOrderLinkCommandV1 input,CancellationToken ct=default)
     {
         if(input==null || input.OperationId==Guid.Empty || input.Tool==null || string.IsNullOrWhiteSpace(input.ExpectedNativeRowVersion)

@@ -22,7 +22,7 @@ public partial class MaterialShortageService
     }
     public Task<PagedResultDto<MaterialShortage>> SearchAsync(MaterialShortageQuery query) => !_db.Database.IsNpgsql() ? SearchCoreAsync(query) :
         Owner.ExecuteAsync<PagedResultDto<MaterialShortage>>(OperationsOwnerV1.MaterialShortage, "query", false,
-            (_, _) => throw Error("OWNER_READ_VERSION_REQUIRED", 409));
+            (_, _) => throw Error("OWNER_READ_VERSION_REQUIRED", 409), readOnlyAuthorityFence: true);
     public Task<MaterialShortage> ResolveAsync(Guid id, string? remark, string? userName) => !_db.Database.IsNpgsql() ? ResolveCoreAsync(id, remark, userName) :
         Owner.ExecuteAsync<MaterialShortage>(OperationsOwnerV1.MaterialShortage, "resolve", true, (_, _) => throw Error("ROW_VERSION_REQUIRED", 409));
     public Task<MaterialShortage> DismissAsync(Guid id, string? remark, string? userName) => !_db.Database.IsNpgsql() ? DismissCoreAsync(id, remark, userName) :
@@ -55,7 +55,7 @@ public partial class MaterialShortageService
             return new MaterialShortagePageV1 { Total = total, OpenCount = open, Page = query.Page, PageSize = query.PageSize,
                 RemarkReadable = a.ShortageRemarkReadable, RemarkWritable = a.ShortageRemarkWritable,
                 Rows = page.Select(s => Project(s, a.ShortageRemarkReadable)).ToList() };
-        });
+        }, readOnlyAuthorityFence: true);
     }
 
     public Task<MaterialShortageRowV1> ResolveOwnerAsync(Guid id, MaterialShortageActionV1 input) => TransitionOwnerAsync(id, input, "resolve", MaterialShortageStatus.Resolved);

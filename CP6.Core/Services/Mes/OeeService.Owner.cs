@@ -19,7 +19,7 @@ public partial class OeeService
         if (!_db.Database.IsNpgsql()) return SearchCoreAsync(query);
         var frozen = OperationsOwnerV1.Freeze(query);
         return Owner.ExecuteAsync(OperationsOwnerV1.Oee, "query", false,
-            async (a, ct) => await SearchOwned(frozen, await a.OeeSources(ct), ct));
+            async (a, ct) => await SearchOwned(frozen, await a.OeeSources(ct), ct), readOnlyAuthorityFence: true);
     }
 
     public Task<List<OeeDailyDto>> CalculateTodayAsync(string? code = null)
@@ -37,7 +37,7 @@ public partial class OeeService
                 result.Add(Calculate(input, observed));
             }
             return result;
-        });
+        }, readOnlyAuthorityFence: true);
     }
 
     public Task<Dictionary<string, List<OeeDailyDto>>> GetTrendAsync(int days, string? code)
@@ -48,7 +48,7 @@ public partial class OeeService
             var date = Day(DateTime.Today);
             var result = await SearchOwned(new() { MachineCd = code, DateFrom = date.AddDays(-days + 1), DateTo = date }, await a.OeeSources(ct), ct);
             return result.OrderBy(x => x.OeeDate).GroupBy(x => x.MachineCd).ToDictionary(g => g.Key, g => g.ToList());
-        });
+        }, readOnlyAuthorityFence: true);
     }
 
     public Task<int> RecalculateAsync(OeeRecalcRequest request, string? userName)

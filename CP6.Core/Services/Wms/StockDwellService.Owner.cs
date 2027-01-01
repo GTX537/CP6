@@ -56,6 +56,6 @@ public partial class StockDwellService
                     TotalQty = Qty(g), ReferenceValue = Reference(g), Bucket0To30Qty = Qty(g.Where(s => Age(s) <= 30)),
                     Bucket31To60Qty = Qty(g.Where(s => Age(s) is >= 31 and <= 60)), Bucket61To90Qty = Qty(g.Where(s => Age(s) is >= 61 and <= 90)),
                     BucketOver90Qty = Qty(g.Where(s => Age(s) > 90)), OldestReceiveDate = g.Min(s => s.ReceiveDate.Date), OldestAgeDays = g.Max(Age) }).ToList() };
-        }, ct);
+        }, ct, readOnlyAuthorityFence: true);
     }
 }

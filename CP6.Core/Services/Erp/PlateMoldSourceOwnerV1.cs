@@ -23,7 +23,7 @@ public sealed class PlateMoldSourceOwnerV1(CP6Context db, OperationsOwnerV1 owne
             var result = new List<PlateMoldSourceVersionV1>();
             foreach (var id in ids) result.Add(await store.Read(a, id, null, token));
             return result.ToArray();
-        }, ct);
+        }, ct, readOnlyAuthorityFence: true);
     }
     public Task<PlateMoldSourceVersionV1> ReadAsync(Guid id, string? version = null, CancellationToken ct = default)
     {
@@ -33,6 +33,6 @@ public sealed class PlateMoldSourceOwnerV1(CP6Context db, OperationsOwnerV1 owne
         {
             var store = new PlateMoldSourceStoreV1(db); await store.Fence(token);
             return await store.Read(a, id, exact, token);
-        }, ct);
+        }, ct, readOnlyAuthorityFence: true);
     }
 }

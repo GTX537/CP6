@@ -28,14 +28,14 @@ public sealed class SampleOwnerV1(CP6Context db,OperationsOwnerV1 owner)
             var total=await rows.CountAsync(t);
             var page=await rows.OrderByDescending(x=>x.RegisteredAt).ThenBy(x=>x.Id).Skip((q.Page-1)*q.PageSize).Take(q.PageSize).ToArrayAsync(t);
             return new SamplePageV1(page.Select(a.ProjectSample).ToArray(),total,q.Page,q.PageSize);
-        },ct);
+        },ct,readOnlyAuthorityFence:true);
     }
     public Task<SampleObservationV1> GetAsync(Guid id,CancellationToken ct=default)
-        =>Owner.ExecuteAsync(OperationsOwnerV1.Sample,"query",false,async(a,t)=>a.ProjectSample(await a.RequireSample(id,t)),ct);
+        =>Owner.ExecuteAsync(OperationsOwnerV1.Sample,"query",false,async(a,t)=>a.ProjectSample(await a.RequireSample(id,t)),ct,readOnlyAuthorityFence:true);
     internal Task RejectLegacyAsync(string action,string? number=null,CancellationToken ct=default)
         =>Owner.ExecuteAsync<object>(OperationsOwnerV1.Sample,action,false,async(a,t)=>
         {
             if(number!=null&&!await a.SampleRecords().AnyAsync(x=>x.SampleNo==number,t))throw new OrderPriceCorrectionException("SAMPLE_NOT_FOUND",404);
             throw new OrderPriceCorrectionException(action=="query"?"OWNER_READ_VERSION_REQUIRED":"SAMPLE_WRITE_ADOPTION_UNPROVEN",action=="query"?409:503);
-        },ct);
+        },ct,readOnlyAuthorityFence:true);
 }

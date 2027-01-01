@@ -20,7 +20,7 @@ public sealed partial class ToolRegistrationOwnerV1(CP6Context db,OperationsOwne
     private static bool KnownContract(string value)=>value is Contract or LegacyContract or LinkedContract;
     private OperationsOwnerV1 Authority=>owner.Owns(db)?owner:throw Error("AUTHORITY_FENCE_UNAVAILABLE",503);
     public Task<ToolRegistrationCreationContextV1> CreationContextAsync(CancellationToken ct=default)
-        =>Authority.ExecuteAsync(OperationsOwnerV1.ToolInstance,"add",false,(a,t)=>a.ToolCreationContext(t),ct);
+        =>Authority.ExecuteAsync(OperationsOwnerV1.ToolInstance,"add",false,(a,t)=>a.ToolCreationContext(t),ct,readOnlyAuthorityFence:true);
     public Task<EngineeringSiteChoiceV1[]> SitesAsync(string? search,CancellationToken ct=default)
     {
         if(search?.Length>100)throw Error("TOOL_SITE_QUERY_INVALID",400);
@@ -32,7 +32,7 @@ public sealed partial class ToolRegistrationOwnerV1(CP6Context db,OperationsOwne
             var ids=await rows.OrderBy(x=>x.SiteCode).ThenBy(x=>x.Id).Take(50).Select(x=>x.Id).ToArrayAsync(t);
             var choices=new List<EngineeringSiteChoiceV1>();foreach(var id in ids)choices.Add(await PhysicalSiteIdentityReaderV1.ReadOwnedAsync(db,site,id,t));
             return choices.ToArray();
-        },ct);
+        },ct,readOnlyAuthorityFence:true);
     }
     private async Task Fence(CancellationToken ct,bool write=false)
     {

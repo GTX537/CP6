@@ -243,7 +243,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Task? revoker = null; var observed = false;
         async Task Revoke() { await using var db = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
             await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE public.\"Sys_Roles\" SET \"Enable\"=false WHERE \"TenantId\"={h.Tenant} AND \"RoleId\"=72"); }
-        if (before) hook.Before = async c => { if (!c.CommandText.Contains("cp6_authentication_v1.acquire()")) return; hook.Before = null; await Revoke(); observed = true; };
+        if (before) hook.Before = async c => { if (!c.CommandText.Contains("cp6_platform_admin_guard_v1.root")) return; hook.Before = null; await Revoke(); observed = true; };
         else hook.After = async c => {
             if (!c.CommandText.Contains("WITH field_subject")) return; hook.After = null; revoker = Task.Run(Revoke);
             await using var observer = server.Context(new TenantContext { CurrentTenantId = h.Tenant }); using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
