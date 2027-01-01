@@ -2016,6 +2016,7 @@
     {"name":"adoption_immutable","type":58,"table":"deliveries","schema":"cp6_wms_adoption_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"639e609d8d5b9cc0552e1f74725a0ed14262731ba28dc0a6a8962f9972ee9e35","functionArguments":""},
     {"name":"adoption_immutable","type":58,"table":"intakes","schema":"cp6_wms_adoption_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"08d765346b622e795dc0e94db165ac812a2b266622f2a8dab8019acdef858508","functionArguments":""},
     {"name":"adoption_immutable","type":58,"table":"mappings","schema":"cp6_wms_adoption_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"60b609ddb9bb579c0629d5cf67150eaba4d74a889a38c1b23be7ea04d981ebc7","functionArguments":""},
+    {"name":"adoption_immutable","type":58,"table":"non_receipts","schema":"cp6_wms_adoption_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"d2c46d9f27e6b9c0c7d1c685e67a9e9d605cc75bcca5249a964402655cffc45f","functionArguments":""},
     {"name":"adoption_immutable","type":58,"table":"writers","schema":"cp6_wms_adoption_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"1722d7fe1656f58b970c2c800952e2b4aae640803b4f94d62710b8c57ba628e0","functionArguments":""},
     {"name":"authority_gate","type":6,"table":"attempts","schema":"cp6_wms_ctrl_v3","enabled":"O","argumentsHex":"","functionName":"before_change","argumentCount":0,"functionSchema":"cp6_authentication_v1","definitionSha256":"a056659df6bbf0410496e59386a337b90ff893f0191835d2d735df901fbc0c95","functionArguments":""},
     {"name":"immutable","type":58,"table":"attempts","schema":"cp6_wms_ctrl_v3","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"2748613cf5beae6285e1d4864d71a84c7e94bdf856bf9a6206a05414483d8a6e","functionArguments":""},
@@ -3859,6 +3860,7 @@
     "20270119100000_PurchaseRequestMovementsV1",
     "20270123100000_QuoteSalesOrderSourceV1",
     "20270124100000_QuoteOrderCorrectionV1",
-    "20270125100000_QuoteOrderEffectFenceV1"
+    "20270125100000_QuoteOrderEffectFenceV1",
+    "20270126100000_SpaceNonReceiptV1"
   ]
 }

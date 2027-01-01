@@ -8,6 +8,22 @@ namespace CP6.Core.Services.Wms;
 // 发布、准确批准与保护只通过专业来源交接。浏览器仅能引用已接收的本地原件。
 internal sealed record SpaceTransportPartV1(int Ordinal, int Total, byte[] Bytes);
 internal sealed record SpaceDeliveryV1(Guid OperationId, Guid PrecheckId, string Alias, string RawDigest, SpaceTransportPartV1[] Parts);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record SpaceNonReceiptCommandV1(Guid OperationId, Guid DeliveryId, Guid AttemptId,
+    Guid ConsumerOperationId, Guid PrecheckId, string Alias, string RawSha, int ByteLength);
+
+public sealed record SpaceNonReceiptProofV1(string Version, Guid TenantId, Guid EnvironmentId, Guid? SandboxId,
+    Guid WarehouseId, SpaceNonReceiptCommandV1 Command, Guid ClaimId, long ClaimRevision, long Generation,
+    EngineeringSourceRefV1 Authorization, string EventDigest, EngineeringSourceRefV1 Site,
+    EngineeringSourceRefV1 Definition, string MemberManifestDigest, string CutDigest, string SemanticDigest,
+    string Slot, Guid IssuerId);
+
+public sealed record SpaceNonReceiptViewV1(string State, bool Effective, SpaceNonReceiptProofV1? Proof = null,
+    Guid? CanonicalId = null, string? Reason = null)
+{
+    public bool RedispatchAllowed => false;
+}
 internal sealed record SpaceManifestItemV1(Guid SourceId, string Action, string Revision, string Code, string Path, string Attributes);
 internal sealed record SpacePublicationV1(string SchemaVersion, Guid TenantId, string System, string Namespace,
     EngineeringSourceRefV1 Site, Guid SourceId, string PublicationRef, string PublicationVersion,

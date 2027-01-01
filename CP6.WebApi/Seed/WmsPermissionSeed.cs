@@ -129,6 +129,7 @@ public static class WmsPermissionSeed
         (401, "space-receive", "接收已批准的整组发布"), (401, "space-adopt", "采用整组库位"),
         (401, "space-resume", "续办整组采用"), (401, "space-abandon", "永久封闭未采用的发布"),
         (401, "space-finalize", "确认或释放原采用保护"),
+        (401, "space-certify-missing", "核实仓库未收并封闭迟到原包"),
         (425, "prepare", "冻结套件计划"), (425, "approve", "批准套件计划"),
         (464, "read", "读取登记遥测"), (464, "history", "读取原始读数和政策"),
         (464, "recover", "查回告警操作"), (464, "ack", "确认告警"), (464, "close", "关闭已解除告警"),

@@ -9,6 +9,30 @@ internal sealed class SpaceAdoptionNoStoreAttribute : Attribute;
 public partial class WarehouseController
 {
     private const string AdoptionRoute = "{warehouse:guid}/space-adoptions-v1";
+    private const string NonReceiptRoute = AdoptionRoute + "/non-receipts";
+
+    [HttpPost(NonReceiptRoute), SpaceAdoptionNoStore, RequestSizeLimit(16384)]
+    public async Task<IActionResult> CertifyNonReceipt(Guid warehouse, SpaceNonReceiptCommandV1 command,
+        [FromServices] SpaceTargetAdoptionService service, CancellationToken ct) =>
+        Ok(new { code = 0, data = await service.CertifyAsync(warehouse, NonReceiptRequest(command), ct) });
+
+    [HttpPost(NonReceiptRoute + "/resolve"), SpaceAdoptionNoStore, RequestSizeLimit(16384)]
+    public async Task<IActionResult> ResolveNonReceipt(Guid warehouse, SpaceNonReceiptCommandV1 command,
+        [FromServices] SpaceTargetAdoptionService service, CancellationToken ct) =>
+        Ok(new { code = 0, data = await service.ResolveNonReceiptAsync(warehouse, NonReceiptRequest(command), ct) });
+
+    [HttpGet(NonReceiptRoute + "/{operation:guid}"), SpaceAdoptionNoStore]
+    public async Task<IActionResult> NonReceipt(Guid warehouse, Guid operation,
+        [FromServices] SpaceTargetAdoptionService service, CancellationToken ct) =>
+        Ok(new { code = 0, data = await service.NonReceiptAsync(warehouse, operation, ct) });
+
+    private SpaceNonReceiptCommandV1 NonReceiptRequest(SpaceNonReceiptCommandV1 command)
+    {
+        var header = AdoptionHeaders(Guid.Empty);
+        if (command == null || header.OperationId == Guid.Empty || header.OperationId != command.OperationId)
+            throw new CP6.Core.Services.Erp.OrderPriceCorrectionException("SPACE_ADOPTION_INVALID", 400);
+        return command;
+    }
 
     [HttpGet(AdoptionRoute), SpaceAdoptionNoStore]
     public async Task<IActionResult> AdoptionInbox(Guid warehouse, [FromServices] SpaceTargetAdoptionService service,

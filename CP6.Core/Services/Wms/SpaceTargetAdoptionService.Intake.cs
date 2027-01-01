@@ -33,6 +33,8 @@ public sealed partial class SpaceTargetAdoptionService
                     || !original.Raw.AsSpan().SequenceEqual(raw)) throw Conflict();
                 return original.Id;
             }
+            // 原号已收回放不重做。其余到达均为原代，包括换号、别名和不同分块。
+            await RequireOpenDelivery(warehouse, delivery.OperationId, slot, t);
             var existing = await Store.BySlot(slot, t);
             if (existing != null) await Disclose(reader, warehouse, existing.Plan.CanonicalId, t);
             var definition = await reader.Definition(p.Definition, t);
