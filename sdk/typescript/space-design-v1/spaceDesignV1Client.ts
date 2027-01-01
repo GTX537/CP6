@@ -202,6 +202,18 @@ export interface ISpaceDesignV1Client {
      */
     replaceProviderConfiguration(siteId: string, idempotency_Key: string, body: ReplaceSpaceCadProviderConfigurationRequest): Promise<ReplaceSpaceCadProviderConfigurationResponse>;
 
+    previewMaster(versionId: string, floorLogicalId: string, body: SpaceMasterCommand): Promise<void>;
+
+    applyMaster(versionId: string, floorLogicalId: string, body: SpaceMasterCommand): Promise<void>;
+
+    readCommandContext(versionId: string, floorLogicalId: string): Promise<void>;
+
+    checkCommandRegistration(versionId: string, floorLogicalId: string, commandBatchId: string, body: SpaceMasterCheck): Promise<void>;
+
+    readCommandRegistration(versionId: string, floorLogicalId: string, commandBatchId: string): Promise<void>;
+
+    readCommandBatch(versionId: string, floorLogicalId: string, commandBatchId: string): Promise<void>;
+
     /**
      * @return OK
      */
@@ -501,6 +513,10 @@ export interface ISpaceDesignV1Client {
      * @return OK
      */
     getMatch(versionId: string, jobId: string, disposition: string | undefined, rackCode: string | undefined, sourceRef: string | undefined, onlyLocatable: boolean | undefined, limit: number | undefined, cursor: string | undefined): Promise<SpaceExcelCadMatchDto>;
+
+    lookupReview(versionId: string, jobId: string, operationId: string): Promise<void>;
+
+    download(versionId: string, jobId: string, fileId: string): Promise<void>;
 
     /**
      * @return Accepted
@@ -857,6 +873,11 @@ export interface ISpaceDesignV1Client {
      * @return OK
      */
     getValidation(validationId: string): Promise<SpaceValidationRunDto>;
+
+    /**
+     * @return OK
+     */
+    queryInventory(siteId: string, body: SpaceWmsRuntimeInventoryQueryRequest): Promise<SpaceWmsRuntimeInventoryResponse>;
 
     /**
      * @param locationLogicalId (optional)
@@ -3998,6 +4019,513 @@ export class SpaceDesignV1Client implements ISpaceDesignV1Client {
             });
         }
         return Promise.resolve<ReplaceSpaceCadProviderConfigurationResponse>(null as any);
+    }
+
+    previewMaster(versionId: string, floorLogicalId: string, body: SpaceMasterCommand): Promise<void> {
+        let url_ = this.baseUrl + "/api/space/design/v1/versions/{versionId}/floors/{floorLogicalId}/master-commands:preview";
+        if (versionId === undefined || versionId === null)
+            throw new globalThis.Error("The parameter 'versionId' must be defined.");
+        url_ = url_.replace("{versionId}", encodeURIComponent("" + versionId));
+        if (floorLogicalId === undefined || floorLogicalId === null)
+            throw new globalThis.Error("The parameter 'floorLogicalId' must be defined.");
+        url_ = url_.replace("{floorLogicalId}", encodeURIComponent("" + floorLogicalId));
+        url_ = url_.replace(/[?&]$/, "");
+
+        const content_ = JSON.stringify(body);
+
+        let options_: RequestInit = {
+            body: content_,
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+            }
+        };
+
+        return this.http.fetch(url_, options_).then((_response: Response) => {
+            return this.processPreviewMaster(_response);
+        });
+    }
+
+    protected processPreviewMaster(response: Response): Promise<void> {
+        const status = response.status;
+        let _headers: any = {}; if (response.headers && response.headers.forEach) { response.headers.forEach((v: any, k: any) => _headers[k] = v); };
+        if (status === 400) {
+            return response.text().then((_responseText) => {
+            let result400: any = null;
+            let resultData400 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result400 = SpaceDesignProblemDetails.fromJS(resultData400);
+            return throwException("Bad Request", status, _responseText, _headers, result400);
+            });
+        } else if (status === 401) {
+            return response.text().then((_responseText) => {
+            let result401: any = null;
+            let resultData401 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result401 = SpaceDesignProblemDetails.fromJS(resultData401);
+            return throwException("Unauthorized", status, _responseText, _headers, result401);
+            });
+        } else if (status === 403) {
+            return response.text().then((_responseText) => {
+            let result403: any = null;
+            let resultData403 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result403 = SpaceDesignProblemDetails.fromJS(resultData403);
+            return throwException("Forbidden", status, _responseText, _headers, result403);
+            });
+        } else if (status === 404) {
+            return response.text().then((_responseText) => {
+            let result404: any = null;
+            let resultData404 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result404 = SpaceDesignProblemDetails.fromJS(resultData404);
+            return throwException("Not Found", status, _responseText, _headers, result404);
+            });
+        } else if (status === 409) {
+            return response.text().then((_responseText) => {
+            let result409: any = null;
+            let resultData409 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result409 = SpaceDesignProblemDetails.fromJS(resultData409);
+            return throwException("Conflict", status, _responseText, _headers, result409);
+            });
+        } else if (status === 422) {
+            return response.text().then((_responseText) => {
+            let result422: any = null;
+            let resultData422 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result422 = SpaceDesignProblemDetails.fromJS(resultData422);
+            return throwException("Unprocessable Content", status, _responseText, _headers, result422);
+            });
+        } else if (status === 500) {
+            return response.text().then((_responseText) => {
+            let result500: any = null;
+            let resultData500 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result500 = SpaceDesignProblemDetails.fromJS(resultData500);
+            return throwException("Internal Server Error", status, _responseText, _headers, result500);
+            });
+        } else if (status !== 200 && status !== 204) {
+            return response.text().then((_responseText) => {
+            return throwException("An unexpected server error occurred.", status, _responseText, _headers);
+            });
+        }
+        return Promise.resolve<void>(null as any);
+    }
+
+    applyMaster(versionId: string, floorLogicalId: string, body: SpaceMasterCommand): Promise<void> {
+        let url_ = this.baseUrl + "/api/space/design/v1/versions/{versionId}/floors/{floorLogicalId}/master-commands:apply";
+        if (versionId === undefined || versionId === null)
+            throw new globalThis.Error("The parameter 'versionId' must be defined.");
+        url_ = url_.replace("{versionId}", encodeURIComponent("" + versionId));
+        if (floorLogicalId === undefined || floorLogicalId === null)
+            throw new globalThis.Error("The parameter 'floorLogicalId' must be defined.");
+        url_ = url_.replace("{floorLogicalId}", encodeURIComponent("" + floorLogicalId));
+        url_ = url_.replace(/[?&]$/, "");
+
+        const content_ = JSON.stringify(body);
+
+        let options_: RequestInit = {
+            body: content_,
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+            }
+        };
+
+        return this.http.fetch(url_, options_).then((_response: Response) => {
+            return this.processApplyMaster(_response);
+        });
+    }
+
+    protected processApplyMaster(response: Response): Promise<void> {
+        const status = response.status;
+        let _headers: any = {}; if (response.headers && response.headers.forEach) { response.headers.forEach((v: any, k: any) => _headers[k] = v); };
+        if (status === 400) {
+            return response.text().then((_responseText) => {
+            let result400: any = null;
+            let resultData400 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result400 = SpaceDesignProblemDetails.fromJS(resultData400);
+            return throwException("Bad Request", status, _responseText, _headers, result400);
+            });
+        } else if (status === 401) {
+            return response.text().then((_responseText) => {
+            let result401: any = null;
+            let resultData401 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result401 = SpaceDesignProblemDetails.fromJS(resultData401);
+            return throwException("Unauthorized", status, _responseText, _headers, result401);
+            });
+        } else if (status === 403) {
+            return response.text().then((_responseText) => {
+            let result403: any = null;
+            let resultData403 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result403 = SpaceDesignProblemDetails.fromJS(resultData403);
+            return throwException("Forbidden", status, _responseText, _headers, result403);
+            });
+        } else if (status === 404) {
+            return response.text().then((_responseText) => {
+            let result404: any = null;
+            let resultData404 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result404 = SpaceDesignProblemDetails.fromJS(resultData404);
+            return throwException("Not Found", status, _responseText, _headers, result404);
+            });
+        } else if (status === 409) {
+            return response.text().then((_responseText) => {
+            let result409: any = null;
+            let resultData409 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result409 = SpaceDesignProblemDetails.fromJS(resultData409);
+            return throwException("Conflict", status, _responseText, _headers, result409);
+            });
+        } else if (status === 422) {
+            return response.text().then((_responseText) => {
+            let result422: any = null;
+            let resultData422 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result422 = SpaceDesignProblemDetails.fromJS(resultData422);
+            return throwException("Unprocessable Content", status, _responseText, _headers, result422);
+            });
+        } else if (status === 500) {
+            return response.text().then((_responseText) => {
+            let result500: any = null;
+            let resultData500 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result500 = SpaceDesignProblemDetails.fromJS(resultData500);
+            return throwException("Internal Server Error", status, _responseText, _headers, result500);
+            });
+        } else if (status !== 200 && status !== 204) {
+            return response.text().then((_responseText) => {
+            return throwException("An unexpected server error occurred.", status, _responseText, _headers);
+            });
+        }
+        return Promise.resolve<void>(null as any);
+    }
+
+    readCommandContext(versionId: string, floorLogicalId: string): Promise<void> {
+        let url_ = this.baseUrl + "/api/space/design/v1/versions/{versionId}/floors/{floorLogicalId}/command-batches/context";
+        if (versionId === undefined || versionId === null)
+            throw new globalThis.Error("The parameter 'versionId' must be defined.");
+        url_ = url_.replace("{versionId}", encodeURIComponent("" + versionId));
+        if (floorLogicalId === undefined || floorLogicalId === null)
+            throw new globalThis.Error("The parameter 'floorLogicalId' must be defined.");
+        url_ = url_.replace("{floorLogicalId}", encodeURIComponent("" + floorLogicalId));
+        url_ = url_.replace(/[?&]$/, "");
+
+        let options_: RequestInit = {
+            method: "GET",
+            headers: {
+            }
+        };
+
+        return this.http.fetch(url_, options_).then((_response: Response) => {
+            return this.processReadCommandContext(_response);
+        });
+    }
+
+    protected processReadCommandContext(response: Response): Promise<void> {
+        const status = response.status;
+        let _headers: any = {}; if (response.headers && response.headers.forEach) { response.headers.forEach((v: any, k: any) => _headers[k] = v); };
+        if (status === 400) {
+            return response.text().then((_responseText) => {
+            let result400: any = null;
+            let resultData400 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result400 = SpaceDesignProblemDetails.fromJS(resultData400);
+            return throwException("Bad Request", status, _responseText, _headers, result400);
+            });
+        } else if (status === 401) {
+            return response.text().then((_responseText) => {
+            let result401: any = null;
+            let resultData401 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result401 = SpaceDesignProblemDetails.fromJS(resultData401);
+            return throwException("Unauthorized", status, _responseText, _headers, result401);
+            });
+        } else if (status === 403) {
+            return response.text().then((_responseText) => {
+            let result403: any = null;
+            let resultData403 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result403 = SpaceDesignProblemDetails.fromJS(resultData403);
+            return throwException("Forbidden", status, _responseText, _headers, result403);
+            });
+        } else if (status === 404) {
+            return response.text().then((_responseText) => {
+            let result404: any = null;
+            let resultData404 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result404 = SpaceDesignProblemDetails.fromJS(resultData404);
+            return throwException("Not Found", status, _responseText, _headers, result404);
+            });
+        } else if (status === 409) {
+            return response.text().then((_responseText) => {
+            let result409: any = null;
+            let resultData409 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result409 = SpaceDesignProblemDetails.fromJS(resultData409);
+            return throwException("Conflict", status, _responseText, _headers, result409);
+            });
+        } else if (status === 422) {
+            return response.text().then((_responseText) => {
+            let result422: any = null;
+            let resultData422 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result422 = SpaceDesignProblemDetails.fromJS(resultData422);
+            return throwException("Unprocessable Content", status, _responseText, _headers, result422);
+            });
+        } else if (status === 500) {
+            return response.text().then((_responseText) => {
+            let result500: any = null;
+            let resultData500 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result500 = SpaceDesignProblemDetails.fromJS(resultData500);
+            return throwException("Internal Server Error", status, _responseText, _headers, result500);
+            });
+        } else if (status !== 200 && status !== 204) {
+            return response.text().then((_responseText) => {
+            return throwException("An unexpected server error occurred.", status, _responseText, _headers);
+            });
+        }
+        return Promise.resolve<void>(null as any);
+    }
+
+    checkCommandRegistration(versionId: string, floorLogicalId: string, commandBatchId: string, body: SpaceMasterCheck): Promise<void> {
+        let url_ = this.baseUrl + "/api/space/design/v1/versions/{versionId}/floors/{floorLogicalId}/command-batches/{commandBatchId}/registration";
+        if (versionId === undefined || versionId === null)
+            throw new globalThis.Error("The parameter 'versionId' must be defined.");
+        url_ = url_.replace("{versionId}", encodeURIComponent("" + versionId));
+        if (floorLogicalId === undefined || floorLogicalId === null)
+            throw new globalThis.Error("The parameter 'floorLogicalId' must be defined.");
+        url_ = url_.replace("{floorLogicalId}", encodeURIComponent("" + floorLogicalId));
+        if (commandBatchId === undefined || commandBatchId === null)
+            throw new globalThis.Error("The parameter 'commandBatchId' must be defined.");
+        url_ = url_.replace("{commandBatchId}", encodeURIComponent("" + commandBatchId));
+        url_ = url_.replace(/[?&]$/, "");
+
+        const content_ = JSON.stringify(body);
+
+        let options_: RequestInit = {
+            body: content_,
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+            }
+        };
+
+        return this.http.fetch(url_, options_).then((_response: Response) => {
+            return this.processCheckCommandRegistration(_response);
+        });
+    }
+
+    protected processCheckCommandRegistration(response: Response): Promise<void> {
+        const status = response.status;
+        let _headers: any = {}; if (response.headers && response.headers.forEach) { response.headers.forEach((v: any, k: any) => _headers[k] = v); };
+        if (status === 400) {
+            return response.text().then((_responseText) => {
+            let result400: any = null;
+            let resultData400 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result400 = SpaceDesignProblemDetails.fromJS(resultData400);
+            return throwException("Bad Request", status, _responseText, _headers, result400);
+            });
+        } else if (status === 401) {
+            return response.text().then((_responseText) => {
+            let result401: any = null;
+            let resultData401 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result401 = SpaceDesignProblemDetails.fromJS(resultData401);
+            return throwException("Unauthorized", status, _responseText, _headers, result401);
+            });
+        } else if (status === 403) {
+            return response.text().then((_responseText) => {
+            let result403: any = null;
+            let resultData403 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result403 = SpaceDesignProblemDetails.fromJS(resultData403);
+            return throwException("Forbidden", status, _responseText, _headers, result403);
+            });
+        } else if (status === 404) {
+            return response.text().then((_responseText) => {
+            let result404: any = null;
+            let resultData404 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result404 = SpaceDesignProblemDetails.fromJS(resultData404);
+            return throwException("Not Found", status, _responseText, _headers, result404);
+            });
+        } else if (status === 409) {
+            return response.text().then((_responseText) => {
+            let result409: any = null;
+            let resultData409 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result409 = SpaceDesignProblemDetails.fromJS(resultData409);
+            return throwException("Conflict", status, _responseText, _headers, result409);
+            });
+        } else if (status === 422) {
+            return response.text().then((_responseText) => {
+            let result422: any = null;
+            let resultData422 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result422 = SpaceDesignProblemDetails.fromJS(resultData422);
+            return throwException("Unprocessable Content", status, _responseText, _headers, result422);
+            });
+        } else if (status === 500) {
+            return response.text().then((_responseText) => {
+            let result500: any = null;
+            let resultData500 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result500 = SpaceDesignProblemDetails.fromJS(resultData500);
+            return throwException("Internal Server Error", status, _responseText, _headers, result500);
+            });
+        } else if (status !== 200 && status !== 204) {
+            return response.text().then((_responseText) => {
+            return throwException("An unexpected server error occurred.", status, _responseText, _headers);
+            });
+        }
+        return Promise.resolve<void>(null as any);
+    }
+
+    readCommandRegistration(versionId: string, floorLogicalId: string, commandBatchId: string): Promise<void> {
+        let url_ = this.baseUrl + "/api/space/design/v1/versions/{versionId}/floors/{floorLogicalId}/command-batches/{commandBatchId}/registration";
+        if (versionId === undefined || versionId === null)
+            throw new globalThis.Error("The parameter 'versionId' must be defined.");
+        url_ = url_.replace("{versionId}", encodeURIComponent("" + versionId));
+        if (floorLogicalId === undefined || floorLogicalId === null)
+            throw new globalThis.Error("The parameter 'floorLogicalId' must be defined.");
+        url_ = url_.replace("{floorLogicalId}", encodeURIComponent("" + floorLogicalId));
+        if (commandBatchId === undefined || commandBatchId === null)
+            throw new globalThis.Error("The parameter 'commandBatchId' must be defined.");
+        url_ = url_.replace("{commandBatchId}", encodeURIComponent("" + commandBatchId));
+        url_ = url_.replace(/[?&]$/, "");
+
+        let options_: RequestInit = {
+            method: "GET",
+            headers: {
+            }
+        };
+
+        return this.http.fetch(url_, options_).then((_response: Response) => {
+            return this.processReadCommandRegistration(_response);
+        });
+    }
+
+    protected processReadCommandRegistration(response: Response): Promise<void> {
+        const status = response.status;
+        let _headers: any = {}; if (response.headers && response.headers.forEach) { response.headers.forEach((v: any, k: any) => _headers[k] = v); };
+        if (status === 400) {
+            return response.text().then((_responseText) => {
+            let result400: any = null;
+            let resultData400 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result400 = SpaceDesignProblemDetails.fromJS(resultData400);
+            return throwException("Bad Request", status, _responseText, _headers, result400);
+            });
+        } else if (status === 401) {
+            return response.text().then((_responseText) => {
+            let result401: any = null;
+            let resultData401 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result401 = SpaceDesignProblemDetails.fromJS(resultData401);
+            return throwException("Unauthorized", status, _responseText, _headers, result401);
+            });
+        } else if (status === 403) {
+            return response.text().then((_responseText) => {
+            let result403: any = null;
+            let resultData403 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result403 = SpaceDesignProblemDetails.fromJS(resultData403);
+            return throwException("Forbidden", status, _responseText, _headers, result403);
+            });
+        } else if (status === 404) {
+            return response.text().then((_responseText) => {
+            let result404: any = null;
+            let resultData404 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result404 = SpaceDesignProblemDetails.fromJS(resultData404);
+            return throwException("Not Found", status, _responseText, _headers, result404);
+            });
+        } else if (status === 409) {
+            return response.text().then((_responseText) => {
+            let result409: any = null;
+            let resultData409 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result409 = SpaceDesignProblemDetails.fromJS(resultData409);
+            return throwException("Conflict", status, _responseText, _headers, result409);
+            });
+        } else if (status === 422) {
+            return response.text().then((_responseText) => {
+            let result422: any = null;
+            let resultData422 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result422 = SpaceDesignProblemDetails.fromJS(resultData422);
+            return throwException("Unprocessable Content", status, _responseText, _headers, result422);
+            });
+        } else if (status === 500) {
+            return response.text().then((_responseText) => {
+            let result500: any = null;
+            let resultData500 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result500 = SpaceDesignProblemDetails.fromJS(resultData500);
+            return throwException("Internal Server Error", status, _responseText, _headers, result500);
+            });
+        } else if (status !== 200 && status !== 204) {
+            return response.text().then((_responseText) => {
+            return throwException("An unexpected server error occurred.", status, _responseText, _headers);
+            });
+        }
+        return Promise.resolve<void>(null as any);
+    }
+
+    readCommandBatch(versionId: string, floorLogicalId: string, commandBatchId: string): Promise<void> {
+        let url_ = this.baseUrl + "/api/space/design/v1/versions/{versionId}/floors/{floorLogicalId}/command-batches/{commandBatchId}";
+        if (versionId === undefined || versionId === null)
+            throw new globalThis.Error("The parameter 'versionId' must be defined.");
+        url_ = url_.replace("{versionId}", encodeURIComponent("" + versionId));
+        if (floorLogicalId === undefined || floorLogicalId === null)
+            throw new globalThis.Error("The parameter 'floorLogicalId' must be defined.");
+        url_ = url_.replace("{floorLogicalId}", encodeURIComponent("" + floorLogicalId));
+        if (commandBatchId === undefined || commandBatchId === null)
+            throw new globalThis.Error("The parameter 'commandBatchId' must be defined.");
+        url_ = url_.replace("{commandBatchId}", encodeURIComponent("" + commandBatchId));
+        url_ = url_.replace(/[?&]$/, "");
+
+        let options_: RequestInit = {
+            method: "GET",
+            headers: {
+            }
+        };
+
+        return this.http.fetch(url_, options_).then((_response: Response) => {
+            return this.processReadCommandBatch(_response);
+        });
+    }
+
+    protected processReadCommandBatch(response: Response): Promise<void> {
+        const status = response.status;
+        let _headers: any = {}; if (response.headers && response.headers.forEach) { response.headers.forEach((v: any, k: any) => _headers[k] = v); };
+        if (status === 400) {
+            return response.text().then((_responseText) => {
+            let result400: any = null;
+            let resultData400 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result400 = SpaceDesignProblemDetails.fromJS(resultData400);
+            return throwException("Bad Request", status, _responseText, _headers, result400);
+            });
+        } else if (status === 401) {
+            return response.text().then((_responseText) => {
+            let result401: any = null;
+            let resultData401 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result401 = SpaceDesignProblemDetails.fromJS(resultData401);
+            return throwException("Unauthorized", status, _responseText, _headers, result401);
+            });
+        } else if (status === 403) {
+            return response.text().then((_responseText) => {
+            let result403: any = null;
+            let resultData403 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result403 = SpaceDesignProblemDetails.fromJS(resultData403);
+            return throwException("Forbidden", status, _responseText, _headers, result403);
+            });
+        } else if (status === 404) {
+            return response.text().then((_responseText) => {
+            let result404: any = null;
+            let resultData404 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result404 = SpaceDesignProblemDetails.fromJS(resultData404);
+            return throwException("Not Found", status, _responseText, _headers, result404);
+            });
+        } else if (status === 409) {
+            return response.text().then((_responseText) => {
+            let result409: any = null;
+            let resultData409 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result409 = SpaceDesignProblemDetails.fromJS(resultData409);
+            return throwException("Conflict", status, _responseText, _headers, result409);
+            });
+        } else if (status === 422) {
+            return response.text().then((_responseText) => {
+            let result422: any = null;
+            let resultData422 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result422 = SpaceDesignProblemDetails.fromJS(resultData422);
+            return throwException("Unprocessable Content", status, _responseText, _headers, result422);
+            });
+        } else if (status === 500) {
+            return response.text().then((_responseText) => {
+            let result500: any = null;
+            let resultData500 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result500 = SpaceDesignProblemDetails.fromJS(resultData500);
+            return throwException("Internal Server Error", status, _responseText, _headers, result500);
+            });
+        } else if (status !== 200 && status !== 204) {
+            return response.text().then((_responseText) => {
+            return throwException("An unexpected server error occurred.", status, _responseText, _headers);
+            });
+        }
+        return Promise.resolve<void>(null as any);
     }
 
     /**
@@ -8977,6 +9505,188 @@ export class SpaceDesignV1Client implements ISpaceDesignV1Client {
             });
         }
         return Promise.resolve<SpaceExcelCadMatchDto>(null as any);
+    }
+
+    lookupReview(versionId: string, jobId: string, operationId: string): Promise<void> {
+        let url_ = this.baseUrl + "/api/space/design/v1/versions/{versionId}/excel-cad-matches/{jobId}/review-operations/{operationId}";
+        if (versionId === undefined || versionId === null)
+            throw new globalThis.Error("The parameter 'versionId' must be defined.");
+        url_ = url_.replace("{versionId}", encodeURIComponent("" + versionId));
+        if (jobId === undefined || jobId === null)
+            throw new globalThis.Error("The parameter 'jobId' must be defined.");
+        url_ = url_.replace("{jobId}", encodeURIComponent("" + jobId));
+        if (operationId === undefined || operationId === null)
+            throw new globalThis.Error("The parameter 'operationId' must be defined.");
+        url_ = url_.replace("{operationId}", encodeURIComponent("" + operationId));
+        url_ = url_.replace(/[?&]$/, "");
+
+        let options_: RequestInit = {
+            method: "GET",
+            headers: {
+            }
+        };
+
+        return this.http.fetch(url_, options_).then((_response: Response) => {
+            return this.processLookupReview(_response);
+        });
+    }
+
+    protected processLookupReview(response: Response): Promise<void> {
+        const status = response.status;
+        let _headers: any = {}; if (response.headers && response.headers.forEach) { response.headers.forEach((v: any, k: any) => _headers[k] = v); };
+        if (status === 400) {
+            return response.text().then((_responseText) => {
+            let result400: any = null;
+            let resultData400 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result400 = SpaceDesignProblemDetails.fromJS(resultData400);
+            return throwException("Bad Request", status, _responseText, _headers, result400);
+            });
+        } else if (status === 401) {
+            return response.text().then((_responseText) => {
+            let result401: any = null;
+            let resultData401 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result401 = SpaceDesignProblemDetails.fromJS(resultData401);
+            return throwException("Unauthorized", status, _responseText, _headers, result401);
+            });
+        } else if (status === 403) {
+            return response.text().then((_responseText) => {
+            let result403: any = null;
+            let resultData403 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result403 = SpaceDesignProblemDetails.fromJS(resultData403);
+            return throwException("Forbidden", status, _responseText, _headers, result403);
+            });
+        } else if (status === 404) {
+            return response.text().then((_responseText) => {
+            let result404: any = null;
+            let resultData404 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result404 = SpaceDesignProblemDetails.fromJS(resultData404);
+            return throwException("Not Found", status, _responseText, _headers, result404);
+            });
+        } else if (status === 409) {
+            return response.text().then((_responseText) => {
+            let result409: any = null;
+            let resultData409 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result409 = SpaceDesignProblemDetails.fromJS(resultData409);
+            return throwException("Conflict", status, _responseText, _headers, result409);
+            });
+        } else if (status === 422) {
+            return response.text().then((_responseText) => {
+            let result422: any = null;
+            let resultData422 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result422 = SpaceDesignProblemDetails.fromJS(resultData422);
+            return throwException("Unprocessable Content", status, _responseText, _headers, result422);
+            });
+        } else if (status === 500) {
+            return response.text().then((_responseText) => {
+            let result500: any = null;
+            let resultData500 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result500 = SpaceDesignProblemDetails.fromJS(resultData500);
+            return throwException("Internal Server Error", status, _responseText, _headers, result500);
+            });
+        } else if (status === 503) {
+            return response.text().then((_responseText) => {
+            let result503: any = null;
+            let resultData503 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result503 = SpaceDesignProblemDetails.fromJS(resultData503);
+            return throwException("Service Unavailable", status, _responseText, _headers, result503);
+            });
+        } else if (status !== 200 && status !== 204) {
+            return response.text().then((_responseText) => {
+            return throwException("An unexpected server error occurred.", status, _responseText, _headers);
+            });
+        }
+        return Promise.resolve<void>(null as any);
+    }
+
+    download(versionId: string, jobId: string, fileId: string): Promise<void> {
+        let url_ = this.baseUrl + "/api/space/design/v1/versions/{versionId}/excel-cad-matches/{jobId}/files/{fileId}";
+        if (versionId === undefined || versionId === null)
+            throw new globalThis.Error("The parameter 'versionId' must be defined.");
+        url_ = url_.replace("{versionId}", encodeURIComponent("" + versionId));
+        if (jobId === undefined || jobId === null)
+            throw new globalThis.Error("The parameter 'jobId' must be defined.");
+        url_ = url_.replace("{jobId}", encodeURIComponent("" + jobId));
+        if (fileId === undefined || fileId === null)
+            throw new globalThis.Error("The parameter 'fileId' must be defined.");
+        url_ = url_.replace("{fileId}", encodeURIComponent("" + fileId));
+        url_ = url_.replace(/[?&]$/, "");
+
+        let options_: RequestInit = {
+            method: "GET",
+            headers: {
+            }
+        };
+
+        return this.http.fetch(url_, options_).then((_response: Response) => {
+            return this.processDownload(_response);
+        });
+    }
+
+    protected processDownload(response: Response): Promise<void> {
+        const status = response.status;
+        let _headers: any = {}; if (response.headers && response.headers.forEach) { response.headers.forEach((v: any, k: any) => _headers[k] = v); };
+        if (status === 400) {
+            return response.text().then((_responseText) => {
+            let result400: any = null;
+            let resultData400 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result400 = SpaceDesignProblemDetails.fromJS(resultData400);
+            return throwException("Bad Request", status, _responseText, _headers, result400);
+            });
+        } else if (status === 401) {
+            return response.text().then((_responseText) => {
+            let result401: any = null;
+            let resultData401 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result401 = SpaceDesignProblemDetails.fromJS(resultData401);
+            return throwException("Unauthorized", status, _responseText, _headers, result401);
+            });
+        } else if (status === 403) {
+            return response.text().then((_responseText) => {
+            let result403: any = null;
+            let resultData403 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result403 = SpaceDesignProblemDetails.fromJS(resultData403);
+            return throwException("Forbidden", status, _responseText, _headers, result403);
+            });
+        } else if (status === 404) {
+            return response.text().then((_responseText) => {
+            let result404: any = null;
+            let resultData404 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result404 = SpaceDesignProblemDetails.fromJS(resultData404);
+            return throwException("Not Found", status, _responseText, _headers, result404);
+            });
+        } else if (status === 409) {
+            return response.text().then((_responseText) => {
+            let result409: any = null;
+            let resultData409 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result409 = SpaceDesignProblemDetails.fromJS(resultData409);
+            return throwException("Conflict", status, _responseText, _headers, result409);
+            });
+        } else if (status === 422) {
+            return response.text().then((_responseText) => {
+            let result422: any = null;
+            let resultData422 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result422 = SpaceDesignProblemDetails.fromJS(resultData422);
+            return throwException("Unprocessable Content", status, _responseText, _headers, result422);
+            });
+        } else if (status === 500) {
+            return response.text().then((_responseText) => {
+            let result500: any = null;
+            let resultData500 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result500 = SpaceDesignProblemDetails.fromJS(resultData500);
+            return throwException("Internal Server Error", status, _responseText, _headers, result500);
+            });
+        } else if (status === 503) {
+            return response.text().then((_responseText) => {
+            let result503: any = null;
+            let resultData503 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result503 = SpaceDesignProblemDetails.fromJS(resultData503);
+            return throwException("Service Unavailable", status, _responseText, _headers, result503);
+            });
+        } else if (status !== 200 && status !== 204) {
+            return response.text().then((_responseText) => {
+            return throwException("An unexpected server error occurred.", status, _responseText, _headers);
+            });
+        }
+        return Promise.resolve<void>(null as any);
     }
 
     /**
@@ -15017,6 +15727,120 @@ export class SpaceDesignV1Client implements ISpaceDesignV1Client {
             });
         }
         return Promise.resolve<SpaceValidationRunDto>(null as any);
+    }
+
+    /**
+     * @return OK
+     */
+    queryInventory(siteId: string, body: SpaceWmsRuntimeInventoryQueryRequest): Promise<SpaceWmsRuntimeInventoryResponse> {
+        let url_ = this.baseUrl + "/api/space/design/v1/sites/{siteId}/runtime/inventory";
+        if (siteId === undefined || siteId === null)
+            throw new globalThis.Error("The parameter 'siteId' must be defined.");
+        url_ = url_.replace("{siteId}", encodeURIComponent("" + siteId));
+        url_ = url_.replace(/[?&]$/, "");
+
+        const content_ = JSON.stringify(body);
+
+        let options_: RequestInit = {
+            body: content_,
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "Accept": "application/json"
+            }
+        };
+
+        return this.http.fetch(url_, options_).then((_response: Response) => {
+            return this.processQueryInventory(_response);
+        });
+    }
+
+    protected processQueryInventory(response: Response): Promise<SpaceWmsRuntimeInventoryResponse> {
+        const status = response.status;
+        let _headers: any = {}; if (response.headers && response.headers.forEach) { response.headers.forEach((v: any, k: any) => _headers[k] = v); };
+        if (status === 200) {
+            return response.text().then((_responseText) => {
+            let result200: any = null;
+            let resultData200 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result200 = SpaceWmsRuntimeInventoryResponse.fromJS(resultData200);
+            return result200;
+            });
+        } else if (status === 400) {
+            return response.text().then((_responseText) => {
+            let result400: any = null;
+            let resultData400 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result400 = SpaceDesignProblemDetails.fromJS(resultData400);
+            return throwException("Bad Request", status, _responseText, _headers, result400);
+            });
+        } else if (status === 401) {
+            return response.text().then((_responseText) => {
+            let result401: any = null;
+            let resultData401 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result401 = SpaceDesignProblemDetails.fromJS(resultData401);
+            return throwException("Unauthorized", status, _responseText, _headers, result401);
+            });
+        } else if (status === 403) {
+            return response.text().then((_responseText) => {
+            let result403: any = null;
+            let resultData403 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result403 = SpaceDesignProblemDetails.fromJS(resultData403);
+            return throwException("Forbidden", status, _responseText, _headers, result403);
+            });
+        } else if (status === 404) {
+            return response.text().then((_responseText) => {
+            let result404: any = null;
+            let resultData404 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result404 = SpaceDesignProblemDetails.fromJS(resultData404);
+            return throwException("Not Found", status, _responseText, _headers, result404);
+            });
+        } else if (status === 409) {
+            return response.text().then((_responseText) => {
+            let result409: any = null;
+            let resultData409 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result409 = SpaceDesignProblemDetails.fromJS(resultData409);
+            return throwException("Conflict", status, _responseText, _headers, result409);
+            });
+        } else if (status === 413) {
+            return response.text().then((_responseText) => {
+            let result413: any = null;
+            let resultData413 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result413 = ProblemDetails.fromJS(resultData413);
+            return throwException("Content Too Large", status, _responseText, _headers, result413);
+            });
+        } else if (status === 422) {
+            return response.text().then((_responseText) => {
+            let result422: any = null;
+            let resultData422 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result422 = SpaceDesignProblemDetails.fromJS(resultData422);
+            return throwException("Unprocessable Content", status, _responseText, _headers, result422);
+            });
+        } else if (status === 500) {
+            return response.text().then((_responseText) => {
+            let result500: any = null;
+            let resultData500 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result500 = SpaceDesignProblemDetails.fromJS(resultData500);
+            return throwException("Internal Server Error", status, _responseText, _headers, result500);
+            });
+        } else if (status === 502) {
+            return response.text().then((_responseText) => {
+            let result502: any = null;
+            let resultData502 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result502 = SpaceDesignProblemDetails.fromJS(resultData502);
+            return throwException("Bad Gateway", status, _responseText, _headers, result502);
+            });
+        } else if (status === 503) {
+            return response.text().then((_responseText) => {
+            let result503: any = null;
+            let resultData503 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result503 = SpaceDesignProblemDetails.fromJS(resultData503);
+            return throwException("Service Unavailable", status, _responseText, _headers, result503);
+            });
+        } else if (status !== 200 && status !== 204) {
+            return response.text().then((_responseText) => {
+            return throwException("An unexpected server error occurred.", status, _responseText, _headers);
+            });
+        }
+        return Promise.resolve<SpaceWmsRuntimeInventoryResponse>(null as any);
     }
 
     /**
@@ -27498,6 +28322,7 @@ export class SpaceExcelCadApplyDto implements ISpaceExcelCadApplyDto {
     idempotentReplay?: boolean;
     lastErrorCode?: string | undefined;
     lastErrorSummary?: string | undefined;
+    reviews?: SpaceImportReviewV1[] | undefined;
 
     constructor(data?: ISpaceExcelCadApplyDto) {
         if (data) {
@@ -27519,6 +28344,11 @@ export class SpaceExcelCadApplyDto implements ISpaceExcelCadApplyDto {
             this.idempotentReplay = _data["idempotentReplay"];
             this.lastErrorCode = _data["lastErrorCode"];
             this.lastErrorSummary = _data["lastErrorSummary"];
+            if (Array.isArray(_data["reviews"])) {
+                this.reviews = [] as any;
+                for (let item of _data["reviews"])
+                    this.reviews!.push(SpaceImportReviewV1.fromJS(item));
+            }
         }
     }
 
@@ -27540,6 +28370,11 @@ export class SpaceExcelCadApplyDto implements ISpaceExcelCadApplyDto {
         data["idempotentReplay"] = this.idempotentReplay;
         data["lastErrorCode"] = this.lastErrorCode;
         data["lastErrorSummary"] = this.lastErrorSummary;
+        if (Array.isArray(this.reviews)) {
+            data["reviews"] = [];
+            for (let item of this.reviews)
+                data["reviews"].push(item ? item.toJSON() : undefined as any);
+        }
         return data;
     }
 }
@@ -27554,6 +28389,7 @@ export interface ISpaceExcelCadApplyDto {
     idempotentReplay?: boolean;
     lastErrorCode?: string | undefined;
     lastErrorSummary?: string | undefined;
+    reviews?: SpaceImportReviewV1[] | undefined;
 }
 
 export class SpaceExcelCadApplyResultV1 implements ISpaceExcelCadApplyResultV1 {
@@ -27707,6 +28543,7 @@ export class SpaceExcelCadMatchDto implements ISpaceExcelCadMatchDto {
     rows?: SpaceExcelCadRackMatchV1[] | undefined;
     lastErrorCode?: string | undefined;
     lastErrorSummary?: string | undefined;
+    importPreview?: SpaceImportPreviewDto;
 
     constructor(data?: ISpaceExcelCadMatchDto) {
         if (data) {
@@ -27744,6 +28581,7 @@ export class SpaceExcelCadMatchDto implements ISpaceExcelCadMatchDto {
             }
             this.lastErrorCode = _data["lastErrorCode"];
             this.lastErrorSummary = _data["lastErrorSummary"];
+            this.importPreview = _data["importPreview"] ? SpaceImportPreviewDto.fromJS(_data["importPreview"]) : undefined as any;
         }
     }
 
@@ -27781,6 +28619,7 @@ export class SpaceExcelCadMatchDto implements ISpaceExcelCadMatchDto {
         }
         data["lastErrorCode"] = this.lastErrorCode;
         data["lastErrorSummary"] = this.lastErrorSummary;
+        data["importPreview"] = this.importPreview ? this.importPreview.toJSON() : undefined as any;
         return data;
     }
 }
@@ -27807,6 +28646,7 @@ export interface ISpaceExcelCadMatchDto {
     rows?: SpaceExcelCadRackMatchV1[] | undefined;
     lastErrorCode?: string | undefined;
     lastErrorSummary?: string | undefined;
+    importPreview?: SpaceImportPreviewDto;
 }
 
 export class SpaceExcelCadMatchKeyEvidenceV1 implements ISpaceExcelCadMatchKeyEvidenceV1 {
@@ -29747,6 +30587,338 @@ export interface ISpaceHistoricalRepublishDto {
     publishAttemptStatus?: string | undefined;
 }
 
+export class SpaceImportPreviewDto implements ISpaceImportPreviewDto {
+    schemaVersion?: number;
+    siteId?: string;
+    excel?: SpaceImportSourceV1;
+    cad?: SpaceImportSourceV1;
+    artifactFileId?: string;
+    cadArtifactId?: string;
+    cadArtifactFileId?: string;
+    cadArtifactFileSha256?: string | undefined;
+    cadProducerJobId?: string;
+    previewSetSha256?: string | undefined;
+    providerKey?: string | undefined;
+    providerVersion?: string | undefined;
+    providerStatus?: string | undefined;
+    coordinates?: SpaceCadCoordinateMetadataV1;
+    originalProjectionSha256?: string | undefined;
+    memberCount?: number;
+    findingCount?: number;
+    isCurrent?: boolean;
+    successorJobId?: string | undefined;
+    reviews?: SpaceImportReviewV1[] | undefined;
+
+    constructor(data?: ISpaceImportPreviewDto) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            this.schemaVersion = _data["schemaVersion"];
+            this.siteId = _data["siteId"];
+            this.excel = _data["excel"] ? SpaceImportSourceV1.fromJS(_data["excel"]) : undefined as any;
+            this.cad = _data["cad"] ? SpaceImportSourceV1.fromJS(_data["cad"]) : undefined as any;
+            this.artifactFileId = _data["artifactFileId"];
+            this.cadArtifactId = _data["cadArtifactId"];
+            this.cadArtifactFileId = _data["cadArtifactFileId"];
+            this.cadArtifactFileSha256 = _data["cadArtifactFileSha256"];
+            this.cadProducerJobId = _data["cadProducerJobId"];
+            this.previewSetSha256 = _data["previewSetSha256"];
+            this.providerKey = _data["providerKey"];
+            this.providerVersion = _data["providerVersion"];
+            this.providerStatus = _data["providerStatus"];
+            this.coordinates = _data["coordinates"] ? SpaceCadCoordinateMetadataV1.fromJS(_data["coordinates"]) : undefined as any;
+            this.originalProjectionSha256 = _data["originalProjectionSha256"];
+            this.memberCount = _data["memberCount"];
+            this.findingCount = _data["findingCount"];
+            this.isCurrent = _data["isCurrent"];
+            this.successorJobId = _data["successorJobId"];
+            if (Array.isArray(_data["reviews"])) {
+                this.reviews = [] as any;
+                for (let item of _data["reviews"])
+                    this.reviews!.push(SpaceImportReviewV1.fromJS(item));
+            }
+        }
+    }
+
+    static fromJS(data: any): SpaceImportPreviewDto {
+        data = typeof data === 'object' ? data : {};
+        let result = new SpaceImportPreviewDto();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        data["schemaVersion"] = this.schemaVersion;
+        data["siteId"] = this.siteId;
+        data["excel"] = this.excel ? this.excel.toJSON() : undefined as any;
+        data["cad"] = this.cad ? this.cad.toJSON() : undefined as any;
+        data["artifactFileId"] = this.artifactFileId;
+        data["cadArtifactId"] = this.cadArtifactId;
+        data["cadArtifactFileId"] = this.cadArtifactFileId;
+        data["cadArtifactFileSha256"] = this.cadArtifactFileSha256;
+        data["cadProducerJobId"] = this.cadProducerJobId;
+        data["previewSetSha256"] = this.previewSetSha256;
+        data["providerKey"] = this.providerKey;
+        data["providerVersion"] = this.providerVersion;
+        data["providerStatus"] = this.providerStatus;
+        data["coordinates"] = this.coordinates ? this.coordinates.toJSON() : undefined as any;
+        data["originalProjectionSha256"] = this.originalProjectionSha256;
+        data["memberCount"] = this.memberCount;
+        data["findingCount"] = this.findingCount;
+        data["isCurrent"] = this.isCurrent;
+        data["successorJobId"] = this.successorJobId;
+        if (Array.isArray(this.reviews)) {
+            data["reviews"] = [];
+            for (let item of this.reviews)
+                data["reviews"].push(item ? item.toJSON() : undefined as any);
+        }
+        return data;
+    }
+}
+
+export interface ISpaceImportPreviewDto {
+    schemaVersion?: number;
+    siteId?: string;
+    excel?: SpaceImportSourceV1;
+    cad?: SpaceImportSourceV1;
+    artifactFileId?: string;
+    cadArtifactId?: string;
+    cadArtifactFileId?: string;
+    cadArtifactFileSha256?: string | undefined;
+    cadProducerJobId?: string;
+    previewSetSha256?: string | undefined;
+    providerKey?: string | undefined;
+    providerVersion?: string | undefined;
+    providerStatus?: string | undefined;
+    coordinates?: SpaceCadCoordinateMetadataV1;
+    originalProjectionSha256?: string | undefined;
+    memberCount?: number;
+    findingCount?: number;
+    isCurrent?: boolean;
+    successorJobId?: string | undefined;
+    reviews?: SpaceImportReviewV1[] | undefined;
+}
+
+export class SpaceImportReviewRequest implements ISpaceImportReviewRequest {
+    parentJobId?: string;
+    artifactPayloadSha256?: string | undefined;
+    excelRowId?: string | undefined;
+    matchEvidenceSha256?: string | undefined;
+    decision?: string | undefined;
+    reason?: string | undefined;
+    xMillimeters?: number | undefined;
+    yMillimeters?: number | undefined;
+
+    constructor(data?: ISpaceImportReviewRequest) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            this.parentJobId = _data["parentJobId"];
+            this.artifactPayloadSha256 = _data["artifactPayloadSha256"];
+            this.excelRowId = _data["excelRowId"];
+            this.matchEvidenceSha256 = _data["matchEvidenceSha256"];
+            this.decision = _data["decision"];
+            this.reason = _data["reason"];
+            this.xMillimeters = _data["xMillimeters"];
+            this.yMillimeters = _data["yMillimeters"];
+        }
+    }
+
+    static fromJS(data: any): SpaceImportReviewRequest {
+        data = typeof data === 'object' ? data : {};
+        let result = new SpaceImportReviewRequest();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        data["parentJobId"] = this.parentJobId;
+        data["artifactPayloadSha256"] = this.artifactPayloadSha256;
+        data["excelRowId"] = this.excelRowId;
+        data["matchEvidenceSha256"] = this.matchEvidenceSha256;
+        data["decision"] = this.decision;
+        data["reason"] = this.reason;
+        data["xMillimeters"] = this.xMillimeters;
+        data["yMillimeters"] = this.yMillimeters;
+        return data;
+    }
+}
+
+export interface ISpaceImportReviewRequest {
+    parentJobId?: string;
+    artifactPayloadSha256?: string | undefined;
+    excelRowId?: string | undefined;
+    matchEvidenceSha256?: string | undefined;
+    decision?: string | undefined;
+    reason?: string | undefined;
+    xMillimeters?: number | undefined;
+    yMillimeters?: number | undefined;
+}
+
+export class SpaceImportReviewV1 implements ISpaceImportReviewV1 {
+    parentJobId?: string;
+    artifactPayloadSha256?: string | undefined;
+    excelRowId?: string | undefined;
+    matchEvidenceSha256?: string | undefined;
+    decision?: string | undefined;
+    reason?: string | undefined;
+    actorId?: string;
+    reviewedAtUtc?: Date;
+    before?: SpaceExcelRackValuesV1;
+    after?: SpaceExcelRackValuesV1;
+
+    constructor(data?: ISpaceImportReviewV1) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            this.parentJobId = _data["parentJobId"];
+            this.artifactPayloadSha256 = _data["artifactPayloadSha256"];
+            this.excelRowId = _data["excelRowId"];
+            this.matchEvidenceSha256 = _data["matchEvidenceSha256"];
+            this.decision = _data["decision"];
+            this.reason = _data["reason"];
+            this.actorId = _data["actorId"];
+            this.reviewedAtUtc = _data["reviewedAtUtc"] ? new Date(_data["reviewedAtUtc"].toString()) : undefined as any;
+            this.before = _data["before"] ? SpaceExcelRackValuesV1.fromJS(_data["before"]) : undefined as any;
+            this.after = _data["after"] ? SpaceExcelRackValuesV1.fromJS(_data["after"]) : undefined as any;
+        }
+    }
+
+    static fromJS(data: any): SpaceImportReviewV1 {
+        data = typeof data === 'object' ? data : {};
+        let result = new SpaceImportReviewV1();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        data["parentJobId"] = this.parentJobId;
+        data["artifactPayloadSha256"] = this.artifactPayloadSha256;
+        data["excelRowId"] = this.excelRowId;
+        data["matchEvidenceSha256"] = this.matchEvidenceSha256;
+        data["decision"] = this.decision;
+        data["reason"] = this.reason;
+        data["actorId"] = this.actorId;
+        data["reviewedAtUtc"] = this.reviewedAtUtc ? this.reviewedAtUtc.toISOString() : undefined as any;
+        data["before"] = this.before ? this.before.toJSON() : undefined as any;
+        data["after"] = this.after ? this.after.toJSON() : undefined as any;
+        return data;
+    }
+}
+
+export interface ISpaceImportReviewV1 {
+    parentJobId?: string;
+    artifactPayloadSha256?: string | undefined;
+    excelRowId?: string | undefined;
+    matchEvidenceSha256?: string | undefined;
+    decision?: string | undefined;
+    reason?: string | undefined;
+    actorId?: string;
+    reviewedAtUtc?: Date;
+    before?: SpaceExcelRackValuesV1;
+    after?: SpaceExcelRackValuesV1;
+}
+
+export class SpaceImportSourceV1 implements ISpaceImportSourceV1 {
+    sourceId?: string;
+    fileId?: string;
+    originalName?: string | undefined;
+    sha256?: string | undefined;
+    sizeBytes?: number;
+    jobId?: string;
+    attemptId?: string;
+    parserVersion?: string | undefined;
+    mappingProfileId?: string;
+    mappingProfileVersion?: number;
+    mappingDefinitionSha256?: string | undefined;
+
+    constructor(data?: ISpaceImportSourceV1) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            this.sourceId = _data["sourceId"];
+            this.fileId = _data["fileId"];
+            this.originalName = _data["originalName"];
+            this.sha256 = _data["sha256"];
+            this.sizeBytes = _data["sizeBytes"];
+            this.jobId = _data["jobId"];
+            this.attemptId = _data["attemptId"];
+            this.parserVersion = _data["parserVersion"];
+            this.mappingProfileId = _data["mappingProfileId"];
+            this.mappingProfileVersion = _data["mappingProfileVersion"];
+            this.mappingDefinitionSha256 = _data["mappingDefinitionSha256"];
+        }
+    }
+
+    static fromJS(data: any): SpaceImportSourceV1 {
+        data = typeof data === 'object' ? data : {};
+        let result = new SpaceImportSourceV1();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        data["sourceId"] = this.sourceId;
+        data["fileId"] = this.fileId;
+        data["originalName"] = this.originalName;
+        data["sha256"] = this.sha256;
+        data["sizeBytes"] = this.sizeBytes;
+        data["jobId"] = this.jobId;
+        data["attemptId"] = this.attemptId;
+        data["parserVersion"] = this.parserVersion;
+        data["mappingProfileId"] = this.mappingProfileId;
+        data["mappingProfileVersion"] = this.mappingProfileVersion;
+        data["mappingDefinitionSha256"] = this.mappingDefinitionSha256;
+        return data;
+    }
+}
+
+export interface ISpaceImportSourceV1 {
+    sourceId?: string;
+    fileId?: string;
+    originalName?: string | undefined;
+    sha256?: string | undefined;
+    sizeBytes?: number;
+    jobId?: string;
+    attemptId?: string;
+    parserVersion?: string | undefined;
+    mappingProfileId?: string;
+    mappingProfileVersion?: number;
+    mappingDefinitionSha256?: string | undefined;
+}
+
 export class SpaceIssueDto implements ISpaceIssueDto {
     id?: string;
     modelVersionId?: string | undefined;
@@ -30209,6 +31381,90 @@ export interface ISpaceLocationCodingRuleDto {
     scopeType: number;
     scopeId?: string | undefined;
     ruleHash: string;
+}
+
+export class SpaceMasterCheck implements ISpaceMasterCheck {
+    master?: SpaceMasterCommand;
+    coding?: ApplySpaceLocationCodesRequest;
+
+    constructor(data?: ISpaceMasterCheck) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            this.master = _data["master"] ? SpaceMasterCommand.fromJS(_data["master"]) : undefined as any;
+            this.coding = _data["coding"] ? ApplySpaceLocationCodesRequest.fromJS(_data["coding"]) : undefined as any;
+        }
+    }
+
+    static fromJS(data: any): SpaceMasterCheck {
+        data = typeof data === 'object' ? data : {};
+        let result = new SpaceMasterCheck();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        data["master"] = this.master ? this.master.toJSON() : undefined as any;
+        data["coding"] = this.coding ? this.coding.toJSON() : undefined as any;
+        return data;
+    }
+}
+
+export interface ISpaceMasterCheck {
+    master?: SpaceMasterCommand;
+    coding?: ApplySpaceLocationCodesRequest;
+}
+
+export class SpaceMasterCommand implements ISpaceMasterCommand {
+    elements?: ApplySpaceElementCommandBatchRequest;
+    layout?: ApplySpaceLayoutCommandBatchRequest;
+    proposalHash?: string | undefined;
+
+    constructor(data?: ISpaceMasterCommand) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            this.elements = _data["elements"] ? ApplySpaceElementCommandBatchRequest.fromJS(_data["elements"]) : undefined as any;
+            this.layout = _data["layout"] ? ApplySpaceLayoutCommandBatchRequest.fromJS(_data["layout"]) : undefined as any;
+            this.proposalHash = _data["proposalHash"];
+        }
+    }
+
+    static fromJS(data: any): SpaceMasterCommand {
+        data = typeof data === 'object' ? data : {};
+        let result = new SpaceMasterCommand();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        data["elements"] = this.elements ? this.elements.toJSON() : undefined as any;
+        data["layout"] = this.layout ? this.layout.toJSON() : undefined as any;
+        data["proposalHash"] = this.proposalHash;
+        return data;
+    }
+}
+
+export interface ISpaceMasterCommand {
+    elements?: ApplySpaceElementCommandBatchRequest;
+    layout?: ApplySpaceLayoutCommandBatchRequest;
+    proposalHash?: string | undefined;
 }
 
 export class SpaceModelDto implements ISpaceModelDto {
@@ -38191,6 +39447,53 @@ export interface ISpaceWmsRuntimeInventoryLocateResponse {
     items: SpaceWmsRuntimeInventoryLocateHitDto[];
 }
 
+export class SpaceWmsRuntimeInventoryQueryRequest implements ISpaceWmsRuntimeInventoryQueryRequest {
+    locationLogicalIds!: string[];
+
+    constructor(data?: ISpaceWmsRuntimeInventoryQueryRequest) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+        if (!data) {
+            this.locationLogicalIds = [];
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            if (Array.isArray(_data["locationLogicalIds"])) {
+                this.locationLogicalIds = [] as any;
+                for (let item of _data["locationLogicalIds"])
+                    this.locationLogicalIds!.push(item);
+            }
+        }
+    }
+
+    static fromJS(data: any): SpaceWmsRuntimeInventoryQueryRequest {
+        data = typeof data === 'object' ? data : {};
+        let result = new SpaceWmsRuntimeInventoryQueryRequest();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        if (Array.isArray(this.locationLogicalIds)) {
+            data["locationLogicalIds"] = [];
+            for (let item of this.locationLogicalIds)
+                data["locationLogicalIds"].push(item);
+        }
+        return data;
+    }
+}
+
+export interface ISpaceWmsRuntimeInventoryQueryRequest {
+    locationLogicalIds: string[];
+}
+
 export class SpaceWmsRuntimeInventoryResponse implements ISpaceWmsRuntimeInventoryResponse {
     siteId!: string;
     publishedVersionId!: string;
@@ -39675,6 +40978,7 @@ export class StartSpaceExcelCadMatchRequest implements IStartSpaceExcelCadMatchR
     cadParseJobId?: string;
     floorLogicalId?: string;
     expectedContentRevision?: number;
+    review?: SpaceImportReviewRequest;
 
     constructor(data?: IStartSpaceExcelCadMatchRequest) {
         if (data) {
@@ -39693,6 +40997,7 @@ export class StartSpaceExcelCadMatchRequest implements IStartSpaceExcelCadMatchR
             this.cadParseJobId = _data["cadParseJobId"];
             this.floorLogicalId = _data["floorLogicalId"];
             this.expectedContentRevision = _data["expectedContentRevision"];
+            this.review = _data["review"] ? SpaceImportReviewRequest.fromJS(_data["review"]) : undefined as any;
         }
     }
 
@@ -39711,6 +41016,7 @@ export class StartSpaceExcelCadMatchRequest implements IStartSpaceExcelCadMatchR
         data["cadParseJobId"] = this.cadParseJobId;
         data["floorLogicalId"] = this.floorLogicalId;
         data["expectedContentRevision"] = this.expectedContentRevision;
+        data["review"] = this.review ? this.review.toJSON() : undefined as any;
         return data;
     }
 }
@@ -39722,6 +41028,7 @@ export interface IStartSpaceExcelCadMatchRequest {
     cadParseJobId?: string;
     floorLogicalId?: string;
     expectedContentRevision?: number;
+    review?: SpaceImportReviewRequest;
 }
 
 export class StartSpaceExcelCadMatchResponse implements IStartSpaceExcelCadMatchResponse {
@@ -40745,6 +42052,70 @@ export class SpaceRecoveryDetails implements ISpaceRecoveryDetails {
 export interface ISpaceRecoveryDetails {
     action: string;
     retryable?: boolean;
+}
+
+export class ProblemDetails implements IProblemDetails {
+    type?: string | undefined;
+    title?: string | undefined;
+    status?: number | undefined;
+    detail?: string | undefined;
+    instance?: string | undefined;
+
+    [key: string]: any;
+
+    constructor(data?: IProblemDetails) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            for (var property in _data) {
+                if (_data.hasOwnProperty(property))
+                    this[property] = _data[property];
+            }
+            this.type = _data["type"];
+            this.title = _data["title"];
+            this.status = _data["status"];
+            this.detail = _data["detail"];
+            this.instance = _data["instance"];
+        }
+    }
+
+    static fromJS(data: any): ProblemDetails {
+        data = typeof data === 'object' ? data : {};
+        let result = new ProblemDetails();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        for (var property in this) {
+            if (this.hasOwnProperty(property))
+                data[property] = this[property];
+        }
+        data["type"] = this.type;
+        data["title"] = this.title;
+        data["status"] = this.status;
+        data["detail"] = this.detail;
+        data["instance"] = this.instance;
+        return data;
+    }
+}
+
+export interface IProblemDetails {
+    type?: string | undefined;
+    title?: string | undefined;
+    status?: number | undefined;
+    detail?: string | undefined;
+    instance?: string | undefined;
+
+    [key: string]: any;
 }
 
 export class SpacePageOfSpaceAssetDto implements ISpacePageOfSpaceAssetDto {

@@ -78,6 +78,11 @@ public sealed class SpaceDesignV1OpenApiTests
             "/api/space/design/v1/versions/{versionId}/floors",
             "/api/space/design/v1/versions/{versionId}/generation-runs",
             "/api/space/design/v1/versions/{versionId}/floors/{floorLogicalId}/commands",
+            "/api/space/design/v1/versions/{versionId}/floors/{floorLogicalId}/master-commands:preview",
+            "/api/space/design/v1/versions/{versionId}/floors/{floorLogicalId}/master-commands:apply",
+            "/api/space/design/v1/versions/{versionId}/floors/{floorLogicalId}/command-batches/context",
+            "/api/space/design/v1/versions/{versionId}/floors/{floorLogicalId}/command-batches/{commandBatchId}",
+            "/api/space/design/v1/versions/{versionId}/floors/{floorLogicalId}/command-batches/{commandBatchId}/registration",
             "/api/space/design/v1/versions/{versionId}/floors/{floorLogicalId}/layout-commands",
             "/api/space/design/v1/versions/{versionId}/floors/{floorLogicalId}/location-codes:preview",
             "/api/space/design/v1/versions/{versionId}/floors/{floorLogicalId}/location-codes:apply",
@@ -94,6 +99,8 @@ public sealed class SpaceDesignV1OpenApiTests
             "/api/space/design/v1/versions/{versionId}/excel-sources",
             "/api/space/design/v1/versions/{versionId}/excel-cad-matches",
             "/api/space/design/v1/versions/{versionId}/excel-cad-matches/{jobId}",
+            "/api/space/design/v1/versions/{versionId}/excel-cad-matches/{jobId}/files/{fileId}",
+            "/api/space/design/v1/versions/{versionId}/excel-cad-matches/{jobId}/review-operations/{operationId}",
             "/api/space/design/v1/versions/{versionId}/excel-cad-matches/{matchJobId}/confirmations",
             "/api/space/design/v1/versions/{versionId}/excel-cad-matches/{matchJobId}/confirmations/{applyJobId}",
             "/api/space/design/v1/versions/{versionId}/excel-cad-matches/{matchJobId}/confirmations/{applyJobId}:compensate",
@@ -165,8 +172,8 @@ public sealed class SpaceDesignV1OpenApiTests
             .Select(operation =>
                 operation.Value.GetProperty("operationId").GetString())
             .ToArray();
-        Assert.Equal(151, operationIds.Length);
-        Assert.Equal(151, operationIds.Distinct().Count());
+        Assert.Equal(159, operationIds.Length);
+        Assert.Equal(159, operationIds.Distinct().Count());
         Assert.Contains("GetCapability", operationIds);
         Assert.Contains("ReplaceProviderConfiguration", operationIds);
         Assert.Contains("GetPolicy", operationIds);
@@ -328,6 +335,57 @@ public sealed class SpaceDesignV1OpenApiTests
         Assert.True(exchangeResponses.GetProperty("409")
             .GetProperty("content")
             .TryGetProperty("application/problem+json", out _));
+    }
+
+    [Fact]
+    public void Master_and_import_operations_preserve_legacy_payloads()
+    {
+        using var document = ReadContract();
+        var paths = document.RootElement.GetProperty("paths");
+        const string version = "/api/space/design/v1/versions/{versionId}/";
+        const string floor = version + "floors/{floorLogicalId}/";
+        const string batch = floor + "command-batches/{commandBatchId}";
+        const string match = version + "excel-cad-matches/{jobId}/";
+        void Operation(string path, string method, string operation) =>
+            Assert.Equal(operation, paths.GetProperty(path).GetProperty(method).GetProperty("operationId").GetString());
+        Operation(floor + "master-commands:preview", "post", "PreviewMaster");
+        Operation(floor + "master-commands:apply", "post", "ApplyMaster");
+        Operation(floor + "command-batches/context", "get", "ReadCommandContext");
+        Operation(batch, "get", "ReadCommandBatch");
+        Operation(batch + "/registration", "get", "ReadCommandRegistration");
+        Operation(batch + "/registration", "post", "CheckCommandRegistration");
+        Operation(match + "files/{fileId}", "get", "Download");
+        Operation(match + "review-operations/{operationId}", "get", "LookupReview");
+
+        var schemas = document.RootElement.GetProperty("components").GetProperty("schemas");
+        void Optional(string type, string name, string target, bool array = false)
+        {
+            var schema = Schema(schemas, "CP6.Space.Contracts." + type);
+            if (schema.TryGetProperty("required", out var required))
+                Assert.DoesNotContain(name, required.EnumerateArray().Select(x => x.GetString()));
+            var field = schema.GetProperty("properties").GetProperty(name);
+            if (array)
+            {
+                AssertNullable(schema, name);
+                Assert.Equal("array", field.GetProperty("type").GetString());
+                field = field.GetProperty("items");
+            }
+            Assert.Equal("#/components/schemas/CP6.Space.Contracts." + target, field.GetProperty("$ref").GetString());
+        }
+        Optional(nameof(SpaceExcelCadApplyDto), "reviews", nameof(SpaceImportReviewV1), array: true);
+        Optional(nameof(SpaceExcelCadMatchDto), "importPreview", nameof(SpaceImportPreviewDto));
+        Optional(nameof(StartSpaceExcelCadMatchRequest), "review", nameof(SpaceImportReviewRequest));
+
+        var json = JsonSerializerOptions.Web;
+        var id = Guid.NewGuid();
+        var payload = $$"""{"jobId":"{{id}}","applyJobId":"{{id}}","excelSourceId":"{{id}}"}""";
+        var apply = JsonSerializer.Deserialize<SpaceExcelCadApplyDto>(payload, json)!;
+        var result = JsonSerializer.Deserialize<SpaceExcelCadMatchDto>(payload, json)!;
+        var request = JsonSerializer.Deserialize<StartSpaceExcelCadMatchRequest>(payload, json)!;
+        Assert.Equal((id, id, id), (apply.ApplyJobId, result.JobId, request.ExcelSourceId));
+        Assert.Null(apply.Reviews);
+        Assert.Null(result.ImportPreview);
+        Assert.Null(request.Review);
     }
 
     [Fact]
@@ -2792,6 +2850,14 @@ public sealed class SpaceDesignV1OpenApiTests
                  {
                      "GetModel",
                      "GetVersions",
+                     "PreviewMaster",
+                     "ApplyMaster",
+                     "ReadCommandContext",
+                     "CheckCommandRegistration",
+                     "ReadCommandRegistration",
+                     "ReadCommandBatch",
+                     "LookupReview",
+                     "Download",
                      "CreateVersion",
                      "GetVersion",
                      "GetScene",
