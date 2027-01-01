@@ -14,12 +14,12 @@ public sealed class SalesOrderDraftSourcesV1(CP6Context db, OperationsOwnerV1 op
     GlAccountWorkflowOwnerV1 financialMaster, IHttpContextAccessor http)
 {
     internal async Task Review(Guid actor, SalesDraftCreateV1 create, SalesDraftSaveV1? editing, SalesDraftSaveV1? effective,
-        CancellationToken ct, SalesOrderDraftOwnerV1.QuoteLine[]? quoted = null, bool newEdit = false)
+        CancellationToken ct, SalesOrderDraftOwnerV1.QuoteLine[]? quoted = null, SalesDraftScheduleV1[]? previous = null)
     {
         var session = Open(actor);
         foreach (var evidence in create.SourceEvidence)
             await session.Require(evidence, FileContentBytesV1.Owner, ct);
-        if (editing is not null) await session.Draft(editing, ct, quoted, newEdit);
+        if (editing is not null) await session.Draft(editing, ct, quoted, previous);
         if (effective is not null) await session.Draft(effective, ct, quoted);
         await session.Final(ct);
     }
@@ -43,7 +43,7 @@ public sealed class SalesOrderDraftSourcesV1(CP6Context db, OperationsOwnerV1 op
         }
 
         internal async Task Draft(SalesDraftSaveV1 draft, CancellationToken ct,
-            SalesOrderDraftOwnerV1.QuoteLine[]? quoted = null, bool newEdit = false)
+            SalesOrderDraftOwnerV1.QuoteLine[]? quoted = null, SalesDraftScheduleV1[]? previous = null)
         {
             foreach (var reference in draft.SupplementalSourceEvidence ?? [])
                 await Require(reference, FileContentBytesV1.Owner, ct);
@@ -54,6 +54,7 @@ public sealed class SalesOrderDraftSourcesV1(CP6Context db, OperationsOwnerV1 op
                 await Require(reference, FileContentBytesV1.Owner, ct);
             foreach (var line in draft.Lines) await Line(line, ct);
             var byLine = quoted?.ToDictionary(x => x.OrderLineId);
+            var prior = previous?.ToDictionary(x => x.ScheduleId!.Value);
             foreach (var schedule in draft.Schedules)
             {
                 if (byLine != null)
@@ -65,8 +66,13 @@ public sealed class SalesOrderDraftSourcesV1(CP6Context db, OperationsOwnerV1 op
                         !FormalQuoteRulesV1.Reference(line.Unit.Reference, "Main.UOM") ||
                         unit.Code != line.Unit.UnitKey || unit.DimensionKey != line.Unit.Dimension ||
                         unit.Mode != "BASE" || unit.Numerator != "1" || unit.Denominator != "1" ||
-                        unit.Enabled != true || newEdit && !currentUnits.Contains(key))
+                        unit.Enabled != true)
                         throw SalesOrderDraftOwnerV1.Invalid("ORDER_DRAFT_QUOTE_UNIT_UNPROVEN");
+                    // 未变的交期仍逐项核历史单位、文件及权限。只有新增或改写交期才要求采用当前单位版。
+                    if (prior != null && !currentUnits.Contains(key) &&
+                        (schedule.ScheduleId is not Guid id || !prior.TryGetValue(id, out var old) ||
+                         FormalQuoteRulesV1.Digest(old) != FormalQuoteRulesV1.Digest(schedule)))
+                        throw SalesOrderDraftOwnerV1.Invalid("ORDER_DRAFT_QUOTE_UNIT_STALE");
                     UomProfileValuesV1.NonNegativeQuantityUnits(schedule.Quantity.Value, line.Unit.QuantityScale);
                     UomProfileValuesV1.NonNegativeQuantityUnits(line.Allocation.RequestedQuantity, unit.QuantityScale!.Value);
                 }

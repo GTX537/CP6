@@ -11,14 +11,19 @@ public sealed record QuoteOrderSourcePreviewInputV1(Guid OrderIntentId, string S
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? MappingRenewalId = null);
 
 public sealed record QuoteOrderSourcePreviewV1(Guid PlanId, string SalesOrganization, string Currency,
-    long AllocationSetRevision, ImmutableArray<QuoteAllocatedLineV1> Lines)
+    long AllocationSetRevision, ImmutableArray<QuoteAllocatedLineV1> Lines,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ControlTag = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? ValidUntil = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FactDigest = null)
 {
     // 原号查到的是当时的计划，不能据此直接建单。
     public bool RequiresRevalidation => true;
 
     internal static QuoteOrderSourcePreviewV1 From(Guid planId, string organization, QuoteVersionV1 version,
-        QuoteAllocationPlanV1 plan) => new(planId, organization, version.Sources.CurrencyCode,
-            plan.Vector.AllocationSetRevision, plan.Lines);
+        QuoteAllocationPlanV1 plan, QuoteOrderPreviewV1? original = null) => new(planId, organization, version.Sources.CurrencyCode,
+            plan.Vector.AllocationSetRevision, plan.Lines, original?.Expected.ControlTag,
+            original?.Sales is { } sales && version.Body.ValidUntilUtc is { } expiry
+                ? (sales.ValidUntil < expiry ? sales.ValidUntil : expiry) : null, original?.Expected.FactDigest);
 
     internal static void RequireSameAllocation(QuoteAllocationPlanV1 prior, QuoteAllocationPlanV1 current)
     {

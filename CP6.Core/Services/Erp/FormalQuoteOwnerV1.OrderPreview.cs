@@ -37,7 +37,7 @@ public sealed partial class FormalQuoteOwnerV1
         if (Digest(persisted.Previews.Single(p => p.PlanId == preview.PlanId)) != Digest(preview))
             throw OriginalUnavailable();
         var reply = new QuoteIntentCommandV1(key, attempt.Action, IntentView(gate.Seal, gate.Intent),
-            QuoteOrderSourcePreviewV1.From(preview.PlanId, gate.Subject.SalesOrganization, gate.Seal.Version!.Content, gate.Plan));
+            QuoteOrderSourcePreviewV1.From(preview.PlanId, gate.Subject.SalesOrganization, gate.Seal.Version!.Content, gate.Plan, preview));
         await s.Offers.RecordIntent(actor, attempt, headers, reply, ct);
         s.Access.AtCommit(async last =>
         {

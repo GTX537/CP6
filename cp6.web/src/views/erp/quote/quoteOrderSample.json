@@ -1,0 +1,816 @@
+{
+  "head": {
+    "operationId": "4f713f49-72db-291f-a99f-40479e94352c",
+    "action": "SEAL",
+    "intentDigest": "9a7d8f58513da63a6ffbdcd079cddfcfd881536ab6e13b7978694004eecef08c",
+    "eTag": "\"QTN1:a2d2cfb0-c5d3-4526-9837-dc6580414988:6:bd608bf4bc1f11bdc95164a2eed98d56a2b69352a5b3e1a6996cd9d010a0b07a\"",
+    "outcome": "COMMITTED",
+    "quoteId": "a2d2cfb0-c5d3-4526-9837-dc6580414988",
+    "revision": 6,
+    "phase": "SEALED",
+    "versionNo": 1,
+    "evidenceMode": "REAL",
+    "body": {
+      "legalEntityKey": "PRICE-L",
+      "baseCd": "BPA",
+      "staffCd": "PRICE",
+      "title": "校准报价",
+      "manualOriginReason": "直接委托",
+      "offerKey": "OFFER-27",
+      "mode": "STANDARD_FORMAL",
+      "customer": {
+        "owner": "Main.BP",
+        "id": "baf1d7b0-c094-4ad6-b66f-3dfdae4bcc19",
+        "version": "1",
+        "digest": "3da3f3b4dfb615962c5929075b7284e97d30e42c8b8446a1093ffef3246159ce",
+        "purpose": "QUOTE_READ"
+      },
+      "currency": "USD",
+      "validUntilUtc": "2027-01-02T10:10:14.5476077+00:00",
+      "requiredDate": "2027-05-01",
+      "terms": {
+        "projectNoParent": null,
+        "projectNoChild": null,
+        "projectNoMaterial": null,
+        "contactPerson": null,
+        "deliveryLocation": null,
+        "deliveryDeadline": null,
+        "freight": null,
+        "paymentCondition": null,
+        "orderType": null,
+        "qtnNotes": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "dimensionPrint": null,
+        "calcNotes": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "memo": [
+          null,
+          null,
+          null
+        ],
+        "printTotal": true
+      },
+      "lines": [
+        {
+          "lineId": "999b235d-89b9-4491-a3aa-8885df10b4ed",
+          "displaySequence": 1,
+          "itemName1": "现场校准",
+          "itemName2": null,
+          "product": {
+            "owner": "Main.Erp.ProductIdentity.v1",
+            "id": "3e6fd012-6f66-4d65-a27b-4030b09f89d8",
+            "version": "1",
+            "digest": "6a48ee702cd88626086b8e4826ab4349aefc91e5893bb01aa5e701f08aab68ab"
+          },
+          "productType": "SERVICE",
+          "quantity": "1",
+          "unit": "CASE",
+          "unitPrice": "10000",
+          "priceSource": "OWNER_PRICE",
+          "priceRef": {
+            "owner": "Main.Price",
+            "id": "93bcaffe-53ef-49fe-9ce9-33dd0395e090",
+            "version": "1",
+            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "purpose": "QUOTE_READ"
+          },
+          "estimate": {
+            "version": {
+              "estimateId": "7dd8ebc7-54f4-4896-9d8b-2a96e51b8352",
+              "versionNo": 1,
+              "digest": "2eb58527c102994b9a962999ae52591ac35a99c65e08d1c353a2dfe82da94aa5"
+            },
+            "controlRevision": 1,
+            "slot": 1,
+            "acceptedAssumptions": [
+              {
+                "bindingId": "7ca0d033-f97e-4602-82fc-be259cf5c3fe",
+                "digest": "ad8a770c84871c0faf74d5e68ed2937ba26a69b78abbbcc8131fb09411afb7de"
+              }
+            ],
+            "disclosureDigest": "74c20cc4dbcdeedb4cda964529af841bd0da4707af834828e2f6f154430a0996",
+            "sourceSetDigest": "f7effe168023ae297845a6b099ea44578a65da9260815e52a4bd91931196d597"
+          },
+          "priceReason": null,
+          "zeroPriceReason": null,
+          "printTotal": false,
+          "lineTerms": "两小时服务，不提供库存或制造"
+        }
+      ],
+      "engineeringLineId": "999b235d-89b9-4491-a3aa-8885df10b4ed"
+    },
+    "sources": {
+      "base": {
+        "owner": "Main.Base",
+        "id": "d79cec21-ed7a-43f3-986f-0bc6fa3458f5",
+        "version": "1",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "purpose": "QUOTE_READ"
+      },
+      "staff": {
+        "owner": "Main.Staff",
+        "id": "d06284c0-cc40-4486-a572-4331eac897be",
+        "version": "1",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "purpose": "QUOTE_READ"
+      },
+      "customer": {
+        "owner": "Main.BP",
+        "id": "baf1d7b0-c094-4ad6-b66f-3dfdae4bcc19",
+        "version": "1",
+        "digest": "3da3f3b4dfb615962c5929075b7284e97d30e42c8b8446a1093ffef3246159ce",
+        "purpose": "QUOTE_READ"
+      },
+      "customerKey": "USE7211579AB1EB4",
+      "customerDisplay": "演示客户",
+      "currency": {
+        "owner": "Main.Currency",
+        "id": "110dd798-3ddc-4c8e-a536-4e3e8a83eaba",
+        "version": "1",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "purpose": "QUOTE_READ"
+      },
+      "currencyCode": "USD",
+      "priceDigits": 0,
+      "minorDigits": 0,
+      "tax": {
+        "owner": "Main.Tax",
+        "id": "04fcad74-1448-4450-b39f-ddb214e90441",
+        "version": "1",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "purpose": "QUOTE_READ"
+      },
+      "taxKind": "EXEMPT",
+      "taxRate": "0",
+      "policy": {
+        "reference": {
+          "owner": "Main.ReviewPolicy",
+          "id": "8ab9287e-9691-4bb7-909a-1bf77fef322a",
+          "version": "1",
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "purpose": "QUOTE_READ"
+        },
+        "allowManualPrice": false,
+        "allowZeroPrice": false,
+        "allowNoEstimate": false,
+        "minimumApprovers": 1
+      },
+      "lines": [
+        {
+          "lineId": "999b235d-89b9-4491-a3aa-8885df10b4ed",
+          "product": {
+            "owner": "Main.Erp.ProductIdentity.v1",
+            "id": "3e6fd012-6f66-4d65-a27b-4030b09f89d8",
+            "version": "1",
+            "digest": "6a48ee702cd88626086b8e4826ab4349aefc91e5893bb01aa5e701f08aab68ab"
+          },
+          "productType": "SERVICE",
+          "unit": {
+            "reference": {
+              "owner": "Main.UOM",
+              "id": "58b85e3f-4266-45eb-b8c4-abf009c9fa22",
+              "version": "1",
+              "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "purpose": "QUOTE_READ"
+            },
+            "unitKey": "CASE",
+            "dimension": "COUNT",
+            "quantityScale": 2
+          },
+          "price": {
+            "reference": {
+              "owner": "Main.Price",
+              "id": "93bcaffe-53ef-49fe-9ce9-33dd0395e090",
+              "version": "1",
+              "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "purpose": "QUOTE_READ"
+            },
+            "bpId": "baf1d7b0-c094-4ad6-b66f-3dfdae4bcc19",
+            "product": {
+              "owner": "Main.Erp.ProductIdentity.v1",
+              "id": "3e6fd012-6f66-4d65-a27b-4030b09f89d8",
+              "version": "1",
+              "digest": "6a48ee702cd88626086b8e4826ab4349aefc91e5893bb01aa5e701f08aab68ab"
+            },
+            "unit": "CASE",
+            "currency": "USD",
+            "unitPrice": "10000",
+            "minimumQuantity": "1",
+            "maximumQuantity": "8",
+            "validFrom": "2026-12-30T10:10:14.5476077+00:00",
+            "validUntil": "2027-01-01T10:10:14.5476077+00:00",
+            "proof": {
+              "owner": "Main.Price",
+              "id": "11684edc-29b1-4c45-9baf-2b40a3cc1d86",
+              "version": "1",
+              "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "purpose": "QUOTE_READ"
+            }
+          }
+        }
+      ],
+      "validUntil": "2027-01-01T10:10:14.5476077+00:00",
+      "fx": null
+    },
+    "recoveryScope": {
+      "tenantId": "204f6cad-cc3b-45e5-b12a-11dac4995247",
+      "environmentId": "9911b33a-2811-4620-81d8-590044f92c23",
+      "actorId": "1facc7ec-26e0-4747-b8a1-1ffd20899beb",
+      "impersonatorId": "SELF"
+    },
+    "submissionId": "7b2d5122-db7c-4cdb-a665-9cd38c3244f5",
+    "decisionId": "9cf6e0c0-9e35-4f9f-9c51-886fc1d541c1",
+    "decision": "APPROVED",
+    "applicationId": "677836af-d504-41e1-8a5b-85a1c09a11d2",
+    "copiedFrom": null,
+    "copiedVersion": null,
+    "legacy": null,
+    "legacyFields": null,
+    "totals": {
+      "net": "10000",
+      "tax": "0",
+      "gross": "10000",
+      "lines": [
+        {
+          "lineId": "999b235d-89b9-4491-a3aa-8885df10b4ed",
+          "net": "10000",
+          "tax": "0",
+          "gross": "10000"
+        }
+      ]
+    },
+    "versionDigest": "6fb300934f78aea7b134ea20f2013c4fee4b435037d3cc230b4af533ab9908c9",
+    "disclosures": [
+      {
+        "lineId": "999b235d-89b9-4491-a3aa-8885df10b4ed",
+        "version": {
+          "estimateId": "7dd8ebc7-54f4-4896-9d8b-2a96e51b8352",
+          "versionNo": 1,
+          "digest": "2eb58527c102994b9a962999ae52591ac35a99c65e08d1c353a2dfe82da94aa5"
+        },
+        "disclosure": {
+          "declaredMaterialIdentityIds": [],
+          "excludedMaterialIds": [],
+          "manualUsageLineIds": [
+            "3c15a02c-4c4e-42d3-a91c-ae28899c37a0"
+          ],
+          "unresolvedFields": [],
+          "digest": "74c20cc4dbcdeedb4cda964529af841bd0da4707af834828e2f6f154430a0996"
+        },
+        "evidence": {
+          "owner": "Main.EST",
+          "id": "7dd8ebc7-54f4-4896-9d8b-2a96e51b8352",
+          "digest": "eff6566bf9c621ba35dcae16466c8ccd29b4e9d4e7aa485172e837089c858e31"
+        },
+        "relation": {
+          "owner": "Main.QTN",
+          "id": "a2d2cfb0-c5d3-4526-9837-dc6580414988",
+          "version": "1",
+          "digest": "81ff0fc701bc030ddaa88798837b113f74020fdc459f855e4b677ae837e9a695",
+          "purpose": "QTN_EST_RELATION"
+        },
+        "detail": {
+          "owner": "Main.QTN",
+          "id": "999b235d-89b9-4491-a3aa-8885df10b4ed",
+          "version": "1",
+          "digest": "652ad9e5807b0f945207312def81a9afc252bc515ebd1ad4e094ea3064798dca",
+          "purpose": "QTN_EST_DETAIL"
+        }
+      }
+    ],
+    "conditions": []
+  },
+  "current": {
+    "quoteId": "a2d2cfb0-c5d3-4526-9837-dc6580414988",
+    "versionNo": 1,
+    "knowledge": "KNOWN",
+    "status": "ACCEPTED",
+    "controlTag": "\"QTN-CONTROL:a2d2cfb0-c5d3-4526-9837-dc6580414988:1:3\"",
+    "fact": {
+      "decisionId": "398f07d4-555a-4086-948c-0e49c833a3ba",
+      "revision": 1,
+      "status": "PROVEN",
+      "evidence": {
+        "owner": "CustomerEvidenceOwner",
+        "id": "01a72036-75f1-4296-8b9a-573f894f8241",
+        "version": "1",
+        "digest": "6b4dd714bc8c4e8b1630d41f907f5547572c80c62ef51331b80bdcb11e3a721e",
+        "purpose": "ACCEPT"
+      },
+      "digest": "0f44f0ae3b82438682b57233715dd71d0f1650508fb140b54e15416a0c003bc8"
+    },
+    "observedAt": "2026-12-31T10:10:36.245832+00:00",
+    "proof": "9139217faac729f56c8c83a15ab67507f87ec04bcf29d54cf191686c7e4bef99"
+  },
+  "prepared": {
+    "commandKey": "bb4855f2-8330-4ec1-b34f-c74afe397807",
+    "action": "PREPARE_INTENT",
+    "intent": {
+      "quoteId": "a2d2cfb0-c5d3-4526-9837-dc6580414988",
+      "versionNo": 1,
+      "orderIntentId": "58b93f0c-ae21-4f91-8cb1-5834e23f28fb",
+      "revision": 1,
+      "state": "PREPARED",
+      "eTag": "\"QTN-INTENT:58b93f0c-ae21-4f91-8cb1-5834e23f28fb:1\"",
+      "clientIntentRef": "首批",
+      "lines": [
+        {
+          "lineId": "999b235d-89b9-4491-a3aa-8885df10b4ed",
+          "unit": "CASE",
+          "requestedQuantity": "1"
+        }
+      ]
+    }
+  },
+  "plan": {
+    "commandKey": "bc335b5c-60e0-4bcc-be5f-3df1fdf77132",
+    "action": "ORDER_SOURCE_PREVIEW",
+    "intent": {
+      "quoteId": "a2d2cfb0-c5d3-4526-9837-dc6580414988",
+      "versionNo": 1,
+      "orderIntentId": "58b93f0c-ae21-4f91-8cb1-5834e23f28fb",
+      "revision": 1,
+      "state": "PREPARED",
+      "eTag": "\"QTN-INTENT:58b93f0c-ae21-4f91-8cb1-5834e23f28fb:1\"",
+      "clientIntentRef": "首批",
+      "lines": [
+        {
+          "lineId": "999b235d-89b9-4491-a3aa-8885df10b4ed",
+          "unit": "CASE",
+          "requestedQuantity": "1"
+        }
+      ]
+    },
+    "preview": {
+      "planId": "129cc344-b07a-496c-8783-090d0950816a",
+      "salesOrganization": "SALES",
+      "currency": "USD",
+      "allocationSetRevision": 1,
+      "lines": [
+        {
+          "lineId": "999b235d-89b9-4491-a3aa-8885df10b4ed",
+          "requestedQuantity": "1",
+          "unitPrice": "10000",
+          "net": "10000",
+          "tax": "0",
+          "gross": "10000",
+          "roundingAdjustment": "0",
+          "ranges": [
+            {
+              "from": "0",
+              "to": "1",
+              "net": "10000",
+              "tax": "0"
+            }
+          ]
+        }
+      ],
+      "controlTag": "\"QTN-CONTROL:a2d2cfb0-c5d3-4526-9837-dc6580414988:1:3\"",
+      "validUntil": "2026-12-31T11:10:14.547+00:00",
+      "factDigest": "0f44f0ae3b82438682b57233715dd71d0f1650508fb140b54e15416a0c003bc8",
+      "requiresRevalidation": true
+    }
+  },
+  "created": {
+    "commandKey": "9f0e85f4-86bc-4716-9615-aaeb700624e7",
+    "action": "ORDER_SOURCE_REQUEST",
+    "intent": {
+      "quoteId": "a2d2cfb0-c5d3-4526-9837-dc6580414988",
+      "versionNo": 1,
+      "orderIntentId": "58b93f0c-ae21-4f91-8cb1-5834e23f28fb",
+      "revision": 2,
+      "state": "COMMITTED",
+      "eTag": "\"QTN-INTENT:58b93f0c-ae21-4f91-8cb1-5834e23f28fb:2\"",
+      "clientIntentRef": "首批",
+      "lines": [
+        {
+          "lineId": "999b235d-89b9-4491-a3aa-8885df10b4ed",
+          "unit": "CASE",
+          "requestedQuantity": "1"
+        }
+      ]
+    },
+    "order": {
+      "orderId": "dc5a1724-6d78-4e19-83e8-0495f42f4f3b",
+      "number": "ORD2026120005",
+      "salesCommandId": "55a63cdd-d467-052a-1eb7-e7da25b2d087",
+      "receiptId": "77a9cab7-9d54-4f42-949c-7edfb8c57c18",
+      "planId": "129cc344-b07a-496c-8783-090d0950816a",
+      "allocationId": "0e90c62d-a376-4169-b8a2-113a2c0d0d6f",
+      "allocationSetRevision": 2,
+      "allocationDigest": "506a36279d5b3439c835a9ccede83ec2a8689035310849cfa7041efa2a946882",
+      "useId": "1f879019-a4d0-420c-83f1-1cd97007e528",
+      "useReceiptHash": "3d18763912037580150218590d294c8b7a620e66db1e3e0cbb26cfb4d3646b74",
+      "sourceDigest": "7d1014988d8de5eeebe8c3487751db08b9c482e1a400bf9f65f4e7267b0dd759",
+      "factSnapshotDigest": "d663cfc06bb381f047db2d35855830399a7513191046ab06a67a3b21d4ecc231",
+      "source": {
+        "quoteId": "a2d2cfb0-c5d3-4526-9837-dc6580414988",
+        "versionNo": 1,
+        "sealDigest": "6fb300934f78aea7b134ea20f2013c4fee4b435037d3cc230b4af533ab9908c9",
+        "orderIntentId": "58b93f0c-ae21-4f91-8cb1-5834e23f28fb",
+        "salesOrganization": "SALES",
+        "sourceHandoff": null,
+        "customer": {
+          "owner": "Main.BP",
+          "id": "baf1d7b0-c094-4ad6-b66f-3dfdae4bcc19",
+          "version": "1",
+          "digest": "3da3f3b4dfb615962c5929075b7284e97d30e42c8b8446a1093ffef3246159ce",
+          "purpose": "QUOTE_READ"
+        },
+        "mapping": null,
+        "currency": "USD",
+        "currencyPolicy": {
+          "owner": "Main.Currency",
+          "id": "110dd798-3ddc-4c8e-a536-4e3e8a83eaba",
+          "version": "1",
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "purpose": "QUOTE_READ"
+        },
+        "taxPolicy": {
+          "owner": "Main.Tax",
+          "id": "04fcad74-1448-4450-b39f-ddb214e90441",
+          "version": "1",
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "purpose": "QUOTE_READ"
+        },
+        "engineeringBasisDigest": "2c08015d1a8e59dbfd6c94d1c665e4ec1aa743f16281b5d1b88a5802c6ae56ca",
+        "acceptanceFact": {
+          "decisionId": "398f07d4-555a-4086-948c-0e49c833a3ba",
+          "decisionDigest": "6370a1e1e119e046d4150782c95a37fd10f29fc0ca8e71b331429b7c2d267c2a",
+          "current": {
+            "decisionId": "398f07d4-555a-4086-948c-0e49c833a3ba",
+            "revision": 1,
+            "status": "PROVEN",
+            "evidence": {
+              "owner": "CustomerEvidenceOwner",
+              "id": "01a72036-75f1-4296-8b9a-573f894f8241",
+              "version": "1",
+              "digest": "6b4dd714bc8c4e8b1630d41f907f5547572c80c62ef51331b80bdcb11e3a721e",
+              "purpose": "ACCEPT"
+            },
+            "digest": "0f44f0ae3b82438682b57233715dd71d0f1650508fb140b54e15416a0c003bc8"
+          },
+          "predecessors": [],
+          "effectiveEvidence": {
+            "reference": {
+              "owner": "CustomerEvidenceOwner",
+              "id": "01a72036-75f1-4296-8b9a-573f894f8241",
+              "version": "1",
+              "digest": "6b4dd714bc8c4e8b1630d41f907f5547572c80c62ef51331b80bdcb11e3a721e",
+              "purpose": "ACCEPT"
+            },
+            "basis": {
+              "legal": "PRICE-L",
+              "customer": "baf1d7b0-c094-4ad6-b66f-3dfdae4bcc19",
+              "document": {
+                "quoteId": "a2d2cfb0-c5d3-4526-9837-dc6580414988",
+                "versionNo": 1,
+                "documentId": "a87f7429-df36-4135-bf80-7090f90d0ccc",
+                "issuedAt": "2026-12-31T10:10:30.695972+00:00",
+                "sha256": "043bf83f5b3908cf030e602e72f48cdd3e301805f4c55fc8dd61059016be12b0",
+                "byteLength": 42777,
+                "offerKey": "OFFER-27",
+                "currency": "USD",
+                "net": "10000"
+              },
+              "commercialContentDigest": "ce681a9acc1fa6ad707c78aa57e42a018265505f450ac9a08cc576d00399cc98"
+            },
+            "customerActor": "02c2563a-fa1b-49c2-9508-11e6d4770b57",
+            "action": "ACCEPT",
+            "coverage": "WHOLE_VERSION",
+            "amended": false,
+            "occurredAt": "2026-12-31T10:10:30.695972+00:00",
+            "receivedAt": "2026-12-31T10:10:30.695972+00:00"
+          }
+        },
+        "lines": [
+          {
+            "orderLineId": "022c48eb-3532-5ad6-5a35-2abe7d0eed05",
+            "allocation": {
+              "lineId": "999b235d-89b9-4491-a3aa-8885df10b4ed",
+              "requestedQuantity": "1",
+              "unitPrice": "10000",
+              "net": "10000",
+              "tax": "0",
+              "gross": "10000",
+              "roundingAdjustment": "0",
+              "ranges": [
+                {
+                  "from": "0",
+                  "to": "1",
+                  "net": "10000",
+                  "tax": "0"
+                }
+              ]
+            },
+            "unit": {
+              "reference": {
+                "owner": "Main.UOM",
+                "id": "58b85e3f-4266-45eb-b8c4-abf009c9fa22",
+                "version": "1",
+                "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "purpose": "QUOTE_READ"
+              },
+              "unitKey": "CASE",
+              "dimension": "COUNT",
+              "quantityScale": 2
+            }
+          }
+        ]
+      }
+    }
+  },
+  "draft": {
+    "orderId": "dc5a1724-6d78-4e19-83e8-0495f42f4f3b",
+    "orderNumber": "ORD2026120005",
+    "lifecycle": "DRAFT",
+    "etag": "\"ORD1:dc5a1724-6d78-4e19-83e8-0495f42f4f3b:AAAAAAAAAAE\"",
+    "editingVersion": "1",
+    "effectiveVersion": null,
+    "draft": {
+      "editingVersion": "1",
+      "soldTo": {
+        "owner": "Main.BP",
+        "contractId": "QTN/1",
+        "contractVersion": "1",
+        "evidenceId": "baf1d7b0-c094-4ad6-b66f-3dfdae4bcc19",
+        "evidenceVersion": "1",
+        "contentDigest": "3da3f3b4dfb615962c5929075b7284e97d30e42c8b8446a1093ffef3246159ce"
+      },
+      "billTo": null,
+      "payer": null,
+      "currency": {
+        "owner": "Main.Currency",
+        "contractId": "QTN/1",
+        "contractVersion": "1",
+        "evidenceId": "110dd798-3ddc-4c8e-a536-4e3e8a83eaba",
+        "evidenceVersion": "1",
+        "contentDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "paymentTerms": null,
+      "deliveryTerms": null,
+      "shipTo": null,
+      "responsibleActor": "1facc7ec-26e0-4747-b8a1-1ffd20899beb",
+      "customerOrderReference": null,
+      "supplementalSourceEvidence": null,
+      "lines": [
+        {
+          "orderLineId": "022c48eb-3532-5ad6-5a35-2abe7d0eed05",
+          "displaySequence": 1,
+          "lineKind": "GOODS",
+          "item": {
+            "owner": "Main.Erp.ProductIdentity.v1",
+            "contractId": "QTN/1",
+            "contractVersion": "1",
+            "evidenceId": "3e6fd012-6f66-4d65-a27b-4030b09f89d8",
+            "evidenceVersion": "1",
+            "contentDigest": "6a48ee702cd88626086b8e4826ab4349aefc91e5893bb01aa5e701f08aab68ab"
+          },
+          "quantity": {
+            "value": "1",
+            "uom": {
+              "owner": "Main.UOM",
+              "contractId": "QTN/1",
+              "contractVersion": "1",
+              "evidenceId": "58b85e3f-4266-45eb-b8c4-abf009c9fa22",
+              "evidenceVersion": "1",
+              "contentDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          },
+          "priceTerms": {
+            "priceUom": {
+              "owner": "Main.UOM",
+              "contractId": "QTN/1",
+              "contractVersion": "1",
+              "evidenceId": "58b85e3f-4266-45eb-b8c4-abf009c9fa22",
+              "evidenceVersion": "1",
+              "contentDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "priceBasisQty": "1",
+            "unitPrice": "10000",
+            "currency": {
+              "owner": "Main.Currency",
+              "contractId": "QTN/1",
+              "contractVersion": "1",
+              "evidenceId": "110dd798-3ddc-4c8e-a536-4e3e8a83eaba",
+              "evidenceVersion": "1",
+              "contentDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "discounts": [],
+            "taxTreatment": {
+              "owner": "Main.Tax",
+              "contractId": "QTN/1",
+              "contractVersion": "1",
+              "evidenceId": "04fcad74-1448-4450-b39f-ddb214e90441",
+              "evidenceVersion": "1",
+              "contentDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "roundingPolicy": {
+              "owner": "Main.Currency",
+              "contractId": "QTN/1",
+              "contractVersion": "1",
+              "evidenceId": "110dd798-3ddc-4c8e-a536-4e3e8a83eaba",
+              "evidenceVersion": "1",
+              "contentDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "zeroPriceReason": null
+          },
+          "sourceLine": {
+            "owner": "Main.QTN",
+            "contractId": "QTN-LINE/1",
+            "contractVersion": "1",
+            "evidenceId": "999b235d-89b9-4491-a3aa-8885df10b4ed",
+            "evidenceVersion": "1",
+            "contentDigest": "7b97beec7374acc16ffed8ecd5cab23c951809ed70148aa26f206878ef73a407"
+          }
+        }
+      ],
+      "schedules": [],
+      "notes": null
+    },
+    "effective": null,
+    "salesOrganization": "SALES",
+    "sourceKind": "QTN",
+    "missingConditions": [
+      {
+        "conditionId": "BILL_TO_REQUIRED",
+        "ownerContract": "ORD-DRAFT/1",
+        "policy": null,
+        "requiredness": "REQUIRED",
+        "evidenceState": "NOT_SATISFIED",
+        "evidence": null,
+        "requiredBefore": "CONFIRM",
+        "blockedActions": [
+          "CONFIRM"
+        ]
+      },
+      {
+        "conditionId": "PAYER_REQUIRED",
+        "ownerContract": "ORD-DRAFT/1",
+        "policy": null,
+        "requiredness": "REQUIRED",
+        "evidenceState": "NOT_SATISFIED",
+        "evidence": null,
+        "requiredBefore": "CONFIRM",
+        "blockedActions": [
+          "CONFIRM"
+        ]
+      },
+      {
+        "conditionId": "PAYMENT_TERMS_REQUIRED",
+        "ownerContract": "ORD-DRAFT/1",
+        "policy": null,
+        "requiredness": "REQUIRED",
+        "evidenceState": "NOT_SATISFIED",
+        "evidence": null,
+        "requiredBefore": "CONFIRM",
+        "blockedActions": [
+          "CONFIRM"
+        ]
+      },
+      {
+        "conditionId": "DELIVERY_TERMS_REQUIRED",
+        "ownerContract": "ORD-DRAFT/1",
+        "policy": null,
+        "requiredness": "REQUIRED",
+        "evidenceState": "NOT_SATISFIED",
+        "evidence": null,
+        "requiredBefore": "CONFIRM",
+        "blockedActions": [
+          "CONFIRM"
+        ]
+      },
+      {
+        "conditionId": "SHIP_TO_REQUIRED",
+        "ownerContract": "ORD-DRAFT/1",
+        "policy": null,
+        "requiredness": "REQUIRED",
+        "evidenceState": "NOT_SATISFIED",
+        "evidence": null,
+        "requiredBefore": "CONFIRM",
+        "blockedActions": [
+          "CONFIRM"
+        ]
+      },
+      {
+        "conditionId": "lines/1/SCHEDULE_ALLOCATION_INCOMPLETE",
+        "ownerContract": "ORD-DRAFT/1",
+        "policy": null,
+        "requiredness": "REQUIRED",
+        "evidenceState": "NOT_SATISFIED",
+        "evidence": null,
+        "requiredBefore": "CONFIRM",
+        "blockedActions": [
+          "CONFIRM"
+        ]
+      }
+    ],
+    "asOf": "2026-12-31T10:10:40.0897772+00:00",
+    "quoteLines": [
+      {
+        "orderLineId": "022c48eb-3532-5ad6-5a35-2abe7d0eed05",
+        "allocation": {
+          "lineId": "999b235d-89b9-4491-a3aa-8885df10b4ed",
+          "requestedQuantity": "1",
+          "unitPrice": "10000",
+          "net": "10000",
+          "tax": "0",
+          "gross": "10000",
+          "roundingAdjustment": "0",
+          "ranges": [
+            {
+              "from": "0",
+              "to": "1",
+              "net": "10000",
+              "tax": "0"
+            }
+          ]
+        },
+        "unit": {
+          "reference": {
+            "owner": "Main.UOM",
+            "id": "58b85e3f-4266-45eb-b8c4-abf009c9fa22",
+            "version": "1",
+            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "purpose": "QUOTE_READ"
+          },
+          "unitKey": "CASE",
+          "dimension": "COUNT",
+          "quantityScale": 2
+        }
+      }
+    ]
+  },
+  "save": {
+    "locator": {
+      "operation": "ORD_DRAFT_SAVE",
+      "commandKey": "d389f97a-5508-403f-a506-9fd4a79b6ddd"
+    },
+    "receiptId": "b9b5244b-e780-6fdf-8284-d33583e7cb12",
+    "outcome": "COMMITTED",
+    "scope": "ENTITY_APPLY",
+    "targetId": "dc5a1724-6d78-4e19-83e8-0495f42f4f3b",
+    "targetVersion": "2",
+    "completedAt": "2026-12-31T10:10:40.2313933Z",
+    "canOpen": true,
+    "replayed": false,
+    "noEffectProven": false,
+    "finalityEvidence": null
+  },
+  "cancel": {
+    "locator": {
+      "operation": "ORD_DRAFT_CANCEL",
+      "commandKey": "27b303d3-4804-40da-a413-c913f1260ef0"
+    },
+    "receiptId": "df20a95c-0018-642a-3b3b-4a0a81b42de2",
+    "outcome": "COMMITTED",
+    "scope": "ENTITY_APPLY",
+    "targetId": "dc5a1724-6d78-4e19-83e8-0495f42f4f3b",
+    "targetVersion": "3",
+    "completedAt": "2026-12-31T10:10:40.6895663Z",
+    "canOpen": false,
+    "replayed": false,
+    "noEffectProven": false,
+    "finalityEvidence": null
+  },
+  "latest": {
+    "quoteId": "a2d2cfb0-c5d3-4526-9837-dc6580414988",
+    "versionNo": 1,
+    "orderIntentId": "58b93f0c-ae21-4f91-8cb1-5834e23f28fb",
+    "revision": 2,
+    "state": "COMMITTED",
+    "eTag": "\"QTN-INTENT:58b93f0c-ae21-4f91-8cb1-5834e23f28fb:2\"",
+    "clientIntentRef": "首批",
+    "lines": [
+      {
+        "lineId": "999b235d-89b9-4491-a3aa-8885df10b4ed",
+        "unit": "CASE",
+        "requestedQuantity": "1"
+      }
+    ],
+    "released": true
+  }
+}

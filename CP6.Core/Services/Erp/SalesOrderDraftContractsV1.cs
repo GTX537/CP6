@@ -77,7 +77,8 @@ public sealed record SalesDraftReceiptV1(SalesDraftLocatorV1 Locator, Guid Recei
 
 public sealed record SalesDraftViewV1(Guid OrderId, string OrderNumber, string Lifecycle, string Etag,
     string? EditingVersion, string? EffectiveVersion, SalesDraftSaveV1? Draft, SalesDraftSaveV1? Effective,
-    string SalesOrganization, string SourceKind, SalesDraftConditionV1[] MissingConditions, DateTimeOffset AsOf);
+    string SalesOrganization, string SourceKind, SalesDraftConditionV1[] MissingConditions, DateTimeOffset AsOf,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] QuoteSalesLineV1[]? QuoteLines = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record SalesDraftReasonV1(string Reason);

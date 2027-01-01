@@ -26,6 +26,7 @@
     </div>
     <fieldset v-else :disabled="locked || !editable">
       <legend>{{ t('报价内容') }}</legend>
+      <p v-if="editable">{{ t('最多 200 行。送审快照含价格和来源原件，不能超过 256 KiB。大批量报价请在录入前与报价负责人核对原件大小。') }}</p>
       <div class="grid">
         <label>{{ t('报价标题') }}<input v-model="draft.title" data-title maxlength="200" /></label>
         <label>{{ t('法人') }}<input v-model="draft.legalEntityKey" :disabled="!!head" /></label>
@@ -54,7 +55,7 @@
         <label><input v-model="line.printTotal" type="checkbox" />{{ t('打印小计') }}</label>
         <button type="button" @click="remove(line.lineId)">{{ t('移除') }}</button>
       </div>
-      <button type="button" @click="add">{{ t('添加报价行') }}</button>
+      <button type="button" :disabled="draft.lines.length >= 200" @click="add">{{ t('添加报价行') }}</button>
       <template v-if="head">
         <p>{{ t('按准确版本选择客户、产品、价格和估算；保存前由服务端核对。') }}</p>
         <div class="tools">

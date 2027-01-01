@@ -33,6 +33,12 @@ beforeEach(() => {
 })
 
 describe('报价原键和当前读门', () => {
+  it('在录入前说明行数及审批快照限制', () => {
+    const page = open()
+    expect(page.text()).toContain('最多 200 行')
+    expect(page.text()).toContain('256 KiB')
+    page.unmount()
+  })
   it('摘要裁剪不生成可写草稿，按稳定行标识比对价格和条款', async () => {
     mock.get.mockResolvedValueOnce({ data: {
       quoteId: root, revision: 3, versionNo: 1, phase: 'SEALED', title: '工时', gross: '13001',

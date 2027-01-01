@@ -28,7 +28,8 @@ public sealed record QuoteOrderReceiptV1(Guid OrderId, string Number, Guid Sales
     string SourceDigest, string FactSnapshotDigest, QuoteSalesSourceV1 Source);
 
 public sealed record QuoteOrderIntentReadV1(Guid QuoteId, long VersionNo, Guid OrderIntentId, long Revision,
-    string State, string ETag, string ClientIntentRef, QuoteIntentLineV1[] Lines);
+    string State, string ETag, string ClientIntentRef, QuoteIntentLineV1[] Lines,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Released = null);
 
 public sealed record QuoteIntentCommandV1(Guid CommandKey, string Action, QuoteOrderIntentReadV1 Intent,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] QuoteOrderSourcePreviewV1? Preview = null,

@@ -64,18 +64,24 @@ public sealed partial class FormalQuoteOwnerV1
                 lines[l.LineId].Unit ?? throw OriginalUnavailable(), l.RequestedQuantity)).ToArray());
     }
 
-    private async Task<QuoteOrderIntentReadV1> ReadIntent(OfferSession session, Guid root, Guid id, CancellationToken ct)
+    private async Task<QuoteOrderIntentReadV1> ReadIntent(OfferSession session, Guid root, Guid id, CancellationToken ct,
+        bool current = false)
     {
         await RequireIntentRead(session.Access, ct);
         var seal = await IntentVersion(session, root, null, id, ct);
         var book = await IntentStore().Read(root, ct);
         var revision = book?.Intents.SingleOrDefault(i => i.Intent.IntentId == id) ?? throw OriginalUnavailable();
-        return IntentView(seal, revision);
+        var view = IntentView(seal, revision);
+        // 只在 Q34 展示现状。历史命令仍按当时的修订和回执逐字复验。
+        if (!current || revision.State != "COMMITTED") return view;
+        var plans = book!.Previews.Where(p => p.IntentId == id).Select(p => p.PlanId).ToHashSet();
+        var claim = book.Claims.SingleOrDefault(c => plans.Contains(c.PlanId)) ?? throw OriginalUnavailable();
+        return view with { Released = book.Releases.Any(r => r.AllocationId == claim.AllocationId) };
     }
 
     // 受理来源的有效期在最后一次权限等待之后统一检查，读取不取得新写资格。
     internal Task<QuoteOrderIntentReadV1> ReadOrderIntent(Guid root, Guid id, CancellationToken ct) =>
-        OfferRun((session, token) => ReadIntent(session, root, id, token), ct, intent: IntentAccess.Read);
+        OfferRun((session, token) => ReadIntent(session, root, id, token, current: true), ct, intent: IntentAccess.Read);
 
     private async Task<QuoteIntentCommandV1> DiscloseIntent(OfferSession session, QuoteIntentCommandV1 reply,
         CancellationToken ct)
@@ -93,7 +99,8 @@ public sealed partial class FormalQuoteOwnerV1
             var stored = book.Previews.SingleOrDefault(p => p.PlanId == preview.PlanId) ?? throw OriginalUnavailable();
             if (stored.IntentId != original.OrderIntentId || stored.Sales?.Subject.Actor != session.Access.ActorId ||
                 Digest(QuoteOrderSourcePreviewV1.From(stored.PlanId, stored.Sales.Subject.SalesOrganization,
-                    seal.Version!.Content, stored.Plan)) != Digest(preview)) throw OriginalUnavailable();
+                    seal.Version!.Content, stored.Plan, preview.ControlTag == null ? null : stored)) != Digest(preview))
+                throw OriginalUnavailable();
             latest = IntentView(seal, book.Intents.Single(r => r.Intent.IntentId == original.OrderIntentId));
         }
         else latest = await ReadIntent(session, original.QuoteId, original.OrderIntentId, ct);

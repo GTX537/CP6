@@ -44,7 +44,8 @@ public sealed partial class SalesOrderDraftOwnerV1(CP6Context db, OrderWriteOwne
             var missing = (edit ?? effective)?.Missing ?? [];
             return new SalesDraftViewV1(id, number, root.EffectiveVersion is null ? OrderLifecycleStatus.Draft : OrderLifecycleStatus.Confirmed,
                 Etag(id, root.HeadVersion), Version(root.EditingVersion), Version(root.EffectiveVersion), edit?.Content, effective?.Content,
-                root.Create.SalesOrganization, root.SourceKind, missing, clock.GetUtcNow());
+                root.Create.SalesOrganization, root.SourceKind, missing, clock.GetUtcNow(),
+                root.Quote?.Source.Lines.Select(line => new QuoteSalesLineV1(line.OrderLineId, line.Allocation, line.Unit)).ToArray());
         }, ct);
 
     public Task<SalesDraftReceiptV1> CreateAsync(string key, SalesDraftCreateV1 input, CancellationToken ct = default) =>
@@ -104,7 +105,7 @@ public sealed partial class SalesOrderDraftOwnerV1(CP6Context db, OrderWriteOwne
             var revised = root!.SourceKind == QuoteKind
                 ? ValidateQuoteEdit(input, current.Content) : ValidateAndAssign(input, current.Content);
             await ProtectRemoval(id, root!, current.Content, revised, token);
-            await ReviewSources(access.Actor, root!.Create, revised, null, token, root.Quote, newEdit: true);
+            await ReviewSources(access.Actor, root!.Create, revised, null, token, root.Quote, current.Content.Schedules);
             var next = await SaveRevision(root, id, access.Actor, current with { Content = revised }, token);
             return (id, next, true);
         }, ct);
@@ -272,14 +273,14 @@ public sealed partial class SalesOrderDraftOwnerV1(CP6Context db, OrderWriteOwne
     }
 
     private Task ReviewSources(Guid actor, SalesDraftCreateV1 create, SalesDraftSaveV1? editing, SalesDraftSaveV1? effective,
-        CancellationToken ct, QuoteDraftReceipt? receipt = null, bool newEdit = false)
+        CancellationToken ct, QuoteDraftReceipt? receipt = null, SalesDraftScheduleV1[]? previous = null)
     {
         if (create.SourceKind != QuoteKind) return sources.Review(actor, create, editing, effective, ct);
         // 这三项已按受保护的首版核对。仅对可补录的独立商业字段调用原专业读门。
         static SalesDraftSaveV1? Supplemental(SalesDraftSaveV1? value) =>
             value == null ? null : value with { SoldTo = null, Currency = null, Lines = [] };
         return sources.Review(actor, create with { SourceEvidence = [] }, Supplemental(editing), Supplemental(effective), ct,
-            receipt?.Source.Lines ?? throw Unavailable(), newEdit);
+            receipt?.Source.Lines ?? throw Unavailable(), previous);
     }
 
     internal static Guid StorageKey(SalesDraftLocatorV1 key) =>
