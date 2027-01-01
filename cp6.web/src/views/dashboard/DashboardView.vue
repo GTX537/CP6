@@ -10,7 +10,7 @@
         </p>
       </div>
       <div class="head-actions">
-        <el-button :icon="Refresh" :loading="summaryState.status === 'loading'" :aria-label="t('刷新')" @click="loadData" />
+        <el-button :icon="Refresh" :loading="!scoped && summaryState.status === 'loading'" :aria-label="t('刷新')" @click="refreshAll" />
         <button v-if="canGo('/order')" class="btn btn-primary" @click="go('/order')">
           <el-icon class="i"><DocumentAdd /></el-icon>{{ t('dashboard.qOrder') }}
         </button>
@@ -18,7 +18,10 @@
     </div>
 
     <!-- KPI 卡片 -->
-    <WorkspaceMetricsPanel v-if="scoped" ref="workspaceMetrics" />
+    <template v-if="scoped">
+      <WorkspaceMetricsPanel ref="workspaceMetrics" />
+      <WorkspaceInsightsPanel ref="workspaceInsights" />
+    </template>
     <section v-else class="kpis reveal-item" style="--delay: 70ms">
       <div
         v-for="card in statCards"
@@ -104,7 +107,7 @@
           <div class="quick">
             <RouterLink v-if="scoped && canGo('/oa/form-search')" class="q" to="/oa/form-search">
               <el-icon class="i" :size="21"><List /></el-icon>
-              <span>审批与业务应用</span>
+              <span>{{ t('审批与业务应用') }}</span>
             </RouterLink>
             <div v-for="link in quickLinks" :key="link.path" class="q" @click="go(link.path)">
               <el-icon class="i" :size="21"><component :is="link.icon" /></el-icon>
@@ -317,7 +320,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { Refresh, DocumentAdd, Van, List, Grid, Warning, SetUp, Bell } from '@element-plus/icons-vue'
@@ -331,15 +334,21 @@ import { getConnection, startConnection } from '@/utils/signalr'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import CpStatCard from '@/components/templates/CpStatCard.vue'
 import DonutChart from './components/DonutChart.vue'
+// 同步引入：子组件先挂载，指标卡因此排在队列最前。
+import WorkspaceMetricsPanel from './WorkspaceMetricsPanel.vue'
+import WorkspaceInsightsPanel from './WorkspaceInsightsPanel.vue'
 import type { UnshippedOrderItemDto, UnshippedOrderQuery } from '@/types/erp/order'
 import type { StockDwellRow } from '@/types/wms/stockDwell'
 import { usePlatformStore } from '@/stores/platform'
+import { dashboardLane } from './dashboardRequestLane'
 import { createDashboardLoader, parseDashboard, parseUnshipped, parseStockDwell, type LoadStatus } from './dashboardLoadState'
 
 const props = defineProps<{ scoped?: boolean }>()
-const WorkspaceMetricsPanel = defineAsyncComponent(() => import('./WorkspaceMetricsPanel.vue'))
-const workspaceMetrics = ref<{ refresh: () => void }>()
+const workspaceMetrics = ref<{ refresh: () => void; renew: () => void }>()
+const workspaceInsights = ref<{ refresh: () => void }>()
 const { t, locale } = useI18n()
+// 授权工作台的全部读取共用一个队列，避免首屏请求互相等待到超时。
+const queued = <T>(request: () => Promise<T>) => props.scoped ? dashboardLane(request) : request()
 const router = useRouter()
 const { isMobile } = useBreakpoint()
 
@@ -523,10 +532,10 @@ const unshippedQuery = reactive<UnshippedOrderQuery>({
 
 function loadUnshipped() {
   checkIdentity()
-  return unshippedLoader.load(() => orderApi.searchUnshipped({
+  return unshippedLoader.load(() => queued(() => orderApi.searchUnshipped({
     ...unshippedQuery,
     onlyOverdue: onlyOverdue.value || undefined,
-  }), checkIdentity)
+  })), checkIdentity)
 }
 
 function goOrderDetail(row: UnshippedOrderItemDto) {
@@ -551,10 +560,10 @@ function stockDwellPercent(qty: string) {
 
 function loadStockDwell() {
   checkIdentity()
-  return stockDwellLoader.load(() => stockDwellApi.summary({
+  return stockDwellLoader.load(() => queued(() => stockDwellApi.summary({
     groupBy: 'product',
     asOfDate: todayString(),
-  }), checkIdentity)
+  })), checkIdentity)
 }
 
 function orderLifecycleColor(s: string): 'success' | 'warning' | 'danger' | 'info' | '' {
@@ -569,6 +578,7 @@ function orderLifecycleColor(s: string): 'success' | 'warning' | 'danger' | 'inf
 const platformStore = usePlatformStore()
 let disposed = false
 let realtimeInvalidated = false
+let reloadPending = false
 let noticeTimer: number | undefined
 let connection: ReturnType<typeof getConnection> | undefined
 
@@ -595,6 +605,16 @@ function checkIdentity() {
   window.clearTimeout(noticeTimer)
   // The shared connection may still belong to the previous session until navigation/reload.
   realtimeInvalidated = true
+  // 登录后首次写入菜单也会走到这里；仍处于登录状态时按当前身份重读，不能停在“请求失败”。
+  if (props.scoped && !reloadPending && localStorage.getItem('cp6_authed') === '1') {
+    reloadPending = true
+    queueMicrotask(() => {
+      reloadPending = false
+      if (disposed) return
+      void loadUnshipped()
+      void loadStockDwell()
+    })
+  }
   return false
 }
 watch(identitySnapshot, checkIdentity, { flush: 'sync' })
@@ -605,6 +625,11 @@ function loadData() {
   // SignalR refreshes summary only: widget reads must not create an OperLog refresh loop.
   return summaryLoader.load(() => dashboardApi.getSummary(), checkIdentity)
 }
+function refreshAll() {
+  // 图表只随手动刷新重读：读取会写操作日志，跟随 NewOperLog 会形成循环。
+  if (props.scoped) workspaceInsights.value?.refresh()
+  return loadData()
+}
 function onBusinessNotification(n: Notice) {
   if (!checkIdentity() || realtimeInvalidated) return
   latestNotice.value = n
@@ -613,9 +638,12 @@ function onBusinessNotification(n: Notice) {
   noticeTimer = window.setTimeout(() => {
     if (!disposed) latestNotice.value = null
   }, 6000)
-  void loadData()
+  if (props.scoped) workspaceMetrics.value?.renew()
+  else void loadData()
 }
 function onOperLog() {
+  // 授权指标的读取本身会写操作日志，跟随日志重读会无限循环；指标由面板自行续读。
+  if (props.scoped) return
   if (checkIdentity() && !realtimeInvalidated) void loadData()
 }
 
@@ -727,6 +755,12 @@ onUnmounted(() => {
   transform: translateY(-1px);
 }
 
+.head-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
 /* ===== KPI 区 ===== */
 .kpis {
   display: grid;
@@ -765,6 +799,7 @@ onUnmounted(() => {
   flex-wrap: wrap;
 }
 .card-head h2 {
+  margin: 0;
   font-size: var(--cp-fs-lg);
   font-weight: 800;
   color: var(--cp-ink);
@@ -848,11 +883,13 @@ onUnmounted(() => {
 /* 快捷入口 */
 .quick {
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
   gap: 12px;
   padding: 16px 20px;
 }
 .q {
+  text-align: center;
+  text-decoration: none;
   display: flex;
   flex-direction: column;
   align-items: center;

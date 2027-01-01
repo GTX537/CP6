@@ -228,6 +228,8 @@ async function readNavigation() {
     const menus = JSON.stringify(current.menus)
     const version = current.menuVersion + '/' + current.policyVersion
     const changed = navigationVersion !== version
+    // 首次取得版本不代表权限发生变化，由监听方决定是否需要重读。
+    const initial = navigationVersion === ''
     const routesChanged = localStorage.getItem('menus') !== menus
     if (changed || navigationUnavailable.value) permissions.applyCurrent(current.actionKeys)
     navigationVersion = version
@@ -244,7 +246,7 @@ async function readNavigation() {
     } else {
       loadMenuTreeFromStorage()
     }
-    if (changed) window.dispatchEvent(new Event('cp6-workspace-authority-changed'))
+    if (changed) window.dispatchEvent(new CustomEvent('cp6-workspace-authority-changed', { detail: { initial } }))
   } catch {
     if (navigationRequest !== request || stamp !== identityStamp() || request.signal.aborted) return
     navigationUnavailable.value = true

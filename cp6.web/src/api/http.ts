@@ -61,6 +61,9 @@ http.interceptors.response.use(
     const url: string = config.url || ''
     if (config._identityStamp) requireIdentity(config._identityStamp)
 
+    // 调用方主动取消（切换页面、重新读取）不是请求失败，不提示；超时和断网仍会提示。
+    if (error.code === 'ERR_CANCELED') return Promise.reject(error)
+
     if (status === 401) {
       // A shared transport cannot prove a business write had no effects. Its Owner owns recovery.
       if (!['get', 'head', 'options'].includes((config.method || 'get').toLowerCase())) return Promise.reject(error)

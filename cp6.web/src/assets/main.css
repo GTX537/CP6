@@ -24,6 +24,53 @@ body,
 }
 
 /* ============================================================
+ * 原生控件兜底样式
+ * 全部包在 :where() 内，优先级为零：组件自己的样式始终优先。
+ * 只处理 .btn 和没有 class 的原生控件，不影响 Element Plus。
+ * ============================================================ */
+:where(.btn, button:not([class])) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border: 1px solid var(--cp-line);
+  border-radius: 10px;
+  background: var(--cp-card);
+  color: var(--cp-text);
+  font: inherit;
+  font-size: var(--cp-fs-base);
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+:where(.btn, button:not([class])):where(:hover:not(:disabled)) {
+  border-color: var(--cp-brand);
+  color: var(--cp-brand-deep);
+}
+:where(.btn-primary) {
+  border-color: transparent;
+  background: var(--cp-brand-grad);
+  color: #fff;
+}
+:where(.btn-primary):where(:hover:not(:disabled)) {
+  color: #fff;
+}
+:where(.btn, button:not([class])):where(:disabled) {
+  opacity: .5;
+  cursor: not-allowed;
+}
+:where(select:not([class])) {
+  padding: 6px 10px;
+  border: 1px solid var(--cp-line);
+  border-radius: 10px;
+  background: var(--cp-card);
+  color: var(--cp-ink);
+  font: inherit;
+  font-size: var(--cp-fs-base);
+}
+
+/* ============================================================
  * 手机端 (≤ 767px)
  * ============================================================ */
 @media (max-width: 767px) {

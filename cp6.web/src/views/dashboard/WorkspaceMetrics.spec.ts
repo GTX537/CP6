@@ -89,6 +89,45 @@ describe('工作台授权指标', () => {
     } finally { wrapper.unmount() }
   })
 
+  it('首次取得菜单版本不重读，权限变化才重读', async () => {
+    const read = vi.spyOn(workspaceMetricsApi, 'getCard').mockImplementation(async key => card(key, 'READY', 3))
+    const router = navigation()
+    await router.push('/dashboard')
+    const wrapper = mount(WorkspaceMetricsPanel, { global: { plugins: [router] } })
+    const changed = (initial: boolean) => window.dispatchEvent(new CustomEvent('cp6-workspace-authority-changed', { detail: { initial } }))
+    try {
+      changed(true)
+      await flushPromises()
+      expect(read).toHaveBeenCalledTimes(metricKeys.length)
+      changed(false)
+      await flushPromises()
+      expect(read).toHaveBeenCalledTimes(metricKeys.length * 2)
+    } finally { wrapper.unmount() }
+  })
+
+  it('到期前后台续读并保留数字，续读失败后清除', async () => {
+    vi.useFakeTimers()
+    const read = vi.spyOn(workspaceMetricsApi, 'getCard').mockImplementation(async key => card(key, 'READY', 5))
+    const router = navigation()
+    void router.push('/dashboard')
+    const wrapper = mount(WorkspaceMetricsPanel, { global: { plugins: [router] } })
+    const value = () => wrapper.get('[data-metric=todayOrders] .val').text()
+    try {
+      await vi.advanceTimersByTimeAsync(40_000)
+      expect(read).toHaveBeenCalledTimes(metricKeys.length)
+      let fail!: (reason: unknown) => void
+      read.mockImplementation(() => new Promise((_, reject) => { fail = reject }))
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(read.mock.calls.length).toBeGreaterThan(metricKeys.length)
+      expect(value()).toBe('5')
+      const failing = read.mock.calls.at(-1)![0]
+      fail(new Error('offline'))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(wrapper.get(`[data-metric=${failing}]`).text()).toContain('来源暂不可用')
+      expect(wrapper.get(`[data-metric=${failing}] .val`).text()).toBe('—')
+    } finally { wrapper.unmount(); vi.useRealTimers() }
+  })
+
   it('深链保留口径时间但目标页独立重查，当前撤权清除旧结果', async () => {
     const result = {
       ...card('todayOrders', 'READY', 1),
