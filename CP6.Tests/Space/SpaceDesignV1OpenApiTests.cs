@@ -73,6 +73,7 @@ public sealed class SpaceDesignV1OpenApiTests
             "/api/space/design/v1/republishes/{republishId}",
             "/api/space/design/v1/versions/{historicalVersionId}/republish",
             "/api/space/design/v1/versions/{versionId}",
+            "/api/space/design/v1/versions/{versionId}/compatibility",
             "/api/space/design/v1/versions/{versionId}/tenant-template-preview",
             "/api/space/design/v1/versions/{versionId}/tenant-templates",
             "/api/space/design/v1/versions/{versionId}/floors",
@@ -172,8 +173,8 @@ public sealed class SpaceDesignV1OpenApiTests
             .Select(operation =>
                 operation.Value.GetProperty("operationId").GetString())
             .ToArray();
-        Assert.Equal(159, operationIds.Length);
-        Assert.Equal(159, operationIds.Distinct().Count());
+        Assert.Equal(160, operationIds.Length);
+        Assert.Equal(160, operationIds.Distinct().Count());
         Assert.Contains("GetCapability", operationIds);
         Assert.Contains("ReplaceProviderConfiguration", operationIds);
         Assert.Contains("GetPolicy", operationIds);
@@ -335,6 +336,38 @@ public sealed class SpaceDesignV1OpenApiTests
         Assert.True(exchangeResponses.GetProperty("409")
             .GetProperty("content")
             .TryGetProperty("application/problem+json", out _));
+    }
+
+    [Fact]
+    public void Compatibility_exposes_only_an_audited_version_query_and_typed_result()
+    {
+        using var document = ReadContract();
+        var path = document.RootElement.GetProperty("paths")
+            .GetProperty("/api/space/design/v1/versions/{versionId}/compatibility");
+        Assert.Equal("get", Assert.Single(path.EnumerateObject()).Name);
+        var operation = path.GetProperty("get");
+        Assert.Equal("GetVersionCompatibility", operation.GetProperty("operationId").GetString());
+        Assert.False(operation.TryGetProperty("requestBody", out _));
+        var parameter = Assert.Single(operation.GetProperty("parameters").EnumerateArray());
+        Assert.Equal("versionId", parameter.GetProperty("name").GetString());
+        Assert.Equal("path", parameter.GetProperty("in").GetString());
+        Assert.True(parameter.GetProperty("required").GetBoolean());
+        Assert.Equal("uuid", parameter.GetProperty("schema").GetProperty("format").GetString());
+        var responses = operation.GetProperty("responses");
+        var schemas = document.RootElement.GetProperty("components").GetProperty("schemas");
+        JsonElement Response(string status, string type)
+        {
+            var name = "CP6.Space.Contracts." + type;
+            Assert.Equal("#/components/schemas/" + name, responses.GetProperty(status).GetProperty("content")
+                .GetProperty("application/json").GetProperty("schema").GetProperty("$ref").GetString());
+            return Schema(schemas, name);
+        }
+        var view = Response("200", nameof(SpaceVersionCompatibilityDto));
+        AssertExactRequired(view, "versionId", "siteId", "modelId", "contentRevision", "status",
+            "creationSource", "freezeState", "compatibilityCode");
+        AssertNullable(view, "activeDraftVersionId", "currentPublishedVersionId", "frozenBindingId");
+        Assert.Equal(11, view.GetProperty("properties").EnumerateObject().Count());
+        AssertExactRequired(Response("404", nameof(SpaceVersionCompatibilityHidden)), "code", "message");
     }
 
     [Fact]
@@ -2850,6 +2883,7 @@ public sealed class SpaceDesignV1OpenApiTests
                  {
                      "GetModel",
                      "GetVersions",
+                     "GetVersionCompatibility",
                      "PreviewMaster",
                      "ApplyMaster",
                      "ReadCommandContext",

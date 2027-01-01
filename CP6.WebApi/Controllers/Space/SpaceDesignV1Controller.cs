@@ -147,6 +147,25 @@ public sealed class SpaceDesignV1Controller(
         CancellationToken cancellationToken) =>
         service.GetVersionAsync(versionId, cancellationToken);
 
+    [HttpGet("versions/{versionId:guid}/compatibility")]
+    [RequirePermission("space", "model:read", HideDeniedResource = true)]
+    [SpaceAuditOperation("space.version.compatibility.read", "ModelVersion",
+        ResourceIdArgument = "versionId", PermissionCode = "space:model:read", AuditRead = true)]
+    [ProducesResponseType<SpaceVersionCompatibilityDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(SpaceVersionCompatibilityHidden), StatusCodes.Status404NotFound, "application/json")]
+    public async Task<IActionResult> GetVersionCompatibility(Guid versionId, CancellationToken cancellationToken)
+    {
+        Response.Headers.CacheControl = "no-store";
+        try
+        {
+            return Ok(await service.GetVersionCompatibilityAsync(versionId, cancellationToken));
+        }
+        catch (SpaceProblemException error) when (error.StatusCode is 403 or 404)
+        {
+            return NotFound(new SpaceVersionCompatibilityHidden(404, "RESOURCE_NOT_FOUND"));
+        }
+    }
+
     [HttpGet("versions/{versionId:guid}/floors")]
     [RequirePermission("space", "model:read", UseProblemDetails = true)]
     [ProducesResponseType<IReadOnlyList<SpaceSceneFloorDto>>(

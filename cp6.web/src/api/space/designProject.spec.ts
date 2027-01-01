@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import http from '../http'
-import { designProjectApi } from './designProject'
+import { designProjectApi, versionReadOnlyReason } from './designProject'
 
 vi.mock('../http', () => ({
   default: {
@@ -12,6 +12,41 @@ vi.mock('../http', () => ({
 describe('designProjectApi', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+
+  it('只读查询按版本编码，不发送创建或租约请求', async () => {
+    await designProjectApi.getVersionCompatibility('version/1')
+    expect(http.get).toHaveBeenCalledWith('/space/design/v1/versions/version%2F1/compatibility')
+    expect(http.post).not.toHaveBeenCalled()
+  })
+
+  it('逐项核对旧来源、身份和修订，缺字段与新来源均只读', () => {
+    const siteId = crypto.randomUUID()
+    const versionId = crypto.randomUUID()
+    const modelId = crypto.randomUUID()
+    const scope = { siteId, modelId, versionId, contentRevision: 0, status: 'Draft', creationSource: 'Blank' }
+    const view = { ...scope, versionId: versionId.toUpperCase(), activeDraftVersionId: versionId,
+      compatibilityCode: 'EDITABLE', freezeState: 'Unfrozen' }
+    for (const source of ['Blank', 'PublishedVersion', 'SystemTemplate', 'TenantTemplate']) {
+      expect(versionReadOnlyReason({ ...scope, creationSource: source }, { ...view, creationSource: source })).toBe('')
+    }
+    for (const source of ['FrozenSourceVersion', 'SourceStopSuccessor', 'Other', '']) {
+      expect(versionReadOnlyReason({ ...scope, creationSource: source }, { ...view, creationSource: source })).toContain('只读')
+    }
+    for (const key of Object.keys(scope)) {
+      const missing = { ...view }
+      Reflect.deleteProperty(missing, key)
+      const incomplete = { ...scope }
+      Reflect.deleteProperty(incomplete, key)
+      expect(versionReadOnlyReason(scope, missing)).toContain('只读')
+      expect(versionReadOnlyReason(incomplete, missing)).toContain('只读')
+      expect(versionReadOnlyReason(incomplete, view)).toContain('只读')
+    }
+    for (const bad of [{ activeDraftVersionId: crypto.randomUUID() }, { siteId: crypto.randomUUID() },
+      { contentRevision: 1 }, { contentRevision: NaN }, { compatibilityCode: 'UNKNOWN' },
+      { freezeState: 'Unknown' }, { frozenBindingId: crypto.randomUUID() }, { creationSource: 'TenantTemplate' }]) {
+      expect(versionReadOnlyReason(scope, { ...view, ...bad })).toContain('只读')
+    }
   })
 
   it('loads the active design project and its floors', async () => {

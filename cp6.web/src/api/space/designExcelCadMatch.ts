@@ -77,11 +77,12 @@ export interface ImportPreview {
   reviews: ImportReviewRecord[]
 }
 
-export interface MatchPage extends ISpaceExcelCadMatchDto {
+// HTTP 适配器直接接收和发送 JSON，嵌套值沿用原报文约束，无需生成类的实例方法。
+export interface MatchPage extends Omit<ISpaceExcelCadMatchDto, 'importPreview'> {
   importPreview?: ImportPreview | null
 }
 
-export interface ReviewRequest extends IStartSpaceExcelCadMatchRequest {
+export interface ReviewRequest extends Omit<IStartSpaceExcelCadMatchRequest, 'review'> {
   review: ImportReview & { xMillimeters?: number, yMillimeters?: number }
 }
 

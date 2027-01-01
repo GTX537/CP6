@@ -66,6 +66,10 @@ public interface ISpaceDesignV1Service
         Guid versionId,
         CancellationToken cancellationToken = default);
 
+    Task<SpaceVersionCompatibilityDto> GetVersionCompatibilityAsync(
+        Guid versionId,
+        CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<SpaceSceneFloorDto>> GetFloorsAsync(
         Guid versionId,
         CancellationToken cancellationToken = default);

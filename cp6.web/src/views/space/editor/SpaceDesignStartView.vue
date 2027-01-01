@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { isAxiosError } from 'axios'
-import { designProjectApi } from '@/api/space/designProject'
+import { confirmsEmptySlot, designProjectApi, sameSpaceId, spaceId, versionReadOnlyReason } from '@/api/space/designProject'
+import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import type {
   ISpaceModelDto,
   ISpaceSceneFloorDto,
   ISpaceVersionDto,
+  ISpaceVersionCompatibilityDto,
   ISpaceWarehouseTemplateDto,
   ISpaceWarehouseTemplateInstantiationPreviewDto,
 } from '../../../../../sdk/typescript/space-design-v1/spaceDesignV1Client'
@@ -16,6 +18,12 @@ const router = useRouter()
 const siteId = computed(() => String(route.params.siteId ?? ''))
 const model = ref<ISpaceModelDto | null>(null)
 const draftVersion = ref<ISpaceVersionDto | null>(null)
+const compatibility = ref<ISpaceVersionCompatibilityDto | null>(null)
+const readOnlyReason = ref('')
+const emptySlot = ref(false)
+let projectRequest = 0
+let previewRequest = 0
+let projectIdentity = ''
 const floors = ref<ISpaceSceneFloorDto[]>([])
 const warehouseTemplates = ref<ISpaceWarehouseTemplateDto[]>([])
 const templatePreview = ref<ISpaceWarehouseTemplateInstantiationPreviewDto | null>(null)
@@ -61,7 +69,7 @@ const selectedTemplatePreview = computed(() =>
     : null,
 )
 const canCreateDraft = computed(() => {
-  if (isNarrow.value || savingDraft.value) return false
+  if (loading.value || !emptySlot.value || readOnlyReason.value || isNarrow.value || savingDraft.value) return false
   if (createMode.value === 'PublishedVersion')
     return Boolean(model.value?.currentPublishedVersionId)
   if (templateCreateMode.value)
@@ -76,7 +84,7 @@ const createButtonLabel = computed(() => {
   return '创建空白 Draft'
 })
 const showFloorForm = computed(
-  () => Boolean(draftVersion.value) && (floors.value.length === 0 || addingFloor.value),
+  () => Boolean(draftVersion.value) && !readOnlyReason.value && (floors.value.length === 0 || addingFloor.value),
 )
 
 function updateViewport() {
@@ -91,41 +99,98 @@ function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : 'Space Studio 请求失败。'
 }
 
-async function loadDraft(versionId: string) {
-  const [version, versionFloors] = await Promise.all([
+function projectTicket() {
+  const sequence = projectRequest
+  const site = spaceId(siteId.value)
+  const stamp = projectIdentity
+  return () => sequence === projectRequest && stamp === identityStamp() && sameSpaceId(site, siteId.value)
+}
+
+function applyCompatibility(version: ISpaceVersionDto, view: ISpaceVersionCompatibilityDto | null) {
+  compatibility.value = view && sameSpaceId(view.versionId, version.id) &&
+    sameSpaceId(view.siteId, siteId.value) && sameSpaceId(view.modelId, version.modelId) ? view : null
+  readOnlyReason.value = versionReadOnlyReason({ ...version, versionId: version.id }, compatibility.value)
+}
+
+async function loadDraft(versionId: string, current: () => boolean) {
+  const [version, versionFloors, view] = await Promise.all([
     designProjectApi.getVersion(versionId),
     designProjectApi.getFloors(versionId),
+    designProjectApi.getVersionCompatibility(versionId).catch(() => null),
   ])
+  if (!current()) return
+  if (!sameSpaceId(versionId, version.id) || !sameSpaceId(version.siteId, siteId.value) ||
+    !sameSpaceId(version.modelId, model.value?.id) || !sameSpaceId(versionId, model.value?.activeDraftVersionId))
+    throw new Error('草稿与当前项目不一致，请重新加载。')
   draftVersion.value = version
   floors.value = versionFloors
+  applyCompatibility(version, view)
 }
 
 async function loadProject() {
+  projectRequest++
+  previewRequest++
+  projectIdentity = identityStamp()
+  const current = projectTicket()
   loading.value = true
+  model.value = null
+  draftVersion.value = null
+  compatibility.value = null
+  floors.value = []
+  emptySlot.value = addingFloor.value = savingDraft.value = savingFloor.value = false
+  readOnlyReason.value = previewingTemplateId.value = selectedTemplateId.value = ''
+  templatePreview.value = null
+  warehouseTemplates.value = []
   errorText.value = ''
   templateErrorText.value = ''
+  if (!spaceId(siteId.value)) {
+    loading.value = false
+    errorText.value = '站点标识无效，请返回项目。'
+    return
+  }
   try {
-    model.value = await designProjectApi.getModel(siteId.value)
-    try {
-      warehouseTemplates.value = await designProjectApi.getWarehouseTemplates()
-    } catch (error) {
-      warehouseTemplates.value = []
-      templateErrorText.value = errorMessage(error)
+    const project = await designProjectApi.getModel(siteId.value)
+    if (!current()) return
+    if (!sameSpaceId(project.siteId, siteId.value) || !spaceId(project.id))
+      throw new Error('当前站点与项目不一致，请重新加载。')
+    model.value = project
+    if (project.activeDraftVersionId != null) {
+      if (!spaceId(project.activeDraftVersionId)) throw new Error('草稿标识无效，请重新加载。')
+      await loadDraft(project.activeDraftVersionId, current)
+      return
     }
-    if (model.value.activeDraftVersionId) {
-      await loadDraft(model.value.activeDraftVersionId)
-    } else {
-      draftVersion.value = null
-      floors.value = []
+    if (project.currentPublishedVersionId != null) {
+      const view = spaceId(project.currentPublishedVersionId)
+        ? await designProjectApi.getVersionCompatibility(project.currentPublishedVersionId).catch(() => null)
+        : null
+      if (!current()) return
+      if (!confirmsEmptySlot(project, view)) {
+        readOnlyReason.value = '只读：无法核实当前发布版和草稿位置，请重新加载。'
+        return
+      }
+      compatibility.value = view
+    } else if (!Object.hasOwn(project, 'activeDraftVersionId') || !Object.hasOwn(project, 'currentPublishedVersionId')) {
+      readOnlyReason.value = '只读：项目缺少版本信息，请重新加载。'
+      return
+    }
+    emptySlot.value = true
+    try {
+      const templates = await designProjectApi.getWarehouseTemplates()
+      if (current()) warehouseTemplates.value = templates
+    } catch (error) {
+      if (current()) templateErrorText.value = errorMessage(error)
     }
   } catch (error) {
-    errorText.value = errorMessage(error)
+    if (current()) errorText.value = errorMessage(error)
   } finally {
-    loading.value = false
+    if (current()) loading.value = false
   }
 }
 
 async function previewWarehouseTemplate(template: ISpaceWarehouseTemplateDto) {
+  const current = projectTicket()
+  if (!current() || !emptySlot.value || loading.value) return
+  const sequence = ++previewRequest
   const templateId = template.id
   const templateVersionId = template.latestVersion?.id
   if (!templateId || !templateVersionId) {
@@ -138,26 +203,28 @@ async function previewWarehouseTemplate(template: ISpaceWarehouseTemplateDto) {
   selectedTemplateId.value = templateId
   errorText.value = ''
   try {
-    templatePreview.value = await designProjectApi.previewWarehouseTemplate(
+    const preview = await designProjectApi.previewWarehouseTemplate(
       templateId,
       templateVersionId,
     )
+    if (current() && sequence === previewRequest && selectedTemplate.value?.id === templateId &&
+      selectedTemplate.value.latestVersion?.id === templateVersionId && preview.templateId === templateId &&
+      preview.templateVersionId === templateVersionId) templatePreview.value = preview
   } catch (error) {
-    errorText.value = errorMessage(error)
+    if (current() && sequence === previewRequest) errorText.value = errorMessage(error)
   } finally {
-    previewingTemplateId.value = ''
+    if (current() && sequence === previewRequest) previewingTemplateId.value = ''
   }
 }
 
 async function createDraft() {
+  const current = projectTicket()
+  if (!canCreateDraft.value || !current()) return
   const name = draftName.value.trim()
   if (!name) {
     errorText.value = '请输入草稿名称。'
     return
   }
-  if (isNarrow.value)
-    return
-
   savingDraft.value = true
   errorText.value = ''
   try {
@@ -179,13 +246,16 @@ async function createDraft() {
         templateProposalHash: preview?.proposalHash,
       },
     )
-    if (!created.id)
+    if (!current()) return
+    emptySlot.value = false
+    if (!created.id || !spaceId(created.id) || !sameSpaceId(created.siteId, siteId.value) || !model.value)
       throw new Error('服务端未返回新 Draft 标识。')
-    await loadDraft(created.id)
+    model.value = { ...model.value, activeDraftVersionId: created.id }
+    await loadDraft(created.id, current)
   } catch (error) {
-    errorText.value = errorMessage(error)
+    if (current()) errorText.value = errorMessage(error)
   } finally {
-    savingDraft.value = false
+    if (current()) savingDraft.value = false
   }
 }
 
@@ -199,7 +269,8 @@ function parseExplicitInteger(value: string, label: string) {
 }
 
 async function createFloor() {
-  if (!draftVersion.value || isNarrow.value)
+  const current = projectTicket()
+  if (!current() || !draftVersion.value || loading.value || readOnlyReason.value || savingFloor.value || isNarrow.value)
     return
   const activeVersionId = draftVersion.value.id
   if (!activeVersionId) {
@@ -234,6 +305,11 @@ async function createFloor() {
   savingFloor.value = true
   errorText.value = ''
   try {
+    const view = await designProjectApi.getVersionCompatibility(activeVersionId).catch(() => null)
+    if (!current() || !sameSpaceId(activeVersionId, draftVersion.value?.id)) return
+    applyCompatibility(draftVersion.value, view)
+    const revision = draftVersion.value.contentRevision
+    if (readOnlyReason.value || isNarrow.value || revision == null || !Number.isSafeInteger(revision)) return
     const response = await designProjectApi.createFloor(
       activeVersionId,
       {
@@ -242,20 +318,21 @@ async function createFloor() {
         level,
         elevation,
         height,
-        expectedContentRevision: draftVersion.value.contentRevision ?? 0,
+        expectedContentRevision: revision,
         width,
         depth,
       },
     )
+    if (!current() || !sameSpaceId(activeVersionId, draftVersion.value?.id)) return
     draftVersion.value = {
       ...draftVersion.value,
       contentRevision: response.versionContentRevision,
     }
     openFloor(response.floor)
   } catch (error) {
-    errorText.value = errorMessage(error)
+    if (current()) errorText.value = errorMessage(error)
   } finally {
-    savingFloor.value = false
+    if (current()) savingFloor.value = false
   }
 }
 
@@ -280,6 +357,8 @@ function floorLogicalIdOf(floor: ISpaceSceneFloorDto) {
 }
 
 function creationSourceLabel(source?: string) {
+  if (source === 'FrozenSourceVersion') return '冻结来源版本'
+  if (source === 'SourceStopSuccessor') return '来源停用后继'
   if (source === 'PublishedVersion') return '已发布版'
   if (source === 'SystemTemplate') return '平台模板'
   if (source === 'TenantTemplate') return '租户模板'
@@ -301,12 +380,23 @@ function goBack() {
   router.push('/space')
 }
 
+function changeProject() {
+  draftName.value = ''
+  createMode.value = 'Blank'
+  for (const key of Object.keys(floorForm) as (keyof typeof floorForm)[]) floorForm[key] = ''
+  void loadProject()
+}
+watch(siteId, changeProject, { flush: 'sync' })
+watch(isNarrow, narrow => { if (!narrow) void loadProject() })
 onMounted(() => {
+  window.addEventListener(AUTH_EVENT, changeProject)
   window.addEventListener('resize', updateViewport)
   void loadProject()
 })
 
 onBeforeUnmount(() => {
+  projectRequest++
+  window.removeEventListener(AUTH_EVENT, changeProject)
   window.removeEventListener('resize', updateViewport)
 })
 </script>
@@ -342,7 +432,12 @@ onBeforeUnmount(() => {
         <span :class="{ active: floors.length }">3 进入工作台</span>
       </section>
 
-      <section v-if="!draftVersion" class="start-panel">
+      <section v-if="readOnlyReason" class="notice" role="status">
+        {{ readOnlyReason }}
+        <button class="secondary-button" type="button" data-testid="retry-compatibility" @click="loadProject">重新核对</button>
+      </section>
+
+      <section v-if="emptySlot" class="start-panel">
         <div class="panel-copy">
           <p class="step-label">STEP 1</p>
           <h2>选择 Draft 创建方式</h2>
@@ -396,7 +491,7 @@ onBeforeUnmount(() => {
         </form>
       </section>
 
-      <section v-if="!draftVersion" class="floor-section template-section">
+      <section v-if="emptySlot" class="floor-section template-section">
         <div class="section-heading">
           <div>
             <p class="step-label">VERSIONED TEMPLATE CATALOG</p>
@@ -448,10 +543,10 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
-      <template v-else>
+      <template v-else-if="draftVersion">
         <section class="version-summary">
           <div>
-            <p class="step-label">ACTIVE DRAFT</p>
+            <p class="step-label">{{ readOnlyReason ? '设计版本' : 'ACTIVE DRAFT' }}</p>
             <h2>{{ draftVersion.name }}</h2>
           </div>
           <dl>
@@ -459,6 +554,11 @@ onBeforeUnmount(() => {
             <div><dt>状态</dt><dd>{{ draftVersion.status }}</dd></div>
             <div><dt>Content Revision</dt><dd>{{ draftVersion.contentRevision }}</dd></div>
             <div><dt>来源</dt><dd>{{ creationSourceLabel(draftVersion.creationSource) }}</dd></div>
+            <template v-if="compatibility">
+              <div><dt>永久冻结</dt><dd>{{ compatibility.freezeState === 'Frozen' ? '已冻结' : compatibility.freezeState === 'Unfrozen' ? '未冻结' : '待核实' }}</dd></div>
+              <div><dt>活动草稿</dt><dd class="identity-value">{{ compatibility.activeDraftVersionId || '无' }}</dd></div>
+              <div><dt>当前发布版</dt><dd class="identity-value">{{ compatibility.currentPublishedVersionId || '无' }}</dd></div>
+            </template>
             <div><dt>创建者</dt><dd class="identity-value">{{ actorLabel(draftVersion.createdBy) }}</dd></div>
             <div><dt>创建时间</dt><dd>{{ dateTimeLabel(draftVersion.createdAtUtc) }}</dd></div>
             <div><dt>更新时间</dt><dd>{{ dateTimeLabel(draftVersion.updatedAtUtc) }}</dd></div>
@@ -480,7 +580,7 @@ onBeforeUnmount(() => {
             <button
               class="secondary-button"
               type="button"
-              :disabled="isNarrow"
+              :disabled="isNarrow || !!readOnlyReason"
               @click="addingFloor = !addingFloor"
             >{{ addingFloor ? '取消新增' : '新增楼层' }}</button>
           </div>

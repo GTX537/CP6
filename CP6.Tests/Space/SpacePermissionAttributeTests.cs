@@ -87,6 +87,7 @@ public class SpacePermissionAttributeTests
                 "space:model:read",
             ["SpaceDesignV1Controller.GetVersions"] = "space:model:read",
             ["SpaceDesignV1Controller.GetVersion"] = "space:model:read",
+            ["SpaceDesignV1Controller.GetVersionCompatibility"] = "space:model:read",
             ["SpaceDesignV1Controller.GetFloors"] = "space:model:read",
             ["SpaceDesignV1Controller.GetScene"] = "space:model:read",
             ["SpaceDesignCodingController.ReadCommandContext"] = "space:model:read",
@@ -318,6 +319,20 @@ public class SpacePermissionAttributeTests
                     offenders.Add($"{c.Name}.{m.Name}：键 '{key}' 不在映射白名单");
             }
         Assert.True(offenders.Count == 0, "变更端点权限点缺失/越界:\n" + string.Join("\n", offenders));
+    }
+
+    [Fact]
+    public void Compatibility_is_an_audited_hidden_model_read_on_the_version_route()
+    {
+        var method = Assert.Single(ActionMethods(typeof(SpaceDesignV1Controller)),
+            m => m.GetCustomAttribute<HttpGetAttribute>()?.Template == "versions/{versionId:guid}/compatibility");
+        Assert.False(IsMutating(method));
+        Assert.Equal("GetVersionCompatibility", method.Name);
+        Assert.True(method.GetCustomAttribute<RequirePermissionAttribute>()!.HideDeniedResource);
+        var audit = method.GetCustomAttribute<SpaceAuditOperationAttribute>()!;
+        Assert.True(audit.AuditRead);
+        Assert.Equal("versionId", audit.ResourceIdArgument);
+        Assert.Equal("space:model:read", audit.PermissionCode);
     }
 
     [Fact]

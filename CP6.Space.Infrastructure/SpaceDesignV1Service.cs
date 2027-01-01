@@ -7150,8 +7150,7 @@ public sealed partial class SpaceDesignV1Service :
                 SpaceVersionCreationSources.SystemTemplate,
             SpaceVersionCreationSource.TenantTemplate =>
                 SpaceVersionCreationSources.TenantTemplate,
-            _ => throw new InvalidDataException(
-                "The Space version creation source is unsupported."),
+            _ => Enum.GetName(version.CreationSource) ?? "Unknown",
         };
 
     private async Task<IReadOnlyList<SpaceSourceRemovalReferenceDto>>

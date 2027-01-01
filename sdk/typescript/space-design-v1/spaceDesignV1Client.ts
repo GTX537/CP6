@@ -261,6 +261,11 @@ export interface ISpaceDesignV1Client {
     /**
      * @return OK
      */
+    getVersionCompatibility(versionId: string): Promise<SpaceVersionCompatibilityDto>;
+
+    /**
+     * @return OK
+     */
     getFloors(versionId: string): Promise<SpaceSceneFloorDto[]>;
 
     /**
@@ -5274,6 +5279,95 @@ export class SpaceDesignV1Client implements ISpaceDesignV1Client {
             });
         }
         return Promise.resolve<SpaceVersionDto>(null as any);
+    }
+
+    /**
+     * @return OK
+     */
+    getVersionCompatibility(versionId: string): Promise<SpaceVersionCompatibilityDto> {
+        let url_ = this.baseUrl + "/api/space/design/v1/versions/{versionId}/compatibility";
+        if (versionId === undefined || versionId === null)
+            throw new globalThis.Error("The parameter 'versionId' must be defined.");
+        url_ = url_.replace("{versionId}", encodeURIComponent("" + versionId));
+        url_ = url_.replace(/[?&]$/, "");
+
+        let options_: RequestInit = {
+            method: "GET",
+            headers: {
+                "Accept": "application/json"
+            }
+        };
+
+        return this.http.fetch(url_, options_).then((_response: Response) => {
+            return this.processGetVersionCompatibility(_response);
+        });
+    }
+
+    protected processGetVersionCompatibility(response: Response): Promise<SpaceVersionCompatibilityDto> {
+        const status = response.status;
+        let _headers: any = {}; if (response.headers && response.headers.forEach) { response.headers.forEach((v: any, k: any) => _headers[k] = v); };
+        if (status === 200) {
+            return response.text().then((_responseText) => {
+            let result200: any = null;
+            let resultData200 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result200 = SpaceVersionCompatibilityDto.fromJS(resultData200);
+            return result200;
+            });
+        } else if (status === 400) {
+            return response.text().then((_responseText) => {
+            let result400: any = null;
+            let resultData400 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result400 = SpaceDesignProblemDetails.fromJS(resultData400);
+            return throwException("Bad Request", status, _responseText, _headers, result400);
+            });
+        } else if (status === 401) {
+            return response.text().then((_responseText) => {
+            let result401: any = null;
+            let resultData401 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result401 = SpaceDesignProblemDetails.fromJS(resultData401);
+            return throwException("Unauthorized", status, _responseText, _headers, result401);
+            });
+        } else if (status === 403) {
+            return response.text().then((_responseText) => {
+            let result403: any = null;
+            let resultData403 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result403 = SpaceDesignProblemDetails.fromJS(resultData403);
+            return throwException("Forbidden", status, _responseText, _headers, result403);
+            });
+        } else if (status === 404) {
+            return response.text().then((_responseText) => {
+            let result404: any = null;
+            let resultData404 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result404 = SpaceVersionCompatibilityHidden.fromJS(resultData404);
+            return throwException("Not Found", status, _responseText, _headers, result404);
+            });
+        } else if (status === 409) {
+            return response.text().then((_responseText) => {
+            let result409: any = null;
+            let resultData409 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result409 = SpaceDesignProblemDetails.fromJS(resultData409);
+            return throwException("Conflict", status, _responseText, _headers, result409);
+            });
+        } else if (status === 422) {
+            return response.text().then((_responseText) => {
+            let result422: any = null;
+            let resultData422 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result422 = SpaceDesignProblemDetails.fromJS(resultData422);
+            return throwException("Unprocessable Content", status, _responseText, _headers, result422);
+            });
+        } else if (status === 500) {
+            return response.text().then((_responseText) => {
+            let result500: any = null;
+            let resultData500 = _responseText === "" ? null : JSON.parse(_responseText, this.jsonParseReviver);
+            result500 = SpaceDesignProblemDetails.fromJS(resultData500);
+            return throwException("Internal Server Error", status, _responseText, _headers, result500);
+            });
+        } else if (status !== 200 && status !== 204) {
+            return response.text().then((_responseText) => {
+            return throwException("An unexpected server error occurred.", status, _responseText, _headers);
+            });
+        }
+        return Promise.resolve<SpaceVersionCompatibilityDto>(null as any);
     }
 
     /**
@@ -38241,6 +38335,122 @@ export interface ISpaceValidationRunDto {
     failureSummary?: string | undefined;
     rowVersion?: string | undefined;
     issues?: SpaceValidationIssueDto[] | undefined;
+}
+
+export class SpaceVersionCompatibilityDto implements ISpaceVersionCompatibilityDto {
+    versionId!: string;
+    modelId!: string;
+    siteId!: string;
+    status!: string;
+    contentRevision!: number;
+    creationSource!: string;
+    freezeState!: string;
+    compatibilityCode!: string;
+    frozenBindingId?: string | undefined;
+    activeDraftVersionId?: string | undefined;
+    currentPublishedVersionId?: string | undefined;
+
+    constructor(data?: ISpaceVersionCompatibilityDto) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            this.versionId = _data["versionId"];
+            this.modelId = _data["modelId"];
+            this.siteId = _data["siteId"];
+            this.status = _data["status"];
+            this.contentRevision = _data["contentRevision"];
+            this.creationSource = _data["creationSource"];
+            this.freezeState = _data["freezeState"];
+            this.compatibilityCode = _data["compatibilityCode"];
+            this.frozenBindingId = _data["frozenBindingId"];
+            this.activeDraftVersionId = _data["activeDraftVersionId"];
+            this.currentPublishedVersionId = _data["currentPublishedVersionId"];
+        }
+    }
+
+    static fromJS(data: any): SpaceVersionCompatibilityDto {
+        data = typeof data === 'object' ? data : {};
+        let result = new SpaceVersionCompatibilityDto();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        data["versionId"] = this.versionId;
+        data["modelId"] = this.modelId;
+        data["siteId"] = this.siteId;
+        data["status"] = this.status;
+        data["contentRevision"] = this.contentRevision;
+        data["creationSource"] = this.creationSource;
+        data["freezeState"] = this.freezeState;
+        data["compatibilityCode"] = this.compatibilityCode;
+        data["frozenBindingId"] = this.frozenBindingId;
+        data["activeDraftVersionId"] = this.activeDraftVersionId;
+        data["currentPublishedVersionId"] = this.currentPublishedVersionId;
+        return data;
+    }
+}
+
+export interface ISpaceVersionCompatibilityDto {
+    versionId: string;
+    modelId: string;
+    siteId: string;
+    status: string;
+    contentRevision: number;
+    creationSource: string;
+    freezeState: string;
+    compatibilityCode: string;
+    frozenBindingId?: string | undefined;
+    activeDraftVersionId?: string | undefined;
+    currentPublishedVersionId?: string | undefined;
+}
+
+export class SpaceVersionCompatibilityHidden implements ISpaceVersionCompatibilityHidden {
+    code!: number;
+    message!: string;
+
+    constructor(data?: ISpaceVersionCompatibilityHidden) {
+        if (data) {
+            for (var property in data) {
+                if (data.hasOwnProperty(property))
+                    (this as any)[property] = (data as any)[property];
+            }
+        }
+    }
+
+    init(_data?: any) {
+        if (_data) {
+            this.code = _data["code"];
+            this.message = _data["message"];
+        }
+    }
+
+    static fromJS(data: any): SpaceVersionCompatibilityHidden {
+        data = typeof data === 'object' ? data : {};
+        let result = new SpaceVersionCompatibilityHidden();
+        result.init(data);
+        return result;
+    }
+
+    toJSON(data?: any) {
+        data = typeof data === 'object' ? data : {};
+        data["code"] = this.code;
+        data["message"] = this.message;
+        return data;
+    }
+}
+
+export interface ISpaceVersionCompatibilityHidden {
+    code: number;
+    message: string;
 }
 
 export class SpaceVersionDto implements ISpaceVersionDto {

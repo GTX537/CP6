@@ -6,7 +6,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { isAxiosError } from 'axios'
 import { designLeaseApi, type SpaceEditLease } from '@/api/space/designLease'
 import { designCadParseApi } from '@/api/space/designCadParse'
-import { designProjectApi } from '@/api/space/designProject'
+import { designProjectApi, sameSpaceId, spaceId, versionReadOnlyReason } from '@/api/space/designProject'
 import {
   designCodingApi,
   masterApi,
@@ -294,8 +294,16 @@ function restoreCommand() {
   saveState.value = 'failed'
   revisionConflict.value = true
 }
-function identityChanged() {
+function resetVersionView() {
   resetMasterView()
+  cancelElementRedraw(false)
+  warehouseTemplatePreview.value = null
+  draftTemplatePreview.value = null
+  warehouseTemplateLoading.value = false
+  warehouseTemplateApplying.value = false
+  draftTemplateCreating.value = false
+  warehouseTemplateError.value = draftTemplateError.value = ''
+  savingElement.value = false
   lastSavedAt.value = null
   selectedObjects.value = []
   history.clear()
@@ -309,10 +317,16 @@ function identityChanged() {
   cadIssueOverlay?.clear()
   designScene.value = null
   floor.value = null
-  stopLeaseRenewal()
-  lease.value = null
-  leaseState.value = 'loading'
-  if (!disposed) void loadScene()
+}
+function identityChanged() {
+  invalidateLease()
+  resetVersionView()
+  warehouseTemplates.value = []
+  pendingWarehouseTemplateApply.value = null
+  if (!disposed) {
+    void loadScene(true)
+    void loadWarehouseTemplates()
+  }
 }
 // 身份和存档变化时先撤下旧输入，再由当前身份的存档恢复。查回按钮永远不会自动重发。
 watch(master.synchronized, () => {
@@ -334,6 +348,10 @@ const unsavedCommandBatchId = computed(
   () => unsavedEnvelope.value?.commandBatchId ?? unsavedCodingEnvelope.value?.commandBatchId,
 )
 const lease = ref<SpaceEditLease | null>(null)
+const checkingVersion = '正在核对版本，暂时只读。'
+const compatibilityReason = ref(checkingVersion)
+let editRequest = 0
+let leaseExpiryTimer: number | undefined
 const leaseState = ref<'loading' | 'owned' | 'held' | 'lost' | 'released'>('loading')
 const viewportWidth = ref(window.innerWidth)
 const parseStatus = ref('')
@@ -400,16 +418,19 @@ const historyRevision = ref(0)
 const calibrated = computed(() => Boolean(floor.value?.underlayCalibrationId))
 const hasUnderlay = computed(() => Boolean(floor.value?.underlaySourceId))
 const narrowReadonly = computed(() => viewportWidth.value < 1280)
-const readonlyScene = computed(
+const editBlocked = computed(
   () =>
+    !!compatibilityReason.value ||
+    loading.value ||
     designScene.value?.versionStatus !== 'Draft' ||
     !master.ready.value ||
     narrowReadonly.value ||
-    leaseState.value !== 'owned' ||
-    revisionConflict.value,
+    leaseState.value !== 'owned',
 )
+const readonlyScene = computed(() => editBlocked.value || revisionConflict.value)
 const leaseLabel = computed(() => {
   if (narrowReadonly.value) return '窄屏只读'
+  if (compatibilityReason.value) return t(compatibilityReason.value)
   if (leaseState.value === 'owned') return `租约至 ${formatTime(lease.value?.expiresAtUtc)}`
   if (leaseState.value === 'held') {
     return `由 ${lease.value?.holderDisplayName ?? lease.value?.ownerUserId ?? '其他编辑者'} 编辑至 ${formatTime(lease.value?.expiresAtUtc)}`
@@ -776,16 +797,13 @@ onMounted(async () => {
     }
   })
   resizeObserver.observe(canvasRef.value)
-  await loadScene()
+  const active = viewTicket()
+  await loadScene(true)
+  if (!active()) return
   void loadWarehouseTemplates()
   if (narrowReadonly.value) {
     projectionMode.value = '3d'
     inspectorTab.value = 'issues'
-  }
-  if (designScene.value?.versionStatus === 'Draft' && !narrowReadonly.value) {
-    await acquireEditLease()
-  } else {
-    leaseState.value = 'held'
   }
   if (cadSourceId.value && cadParseJobId.value) {
     void monitorCadParse()
@@ -856,7 +874,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', updateViewportWidth)
   window.removeEventListener('keydown', onStudioKeydown)
   window.removeEventListener('beforeunload', protectPendingDraftWork)
-  if (leaseRenewTimer !== null) window.clearInterval(leaseRenewTimer)
+  stopLeaseRenewal()
   if (parseElapsedTimer !== null) window.clearInterval(parseElapsedTimer)
   const leaseId = lease.value?.leaseId
   if (leaseId && leaseState.value === 'owned') {
@@ -878,32 +896,19 @@ onBeforeUnmount(() => {
   stage = null
 })
 
-watch(narrowReadonly, async (isNarrow, wasNarrow) => {
+watch(narrowReadonly, (isNarrow, wasNarrow) => {
   if (isNarrow) {
     projectionMode.value = '3d'
     inspectorTab.value = 'issues'
+    invalidateLease(versionId.value, floorLogicalId.value)
+  } else if (wasNarrow) {
+    void loadScene(true)
   }
-  if (isNarrow && leaseState.value === 'owned') {
-    const leaseId = lease.value?.leaseId
-    if (leaseId) {
-      await designLeaseApi.release(
-        versionId.value,
-        floorLogicalId.value,
-        leaseId,
-        clientInstanceId,
-      )
-        .catch(() => undefined)
-    }
-    stopLeaseRenewal()
-    leaseState.value = 'released'
-  } else if (!isNarrow && wasNarrow && designScene.value?.versionStatus === 'Draft') {
-    await acquireEditLease()
-  }
-})
+}, { flush: 'sync' })
 
 watch(readonlyScene, (isReadonly) => {
   elementLayer?.setEnabled(!isReadonly && canvasSelectionTool.value === 'select')
-  if (isReadonly && redrawSession.value) cancelElementRedraw(false)
+  if (isReadonly && redrawSession.value && compatibilityReason.value !== checkingVersion) cancelElementRedraw(false)
 })
 
 watch([visible, opacity, locked], () => {
@@ -928,38 +933,23 @@ watch(matchJobId, (jobId) => {
 
 watch(
   [versionId, floorLogicalId],
-  async ([nextVersion, nextFloor], [previousVersion, previousFloor]) => {
-    if (!previousVersion || !previousFloor ||
-        nextVersion === previousVersion && nextFloor === previousFloor) return
+  ([nextVersion, nextFloor], [previousVersion, previousFloor]) => {
+    if (nextVersion === previousVersion && nextFloor === previousFloor) return
     flushPendingFloorViewState()
-    const previousLeaseId = lease.value?.leaseId
-    if (previousLeaseId && leaseState.value === 'owned') {
-      await designLeaseApi.release(
-        previousVersion,
-        previousFloor,
-        previousLeaseId,
-        clientInstanceId,
-      ).catch(() => undefined)
-    }
-    stopLeaseRenewal()
-    selectedObjects.value = []
-    cadReviewWorkspace.value = null
-    resetMasterView()
+    invalidateLease(previousVersion, previousFloor)
+    resetVersionView()
     restoreCommand()
-    history.clear()
-    touchHistory()
-    lease.value = null
-    leaseState.value = 'loading'
     restoreFloorViewState(nextVersion, nextFloor)
-    await loadScene()
-    if (designScene.value?.versionStatus === 'Draft' && !narrowReadonly.value) {
-      await acquireEditLease()
-    }
+    void loadScene(true)
+    if (!warehouseTemplates.value.length) void loadWarehouseTemplates()
   },
+  { flush: 'sync' },
 )
 
-async function loadScene(): Promise<void> {
+async function loadScene(acquire = false): Promise<void> {
   const sequence = ++sceneRequest
+  editRequest++
+  compatibilityReason.value = checkingVersion
   const stamp = identityStamp()
   const scope = master.scope()
   const current = () => !disposed && sequence === sceneRequest && stamp === identityStamp() &&
@@ -971,8 +961,8 @@ async function loadScene(): Promise<void> {
       floorLogicalId.value,
     )
     if (!current()) return
-    if (!scene.floor || scene.modelVersionId?.toLowerCase() !== scope.version ||
-        scene.floor.revision?.logicalId?.toLowerCase() !== scope.floor ||
+    if (!scene.floor || !sameSpaceId(scene.modelVersionId, scope.version) ||
+        !sameSpaceId(scene.floor.revision?.logicalId, scope.floor) ||
         !Number.isSafeInteger(scene.floor.revisionNumber) || !Number.isSafeInteger(scene.contentRevision))
       throw new Error('返回的楼层或版本与当前设计不一致')
     designScene.value = scene
@@ -1010,6 +1000,7 @@ async function loadScene(): Promise<void> {
     } else {
       stage?.setContent(null, scene.floor)
     }
+    if (!current()) return
     if (cadReviewWorkspaceStale.value) {
       activeCadReviewItemId.value = ''
       cadIssueOverlay?.clear()
@@ -1018,68 +1009,80 @@ async function loadScene(): Promise<void> {
       activeAiReviewItemId.value = ''
       cadIssueOverlay?.clear()
     }
+    await checkEditAccess(acquire === true ? 'acquire' : 'refresh')
   } catch {
-    if (current()) ElMessage.error(t('底图场景加载失败'))
+    if (current()) {
+      invalidateLease(versionId.value, floorLogicalId.value)
+      compatibilityReason.value = '只读：场景加载失败，请重新加载。'
+      ElMessage.error(t('底图场景加载失败'))
+    }
   } finally {
     if (current()) loading.value = false
   }
 }
 
 async function loadWarehouseTemplates(): Promise<void> {
+  const active = viewTicket()
   warehouseTemplateLoading.value = true
   warehouseTemplateError.value = ''
   try {
-    warehouseTemplates.value = await designProjectApi.getWarehouseTemplates()
+    const templates = await designProjectApi.getWarehouseTemplates()
+    if (active()) warehouseTemplates.value = templates
   } catch {
+    if (!active()) return
     warehouseTemplates.value = []
     warehouseTemplateError.value = '整仓模板目录暂不可用；手工构件仍可继续。'
   } finally {
-    warehouseTemplateLoading.value = false
+    if (active()) warehouseTemplateLoading.value = false
   }
 }
 
 async function previewWarehouseTemplate(
   template: ISpaceWarehouseTemplateDto,
 ): Promise<void> {
-  if (warehouseTemplateLoading.value || warehouseTemplateApplying.value ||
+  const active = viewTicket()
+  if (readonlyScene.value || warehouseTemplateLoading.value || warehouseTemplateApplying.value ||
     savingElement.value) return
   warehouseTemplateLoading.value = true
   warehouseTemplateError.value = ''
   try {
-    warehouseTemplatePreview.value = await designProjectApi.previewWarehouseTemplate(
+    const preview = await designProjectApi.previewWarehouseTemplate(
       template.id,
       template.latestVersion.id,
     )
+    if (!active() || readonlyScene.value) return
+    warehouseTemplatePreview.value = preview
     pendingWarehouseTemplateApply.value = null
     ElMessage.success('模板预览已密封；确认前 Draft 保持不变')
   } catch {
+    if (!active()) return
     warehouseTemplatePreview.value = null
     warehouseTemplateError.value = '模板预览失败，请重新加载目录后再试。'
   } finally {
-    warehouseTemplateLoading.value = false
+    if (active()) warehouseTemplateLoading.value = false
   }
 }
 
 async function previewDraftWarehouseTemplate(): Promise<void> {
+  const active = viewTicket()
   const contentRevision = designScene.value?.contentRevision
   if (readonlyScene.value || warehouseTemplateApplying.value ||
     draftTemplateCreating.value || contentRevision === undefined) return
   draftTemplateCreating.value = true
   draftTemplateError.value = ''
   try {
-    draftTemplatePreview.value =
-      await designProjectApi.previewTenantWarehouseTemplateFromDraft(
-        versionId.value,
-        contentRevision,
-      )
+    const preview = await designProjectApi.previewTenantWarehouseTemplateFromDraft(versionId.value, contentRevision)
+    if (!active() || readonlyScene.value || contentRevision !== designScene.value?.contentRevision) return
+    draftTemplatePreview.value = preview
     ElMessage.success('当前 Draft 已通过可复用模板检查；确认创建前仍为零写入')
   } catch (error) {
+    if (!active()) return
     draftTemplatePreview.value = null
     draftTemplateError.value = isAxiosError(error)
       ? String(error.response?.data?.detail ?? error.message)
       : '当前 Draft 还不能制作为租户模板。'
   } finally {
-    draftTemplateCreating.value = false
+    if (active()) draftTemplateCreating.value = false
   }
 }
 
@@ -1088,6 +1091,7 @@ async function createDraftWarehouseTemplate(payload: {
   name: string
   description?: string
 }): Promise<void> {
+  const active = viewTicket()
   const preview = draftTemplatePreview.value
   const contentRevision = designScene.value?.contentRevision
   if (!preview || contentRevision === undefined ||
@@ -1113,6 +1117,7 @@ async function createDraftWarehouseTemplate(payload: {
     return
   }
 
+  if (!active() || readonlyScene.value || contentRevision !== designScene.value?.contentRevision) return
   draftTemplateCreating.value = true
   draftTemplateError.value = ''
   try {
@@ -1124,10 +1129,13 @@ async function createDraftWarehouseTemplate(payload: {
         proposalHash: preview.proposalHash,
       },
     )
+    if (!active()) return
     draftTemplatePreview.value = null
     await loadWarehouseTemplates()
+    if (!active()) return
     ElMessage.success(`租户模板“${created.template.name}”已创建并加入目录`)
   } catch (error) {
+    if (!active()) return
     const code = isAxiosError(error) ? error.response?.data?.code : undefined
     if (code === 'SPACE_WAREHOUSE_TEMPLATE_PROPOSAL_STALE' ||
       code === 'SPACE_CONCURRENCY_CONFLICT') {
@@ -1137,7 +1145,7 @@ async function createDraftWarehouseTemplate(payload: {
       ? String(error.response?.data?.detail ?? error.message)
       : '租户模板创建失败。'
   } finally {
-    draftTemplateCreating.value = false
+    if (active()) draftTemplateCreating.value = false
   }
 }
 
@@ -1145,6 +1153,7 @@ async function applyWarehouseTemplateFloor(payload: {
   templateId: string
   templateFloorKey: string
 }): Promise<void> {
+  const active = viewTicket()
   const scene = designScene.value
   const currentFloor = floor.value
   const currentLeaseId = lease.value?.leaseId
@@ -1161,6 +1170,7 @@ async function applyWarehouseTemplateFloor(payload: {
     return
   }
   let request = canRetryPending ? pending.request : null
+  if (request && (!await checkEditAccess('refresh') || readonlyScene.value || scene !== designScene.value)) return
   if (!request) {
     const templateFloor = preview.floors.find(
       (item) => item.key === payload.templateFloorKey,
@@ -1191,6 +1201,7 @@ async function applyWarehouseTemplateFloor(payload: {
     } catch {
       return
     }
+    if (readonlyScene.value || scene !== designScene.value || currentLeaseId !== lease.value?.leaseId) return
     const siteId = String(scene.siteId ?? '')
     if (!siteId) {
       warehouseTemplateError.value = '当前场景缺少 Site 身份，无法安全写入模板。'
@@ -1214,6 +1225,10 @@ async function applyWarehouseTemplateFloor(payload: {
     }
   }
 
+  if (!sameSpaceId(request.leaseId, currentLeaseId)) {
+    warehouseTemplateError.value = '租约已变化，请保留原请求并核对模板写入结果。'
+    return
+  }
   warehouseTemplateApplying.value = true
   savingElement.value = true
   saveState.value = 'saving'
@@ -1225,16 +1240,19 @@ async function applyWarehouseTemplateFloor(payload: {
       payload.templateId,
       request,
     )
+    if (!active()) return
     pendingWarehouseTemplateApply.value = null
     saveState.value = 'saved'
     lastSavedAt.value = new Date()
     await loadScene()
+    if (!active()) return
     ElMessage.success(
       `模板楼层已原子写入：${response.appliedCounts.racks} 个货架、` +
         `${response.appliedCounts.locations} 个库位` +
         (response.idempotentReplay ? '（幂等重放）' : ''),
     )
   } catch (error) {
+    if (!active()) return
     saveState.value = 'failed'
     const code = isAxiosError(error) ? error.response?.data?.code : undefined
     if (code === 'SPACE_EDIT_LEASE_LOST') {
@@ -1256,8 +1274,10 @@ async function applyWarehouseTemplateFloor(payload: {
         '模板 Apply 状态未确认；原命令包已保留，可按原幂等请求安全重试。'
     }
   } finally {
-    warehouseTemplateApplying.value = false
-    savingElement.value = false
+    if (active()) {
+      warehouseTemplateApplying.value = false
+      savingElement.value = false
+    }
   }
 }
 
@@ -1368,7 +1388,8 @@ async function onCadFileSelected(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
-  if (!file) return
+  if (!file || readonlyScene.value) return
+  const active = viewTicket()
   if (file.size > maxUploadBytes) {
     ElMessage.error('CAD 文件不能超过 100MB')
     return
@@ -1376,6 +1397,7 @@ async function onCadFileSelected(event: Event): Promise<void> {
   uploading.value = true
   try {
     const uploaded = await designCadParseApi.upload(versionId.value, file)
+    if (!active() || readonlyScene.value) return
     sourceListRefreshKey.value += 1
     parseStatus.value = uploaded.source.state
     await router.replace({
@@ -2106,7 +2128,10 @@ async function onFileSelected(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
-  if (!file || uploading.value) return
+  if (!file || uploading.value || readonlyScene.value) return
+  const active = viewTicket()
+  const originalLease = lease.value?.leaseId
+  const current = () => active() && !readonlyScene.value && sameSpaceId(originalLease, lease.value?.leaseId)
   if (file.size > maxUploadBytes) {
     ElMessage.error(t('底图文件不能超过 100MB'))
     return
@@ -2128,6 +2153,7 @@ async function onFileSelected(event: Event): Promise<void> {
       file,
       sourceType,
     )
+    if (!current()) return
     const fileId = result.file?.id
     const sourceId = result.source?.id
     if (!fileId || !sourceId) {
@@ -2143,7 +2169,7 @@ async function onFileSelected(event: Event): Promise<void> {
       throw new Error(result.file.scanResultCode || 'Underlay rejected')
     } else {
       statusText.value = t('文件已隔离，等待安全扫描')
-      await waitForClean(fileId, sourceId)
+      await waitForClean(fileId, sourceId, current)
     }
   } catch {
     statusText.value = t('底图上传或扫描失败')
@@ -2153,11 +2179,12 @@ async function onFileSelected(event: Event): Promise<void> {
   }
 }
 
-async function waitForClean(fileId: string, sourceId: string): Promise<void> {
+async function waitForClean(fileId: string, sourceId: string, current: () => boolean): Promise<void> {
   for (let attempt = 0; attempt < pollAttempts && !disposed; attempt++) {
     await delay(pollDelayMs)
-    if (disposed) return
+    if (!current()) return
     const file = await designUnderlayApi.getFile(versionId.value, fileId)
+    if (!current()) return
     if (file.state === 'Clean') {
       await attachAndRender(sourceId)
       return
@@ -2173,6 +2200,7 @@ async function waitForClean(fileId: string, sourceId: string): Promise<void> {
 }
 
 async function attachAndRender(sourceId: string): Promise<void> {
+  if (readonlyScene.value) return
   const current = floor.value
   const currentScene = designScene.value
   const activeLeaseId = lease.value?.leaseId
@@ -2219,6 +2247,7 @@ async function attachAndRender(sourceId: string): Promise<void> {
 }
 
 async function removeUnderlay(): Promise<void> {
+  if (readonlyScene.value) return
   const current = floor.value
   const currentScene = designScene.value
   const activeLeaseId = lease.value?.leaseId
@@ -2239,6 +2268,7 @@ async function removeUnderlay(): Promise<void> {
   } catch {
     return
   }
+  if (readonlyScene.value || currentScene !== designScene.value || activeLeaseId !== lease.value?.leaseId) return
   const commandBatchId = crypto.randomUUID()
   try {
     const response = await designUnderlayApi.attach(
@@ -2318,6 +2348,7 @@ async function loadContent(sourceId: string, current: () => boolean): Promise<vo
 }
 
 function beginCalibration(): void {
+  if (readonlyScene.value) return
   if (!hasUnderlay.value || !stage?.getRasterSize()) return
   visible.value = true
   calibrationMode.value = true
@@ -2361,6 +2392,7 @@ function syncCalibrationStage(): void {
 }
 
 async function saveCalibration(): Promise<void> {
+  if (readonlyScene.value) return
   const currentFloor = floor.value
   const currentScene = designScene.value
   const activeLeaseId = lease.value?.leaseId
@@ -2851,6 +2883,7 @@ async function generateRackArray(
 }
 
 async function undoSavedCommand(): Promise<void> {
+  if (readonlyScene.value) return
   const entry = history.takeUndo()
   if (!entry || savingElement.value) return
   savingElement.value = true
@@ -2877,6 +2910,7 @@ async function undoSavedCommand(): Promise<void> {
 }
 
 async function redoSavedCommand(): Promise<void> {
+  if (readonlyScene.value) return
   const entry = history.takeRedo()
   if (!entry || savingElement.value) return
   savingElement.value = true
@@ -3083,6 +3117,7 @@ function masterFailed(error: unknown) {
 }
 
 async function submitMaster<T>(request: MasterRequest): Promise<T> {
+  if (readonlyScene.value) throw new MasterStopped()
   if (!master.ready.value || pendingMaster.value || locationCodingBusy.value) throw new Error('请先处理原命令')
   const active = viewTicket()
   const current = master.ticket()
@@ -3099,7 +3134,7 @@ async function submitMaster<T>(request: MasterRequest): Promise<T> {
       saveState.value = 'idle'
       throw new Error('已取消确认')
     }
-    if (lease.value?.leaseId !== envelope.leaseId || leaseState.value !== 'owned' ||
+    if (readonlyScene.value || lease.value?.leaseId !== envelope.leaseId ||
         floor.value?.revisionNumber !== proposal.baseFloorRevision ||
         designScene.value?.contentRevision !== proposal.baseContentRevision) throw new Error('请重新预览')
     saveState.value = 'saving'
@@ -3347,6 +3382,12 @@ async function applyCadReviewChanges(changeIds: string[]): Promise<void> {
 async function retryUnsavedEnvelope(resend = false): Promise<void> {
   if (!pendingMaster.value || saveState.value === 'saving') return
   const active = viewTicket()
+  const record = pendingMaster.value
+  if (resend || record.phase === 'ROLLED_BACK') {
+    const original = unsavedEnvelope.value ?? unsavedCodingEnvelope.value
+    if (editBlocked.value || !sameSpaceId(original?.leaseId, lease.value?.leaseId) ||
+      !await checkEditAccess('refresh') || !active() || pendingMaster.value !== record || editBlocked.value) return
+  }
   saveState.value = 'saving'
   try {
     if (resend) await master.retryUnregistered()
@@ -3404,7 +3445,7 @@ async function refreshAndReplayUnsaved(ended = false): Promise<void> {
   await loadScene()
   if (!active()) return
   saveState.value = 'failed'
-  if (sequence !== sceneRequest || designScene.value === previousScene ||
+  if (editBlocked.value || sequence !== sceneRequest || designScene.value === previousScene ||
       envelope !== unsavedEnvelope.value || codingEnvelope !== unsavedCodingEnvelope.value) return
   // 原请求可能先于刷新到达。此时不能给同一份输入自动换前驱再办一次。
   if (ended && (floor.value?.revisionNumber !== original.expectedFloorRevision ||
@@ -3578,78 +3619,135 @@ function updateViewportWidth(): void {
   viewportWidth.value = window.innerWidth
 }
 
-async function acquireEditLease(): Promise<void> {
-  leaseState.value = 'loading'
+function invalidateLease(version?: string, logicalId?: string) {
+  editRequest++
+  stopLeaseRenewal()
+  const owned = leaseState.value === 'owned' ? lease.value : null
+  lease.value = null
+  leaseState.value = 'released'
+  compatibilityReason.value = checkingVersion
+  if (version && logicalId && owned?.leaseId && sameSpaceId(owned.modelVersionId, version) &&
+    sameSpaceId(owned.floorLogicalId, logicalId)) {
+    void designLeaseApi.release(version, logicalId, owned.leaseId, clientInstanceId).catch(() => undefined)
+  }
+}
+
+function validLease(result: SpaceEditLease, version: string, logicalId: string, previousId?: string) {
+  const required = ['modelVersionId', 'floorLogicalId', 'clientInstanceId', 'leaseId', 'expiresAtUtc',
+    'isAvailable', 'isOwnedByCurrentActor']
+  return result && required.every(field => Object.hasOwn(result, field)) &&
+    sameSpaceId(result.modelVersionId, version) && sameSpaceId(result.floorLogicalId, logicalId) &&
+    sameSpaceId(result.clientInstanceId, clientInstanceId) && !!spaceId(result.leaseId) &&
+    (!previousId || sameSpaceId(previousId, result.leaseId)) &&
+    result.isAvailable === false && result.isOwnedByCurrentActor === true &&
+    typeof result.expiresAtUtc === 'string' && Date.parse(result.expiresAtUtc) > Date.now()
+}
+
+// 场景重载、重获、接管和续租都要核对当前对象。过期请求的成功与失败都不更新新页面。
+async function checkEditAccess(action: 'refresh' | 'acquire' | 'takeover' | 'renew', reason = '') {
+  const sequence = ++editRequest
+  const active = viewTicket()
+  const scene = designScene.value
+  const version = versionId.value
+  const logicalId = floorLogicalId.value
+  const current = () => active() && sequence === editRequest && scene === designScene.value
+  compatibilityReason.value = checkingVersion
+  if (!scene || !sameSpaceId(scene.modelVersionId, version) ||
+    !sameSpaceId(scene.floor?.revision?.logicalId, logicalId)) {
+    compatibilityReason.value = '只读：请重新加载当前楼层。'
+    return false
+  }
+  const view = await designProjectApi.getVersionCompatibility(version).catch(() => null)
+  if (!current()) return false
+  const blocked = versionReadOnlyReason({
+    kind: 'scene', versionId: version, siteId: scene.siteId, status: scene.versionStatus,
+    contentRevision: scene.contentRevision,
+  }, view)
+  if (blocked || scene.versionStatus !== 'Draft') {
+    invalidateLease(version, logicalId)
+    compatibilityReason.value = blocked || '只读：工作台仅支持编辑草稿。'
+    return false
+  }
+  compatibilityReason.value = ''
+  if (narrowReadonly.value) return false
+  if (action === 'refresh') return true
+  const previous = action === 'renew' ? lease.value?.leaseId : undefined
+  if (action === 'renew' && (!previous || leaseState.value !== 'owned')) return false
+  if (action !== 'renew') leaseState.value = 'loading'
   try {
-    lease.value = await designLeaseApi.acquire(
-      versionId.value,
-      floorLogicalId.value,
-      clientInstanceId,
-    )
-    leaseState.value = 'owned'
-    startLeaseRenewal()
-  } catch (error) {
-    if (isProblemCode(error, 'SPACE_EDIT_LEASE_HELD')) {
-      lease.value = await designLeaseApi.get(
-        versionId.value,
-        floorLogicalId.value,
-      ).catch(() => null)
-      leaseState.value = 'held'
-      return
+    const result = action === 'takeover'
+      ? await designLeaseApi.takeover(version, logicalId, clientInstanceId, reason)
+      : previous
+        ? await designLeaseApi.renew(version, logicalId, previous, clientInstanceId)
+        : await designLeaseApi.acquire(version, logicalId, clientInstanceId)
+    if (!current()) return false
+    if (!validLease(result, version, logicalId, previous)) {
+      loseEditLease()
+      return false
     }
-    leaseState.value = 'lost'
+    lease.value = result
+    leaseState.value = 'owned'
+    startLeaseRenewal(result)
+    return true
+  } catch (error) {
+    if (!current()) return false
+    if (isProblemCode(error, 'SPACE_EDIT_LEASE_HELD')) {
+      const held = await designLeaseApi.get(version, logicalId).catch(() => null)
+      if (!current()) return false
+      if (!held || !sameSpaceId(held.modelVersionId, version) || !sameSpaceId(held.floorLogicalId, logicalId)) {
+        loseEditLease()
+        return false
+      }
+      lease.value = held
+      leaseState.value = 'held'
+    } else {
+      loseEditLease()
+    }
+    return false
   }
 }
 
 async function takeoverEditLease(): Promise<void> {
+  const active = viewTicket()
+  const sequence = editRequest
   try {
     const { value } = await ElMessageBox.prompt(
       '请填写接管原因。接管会中断现有会话并写入审计记录。',
       '申请接管编辑租约',
       { inputValidator: (input) => Boolean(input.trim()) || '接管原因不能为空' },
     )
-    lease.value = await designLeaseApi.takeover(
-      versionId.value,
-      floorLogicalId.value,
-      clientInstanceId,
-      value.trim(),
-    )
-    leaseState.value = 'owned'
-    startLeaseRenewal()
+    if (active() && sequence === editRequest && !narrowReadonly.value)
+      await checkEditAccess('takeover', value.trim())
   } catch (error) {
-    if (error !== 'cancel' && error !== 'close') {
+    if (active() && sequence === editRequest && error !== 'cancel' && error !== 'close')
       ElMessage.error('接管失败，请刷新租约状态或联系当前持有人')
-    }
   }
 }
 
-function startLeaseRenewal(): void {
+function startLeaseRenewal(result: SpaceEditLease): void {
   stopLeaseRenewal()
-  leaseRenewTimer = window.setInterval(async () => {
-    const leaseId = lease.value?.leaseId
-    if (!leaseId || leaseState.value !== 'owned') return
-    try {
-      lease.value = await designLeaseApi.renew(
-        versionId.value,
-        floorLogicalId.value,
-        leaseId,
-        clientInstanceId,
-      )
-    } catch {
-      loseEditLease()
-    }
+  const owned = lease.value
+  leaseExpiryTimer = window.setTimeout(() => {
+    if (!disposed && owned === lease.value) loseEditLease()
+  }, Date.parse(result.expiresAtUtc!) - Date.now())
+  leaseRenewTimer = window.setInterval(() => {
+    if (leaseState.value === 'owned' && !loading.value && !compatibilityReason.value)
+      void checkEditAccess('renew')
   }, 30_000)
 }
 
 function stopLeaseRenewal(): void {
   if (leaseRenewTimer !== null) window.clearInterval(leaseRenewTimer)
+  window.clearTimeout(leaseExpiryTimer)
   leaseRenewTimer = null
+  leaseExpiryTimer = undefined
 }
 
 function loseEditLease(): void {
-  stopLeaseRenewal()
+  invalidateLease()
   leaseState.value = 'lost'
-  ElMessage.error('编辑租约已丢失，工作台已切换为只读；可导出本地恢复草稿')
+  compatibilityReason.value = '只读：编辑租约已失效，请重新核对版本。'
+  ElMessage.error('编辑租约已丢失，工作台已切换为只读，可导出本地恢复草稿')
 }
 
 function exportRecoveryDraft(): void {
@@ -3715,6 +3813,7 @@ async function monitorCadParse(): Promise<void> {
 }
 
 async function cancelCadParse(): Promise<void> {
+  if (readonlyScene.value) return
   if (!cadSourceId.value || !cadParseJobId.value) return
   await designCadParseApi.cancel(
     versionId.value,
@@ -3724,7 +3823,7 @@ async function cancelCadParse(): Promise<void> {
 }
 
 async function retryCadParse(): Promise<void> {
-  if (!cadSourceId.value || !cadParseJobId.value) return
+  if (readonlyScene.value || !cadSourceId.value || !cadParseJobId.value || !await checkEditAccess('refresh')) return
   try {
     const retried = await designCadParseApi.retry(
       versionId.value,
@@ -3789,6 +3888,7 @@ async function createComponent(presetId: SpaceStudioComponentPresetId): Promise<
 }
 
 async function openValidationWorkflow(): Promise<void> {
+  if (readonlyScene.value) return
   await router.push({
     path: '/space/publish',
     query: {
@@ -3800,6 +3900,7 @@ async function openValidationWorkflow(): Promise<void> {
 }
 
 async function openPublishWorkflow(): Promise<void> {
+  if (readonlyScene.value) return
   if (!publishReady.value) {
     inspectorTab.value = 'issues'
     ElMessage.warning('请补齐货架编码，并清除当前来源中的 Blocking 问题')
@@ -3991,7 +4092,7 @@ function tabClientInstanceId(): string {
       <button type="button" class="issues-command" aria-keyshortcuts="G" @click="inspectorTab = 'issues'; openCadReviewWorkspace()">
         问题 {{ cadReviewWorkspace ? `(${cadReviewWorkspace.summary.openCount})` : '' }}
       </button>
-      <button type="button" @click="openValidationWorkflow">运行校验</button>
+      <button type="button" :disabled="readonlyScene" @click="openValidationWorkflow">运行校验</button>
       <button type="button" class="publish" :disabled="readonlyScene" @click="openPublishWorkflow">校验并发布</button>
       <button type="button" class="help" aria-label="快捷键帮助" aria-keyshortcuts="Shift+/" @click="showShortcutHelp">?</button>
     </div>
@@ -4062,10 +4163,14 @@ function tabClientInstanceId(): string {
         </template>
       </SpaceStudioContextPanel>
 
-      <div v-if="leaseState === 'held' && !narrowReadonly" class="lease-recovery" role="status">
+      <div v-if="compatibilityReason && compatibilityReason !== checkingVersion && !loading && !narrowReadonly" class="lease-recovery" role="status">
+        <span>{{ t(compatibilityReason) }}</span>
+        <button type="button" data-testid="retry-compatibility" @click="loadScene(true)">重新核对版本</button>
+      </div>
+      <div v-else-if="leaseState === 'held' && !narrowReadonly && !loading" class="lease-recovery" role="status">
         <strong>当前楼层正由其他会话编辑</strong>
         <span>{{ leaseLabel }}</span>
-        <button type="button" @click="acquireEditLease">刷新并等待</button>
+        <button type="button" @click="checkEditAccess('acquire')">刷新并等待</button>
         <button v-permission="'space:model:lease:takeover'" type="button" class="danger" @click="takeoverEditLease">申请接管</button>
       </div>
 
@@ -4077,10 +4182,10 @@ function tabClientInstanceId(): string {
       <strong v-if="master.verifiedPending.value">{{ t('已核对原命令结果') }}，等待其他页面同步，可稍后再次查回。</strong>
       <strong v-else>{{ pendingMaster?.phase === 'UNREGISTERED' ? '服务端暂未登记此命令' : pendingMaster?.phase === 'UNKNOWN' ? '提交结果待查，保留原命令' : pendingMaster?.phase === 'CONFLICT' ? '编号已用于其他内容' : '提交未完成，输入已保留' }}</strong>
         <span>命令包 {{ unsavedCommandBatchId?.slice(0, 8) }}… 已保留。</span>
-      <button v-if="pendingMaster" type="button" :disabled="saveState === 'saving'" @click="retryUnsavedEnvelope()">{{ pendingMaster.phase === 'ROLLED_BACK' ? '按原编号重试' : '按原编号查回' }}</button>
+      <button v-if="pendingMaster" type="button" :disabled="saveState === 'saving' || (pendingMaster.phase === 'ROLLED_BACK' && editBlocked)" @click="retryUnsavedEnvelope()">{{ pendingMaster.phase === 'ROLLED_BACK' ? '按原编号重试' : '按原编号查回' }}</button>
       <template v-if="pendingMaster?.phase === 'UNREGISTERED'">
         <span v-if="recoveryReason">按当前条件，登记前会被拒绝。{{ currentRefusal(recoveryReason) }}</span>
-        <button type="button" :disabled="saveState === 'saving'" @click="retryUnsavedEnvelope(true)">按原编号和原内容重发</button>
+        <button type="button" :disabled="saveState === 'saving' || editBlocked" @click="retryUnsavedEnvelope(true)">按原编号和原内容重发</button>
         <button type="button" :disabled="saveState === 'saving'" @click="endUnregistered">结束这次未登记的操作</button>
       </template>
       <button v-if="!needsLookup" type="button" :disabled="saveState === 'saving'" @click="refreshAndReplayUnsaved()">刷新并重新预览</button>
@@ -4300,7 +4405,7 @@ function tabClientInstanceId(): string {
             <el-button
               v-permission="'space:model:edit'"
               type="primary"
-              :disabled="!calibrationWithinTolerance"
+              :disabled="readonlyScene || !calibrationWithinTolerance"
               :loading="savingCalibration"
               @click="saveCalibration"
             >
@@ -4310,18 +4415,19 @@ function tabClientInstanceId(): string {
         </aside>
       <DesignExcelCadMatchPanel
         v-else-if="inspectorTab === 'issues' && matchPanelVisible && matchJobId"
+        :inert="editBlocked"
         :version-id="versionId"
         :job-id="matchJobId"
         :current-content-revision="designScene?.contentRevision"
         :current-floor-revision="floor?.revisionNumber"
         :client-instance-id="clientInstanceId"
-        :lease-id="leaseState === 'owned' ? lease?.leaseId : undefined"
+        :lease-id="readonlyScene ? undefined : lease?.leaseId"
         @locate="focusExcelCadMatchRow"
         @applied="onExcelCadApplied"
         @close="closeMatchPanel"
       />
       <DesignAiGenerationLauncherPanel
-        v-else-if="inspectorTab === 'issues' && aiGenerationPanelVisible && designScene?.contentRevision !== undefined"
+        v-else-if="!readonlyScene && inspectorTab === 'issues' && aiGenerationPanelVisible && designScene?.contentRevision !== undefined"
         :version-id="versionId"
         :current-content-revision="designScene.contentRevision"
         :initial-source-id="aiGenerationSourceId || undefined"
@@ -4329,7 +4435,7 @@ function tabClientInstanceId(): string {
         @created="onAiRunCreated"
       />
       <DesignAiProposalDecisionPanel
-        v-else-if="inspectorTab === 'issues' && aiDecisionPanelVisible && generationRunId"
+        v-else-if="!readonlyScene && inspectorTab === 'issues' && aiDecisionPanelVisible && generationRunId"
         :run-id="generationRunId"
         :current-content-revision="designScene?.contentRevision"
         @close="closeAiDecisionPanel"
@@ -4448,7 +4554,7 @@ function tabClientInstanceId(): string {
       @change="onAiReviewArtifactSelected"
     />
     <DesignCadStartWizard
-      v-if="cadWizardVisible && cadSourceId && floorLogicalId && designScene?.siteId"
+      v-if="!readonlyScene && cadWizardVisible && cadSourceId && floorLogicalId && designScene?.siteId"
       :site-id="designScene.siteId"
       :version-id="versionId"
       :source-id="cadSourceId"
@@ -4466,7 +4572,7 @@ function tabClientInstanceId(): string {
       @reparse="reparseExistingCad"
     />
     <DesignExcelCadStartWizard
-      v-if="excelCadWizardVisible && hasCurrentCadForExcel && designScene?.contentRevision !== undefined"
+      v-if="!readonlyScene && excelCadWizardVisible && hasCurrentCadForExcel && designScene?.contentRevision !== undefined"
       :version-id="versionId"
       :floor-logical-id="floorLogicalId"
       :cad-source-id="cadSourceId"
@@ -4513,7 +4619,7 @@ function tabClientInstanceId(): string {
 .studio-commandbar button,.studio-view-switch button,.inspector-tabs button,.studio-statusbar button { min-width:44px; min-height:44px; padding:0 12px; border:1px solid var(--space-studio-border); border-radius:6px; color:var(--space-studio-text); background:var(--space-studio-panel-raised); cursor:pointer; }
 .studio-commandbar button:focus-visible,.studio-view-switch button:focus-visible,.inspector-tabs button:focus-visible,.studio-statusbar button:focus-visible { outline:3px solid var(--space-studio-focus); outline-offset:2px; }
 .space-studio :deep(button:focus-visible),.space-studio :deep(input:focus-visible),.space-studio :deep(select:focus-visible),.space-studio :deep(textarea:focus-visible),.canvas:focus-visible,.studio-inspector-panel:focus-visible { outline:3px solid var(--space-studio-focus); outline-offset:2px; }
-.studio-commandbar button:disabled { cursor:not-allowed; opacity:.45; }
+.studio-commandbar button:disabled,.studio-context :deep(button:disabled) { cursor:not-allowed; opacity:.45; }
 .studio-view-switch { display:flex; }
 .studio-view-switch button { border-radius:0; }
 .studio-view-switch button:first-child { border-radius:6px 0 0 6px; }

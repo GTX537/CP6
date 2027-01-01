@@ -1,3 +1,5 @@
+using System.ComponentModel.DataAnnotations;
+
 namespace CP6.Space.Contracts;
 
 public sealed record SpacePage<T>(
@@ -43,6 +45,24 @@ public sealed record SpaceVersionDto(
     DateTime CreatedAtUtc,
     DateTime UpdatedAtUtc,
     int OpenBlockingCount);
+
+// 旧编辑器的显示依据。槽位与发布指针独立于冻结事实，不代表写许可或外部采纳。
+public sealed record SpaceVersionCompatibilityDto(
+    [property: Required] Guid VersionId,
+    [property: Required] Guid ModelId,
+    [property: Required] Guid SiteId,
+    [property: Required] string Status,
+    [property: Required] long ContentRevision,
+    [property: Required] string CreationSource,
+    [property: Required] string FreezeState,
+    [property: Required] string CompatibilityCode,
+    Guid? FrozenBindingId,
+    Guid? ActiveDraftVersionId,
+    Guid? CurrentPublishedVersionId);
+
+public sealed record SpaceVersionCompatibilityHidden(
+    [property: Required] int Code,
+    [property: Required] string Message);
 
 public sealed record CreateSpaceVersionRequest(
     string Name,
