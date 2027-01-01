@@ -20,7 +20,7 @@ public interface IPlateMoldService
     /// <summary>過去履歴一覧（版型 NO の全 Rev）</summary>
     Task<List<PlateMoldHistoryItemDto>> GetHistoryAsync(string wdPtnNo);
 
-    /// <summary>新規登録（Rev=1, 版型 NO 自動採番）— 受注連携 + PE API も実行</summary>
+    /// <summary>新建版模（自动编号，Rev=1），分别返回订单关联和 PE 执行结果。</summary>
     Task<(string WdPtnNo, int WdRev, PlateMoldOrderLinkResultDto OrderLink, PlateMoldPeApiResultDto PeApi)>
         CreateAsync(PlateMoldDto dto, string? userName);
 
@@ -68,7 +68,11 @@ public class NoOpPlateMoldPeApiService : IPlateMoldPeApiService
             "決定価格={Decision} 仕入価格={Purchase} 納期={Delivery}",
             dto.BaseCd, dto.CustomerCd, dto.SupplierCd, dto.WdPtnNo, dto.WdRev,
             dto.DecisionAmount, dto.PurchaseAmount, dto.DeliveryDate);
-        return Task.FromResult(new PlateMoldPeApiResultDto { Ok = true, Message = "PE-API stub 送信成功（53 項）" });
+        return Task.FromResult(new PlateMoldPeApiResultDto
+        {
+            Ok = false,
+            Message = "STUB_NOT_EXECUTED: PE 服务未接入，未执行版模发送。"
+        });
     }
 
     public Task<PlateMoldPeApiResultDto> SendDeleteAsync(PlateMoldDto dto, CancellationToken ct = default)
@@ -76,6 +80,10 @@ public class NoOpPlateMoldPeApiService : IPlateMoldPeApiService
         _logger.LogInformation(
             "[PE-API stub] 版型発注書【削除】 拠点={BaseCd} 得意先={Customer} 版型NO={WdPtnNo}/Rev{Rev}",
             dto.BaseCd, dto.CustomerCd, dto.WdPtnNo, dto.WdRev);
-        return Task.FromResult(new PlateMoldPeApiResultDto { Ok = true, Message = "PE-API stub 削除送信成功" });
+        return Task.FromResult(new PlateMoldPeApiResultDto
+        {
+            Ok = false,
+            Message = "STUB_NOT_EXECUTED: PE 服务未接入，未执行版模删除通知。"
+        });
     }
 }

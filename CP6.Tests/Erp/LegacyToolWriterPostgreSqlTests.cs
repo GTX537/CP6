@@ -77,6 +77,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal("REQUESTED",changed.CommercialState);Assert.Equal("CHANGE_REQUEST",changed.Intent!.Kind);Assert.Equal("CONFIRMED",changed.Intent.OriginalLifecycle);
         var delete=Command((await s.GetByNoAsync(first.Number,1))!);await s.DeleteVersionedAsync(first.Number,1,delete,null);
         var cancelled=(await o.OperationAsync(delete.OperationId!.Value,false)).Result!;Assert.Equal("CANCEL_REQUEST",cancelled.Intent!.Kind);Assert.Equal("REQUESTED",cancelled.CommercialState);
+        Assert.All(new[] { changed, cancelled }, result =>
+        {
+            Assert.Equal("NOT_EXECUTED", result.PeState);
+            Assert.Equal(first.Order, result.Order);
+            Assert.Equal(first.Order, result.Intent!.Order);
+            Assert.Equal("REQUESTED", result.Intent.State);
+        });
         Assert.True((await h.Db.PlateMolds.AsNoTracking().SingleAsync()).IsDeleted);
         Assert.Equal(order.RowVersion,(await h.Db.Orders.AsNoTracking().SingleAsync(x=>x.Id==order.Id)).RowVersion);
         var after=await h.Db.OrderDetails.AsNoTracking().SingleAsync(x=>x.Id==line.Id);Assert.Equal(line.RowVersion,after.RowVersion);Assert.Equal(line.Amount,after.Amount);Assert.False(after.IsDeleted);
@@ -254,9 +261,32 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await ExpectError(HttpMethod.Post, route, createMissingControl, HttpStatusCode.BadRequest, "TOOL_CREATE_PRECONDITION_INVALID");
         Assert.Equal((0, 1, 0), await LegacyWriteCounts(h));
 
-        using (var created = await Send(HttpMethod.Post, route, input))
-            Assert.True(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync());
-        var first = (await owner.OperationAsync(input.OperationId!.Value, false)).Result!;
+        async Task<PlateMoldWriteResultV1> CheckOrderAndPe(HttpResponseMessage response, Guid operationId)
+        {
+            var body = await response.Content.ReadAsStringAsync();
+            Assert.True(response.IsSuccessStatusCode, body);
+            var operation = await owner.OperationAsync(operationId, false);
+            Assert.Equal("COMMITTED", operation.State);
+            var original = Assert.IsType<PlateMoldWriteResultV1>(operation.Result);
+            Assert.Equal(operationId, original.OperationId);
+            using var json = JsonDocument.Parse(body);
+            var data = json.RootElement.GetProperty("data");
+            Assert.Equal(original.Number, data.GetProperty("wdPtnNo").GetString());
+            Assert.Equal(original.Revision, data.GetProperty("wdRev").GetInt32());
+            Assert.Equal("OWNER_APPLIED", original.CommercialState);
+            var order = data.GetProperty("orderLink");
+            Assert.Equal(original.Order.Number, order.GetProperty("webOrderNo").GetString());
+            Assert.Equal(original.Order.LineNumber, order.GetProperty("webOrderDetailNo").GetInt32());
+            Assert.Equal(original.Order.ArrangeNumber, order.GetProperty("arrangeNo").GetString());
+            Assert.Equal("NOT_EXECUTED", original.PeState);
+            var pe = data.GetProperty("peApi");
+            Assert.False(pe.GetProperty("ok").GetBoolean());
+            Assert.StartsWith("NOT_EXECUTED:", pe.GetProperty("message").GetString());
+            return original;
+        }
+
+        using var created = await Send(HttpMethod.Post, route, input);
+        var first = await CheckOrderAndPe(created, input.OperationId!.Value);
         var exactPath = route + "/" + first.Number;
         var old = (await service.GetByNoAsync(first.Number, 1))!;
         var original = Command(OperationsOwnerV1.Freeze(old));
@@ -302,7 +332,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var revise = Command(current);
         revise.StDate = new DateTime(2026, 6, 1);
         using (var revised = await Send(HttpMethod.Put, exactPath + "/revise", revise))
-            Assert.True(revised.IsSuccessStatusCode, await revised.Content.ReadAsStringAsync());
+            await CheckOrderAndPe(revised, revise.OperationId!.Value);
 
         var next = (await service.GetByNoAsync(first.Number, 2))!;
         var invalidCorrection = Command(OperationsOwnerV1.Freeze(next));

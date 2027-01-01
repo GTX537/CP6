@@ -52,6 +52,24 @@ it('sends explicit new draft preconditions and full decimal values, then blocks 
   expect(view!.text()).toContain('原操作已提交'); expect(view!.text()).toContain('PE 未执行'); expect(view!.text()).toContain('技术批准未证实')
   expect(pendingToolWrite(scope)).toBeNull(); await click('sales.btn.register'); expect(api.create).toHaveBeenCalledTimes(1)
 })
+it('旧占位响应即使返回成功，也只按原键查询和展示订单回执', async () => {
+  api.create.mockResolvedValue(ok({ peApi: { ok: true, message: '模拟发送成功' } }))
+  api.operation.mockImplementationOnce(async (operationId: string) => ok({ operationId, state: 'UNKNOWN' }))
+  await render(); draft(); await click('sales.btn.register')
+  const original = api.create.mock.calls[0]![0].operationId
+  expect(pendingToolWrite(scope)?.operationId).toBe(original)
+  expect(view!.get('[role="status"]').text()).toContain('结果仍未知')
+  expect(view!.text()).not.toContain('模拟发送成功')
+  expect(view!.text()).not.toContain('原订单已创建')
+
+  await click('查询原操作')
+  expect(api.operation.mock.calls).toEqual([[original, false], [original, false]])
+  expect(api.create).toHaveBeenCalledTimes(1)
+  const notice = view!.get('[role="status"]').text()
+  expect(notice).toContain('原订单已创建')
+  expect(notice).toContain('PE 未执行')
+  expect(pendingToolWrite(scope)).toBeNull()
+})
 it('opens the exact revision from list navigation and carries its original versions in an edit request', async () => {
   route.query = { wdPtnNo: 'FULL-ORIGINAL-TOOL', rev: '7', mode: 'view' }; await render()
   expect(api.getByNo).toHaveBeenCalledWith('FULL-ORIGINAL-TOOL', 7); expect(store.isView).toBe(true)
@@ -101,6 +119,21 @@ it('refuses an invented OWNER_APPLIED change result and preserves recovery', asy
   route.query = { wdPtnNo: 'FULL-ORIGINAL-TOOL', rev: '7' }; await render(); store.setOperationType(PlateMoldOperationType.Edit)
   api.operation.mockImplementation(async (operationId: string) => ok({ operationId, state: 'COMMITTED', result: { ...receipt(operationId, 'UPDATE'), commercialState: 'OWNER_APPLIED' } }))
   await flushPromises(); await click('sales.btn.register'); expect(pendingToolWrite(scope)).not.toBeNull(); expect(view!.text()).toContain('不一致')
+})
+it.each([true, false])('变更请求缺少原订单标识时保留原键，订单回执也缺失标识为 %s', async missingOnBoth => {
+  route.query = { wdPtnNo: 'FULL-ORIGINAL-TOOL', rev: '7' }
+  await render(); store.setOperationType(PlateMoldOperationType.Edit)
+  api.operation.mockImplementation(async (operationId: string) => {
+    const result = receipt(operationId, 'UPDATE')
+    const incomplete = { ...order, orderId: undefined }
+    return ok({ operationId, state: 'COMMITTED', result: {
+      ...result, order: missingOnBoth ? incomplete : order, intent: { ...result.intent, order: incomplete },
+    } })
+  })
+  await flushPromises(); await click('sales.btn.register')
+  expect(view!.get('[role="alert"]').text()).toContain('不一致')
+  expect(pendingToolWrite(scope)?.operationId).toBe(api.update.mock.calls[0]![2].operationId)
+  expect(view!.text()).not.toContain('原订单请求已受理')
 })
 it('requires browser locks and matching current actor before writing', async () => {
   Object.defineProperty(navigator, 'locks', { configurable: true, value: undefined }); await render(); draft(); await click('sales.btn.register')
