@@ -85,6 +85,56 @@ finish成功返回分支处置、目录状态和席位释放；失败保留占�
 
 两平台的普通 `status` 仅读取登记，不创建状态文件、锁文件或目录。`--capacity` 额外扫描大小，`--output` 写指定报告。`start` 与 `finish` 会更新目标引用以核实远端。[inventory.py](../../../tools/worktrees/inventory.py)可通过 `--output <报告.json>` 出具详细盘点，它向已核实的 origin 查询已发布引用。没有 Git 元数据的目录仍需人工核实来源。
 
+## 本机保全操作
+
+按[本机保全暂缓](POLICY.md#本机保全暂缓)逐卡执行。以下变量均由主总控核实后提供，`$manage` 指向可信的 `manage.ps1`。普通远端暂缓、换席和跨机交接沿用原入口。
+
+### 准备与批准
+
+1. 核对 `status`、原 Owner、原开发席、任务、基线和完整分支头。先核实本机保存的 `origin/main` 与实际远端目标相同。另行处置开放 PR，检查未登记消费者和本机资料，停止相关进程。写入口会查询远端和 PR，无法确认时停止。
+2. 主总控在本机固定磁盘上为每卡准备一个全新专用目录，位于所有仓库和工作树之外。用 `git bundle create <全新绝对路径.bundle> refs/heads/<原短分支名>` 保存完整历史。只列这一条引用，不给范围、过滤或前置提交。先确认包文件与同目录的 `cold.git` 均不存在，禁止覆盖。另存非空回执。路径不得经过链接、重解析点或网络盘，文件不得共用硬链接。
+3. 主总控在 CP6 公共 Git 目录的 `cp6-workspaces/local-approvals/` 下独立保管逐单批准。文件名为批准 JSON 原始字节的小写 SHA256 加 `.json`，编码 UTF-8。限制目录写权限，仅允许主总控签发。摘要用于核对原件，权限来自宿主对批准目录和登记的管理。不要把批准、回执、备份或登记副本放入版本库。
+
+| 批准字段 | 必填内容 |
+| --- | --- |
+| `authority`、`approved`、`action` | `cp6-local-lead`、布尔值 `true`、本次命令名 `defer-local` 或 `resume-local` |
+| `repository`、`task`、`owner`、`slot`、`branch` | `CP6` 和原登记的任务、负责人、席位、短分支名 |
+| `lease_updated_at`、`base`、`head`、`target_head` | 任务记录当前 `updated_at`、原基线、任务头、核准的当前目标头。Git 提交均为 40 位小写 SHA |
+| `remote_head` | 无同名远端时显式填 `null`，否则填已核准的严格祖先 SHA |
+| `bundle`、`bundle_sha256`、`receipt`、`receipt_sha256` | 包和回执的本机绝对路径及各自原始字节的 SHA256 |
+| `review_interrupted`、`publish` | 按实际审核中断情况填布尔值，发布固定为 `false` |
+| `defer_approval_sha256` | 仅恢复时必填，指向原暂缓批准的摘要 |
+
+### 暂缓与只读演练
+
+```powershell
+$identity = @('--repository', 'CP6', '--task', $task, '--owner', $owner, '--head', $head)
+& $manage defer-local @identity --approval-sha256 $approval --reason $reason --validation $validation --next-action $next --dependencies-reviewed
+```
+
+工具从空裸库在 `cold.git` 独立还原，核对单一引用、提交、树、祖先和对象完整性。成功后复核 `status` 中的 `status=outcome=deferred`、`seat_released=true`、`branch_disposition=retained-local-bundle`、`review=BLOCKED` 和原席空闲。单卡 `proof` 含 `method=local-bundle-v1`、`ref`、`head`、`tree`、`base`、`bundle`、`bundle_sha256`、`cold`、`remote_head`、`receipt_sha256`、`approval_sha256`、`publish=false`。在仓外留存该任务完整 JSON 对象供演练，不复制整份状态库。
+
+新记录写入短值 `BLOCKED`。以下两种 `verify-local` 用法还兼容一类旧记录。其 `review` 必须逐字等于 `BLOCKED，未通过独立复核，不得推送、重投或合并。`，没有 `local_resume_eligible` 字段，`proof.independently_restored` 为布尔值 `true`，且包与裸库为同一目录下的 `<名称>.bundle` 和 `<名称>.restore.git`。只读演练检查批准与回执的摘要格式，仍须从包独立还原。保留原记录，不据此恢复、换席、交接、重投或发布。
+
+1. 原仓可用时运行 `& $manage verify-local @identity`。原仓不可用时，使用独立的可信工具、策略副本和单卡记录执行下列命令，保持包与裸库的登记路径。无需连接远端或借用原仓对象。
+2. 核对退出码为 0、返回的分支、提交、树与独立留存值一致且 `publish=false`。工具检查原裸库，再在全新临时空裸库中离线验包、还原并运行完整 `fsck`。可按已知提交核对所需文件。演练不改登记、原件或工作区，不证明已获恢复授权。
+
+```powershell
+& $manage --registry $policyCopy verify-local @identity --record $recordCopy
+git --git-dir=$cold rev-parse "$head^{tree}"
+git --git-dir=$cold show "${head}:$trackedFile"
+```
+
+保全范围仅为 Git 提交可达的历史、树和文件。Git LFS 指针不含外部大文件，子模块引用不含其仓库内容。依赖外部对象时须另行核实保全，不能据此宣称完整业务环境可恢复。工作区改动、未跟踪和忽略资料、数据库、运行配置及缓存均不作为备份内容。
+
+### 限定恢复与中断
+
+暂缓和恢复在切换后核对 PR、依赖和保全包，再查询远端目标、原分支及同任务变体。最后一次远端查询返回后，工具在本机复核独立裸库、保全包、索引、工作区与进程，回读已保存的目标和本地分支，按原批准比对本地与远端引用，再核对批准、回执及登记。全部相符才清除 `local_pending`，期间不再等待远端。失联或不符时保留中间状态、原席占用和保全文件。登记锁只保护本机登记，各项最后一次核对与落盘之间仍可能发生变化。
+
+只允许 `local_resume_eligible=true` 且原批准和新批准均明确未中断审核的任务。原开发席须仍绑定同仓、空闲、分离在核准目标头，原分支仍精确指向暂缓提交。以新批准调用 `& $manage resume-local @identity --approval-sha256 $newApproval --reason $reason --dependencies-reviewed`。工具复验原批准、回执、包和裸库，只检出原分支，保留 `BLOCKED` 和保全历史，不自动派工。没有资格、原件缺失或分支漂移时停止，不重建或覆盖分支。
+
+文件操作或登记中断后先由主总控核对 `status`、实际检出和所有原件。最终登记已生效时不重复执行。若仍有 `local_pending`，原席保持占用，仅由主总控按完全相同的批准、参数和证据人工复核原操作，已完成的切换不重放。尚未写入占用标记但已留下裸库时保留原件，另备新目录并重新逐单批准。自动审核中断一律停止交回，禁止续投或换路重试。
+
 ## 本机换席续接
 
 不带 `--to-slot` 的 `resume` 仍在原席续接。换席前按[换席准入](POLICY.md#暂缓任务本机换席)核实两端占用、实例和保存证明。例如 BUG-999 在 Windows DEV-2 暂缓，原席仍绑定 CP6，改由空闲且已绑定 CP6 的 DEV-4 续接：

@@ -17,6 +17,7 @@ import time
 
 sys.dont_write_bytecode = True
 import inventory
+import local_defer
 import registry_config
 import windows_process_scan
 
@@ -41,6 +42,7 @@ def now():
 
 def check_deferred(record, repository, task, owner, head, target):
     require(isinstance(record, dict), 'DISPOSITION', '需要原机的单卡交接记录')
+    require(not local_defer.is_local(record), 'DISPOSITION', '本机保全稿不得交接或换席')
     require(owner.strip() and record.get('owner') == owner, 'OWNER', '须由原任务负责人续接')
     require(re.fullmatch('[0-9a-f]{40}', head) and record.get('finished_head') == head,
             'HEAD_CHANGED', '请核对暂缓时保存的完整提交')
@@ -262,6 +264,7 @@ class Manager:
         require(key in state['tasks'], 'TASK', key)
         record = state['tasks'][key]
         seat = self.admission_seat(state, record['slot'])
+        require(not local_defer.is_local(record), 'DISPOSITION', '本机保全稿或中断占用须由总控另行核对')
         require(resuming or not record.get('switch_pending'), 'SWITCH_PENDING', '换席检出尚未核实，请先在新席位续接')
         return state, record, seat
 
@@ -331,6 +334,9 @@ class Manager:
             verification = seat['kind'] == 'integration'
             require(not source or verification, 'SOURCE', 'source is only for detached integration verification')
             require(key not in state['tasks'], 'EXISTING_TASK', 'use resume; do not create another task branch')
+            require(not any(local_defer.is_local(previous) and previous.get('repository') == repository
+                            and (previous.get('branch') or '').casefold() == branch for previous in state['tasks'].values()),
+                    'EXISTING_TASK', '本机保全稿不得另行领取')
             if continuation is not None:
                 head, ticket = continuation
                 check_deferred(ticket, repository, task, owner, head, target)
@@ -823,6 +829,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--registry', type=Path, default=registry_config.default_path())
     sub = p.add_subparsers(dest='command', required=True)
+    local_defer.arguments(sub)
     status = sub.add_parser('status'); status.add_argument('--capacity', action='store_true'); status.add_argument('--output')
     bind = sub.add_parser('bind'); bind.add_argument('--slot', required=True); bind.add_argument('--repository', required=True); bind.add_argument('--owner', required=True)
     record = sub.add_parser('record-pr')
@@ -851,10 +858,23 @@ def main():
             for flag in ('validation','review','report'): s.add_argument('--'+flag, required=True)
             s.add_argument('--pr', type=int); s.add_argument('--adopted-commit'); s.add_argument('--next-action', default=''); s.add_argument('--dependencies-reviewed', action='store_true')
     a = p.parse_args(); policy = registry_config.load(a.registry)
+    if a.command == 'verify-local' and a.record is not None:
+        result = local_defer.verify(policy, local_defer.read_object(a.record), a)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return
     git = GitBackend(policy)
     common = Path(inventory.git(git.roots['CP6'], 'rev-parse', '--path-format=absolute', '--git-common-dir'))
     mgr = Manager(policy, common/'cp6-workspaces/state.json', git)
-    if a.command == 'status':
+    if a.command == 'verify-local':
+        with exclusive(mgr.path.with_suffix('.lock'), create=False):
+            result = local_defer.verify(policy, mgr._read_state()['tasks'].get(a.repository + ':' + a.task), a)
+    elif a.command in ('defer-local', 'resume-local'):
+        with exclusive(mgr.path.with_suffix('.lock')):
+            try:
+                result = local_defer.execute(mgr, a, now)
+            except FileNotFoundError as error:
+                raise Refusal('LOCAL_DEFER', '批准、回执、保全文件或依赖不存在，保留占用并核对') from error
+    elif a.command == 'status':
         result = mgr.status()
         try: result['actual_layout'] = mgr.layout(result)
         except Refusal as e: result['layout_error'] = str(e)
