@@ -45,11 +45,11 @@ def identity(policy, record, args):
           '只允许本机活动开发席位')
 
 
-def saved_proof(record, head, *, pending=False):
+def saved_proof(record, head, *, pending=False, read_only=False):
     proof = record.get('proof')
     check(record.get('status') == ('resuming' if pending else 'deferred')
           and record.get('seat_released') is (not pending) and record.get('outcome') == 'deferred'
-          and record.get('review') == 'BLOCKED' and record.get('branch_disposition') == 'retained-local-bundle'
+          and record.get('branch_disposition') == 'retained-local-bundle'
           and record.get('finished_head', head) == head and isinstance(proof, dict)
           and proof.get('method') == 'local-bundle-v1' and proof.get('publish') is False
           and proof.get('ref') == record['branch'] and proof.get('head') == head
@@ -58,13 +58,20 @@ def saved_proof(record, head, *, pending=False):
           '本机暂缓状态或提交证明不符')
     for field in ('approval_sha256', 'receipt_sha256', 'bundle_sha256'):
         sha256(proof.get(field))
+    if record.get('review') != 'BLOCKED':
+        check(read_only and record.get('review') == 'BLOCKED，未通过独立复核，不得推送、重投或合并。'
+              and 'local_resume_eligible' not in record and proof.get('independently_restored') is True,
+              '只读旧稿的审核结论或保全标记不符')
+        package = local_path(proof.get('bundle'))
+        check(package.suffix == '.bundle' and local_path(proof.get('cold'), directory=True)
+              == package.with_suffix('.restore.git'), '旧稿须使用同目录、同名前缀的包和还原裸库')
     return proof
 
 
 def verify(policy, record, args):
     identity(policy, record, args)
     check('local_pending' not in record, '中断占用尚未核清')
-    return local_bundle.verify(saved_proof(record, args.head))
+    return local_bundle.verify(saved_proof(record, args.head, read_only=True))
 
 
 def approval(manager, record, args):
@@ -109,6 +116,23 @@ def approval(manager, record, args):
     return decision
 
 
+def check_refs(backend, path, record, decision):
+    branch, target = record['branch'], record['target']
+    local, remote = backend.tips('CP6')
+    # tips 先读本地再查远端。用原席回读保存目标时，一起核对等待期间的本地变化。
+    saved_target = 'refs/remotes/origin/' + target
+    refs = inventory.git(path, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads', saved_target)
+    current = dict(line.split(' ', 1) for line in refs.splitlines())
+    check(local.get(branch) == current.get('refs/heads/' + branch) == decision['head']
+          and remote.get(branch) == decision['remote_head']
+          and remote.get(target) == current.get(saved_target) == decision['target_head'],
+          '任务本地头、远端头或目标发生变化')
+    names = set(local) | set(remote)
+    names.update(ref.removeprefix('refs/heads/') for ref in current if ref.startswith('refs/heads/'))
+    check(not any(name != branch and (name.casefold() == branch or name.casefold().startswith((branch + '-', branch + '/')))
+                  for name in names), '存在未核清的同任务变体分支')
+
+
 def inspect(manager, state, record, seat, decision, *, attached, resuming, final_proof=None):
     branch, head = record['branch'], decision['head']
     target, remote_head = decision['target_head'], decision['remote_head']
@@ -127,16 +151,11 @@ def inspect(manager, state, record, seat, decision, *, attached, resuming, final
     check(backend.default_target('CP6') == 'main' and Path(inventory.git(path, 'rev-parse', '--show-toplevel'))
           == Path(path) and Path(inventory.git(path, 'rev-parse', '--path-format=absolute', '--git-common-dir'))
           == manager.path.parent.parent, '工作树目录、公共仓或目标不符')
-    check(inventory.git(path, 'rev-parse', 'refs/remotes/origin/main') == target
-          and inventory.git(path, '--no-replace-objects', 'merge-base', '--is-ancestor', record['base'], target,
-                            check=False).returncode == 0, '请先核实原基线和已保存的目标提交')
+    check(inventory.git(path, '--no-replace-objects', 'merge-base', '--is-ancestor', record['base'], target,
+                        check=False).returncode == 0, '请先核实原基线和已保存的目标提交')
     check(not any(line and not line.startswith('H ') for line in inventory.git(path, 'ls-files', '-v', '-z').split('\0')),
           '存在跳过检查、未合并或异常的索引项')
-    local, remote = backend.tips('CP6')
-    check(local.get(branch) == head and remote.get('main') == target and remote.get(branch) == remote_head,
-          '任务本地头、远端头或目标发生变化')
-    check(not any(name != branch and (name.casefold() == branch or name.casefold().startswith((branch + '-', branch + '/')))
-                  for name in set(local) | set(remote)), '存在未核清的同任务变体分支')
+    check_refs(backend, path, record, decision)
     rows = backend.prs('CP6', branch)
     check(isinstance(rows, list) and len(rows) == (0 if record.get('pr') is None else 1), '关联 PR 与登记不符')
     for row in rows:
@@ -218,6 +237,8 @@ def execute(manager, args, now):
                                  final_proof=proof)
     local_bundle.check_package(proof)
     check(approval(manager, record, args) == decision, '切换期间批准或回执已变化')
+    # 登记锁不能锁定远端。耗时查询和完整性检查结束后，再按原批准回读引用。
+    check_refs(manager.git, path, record, decision)
     check(pr_head == marker['pr_head'] and manager._read_state() == initial, '切换期间关联 PR 或登记已变化')
     del record['local_pending']
     seat.pop('retained_build', None)

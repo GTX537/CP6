@@ -114,6 +114,8 @@ $identity = @('--repository', 'CP6', '--task', $task, '--owner', $owner, '--head
 
 工具从空裸库在 `cold.git` 独立还原，核对单一引用、提交、树、祖先和对象完整性。成功后复核 `status` 中的 `status=outcome=deferred`、`seat_released=true`、`branch_disposition=retained-local-bundle`、`review=BLOCKED` 和原席空闲。单卡 `proof` 含 `method=local-bundle-v1`、`ref`、`head`、`tree`、`base`、`bundle`、`bundle_sha256`、`cold`、`remote_head`、`receipt_sha256`、`approval_sha256`、`publish=false`。在仓外留存该任务完整 JSON 对象供演练，不复制整份状态库。
 
+新记录写入短值 `BLOCKED`。以下两种 `verify-local` 用法还兼容一类旧记录。其 `review` 必须逐字等于 `BLOCKED，未通过独立复核，不得推送、重投或合并。`，没有 `local_resume_eligible` 字段，`proof.independently_restored` 为布尔值 `true`，且包与裸库为同一目录下的 `<名称>.bundle` 和 `<名称>.restore.git`。只读演练检查批准与回执的摘要格式，仍须从包独立还原。保留原记录，不据此恢复、换席、交接、重投或发布。
+
 1. 原仓可用时运行 `& $manage verify-local @identity`。原仓不可用时，使用独立的可信工具、策略副本和单卡记录执行下列命令，保持包与裸库的登记路径。无需连接远端或借用原仓对象。
 2. 核对退出码为 0、返回的分支、提交、树与独立留存值一致且 `publish=false`。工具检查原裸库，再在全新临时空裸库中离线验包、还原并运行完整 `fsck`。可按已知提交核对所需文件。演练不改登记、原件或工作区，不证明已获恢复授权。
 
@@ -126,6 +128,8 @@ git --git-dir=$cold show "${head}:$trackedFile"
 保全范围仅为 Git 提交可达的历史、树和文件。Git LFS 指针不含外部大文件，子模块引用不含其仓库内容。依赖外部对象时须另行核实保全，不能据此宣称完整业务环境可恢复。工作区改动、未跟踪和忽略资料、数据库、运行配置及缓存均不作为备份内容。
 
 ### 限定恢复与中断
+
+暂缓和恢复在切换后的 PR、依赖查询及完整性检查结束后，按原批准再次核对已保存的目标、实际远端目标、原分支的本地与远端头及同任务变体。失联或不符时保留 `local_pending`、原席占用和保全文件。本机登记锁无法锁定远端引用，最后一次回读与本地落盘之间仍可能发生远端变化。
 
 只允许 `local_resume_eligible=true` 且原批准和新批准均明确未中断审核的任务。原开发席须仍绑定同仓、空闲、分离在核准目标头，原分支仍精确指向暂缓提交。以新批准调用 `& $manage resume-local @identity --approval-sha256 $newApproval --reason $reason --dependencies-reviewed`。工具复验原批准、回执、包和裸库，只检出原分支，保留 `BLOCKED` 和保全历史，不自动派工。没有资格、原件缺失或分支漂移时停止，不重建或覆盖分支。
 
