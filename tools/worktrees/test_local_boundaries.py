@@ -1,4 +1,4 @@
-"""旧保全稿只读演练和最后一次查询期间的引用变化。"""
+"""旧保全稿只读演练和最后一次查询期间的引用与现场变化。"""
 
 import json
 from unittest.mock import patch
@@ -100,7 +100,8 @@ class LegacyProofTests(LocalDeferCase):
 
 
 class FinalRefsTests(LocalDeferCase):
-    def check_late_change(self, change, *, pinned=False, resuming=False, local_ref=None):
+    def check_late_change(self, change, *, pinned=False, resuming=False, local_ref=None,
+                          during_wait=None, refusal='发生变化|变体分支|模拟远端失联'):
         if pinned:
             inventory.git(self.origin, 'update-ref', 'refs/heads/' + self.branch, self.base)
         if resuming:
@@ -118,10 +119,14 @@ class FinalRefsTests(LocalDeferCase):
             return []
 
         def changed(backend, repo):
+            nonlocal originals
             local, remote = tips(backend, repo)
             if queried:
                 if change is None:
                     raise RuntimeError('模拟远端失联')
+                if during_wait:
+                    during_wait()
+                    originals = digest(self.bundle), digest(self.receipt)
                 if local_ref:
                     # tips 先取得本地快照，等待远端返回时本地引用仍可能改变。
                     inventory.git(self.seat, 'update-ref', 'refs/heads/' + local_ref, self.base)
@@ -130,7 +135,7 @@ class FinalRefsTests(LocalDeferCase):
 
         self.prs.side_effect = github
         with patch.object(manage.GitBackend, 'tips', changed), self.assertRaisesRegex(
-                (ValueError, RuntimeError), '发生变化|变体分支|模拟远端失联'):
+                (ValueError, RuntimeError), refusal):
             self.call(action, approval)
         self.assertTrue(queried)
         record = self.record()
@@ -161,6 +166,40 @@ class FinalRefsTests(LocalDeferCase):
 
     def test_local_variant_appears_while_waiting_for_remote(self):
         self.check_late_change({}, local_ref=self.branch.upper() + '-v2')
+
+    def test_bundle_changes_while_waiting_for_remote(self):
+        self.check_late_change({}, during_wait=lambda: self.bundle.write_bytes(b'changed'),
+                               refusal='单分支包摘要不符')
+        self.assertEqual(self.bundle.read_bytes(), b'changed')
+
+    def test_untracked_file_appears_while_waiting_for_remote(self):
+        self.check_late_change({}, during_wait=lambda: self.put(self.seat, 'late.txt', '尚未保存'),
+                               refusal='^LOCAL_FILES:.*late.txt')
+        self.assertEqual((self.seat / 'late.txt').read_text(encoding='utf-8'), '尚未保存')
+
+    def test_original_approval_changes_during_final_resume_query(self):
+        def change_original():
+            signature = self.record()['proof']['approval_sha256']
+            self.put(self.manager.path.parent, f'local-approvals/{signature}.json', '{}')
+
+        self.check_late_change({}, resuming=True, during_wait=change_original, refusal='批准文件摘要不符')
+
+    def test_receipt_changes_while_waiting_for_remote(self):
+        self.check_late_change({}, during_wait=lambda: self.receipt.write_bytes(b'changed'),
+                               refusal='回执不符')
+        self.assertEqual(self.receipt.read_bytes(), b'changed')
+
+    def test_cold_ref_changes_while_waiting_for_remote(self):
+        def add_ref():
+            inventory.git(self.cold, 'update-ref', 'refs/heads/other', self.base)
+
+        self.check_late_change({}, during_wait=add_ref, refusal='裸库分支、提交或树不符')
+        self.assertEqual(inventory.git(self.cold, 'rev-parse', 'other'), self.base)
+
+    def test_process_starts_during_final_resume_query(self):
+        with patch.object(manage.GitBackend, 'workspace_processes', return_value=[]) as processes:
+            self.check_late_change({}, resuming=True, during_wait=lambda: processes.return_value.append(123),
+                                   refusal='^PROCESSES:')
 
     def test_variant_appears_during_final_resume_query(self):
         approval = self.check_late_change({self.branch.upper() + '-v2': self.base}, resuming=True)

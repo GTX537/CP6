@@ -116,9 +116,9 @@ def approval(manager, record, args):
     return decision
 
 
-def check_refs(backend, path, record, decision):
+def check_refs(path, record, decision, tips):
     branch, target = record['branch'], record['target']
-    local, remote = backend.tips('CP6')
+    local, remote = tips
     # tips 先读本地再查远端。用原席回读保存目标时，一起核对等待期间的本地变化。
     saved_target = 'refs/remotes/origin/' + target
     refs = inventory.git(path, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads', saved_target)
@@ -153,9 +153,8 @@ def inspect(manager, state, record, seat, decision, *, attached, resuming, final
           == manager.path.parent.parent, '工作树目录、公共仓或目标不符')
     check(inventory.git(path, '--no-replace-objects', 'merge-base', '--is-ancestor', record['base'], target,
                         check=False).returncode == 0, '请先核实原基线和已保存的目标提交')
-    check(not any(line and not line.startswith('H ') for line in inventory.git(path, 'ls-files', '-v', '-z').split('\0')),
-          '存在跳过检查、未合并或异常的索引项')
-    check_refs(backend, path, record, decision)
+    tips = backend.tips('CP6')
+    check_refs(path, record, decision, tips)
     rows = backend.prs('CP6', branch)
     check(isinstance(rows, list) and len(rows) == (0 if record.get('pr') is None else 1), '关联 PR 与登记不符')
     for row in rows:
@@ -167,13 +166,18 @@ def inspect(manager, state, record, seat, decision, *, attached, resuming, final
     check(not backend.dependent_branches(record, head)
           and backend.gh('CP6', 'pr', 'list', '--base', branch, '--state', 'open', '--limit', '1', '--json', 'number') == [],
           '存在工作树、分支或开放 PR 依赖')
-    # 最后一轮外部查询可能耗时，查询完成后再核对裸库、现场与保全原件。
+    # 切换前已独立还原。切换后先验包，再取最后一次远端快照，此后只做本地复核。
     if final_proof is not None:
+        local_bundle.check_package(final_proof)
+        tips = backend.tips('CP6')
         local_bundle.check_cold(Path(final_proof['cold']), final_proof)
+        local_bundle.check_package(final_proof)
+    check(not any(line and not line.startswith('H ') for line in inventory.git(path, 'ls-files', '-v', '-z').split('\0')),
+          '存在跳过检查、未合并或异常的索引项')
     workspace = manager.clean(seat, finishing=not resuming, reuse=resuming)
     check(workspace['repository'] == 'CP6' and workspace['branch'] == (branch if attached else '')
-          and workspace['head'] == (head if attached else target)
-          and inventory.git(path, 'rev-parse', 'refs/heads/' + branch) == head, '工作树仓库、分支或准确提交不符')
+          and workspace['head'] == (head if attached else target), '工作树仓库、分支或准确提交不符')
+    check_refs(path, record, decision, tips)
     return workspace, rows[0]['headRefOid'] if rows else None
 
 
@@ -235,10 +239,7 @@ def execute(manager, args, now):
             inventory.git(path, 'switch', '--no-overwrite-ignore', '--detach', decision['target_head'])
     workspace, pr_head = inspect(manager, state, record, seat, decision, attached=resuming, resuming=resuming,
                                  final_proof=proof)
-    local_bundle.check_package(proof)
     check(approval(manager, record, args) == decision, '切换期间批准或回执已变化')
-    # 登记锁不能锁定远端。耗时查询和完整性检查结束后，再按原批准回读引用。
-    check_refs(manager.git, path, record, decision)
     check(pr_head == marker['pr_head'] and manager._read_state() == initial, '切换期间关联 PR 或登记已变化')
     del record['local_pending']
     seat.pop('retained_build', None)
